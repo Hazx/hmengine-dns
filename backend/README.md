@@ -41,11 +41,10 @@
 
 ```shell
 docker run -d \
-    --name backend-1 \
-    --network hmengine-dns \
+    --name dns-backend-1 \
+    -v /path/to/dns-backend/config.yaml:/etc/hmengine-dns/config.yaml:ro \
+    -v /path/to/dns-backend/data:/var/lib/hmengine-dns \
     --restart unless-stopped \
-    -v /path/to/backend/config.yaml:/etc/hmengine-dns/config.yaml:ro \
-    -v /path/to/backend/data:/var/lib/hmengine-dns \
     hazx/hmengine-dns:backend-1.0-r0
 ```
 
