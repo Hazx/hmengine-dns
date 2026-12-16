@@ -1,23 +1,25 @@
-# 必填，填写与关联网关、后端、控制器一致的随机内部密码，24 至 1024 字节。
+# 内部通信密码，所有组件及节点需要配置一致，24 至 1024 字节
 internal_password: "replace-with-one-shared-internal-password"
-# 必填，填写唯一节点名称及数据归属标识。同一集群的 cluster_id 必须相同。
-name: backend-1
+# 集群名称，所有组件及节点需要配置一致
 cluster_id: company-dns
-# 必填，每个节点使用独立可写目录。此处为容器挂载路径示例。
+# 节点名称
+name: backend-1
+# 数据目录
 data_dir: /var/lib/hmengine-dns
-# 后端 TCP 和 UDP DNS 监听地址。
+# 后端 DNS 服务监听地址
 dns_listen: 0.0.0.0:5353
-# 单次解析总超时。
+# 单次解析超时时间
 query_timeout: 3s
-# 同时执行的上游查询数，填写正整数。
+# 上游查询并发数
 max_upstream_queries: 4096
-# 审计保留时间和定期清理的记录数目标。
+# 审计保留时间
 audit_retention: 720h
+# 审计事件最大保留数
 audit_max_events: 100000
-# 待转存审计事件达到此阈值时拒绝新管理写入。
+# 待转存审计事件达到此阈值时拒绝新管理写入
 audit_max_pending: 10000
 http:
-  # 内部 API 监听地址。
+  # 后端 API 监听地址
   listen: 0.0.0.0:8053
   # HTTPS 证书和私钥路径，须同时填写。空值使用 HTTP。
   cert: ""
@@ -25,10 +27,11 @@ http:
   # API 默认允许内网及回环来源。[] 表示不按来源过滤。
   allowed_cidrs: [127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, "::1/128", "fc00::/7"]
 cluster:
-  # 单节点默认关闭 Raft。仅需初始化新集群时启用 bootstrap。
+  # 单节点默认关闭 Raft
   enabled: false
+  # 仅需初始化新集群时启用 bootstrap
   bootstrap: false
-  # 本地监听地址及对其他成员通告的地址。advertise 为空时使用监听地址。
+  # 集群同步监听地址。advertise 为空时使用监听地址。
   listen: 0.0.0.0:8750
   advertise: ""
   # 默认不配置成员。新建集群时用完整成员列表替换 []。
