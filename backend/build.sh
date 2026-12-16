@@ -7,7 +7,7 @@ IMAGE_PATH=${IMAGE_PATH:-hazx/hmengine-dns}
 IMAGE_TAG=${IMAGE_TAG:-backend-1.0-r0}
 BASE_IMAGE=${BASE_IMAGE:-ubuntu:resolute-20261123}
 project_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-OUTPUT_DIR=${OUTPUT_DIR:-${project_dir}/../../output}
+OUTPUT_DIR=${OUTPUT_DIR:-${project_dir}/output}
 
 die() { echo "[ERROR] $*" >&2; exit 1; }
 split_image() {

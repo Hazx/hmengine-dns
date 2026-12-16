@@ -118,7 +118,7 @@ bash build.sh
 bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:controller-1.0-r0
 ```
 
-支持 `--base-image`、`--image-path`、`--image-tag`、`--image`、`--output`，以及对应的 `BASE_IMAGE`、`IMAGE_PATH`、`IMAGE_TAG`、`IMAGE_REF`、`OUTPUT_DIR` 环境变量。默认镜像为 `hazx/hmengine-dns:controller-1.0-r0`，归档默认导出至 `${project_dir}/../../output`，在本项目中与“代码”目录同级，目录名为英文 `output/`。Docker 上下文只使用本目录。
+支持 `--base-image`、`--image-path`、`--image-tag`、`--image`、`--output`，以及对应的 `BASE_IMAGE`、`IMAGE_PATH`、`IMAGE_TAG`、`IMAGE_REF`、`OUTPUT_DIR` 环境变量。默认镜像为 `hazx/hmengine-dns:controller-1.0-r0`，归档默认导出至本组件 `build.sh` 同级的 `output/`。Docker 上下文只使用本目录，其中排除 `output/`。
 
 构建阶段继承打包节点的大小写 HTTP 代理环境变量；基础镜像拉取由 Docker daemon/BuildKit 配置控制，构建代理不自动进入运行容器。
 

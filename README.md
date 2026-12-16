@@ -30,7 +30,7 @@ controller | Web 管理、节点控制、指标采集与历史展示 | [控制�
 
 镜像构建使用清华 Ubuntu 软件包镜像和 `goproxy.cn` 下载依赖，保留 APT 签名和 Go 模块校验。
 
-镜像归档默认导出至与“代码”目录同级的 `output/`，各组件构建脚本中的默认路径为 `${project_dir}/../../output`；可通过 `OUTPUT_DIR` 或 `--output` 配置导出位置。
+镜像归档默认导出至各组件 `build.sh` 同级的 `output/`。可通过 `OUTPUT_DIR` 或 `--output` 配置导出位置。默认输出目录排除在 Git 和 Docker 构建上下文之外。
 
 # 镜像与版本
 

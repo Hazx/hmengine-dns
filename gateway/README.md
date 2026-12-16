@@ -90,7 +90,7 @@ bash build.sh
 bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:gateway-1.0-r0
 ```
 
-`BASE_IMAGE`、`IMAGE_PATH`、`IMAGE_TAG`、`IMAGE_REF`、`OUTPUT_DIR` 也可通过环境变量设置；命令行参数优先。导出目录默认为 `${project_dir}/../../output`，在本项目中与“代码”目录同级，目录名为英文 `output/`。构建上下文仅为本目录，支持 amd64、arm64，继承打包节点的大小写 HTTP 代理变量；基础镜像拉取由 Docker 引擎网络配置负责。
+`BASE_IMAGE`、`IMAGE_PATH`、`IMAGE_TAG`、`IMAGE_REF`、`OUTPUT_DIR` 也可通过环境变量设置，命令行参数优先。归档默认导出至本组件 `build.sh` 同级的 `output/`。构建上下文仅为本目录，其中排除 `output/`。构建支持 amd64、arm64，继承打包节点的大小写 HTTP 代理变量。基础镜像拉取由 Docker 引擎网络配置负责。
 
 
 ## 镜像路径、tag 与程序版本

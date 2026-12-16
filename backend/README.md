@@ -126,9 +126,9 @@ bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengi
 `--image-path` / `IMAGE_PATH` | 镜像路径 | `hazx/hmengine-dns`
 `--image-tag` / `IMAGE_TAG` | 组件与版本 tag | `backend-1.0-r0`
 `--image` / `IMAGE_REF` | 完整镜像引用，拆分为路径与 tag | 按上述两项组合
-`--output` / `OUTPUT_DIR` | 镜像归档导出目录 | `${project_dir}/../../output`，在本项目中与“代码”目录同级，目录名为英文 `output/`
+`--output` / `OUTPUT_DIR` | 镜像归档导出目录 | 本组件 `build.sh` 同级的 `output/`
 
-构建上下文仅包含本目录。构建入口继承打包节点已导出的大小写 HTTP 代理变量；基础镜像拉取使用 Docker daemon/BuildKit 的网络与代理配置。构建代理不自动写入运行镜像。
+构建上下文仅包含本目录，其中排除 `output/`。构建入口继承打包节点已导出的大小写 HTTP 代理变量。基础镜像拉取使用 Docker daemon/BuildKit 的网络与代理配置。构建代理不自动写入运行镜像。
 
 
 ## 镜像路径、tag 与程序版本
