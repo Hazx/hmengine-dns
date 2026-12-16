@@ -1,0 +1,100 @@
+# 后端 API
+
+接口使用 HTTP JSON；DNS 解析接口使用 DNS wire 格式。HTTPS 由节点配置中的证书启用。所有接口均需基于 `internal_password` 的请求认证，并返回可供调用方验证的响应签名。
+
+# 接口清单
+
+方法 | 路径 | 接口类型 | 用途
+---|---|---|---
+GET | `/heartbeat` | 解析 | 网关健康、数据归属及解析版本
+POST | `/api/resolve` | 解析 | DNS wire 请求与响应
+POST | `/api/diagnose` | 读取 | DNS wire 诊断
+GET | `/api/status` | 读取 | 节点、master、暂停、数据和 Raft 状态
+GET | `/api/metrics` | 读取 | 请求、上游、错误和延迟指标
+GET | `/api/state` | 读取 | 公共配置快照及版本
+POST | `/api/preview` | 管理写入 | 校验配置并返回变更差异
+PUT | `/api/state` | 管理写入 | 提交完整公共配置
+GET | `/api/backup` | 读取 | 导出带 SHA-256 的配置备份
+POST | `/api/backup/preview` | 管理写入 | 校验备份并预览恢复内容
+GET | `/api/audit?limit=100&before=时间戳` | 读取 | 分页读取本节点审计历史
+POST | `/api/control` | 节点控制 | 本地刷新、暂停与恢复
+POST | `/api/cluster/voter` | 管理写入 | 增加或移除投票节点
+
+所有内部组件使用相同的连接密码认证，控制器服务端再按登录用户的角色检查页面操作权限。密码只保存在节点配置文件中，修改后重启生效，不进入公共业务配置或浏览器页面。
+
+# 内部 API 认证
+
+调用方发送 `X-HM-Time`（Unix 秒）、`X-HM-Nonce`（32 字节随机数的十六进制编码）及 `X-HM-Signature`（HMAC-SHA256 的十六进制编码）。服务器接受前后 30 秒内的时间戳，并使用分片有界 nonce 表拒绝重复请求；容量达到上限时拒绝新的请求，过期记录自动回收。
+
+签名输入为以下字符串数组的紧凑 JSON 编码，UTF-8 编码及转义规则采用 Go `encoding/json.Marshal`；正文摘要为 SHA-256 的小写十六进制编码。
+
+- 请求：`["hmengine-dns/request/1", 时间戳, nonce, HTTP方法, Host, 原始路径及查询串, Content-Type, X-DNS-Client-IP, 正文摘要]`。
+- 响应：`["hmengine-dns/response/1", 请求签名, HTTP状态码, Content-Type, X-DNS-Version, X-DNS-Cluster, X-DNS-View, 正文摘要]`。
+
+数组元素均为字符串，缺少的字段使用空字符串。响应头的 `X-HM-Signature` 绑定本次请求和响应正文，调用方先校验响应再使用结果，包括非 2xx 的业务响应。未通过请求认证时返回 401，来源限制返回 403，这些拒绝响应不带签名。内部请求正文上限为 8MB，响应正文上限为 16MB，容量按 1024 进位。
+
+各组件自动完成上述签名及验证。API HTTPS 按 `http.cert`、`http.key` 配置；签名用于认证与完整性校验，HTTPS 用于传输加密。
+
+# 配置与版本
+
+程序版本与配置、DNS 数据版本分别管理。`/api/status` 的 `version` 返回程序版本；`/heartbeat` 的 `program_version` 返回程序版本，而 `version` 保持为解析数据版本，供网关判断缓存是否需要失效。
+
+先通过 `/api/state` 读取当前配置，以其 `revision` 为提交的 `expected`。`id` 为唯一操作标识，同一操作重试时保留 ID 和内容；`actor` 为操作人。控制器会使用当前登录用户名覆盖浏览器传入的操作人。
+
+```json
+{
+  "id": "唯一操作标识",
+  "actor": "admin",
+  "time": 1797206400,
+  "expected": 0,
+  "state": {
+    "revision": 0,
+    "dns_revision": 0,
+    "records": [
+      {"id":"app-a","name":"app.example.","type":"A","value":"10.0.0.20","ttl":300,"view":"","disabled":false,"expires_at":0}
+    ],
+    "domains": [
+      {"name":"app.example.","remark":"内部办公入口","tags":{"管理员":"张三","所属应用":"办公系统"}}
+    ],
+    "tag_types": ["管理员", "所属应用"],
+    "zones": [{"name":"example.","view":""}],
+    "views": [],
+    "groups": [{"name":"default","servers":["udp://223.5.5.5:53","tcp://223.5.5.5:53","udp://223.6.6.6:53","tcp://223.6.6.6:53"]}],
+    "forwards": [],
+    "policies": [],
+    "allowed_cidrs": ["10.0.0.0/8", "127.0.0.0/8"]
+  }
+}
+```
+
+此接口替换完整公共配置，编辑时保留不涉及的字段。服务器生成新配置版本和解析版本；纯备注变更不增加解析版本。格式无效返回 400；版本冲突、操作 ID 内容冲突或审计积压返回 409。非 master 的公共写入返回 `not_master`、master ID 和已配置的 API 地址；集群暂不可提交时返回 503。
+
+# 规则格式
+
+项目 | 格式示例
+---|---
+视图 | `{"name":"office","cidrs":["10.0.0.0/8"]}`
+条件转发 | `{"suffix":"example.net.","view":"","group":"aliyun"}`
+上游组 | `{"name":"aliyun","servers":["udp://223.5.5.5:53","tcp://223.5.5.5:53","udp://223.6.6.6:53","tcp://223.6.6.6:53"]}`
+拒绝策略 | `{"suffix":"blocked.example.","view":"","action":"refuse"}`
+定向地址 | `{"suffix":"test.example.","view":"","action":"address","value":"10.0.0.30"}`
+DoT 上游 | `tls://223.5.5.5:853?server_name=dns.alidns.com`
+DoH 上游 | `https://dns.alidns.com/dns-query`
+
+上游 DNS 示例统一使用[阿里云公共 DNS](https://www.alidns.com/)。条件转发示例将 `example.net.` 及其子域的查询交给 `aliyun` 上游组。
+
+UDP、TCP 和 DoT 上游使用明确 IP 与端口，避免引导解析依赖循环；DoT 可通过 `server_name` 指定证书名称。DoH 域名的引导解析由运行环境的系统解析负责，应与服务自身的转发路径分别配置。
+
+# 节点控制
+
+```json
+{"id":"唯一操作标识","actor":"admin","action":"refresh"}
+```
+
+`action` 支持 `refresh`、`pause`、`resume`。`refresh` 从本地业务库重新加载；`pause` 暂停 DNS 并通过心跳体现不可承接解析，但不关闭管理 API 或退出 Raft；`resume` 恢复 DNS。相同 ID、操作者和已完成动作的重试不重复改变节点状态。
+
+# 备份与审计
+
+备份结构为 `{"format":"hmengine-dns/1","state":配置快照,"sha256":"配置快照的校验值"}`。先调用备份预览接口，再以当前配置版本将恢复内容提交到 `/api/state`。备份不包含节点专属文件、登录会话或完整审计历史。
+
+审计库与业务库独立。业务变更的最小事件通过 Raft 与业务事务可靠保存，再转存到各节点审计库；完整历史保留属于各节点本地策略。新节点快照同步不等同于复制其他节点全部历史审计，可分别查询所需节点。

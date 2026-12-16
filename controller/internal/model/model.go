@@ -1,0 +1,372 @@
+package model
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/netip"
+	"net/url"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/miekg/dns"
+)
+
+type Record struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Type      string `json:"type"`
+	Value     string `json:"value"`
+	TTL       uint32 `json:"ttl"`
+	View      string `json:"view,omitempty"`
+	Disabled  bool   `json:"disabled,omitempty"`
+	ExpiresAt int64  `json:"expires_at,omitempty"`
+}
+type Domain struct {
+	Name   string            `json:"name"`
+	Remark string            `json:"remark"`
+	Tags   map[string]string `json:"tags"`
+}
+type Zone struct {
+	Name string `json:"name"`
+	View string `json:"view,omitempty"`
+}
+type View struct {
+	Name  string   `json:"name"`
+	CIDRs []string `json:"cidrs"`
+}
+type Group struct {
+	Name    string   `json:"name"`
+	Servers []string `json:"servers"`
+}
+type Forward struct {
+	Suffix string `json:"suffix"`
+	View   string `json:"view,omitempty"`
+	Group  string `json:"group"`
+}
+type Policy struct {
+	Suffix string `json:"suffix"`
+	View   string `json:"view,omitempty"`
+	Action string `json:"action"`
+	Value  string `json:"value,omitempty"`
+}
+type State struct {
+	Revision     uint64    `json:"revision"`
+	DNSRevision  uint64    `json:"dns_revision"`
+	Records      []Record  `json:"records"`
+	Domains      []Domain  `json:"domains"`
+	TagTypes     []string  `json:"tag_types"`
+	Zones        []Zone    `json:"zones"`
+	Views        []View    `json:"views"`
+	Groups       []Group   `json:"groups"`
+	Forwards     []Forward `json:"forwards"`
+	Policies     []Policy  `json:"policies"`
+	AllowedCIDRs []string  `json:"allowed_cidrs"`
+}
+
+type Backup struct {
+	Format string `json:"format"`
+	State  State  `json:"state"`
+	SHA256 string `json:"sha256"`
+}
+
+type Command struct {
+	ID       string `json:"id"`
+	Actor    string `json:"actor"`
+	Time     int64  `json:"time"`
+	Expected uint64 `json:"expected"`
+	State    State  `json:"state"`
+}
+
+func (b *Backup) Validate() error {
+	if b.Format != "hmengine-dns/1" || b.SHA256 != Hash(b.State) {
+		return errors.New("备份格式或 SHA-256 校验失败")
+	}
+	return Normalize(&b.State)
+}
+
+func Default() State {
+	return State{Groups: []Group{{Name: "default", Servers: []string{"udp://223.5.5.5:53", "tcp://223.5.5.5:53"}}}, TagTypes: []string{"管理员", "所属应用"}}
+}
+func Name(s string) string { return strings.ToLower(dns.Fqdn(strings.TrimSpace(s))) }
+func Under(name, zone string) bool {
+	return name == zone || strings.HasSuffix(name, "."+zone) || zone == "."
+}
+func ValidName(s string) bool {
+	_, ok := dns.IsDomainName(s)
+	return ok && !strings.ContainsAny(s, " \t\r\n")
+}
+func Hash(v any) string {
+	b, _ := json.Marshal(v)
+	s := sha256.Sum256(b)
+	return hex.EncodeToString(s[:])
+}
+func DNSHash(s State) string {
+	s.Revision = 0
+	s.DNSRevision = 0
+	s.Domains = nil
+	s.TagTypes = nil
+	return Hash(s)
+}
+func RR(r Record) (dns.RR, error) {
+	return dns.NewRR(fmt.Sprintf("%s %d IN %s %s", r.Name, r.TTL, r.Type, r.Value))
+}
+
+func Normalize(s *State) error {
+	if len(s.Records) > 100000 || len(s.Domains) > 100000 {
+		return errors.New("记录或域名数量超过 100000")
+	}
+	views := map[string]bool{"": true}
+	groups := map[string]bool{}
+	ids := map[string]bool{}
+	types := map[string]bool{}
+	for i := range s.Views {
+		v := &s.Views[i]
+		if v.Name == "" || views[v.Name] || len(v.CIDRs) == 0 {
+			return errors.New("视图名称重复、为空或未配置来源网段")
+		}
+		views[v.Name] = true
+		for _, c := range v.CIDRs {
+			if _, e := netip.ParsePrefix(c); e != nil {
+				return fmt.Errorf("视图网段: %w", e)
+			}
+		}
+	}
+	for _, c := range s.AllowedCIDRs {
+		if _, e := netip.ParsePrefix(c); e != nil {
+			return e
+		}
+	}
+	for _, t := range s.TagTypes {
+		if strings.TrimSpace(t) == "" || len(t) > 128 || types[t] {
+			return errors.New("备注分类为空、重复或过长")
+		}
+		types[t] = true
+	}
+	for i := range s.Groups {
+		g := &s.Groups[i]
+		if g.Name == "" || groups[g.Name] || len(g.Servers) == 0 || len(g.Servers) > 32 {
+			return errors.New("上游组名称重复或服务器数量无效")
+		}
+		groups[g.Name] = true
+		for _, raw := range g.Servers {
+			u, e := url.Parse(raw)
+			if e != nil || u.Hostname() == "" || u.User != nil {
+				return errors.New("上游地址无效")
+			}
+			switch u.Scheme {
+			case "udp", "tcp", "tls":
+				if _, e := netip.ParseAddr(u.Hostname()); e != nil {
+					return errors.New("UDP/TCP/DoT 上游必须使用 IP 地址，避免引导解析循环")
+				}
+				if u.Port() == "" {
+					return errors.New("上游地址必须包含端口")
+				}
+			case "https":
+			default:
+				return errors.New("上游支持 udp、tcp、tls、https 协议")
+			}
+		}
+	}
+	if !groups["default"] {
+		return errors.New("必须提供 default 上游组")
+	}
+	for i := range s.Forwards {
+		f := &s.Forwards[i]
+		f.Suffix = Name(f.Suffix)
+		if !ValidName(f.Suffix) || !views[f.View] || !groups[f.Group] {
+			return errors.New("条件转发的域名、视图或上游组无效")
+		}
+	}
+	zoneKeys := map[string]bool{}
+	for i := range s.Zones {
+		z := &s.Zones[i]
+		z.Name = Name(z.Name)
+		k := z.View + "/" + z.Name
+		if !ValidName(z.Name) || !views[z.View] || zoneKeys[k] {
+			return errors.New("区域或视图无效、重复")
+		}
+		zoneKeys[k] = true
+	}
+	cnames := map[string]bool{}
+	others := map[string]bool{}
+	rrsets := map[string]uint32{}
+	records := map[string]bool{}
+	for i := range s.Records {
+		r := &s.Records[i]
+		r.Name = Name(r.Name)
+		r.Type = strings.ToUpper(r.Type)
+		if r.ID == "" || len(r.ID) > 128 || ids[r.ID] || !ValidName(r.Name) || !views[r.View] || r.ExpiresAt < 0 {
+			return errors.New("记录 ID、域名、视图或到期时间无效")
+		}
+		ids[r.ID] = true
+		switch r.Type {
+		case "A", "AAAA", "CNAME", "TXT", "MX", "SRV", "PTR", "SOA", "NS":
+		default:
+			return fmt.Errorf("不支持的记录类型 %s", r.Type)
+		}
+		if _, e := RR(*r); e != nil {
+			return fmt.Errorf("记录 %s: %w", r.ID, e)
+		}
+		if r.Disabled {
+			continue
+		}
+		key := r.View + "/" + r.Name
+		if r.Type == "CNAME" {
+			if cnames[key] {
+				return errors.New("同一名称只能有一条 CNAME")
+			}
+			cnames[key] = true
+		} else {
+			others[key] = true
+		}
+		set := key + "/" + r.Type
+		if ttl, ok := rrsets[set]; ok && ttl != r.TTL {
+			return errors.New("同一记录集必须使用相同 TTL")
+		}
+		rrsets[set] = r.TTL
+		rk := set + "/" + r.Value
+		if records[rk] {
+			return errors.New("重复 DNS 记录")
+		}
+		records[rk] = true
+	}
+	for k := range cnames {
+		if others[k] {
+			return errors.New("CNAME 不能与同名其他记录共存")
+		}
+	}
+	domains := map[string]bool{}
+	for i := range s.Domains {
+		d := &s.Domains[i]
+		d.Name = Name(d.Name)
+		if !ValidName(d.Name) || domains[d.Name] || len(d.Remark) > 4096 || len(d.Tags) > 64 {
+			return errors.New("域名备注无效、重复或过长")
+		}
+		domains[d.Name] = true
+		for k, v := range d.Tags {
+			if !types[k] || len(v) > 4096 {
+				return errors.New("备注分类不存在或内容过长")
+			}
+		}
+	}
+	for i := range s.Policies {
+		p := &s.Policies[i]
+		p.Suffix = Name(p.Suffix)
+		if !ValidName(p.Suffix) || !views[p.View] {
+			return errors.New("策略域名或视图无效")
+		}
+		switch p.Action {
+		case "allow", "refuse", "nxdomain":
+		case "address":
+			if _, e := netip.ParseAddr(p.Value); e != nil {
+				return e
+			}
+		default:
+			return errors.New("策略动作必须为 allow、refuse、nxdomain 或 address")
+		}
+	}
+	return nil
+}
+
+func SelectView(s State, ip netip.Addr) string {
+	for _, v := range s.Views {
+		for _, raw := range v.CIDRs {
+			p, _ := netip.ParsePrefix(raw)
+			if p.Contains(ip.Unmap()) {
+				return v.Name
+			}
+		}
+	}
+	return ""
+}
+func Allowed(cidrs []string, ip netip.Addr) bool {
+	if len(cidrs) == 0 {
+		return true
+	}
+	for _, c := range cidrs {
+		p, e := netip.ParsePrefix(c)
+		if e == nil && p.Contains(ip.Unmap()) {
+			return true
+		}
+	}
+	return false
+}
+func ExpiryVersion(s State, now time.Time) string {
+	var ids []string
+	for _, r := range s.Records {
+		if !r.Disabled && r.ExpiresAt > 0 && r.ExpiresAt <= now.Unix() {
+			ids = append(ids, r.ID)
+		}
+	}
+	sort.Strings(ids)
+	return fmt.Sprintf("%d:%s", s.DNSRevision, Hash(ids))
+}
+
+type Change struct {
+	Kind   string `json:"kind"`
+	ID     string `json:"id"`
+	Before any    `json:"before,omitempty"`
+	After  any    `json:"after,omitempty"`
+}
+
+func Diff(a, b State) []Change {
+	var out []Change
+	entity := func(kind string, x, y any) {
+		am := map[string]json.RawMessage{}
+		bm := map[string]json.RawMessage{}
+		toMap := func(v any, m map[string]json.RawMessage) {
+			raw, _ := json.Marshal(v)
+			var rows []map[string]json.RawMessage
+			_ = json.Unmarshal(raw, &rows)
+			for position, r := range rows {
+				key := ""
+				for _, k := range []string{"id", "name", "suffix"} {
+					if r[k] != nil {
+						key += string(r[k]) + "/"
+					}
+				}
+				if r["view"] != nil {
+					key += string(r["view"])
+				}
+				if kind == "forward" || kind == "policy" {
+					key = fmt.Sprintf("%d/%s", position, key)
+				}
+				val, _ := json.Marshal(r)
+				m[key] = val
+			}
+		}
+		toMap(x, am)
+		toMap(y, bm)
+		keys := map[string]bool{}
+		for k := range am {
+			keys[k] = true
+		}
+		for k := range bm {
+			keys[k] = true
+		}
+		for k := range keys {
+			if string(am[k]) != string(bm[k]) {
+				out = append(out, Change{kind, k, am[k], bm[k]})
+			}
+		}
+	}
+	entity("record", a.Records, b.Records)
+	entity("domain", a.Domains, b.Domains)
+	entity("zone", a.Zones, b.Zones)
+	entity("view", a.Views, b.Views)
+	entity("group", a.Groups, b.Groups)
+	entity("forward", a.Forwards, b.Forwards)
+	entity("policy", a.Policies, b.Policies)
+	if Hash(a.TagTypes) != Hash(b.TagTypes) {
+		out = append(out, Change{"tag_types", "", a.TagTypes, b.TagTypes})
+	}
+	if Hash(a.AllowedCIDRs) != Hash(b.AllowedCIDRs) {
+		out = append(out, Change{"allowed_cidrs", "", a.AllowedCIDRs, b.AllowedCIDRs})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Kind+out[i].ID < out[j].Kind+out[j].ID })
+	return out
+}

@@ -1,0 +1,7 @@
+.git
+**/*.db*
+**/config.yaml
+**/data
+**/*.exe
+**/*.test
+**/*.tar.gz

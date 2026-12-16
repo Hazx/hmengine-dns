@@ -1,0 +1,8 @@
+*.db
+*.db-shm
+*.db-wal
+*.exe
+*.test
+*.tar.gz
+config.yaml
+data/

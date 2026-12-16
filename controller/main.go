@@ -1,0 +1,664 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/miekg/dns"
+	"golang.org/x/crypto/bcrypt"
+	"hmengine-dns/controller/internal/model"
+	"hmengine-dns/controller/internal/platform"
+)
+
+//go:embed web/*
+var assets embed.FS
+
+type User struct {
+	Name         string `yaml:"name"`
+	Role         string `yaml:"role"`
+	PasswordHash string `yaml:"password_hash" json:"-"`
+	PasswordEnv  string `yaml:"password_env" json:"-"`
+}
+type Config struct {
+	AdminPassword    string              `yaml:"admin_password" json:"-"`
+	InternalPassword string              `yaml:"internal_password" json:"-"`
+	Remark           string              `yaml:"platform_remark"`
+	HTTP             platform.HTTPConfig `yaml:"http"`
+	Backends         []platform.Node     `yaml:"backends"`
+	Gateways         []platform.Node     `yaml:"gateways"`
+	Users            []User              `yaml:"users"`
+	Retention        time.Duration       `yaml:"history_retention"`
+	Interval         time.Duration       `yaml:"collect_interval"`
+	ErrorThreshold   float64             `yaml:"error_rate_threshold"`
+	LatencyThreshold float64             `yaml:"latency_alert_ms"`
+}
+type Sample struct {
+	Time      time.Time      `json:"time"`
+	Metrics   map[string]any `json:"metrics,omitempty"`
+	Status    map[string]any `json:"status,omitempty"`
+	Error     string         `json:"error,omitempty"`
+	QPS       float64        `json:"qps"`
+	ErrorRate float64        `json:"error_rate"`
+}
+type session struct {
+	User    string
+	Role    string
+	Expires time.Time
+}
+type attempt struct {
+	Count int
+	Start time.Time
+}
+type Controller struct {
+	Config   Config
+	Client   *http.Client
+	mu       sync.Mutex
+	sessions map[string]session
+	attempts map[string]attempt
+	history  map[string][]Sample
+	events   []map[string]any
+	alerts   map[string]bool
+}
+
+func New(c Config) (*Controller, error) {
+	if c.ErrorThreshold == 0 {
+		c.ErrorThreshold = .05
+	}
+	if c.ErrorThreshold < 0 || c.ErrorThreshold > 1 {
+		return nil, errors.New("错误率告警阈值必须在 0 到 1 之间")
+	}
+	if c.LatencyThreshold <= 0 {
+		c.LatencyThreshold = 250
+	}
+	if len(c.Backends) == 0 || len(c.Backends)+len(c.Gateways) > 256 {
+		return nil, errors.New("必须配置后端，总节点数不能超过 256")
+	}
+	if err := platform.ValidatePassword(c.InternalPassword); err != nil {
+		return nil, err
+	}
+	if len(c.AdminPassword) < 12 || len(c.AdminPassword) > 72 || strings.TrimSpace(c.AdminPassword) == "" {
+		return nil, errors.New("admin_password 必须为 12 至 72 字节的非空白密码")
+	}
+	if err := c.HTTP.Validate(); err != nil {
+		return nil, err
+	}
+	adminHash, err := bcrypt.GenerateFromPassword([]byte(c.AdminPassword), bcrypt.DefaultCost)
+	if err != nil {
+		return nil, err
+	}
+	c.Users = append(append([]User(nil), c.Users...), User{Name: "admin", Role: "admin", PasswordHash: string(adminHash)})
+	c.AdminPassword = ""
+	if c.Retention <= 0 {
+		c.Retention = 6 * time.Hour
+	}
+	if c.Interval < time.Second {
+		c.Interval = 10 * time.Second
+	}
+	if c.Retention/c.Interval > 10000 {
+		return nil, errors.New("每节点历史采样点不能超过 10000")
+	}
+	seen := map[string]bool{}
+	for n := range c.Users {
+		u := &c.Users[n]
+		if u.Name == "" || (strings.EqualFold(u.Name, "admin") && n != len(c.Users)-1) || seen[u.Name] || !platform.Can(u.Role, "read") {
+			return nil, errors.New("用户名重复或角色无效")
+		}
+		seen[u.Name] = true
+		if u.PasswordEnv != "" {
+			p := os.Getenv(u.PasswordEnv)
+			if len(p) < 12 {
+				return nil, fmt.Errorf("用户 %s 的密码环境变量需至少 12 字符", u.Name)
+			}
+			hash, e := bcrypt.GenerateFromPassword([]byte(p), bcrypt.DefaultCost)
+			if e != nil {
+				return nil, e
+			}
+			u.PasswordHash = string(hash)
+		}
+		if _, e := bcrypt.Cost([]byte(u.PasswordHash)); e != nil {
+			return nil, fmt.Errorf("用户 %s 密码哈希无效", u.Name)
+		}
+	}
+	seen = map[string]bool{}
+	for _, group := range [][]platform.Node{c.Backends, c.Gateways} {
+		for _, node := range group {
+			u, e := url.Parse(node.URL)
+			if e != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || node.Name == "" || seen[node.Name] {
+				return nil, errors.New("纳管节点名称重复、地址无效")
+			}
+			seen[node.Name] = true
+		}
+	}
+	return &Controller{Config: c, Client: &http.Client{Timeout: 5 * time.Second, Transport: platform.NewTransport(c.InternalPassword, &http.Transport{MaxIdleConns: 256, MaxIdleConnsPerHost: 8, IdleConnTimeout: 60 * time.Second}), CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return errors.New("不跟随节点重定向") }}, sessions: map[string]session{}, attempts: map[string]attempt{}, history: map[string][]Sample{}, events: []map[string]any{}}, nil
+}
+func (c *Controller) node(name string) (platform.Node, bool) {
+	for _, g := range [][]platform.Node{c.Config.Backends, c.Config.Gateways} {
+		for _, n := range g {
+			if n.Name == name {
+				return n, true
+			}
+		}
+	}
+	return platform.Node{}, false
+}
+func (c *Controller) isBackend(name string) bool {
+	for _, n := range c.Config.Backends {
+		if n.Name == name {
+			return true
+		}
+	}
+	return false
+}
+func (c *Controller) call(ctx context.Context, node platform.Node, method, path string, body []byte, headers map[string]string) (int, []byte, error) {
+	req, e := http.NewRequestWithContext(ctx, method, strings.TrimRight(node.URL, "/")+path, bytes.NewReader(body))
+	if e != nil {
+		return 0, nil, e
+	}
+	if len(body) > 0 {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, e := c.Client.Do(req)
+	if e != nil {
+		return 0, nil, e
+	}
+	defer resp.Body.Close()
+	raw, e := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	return resp.StatusCode, raw, e
+}
+func (c *Controller) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/brand", func(w http.ResponseWriter, r *http.Request) {
+		title := "HMengine-DNS"
+		if c.Config.Remark != "" {
+			title += "（" + c.Config.Remark + "）"
+		}
+		platform.JSON(w, 200, map[string]string{"title": title, "version": Version})
+	})
+	mux.HandleFunc("POST /api/login", c.login)
+	mux.HandleFunc("POST /api/logout", c.auth("read", func(w http.ResponseWriter, r *http.Request, s session) {
+		cookie, _ := r.Cookie("hm_dns")
+		c.mu.Lock()
+		delete(c.sessions, cookie.Value)
+		c.mu.Unlock()
+		http.SetCookie(w, &http.Cookie{Name: "hm_dns", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+		platform.JSON(w, 200, map[string]bool{"ok": true})
+	}))
+	mux.HandleFunc("GET /api/me", c.auth("read", func(w http.ResponseWriter, r *http.Request, s session) {
+		platform.JSON(w, 200, map[string]string{"name": s.User, "role": s.Role})
+	}))
+	mux.HandleFunc("GET /api/nodes", c.auth("read", func(w http.ResponseWriter, r *http.Request, s session) {
+		platform.JSON(w, 200, map[string]any{"backends": c.Config.Backends, "gateways": c.Config.Gateways})
+	}))
+	mux.HandleFunc("GET /api/history", c.auth("read", func(w http.ResponseWriter, r *http.Request, s session) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		platform.JSON(w, 200, map[string]any{"history": c.history, "events": c.events})
+	}))
+	mux.HandleFunc("/api/node", c.auth("read", c.proxy))
+	mux.HandleFunc("POST /api/diagnose", c.auth("read", c.diagnose))
+	web, _ := fs.Sub(assets, "web")
+	mux.Handle("/", http.FileServer(http.FS(web)))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+		w.Header().Set("Referrer-Policy", "same-origin")
+		if !model.Allowed(c.Config.HTTP.AllowedCIDRs, platform.IP(r.RemoteAddr)) {
+			http.Error(w, "来源不允许", 403)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			w.Header().Set("Cache-Control", "no-store")
+		}
+		if r.Method != "GET" && r.Method != "HEAD" {
+			origin := r.Header.Get("Origin")
+			if origin != "" {
+				u, e := url.Parse(origin)
+				if e != nil || u.Host != r.Host {
+					http.Error(w, "来源校验失败", 403)
+					return
+				}
+			}
+			if r.Header.Get("Content-Type") != "application/json" {
+				http.Error(w, "需要 application/json", 415)
+				return
+			}
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+func (c *Controller) auth(action string, h func(http.ResponseWriter, *http.Request, session)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		cookie, e := r.Cookie("hm_dns")
+		if e != nil {
+			http.Error(w, "需要登录", 401)
+			return
+		}
+		c.mu.Lock()
+		s, ok := c.sessions[cookie.Value]
+		c.mu.Unlock()
+		if !ok || time.Now().After(s.Expires) {
+			http.Error(w, "登录已失效", 401)
+			return
+		}
+		if !platform.Can(s.Role, action) {
+			http.Error(w, "权限不足", 403)
+			return
+		}
+		h(w, r, s)
+	}
+}
+func (c *Controller) login(w http.ResponseWriter, r *http.Request) {
+	ip := platform.IP(r.RemoteAddr).String()
+	c.mu.Lock()
+	a := c.attempts[ip]
+	if time.Since(a.Start) > time.Minute {
+		a = attempt{Start: time.Now()}
+	}
+	a.Count++
+	if len(c.attempts) > 4096 {
+		for k := range c.attempts {
+			delete(c.attempts, k)
+			break
+		}
+	}
+	c.attempts[ip] = a
+	c.mu.Unlock()
+	if a.Count > 10 {
+		http.Error(w, "登录尝试过多，请稍后重试", 429)
+		return
+	}
+	var v struct {
+		Name     string `json:"name"`
+		Password string `json:"password"`
+	}
+	if e := platform.Decode(w, r, &v); e != nil {
+		platform.Error(w, 400, e)
+		return
+	}
+	for _, u := range c.Config.Users {
+		if u.Name == v.Name && bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(v.Password)) == nil {
+			raw := make([]byte, 32)
+			if _, e := rand.Read(raw); e != nil {
+				platform.Error(w, 500, e)
+				return
+			}
+			token := hex.EncodeToString(raw)
+			c.mu.Lock()
+			for k, s := range c.sessions {
+				if time.Now().After(s.Expires) {
+					delete(c.sessions, k)
+				}
+			}
+			if len(c.sessions) >= 2048 {
+				c.mu.Unlock()
+				http.Error(w, "会话数量已达上限", 503)
+				return
+			}
+			c.sessions[token] = session{u.Name, u.Role, time.Now().Add(8 * time.Hour)}
+			c.mu.Unlock()
+			http.SetCookie(w, &http.Cookie{Name: "hm_dns", Value: token, Path: "/", MaxAge: 28800, HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode})
+			platform.JSON(w, 200, map[string]string{"name": u.Name, "role": u.Role})
+			return
+		}
+	}
+	http.Error(w, "用户名或密码错误", 401)
+}
+func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
+	node, ok := c.node(r.URL.Query().Get("node"))
+	if !ok {
+		http.Error(w, "节点不存在", 404)
+		return
+	}
+	path := r.URL.Query().Get("path")
+	action := "read"
+	allowed := false
+	if r.Method == "GET" {
+		switch path {
+		case "/api/state", "/api/status", "/api/metrics", "/api/audit", "/api/backup", "/api/cache":
+			allowed = true
+		}
+	} else {
+		switch {
+		case path == "/api/state" && r.Method == "PUT":
+			allowed = true
+			action = "write"
+		case (path == "/api/preview" || path == "/api/backup/preview") && r.Method == "POST":
+			allowed = true
+			action = "write"
+		case path == "/api/control" && r.Method == "POST":
+			allowed = true
+			action = "control"
+		case path == "/api/cache/clear" && r.Method == "POST":
+			allowed = true
+			action = "control"
+		case path == "/api/cluster/voter" && r.Method == "POST":
+			allowed = true
+			action = "write"
+		}
+	}
+	if !allowed {
+		http.Error(w, "接口不允许", 400)
+		return
+	}
+	if !platform.Can(s.Role, action) {
+		http.Error(w, "权限不足", 403)
+		return
+	}
+	var body []byte
+	if r.Body != nil {
+		r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
+		var e error
+		body, e = io.ReadAll(r.Body)
+		if e != nil {
+			platform.Error(w, 400, e)
+			return
+		}
+	}
+	if path == "/api/state" && r.Method == "PUT" {
+		var cmd model.Command
+		if e := json.Unmarshal(body, &cmd); e != nil {
+			platform.Error(w, 400, e)
+			return
+		}
+		cmd.Actor = s.User
+		if cmd.Time == 0 {
+			cmd.Time = time.Now().Unix()
+		}
+		body, _ = json.Marshal(cmd)
+	}
+	if path == "/api/control" {
+		var obj map[string]any
+		if e := json.Unmarshal(body, &obj); e != nil {
+			platform.Error(w, 400, e)
+			return
+		}
+		obj["actor"] = s.User
+		body, _ = json.Marshal(obj)
+	}
+	if action == "write" && path != "/api/preview" && path != "/api/backup/preview" {
+		code, raw, e := c.call(r.Context(), node, "GET", "/api/status", nil, nil)
+		if e != nil || code != 200 {
+			platform.Error(w, 503, errors.New("无法发现 master"))
+			return
+		}
+		var status struct {
+			Master string `json:"master"`
+		}
+		if json.Unmarshal(raw, &status) != nil || status.Master == "" {
+			platform.Error(w, 503, errors.New("集群暂时没有 master"))
+			return
+		}
+		target, exists := c.node(status.Master)
+		if !exists || !c.isBackend(target.Name) {
+			platform.Error(w, 503, errors.New("master 未在控制器纳管列表中"))
+			return
+		}
+		node = target
+	}
+	if path == "/api/audit" {
+		path += "?limit=100"
+	}
+	code, raw, e := c.call(r.Context(), node, r.Method, path, body, nil)
+	if e != nil {
+		platform.Error(w, 502, e)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	_, _ = w.Write(raw)
+}
+func (c *Controller) diagnose(w http.ResponseWriter, r *http.Request, s session) {
+	var v struct {
+		Node   string `json:"node"`
+		Name   string `json:"name"`
+		Type   string `json:"type"`
+		Source string `json:"source"`
+	}
+	if e := platform.Decode(w, r, &v); e != nil {
+		platform.Error(w, 400, e)
+		return
+	}
+	node, ok := c.node(v.Node)
+	if !ok || !c.isBackend(v.Node) {
+		http.Error(w, "请选择后端节点", 400)
+		return
+	}
+	typ := dns.StringToType[strings.ToUpper(v.Type)]
+	if typ == 0 || !model.ValidName(model.Name(v.Name)) {
+		http.Error(w, "域名或类型无效", 400)
+		return
+	}
+	q := new(dns.Msg)
+	q.SetQuestion(model.Name(v.Name), typ)
+	q.SetEdns0(1232, true)
+	raw, _ := q.Pack()
+	headers := map[string]string{"Content-Type": "application/dns-message"}
+	if v.Source != "" {
+		headers["X-DNS-Client-IP"] = v.Source
+	}
+	start := time.Now()
+	code, raw, e := c.call(r.Context(), node, "POST", "/api/diagnose", raw, headers)
+	if e != nil || code != 200 {
+		if e == nil {
+			e = fmt.Errorf("后端 HTTP %d", code)
+		}
+		platform.Error(w, 502, e)
+		return
+	}
+	m := new(dns.Msg)
+	if e = m.Unpack(raw); e != nil {
+		platform.Error(w, 502, e)
+		return
+	}
+	platform.JSON(w, 200, map[string]any{"elapsed_ms": float64(time.Since(start).Microseconds()) / 1000, "response": m.String(), "rcode": dns.RcodeToString[m.Rcode], "authoritative": m.Authoritative})
+}
+func (c *Controller) CollectOnce(ctx context.Context) {
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 16)
+	for _, group := range [][]platform.Node{c.Config.Backends, c.Config.Gateways} {
+		for _, node := range group {
+			wg.Add(1)
+			go func(n platform.Node) {
+				defer wg.Done()
+				select {
+				case sem <- struct{}{}:
+					defer func() { <-sem }()
+				case <-ctx.Done():
+					return
+				}
+				sample := Sample{Time: time.Now()}
+				code, raw, e := c.call(ctx, n, "GET", "/api/metrics", nil, nil)
+				if e == nil && code == 200 {
+					e = json.Unmarshal(raw, &sample.Metrics)
+				} else if e == nil {
+					e = fmt.Errorf("指标 HTTP %d", code)
+				}
+				if e != nil {
+					sample.Error = e.Error()
+				}
+				code, raw, e = c.call(ctx, n, "GET", "/api/status", nil, nil)
+				if e == nil && code == 200 {
+					_ = json.Unmarshal(raw, &sample.Status)
+				} else if sample.Error == "" {
+					sample.Error = "节点状态采集失败"
+				}
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				hist := c.history[n.Name]
+				if len(hist) > 0 {
+					prev := hist[len(hist)-1]
+					if sample.Error == "" && prev.Error == "" {
+						count, _ := sample.Metrics["requests"].(float64)
+						old, _ := prev.Metrics["requests"].(float64)
+						failed, _ := sample.Metrics["errors"].(float64)
+						oldFailed, _ := prev.Metrics["errors"].(float64)
+						delta := count - old
+						elapsed := sample.Time.Sub(prev.Time).Seconds()
+						if delta >= 0 && elapsed > 0 {
+							sample.QPS = delta / elapsed
+							if delta > 0 && failed >= oldFailed {
+								sample.ErrorRate = (failed - oldFailed) / delta
+							}
+						}
+					}
+					if fmt.Sprint(prev.Status["master"]) != fmt.Sprint(sample.Status["master"]) && sample.Status["master"] != nil {
+						c.event(n.Name, "master_change", sample.Status["master"])
+					}
+				}
+				c.alert(n.Name, "collect_error", sample.Error != "", sample.Error)
+				c.alert(n.Name, "dns_error_rate", sample.Error == "" && sample.ErrorRate > c.Config.ErrorThreshold, sample.ErrorRate)
+				latencyValue, latencyAvailable := sample.Metrics["p95_ms_upper_bound"]
+				latency, finite := latencyValue.(float64)
+				requests, _ := sample.Metrics["requests"].(float64)
+				c.alert(n.Name, "dns_latency", sample.Error == "" && latencyAvailable && ((finite && latency > c.Config.LatencyThreshold) || (!finite && requests > 0)), sample.Metrics["p95_ms_upper_bound"])
+				if backs, ok := sample.Status["backends"].([]any); ok {
+					healthy := false
+					for _, raw := range backs {
+						h, _ := raw.(map[string]any)
+						name, _ := h["name"].(string)
+						good, _ := h["healthy"].(bool)
+						healthy = healthy || good
+						c.alert(n.Name, "backend_unhealthy/"+name, !good, h["error"])
+					}
+					c.alert(n.Name, "stale_cache_mode", len(backs) > 0 && !healthy, "所有后端心跳不健康")
+				}
+				c.alert(n.Name, "audit_transfer", sample.Status["audit_error"] != nil, sample.Status["audit_error"])
+				cut := sample.Time.Add(-c.Config.Retention)
+				start := 0
+				for start < len(hist) && hist[start].Time.Before(cut) {
+					start++
+				}
+				hist = append(append([]Sample(nil), hist[start:]...), sample)
+				max := int(c.Config.Retention/c.Config.Interval) + 1
+				if len(hist) > max {
+					hist = hist[len(hist)-max:]
+				}
+				c.history[n.Name] = hist
+			}(node)
+		}
+	}
+	wg.Wait()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	maxRevision := map[string]float64{}
+	for _, node := range c.Config.Backends {
+		hist := c.history[node.Name]
+		if len(hist) == 0 {
+			continue
+		}
+		s := hist[len(hist)-1]
+		cluster, _ := s.Status["cluster_id"].(string)
+		revision, _ := s.Status["revision"].(float64)
+		if cluster != "" && revision > maxRevision[cluster] {
+			maxRevision[cluster] = revision
+		}
+	}
+	for _, node := range c.Config.Backends {
+		hist := c.history[node.Name]
+		if len(hist) == 0 {
+			continue
+		}
+		s := hist[len(hist)-1]
+		cluster, _ := s.Status["cluster_id"].(string)
+		revision, _ := s.Status["revision"].(float64)
+		c.alert(node.Name, "replication_lag", cluster != "" && s.Error == "" && revision < maxRevision[cluster], map[string]any{"revision": revision, "observed_max": maxRevision[cluster]})
+	}
+}
+func (c *Controller) alert(node, kind string, on bool, value any) {
+	if c.alerts == nil {
+		c.alerts = map[string]bool{}
+	}
+	key := node + "/" + kind
+	if on && !c.alerts[key] {
+		c.event(node, kind, value)
+	}
+	if !on && c.alerts[key] {
+		c.event(node, kind+"_recovered", nil)
+	}
+	if on {
+		c.alerts[key] = true
+	} else {
+		delete(c.alerts, key)
+	}
+}
+func (c *Controller) event(node, kind string, value any) {
+	c.events = append(c.events, map[string]any{"time": time.Now(), "node": node, "kind": kind, "value": value})
+	if len(c.events) > 1000 {
+		c.events = c.events[len(c.events)-1000:]
+	}
+}
+func (c *Controller) Collect(ctx context.Context) {
+	for {
+		c.CollectOnce(ctx)
+		t := time.NewTimer(c.Config.Interval)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		}
+	}
+}
+func main() {
+	path := flag.String("config", "config.yaml", "控制器配置文件")
+	hash := flag.Bool("hash-password", false, "从 HM_DNS_PASSWORD 生成 bcrypt 密码哈希")
+	versionOnly := flag.Bool("version", false, "显示程序版本并退出")
+	flag.Parse()
+	if *versionOnly {
+		fmt.Printf("HMengine-DNS controller %s\n", Version)
+		return
+	}
+	if *hash {
+		v := os.Getenv("HM_DNS_PASSWORD")
+		if len(v) < 12 {
+			log.Fatal("HM_DNS_PASSWORD 至少 12 字符")
+		}
+		b, e := bcrypt.GenerateFromPassword([]byte(v), bcrypt.DefaultCost)
+		if e != nil {
+			log.Fatal(e)
+		}
+		fmt.Println(string(b))
+		return
+	}
+	cfg := Config{HTTP: platform.HTTPConfig{Listen: "0.0.0.0:8080", AllowedCIDRs: []string{"127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "::1/128", "fc00::/7"}}}
+	if e := platform.Load(*path, &cfg); e != nil {
+		log.Fatal(e)
+	}
+	c, e := New(cfg)
+	if e != nil {
+		log.Fatal(e)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go c.Collect(ctx)
+	srv, e := platform.Serve(cfg.HTTP, c.Handler())
+	if e != nil {
+		log.Fatal(e)
+	}
+	log.Printf("控制器已启动: %s，版本 %s", cfg.HTTP.Listen, Version)
+	<-ctx.Done()
+	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	srv.Shutdown(shutdown)
+}

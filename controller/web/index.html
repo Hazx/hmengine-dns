@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>HMengine-DNS</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/forms.js"></script>
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <section id="login" class="login">
+      <form id="login-form" class="login-card">
+        <div class="logo">H<span>DNS</span></div>
+        <h1 id="login-title">HMengine-DNS</h1>
+        <p class="muted">内网域名与解析服务管理</p>
+        <p id="login-version" class="muted"></p>
+        <label
+          >用户名<input name="name" required autocomplete="username" /></label
+        ><label
+          >密码<input
+            name="password"
+            type="password"
+            required
+            autocomplete="current-password" /></label
+        ><button class="primary" type="submit">登录管理平台</button>
+        <p id="login-error" role="alert"></p>
+      </form>
+    </section>
+    <div id="app" hidden>
+      <aside>
+        <div class="brand">
+          <div class="mark">H</div>
+          <div><strong>HMengine-DNS</strong><small>网络基础设施</small></div>
+        </div>
+        <nav id="nav"></nav>
+        <div class="sidebar-bottom">
+          <span class="dot"></span><span id="identity"></span
+          ><button id="logout" class="plain">退出</button>
+        </div>
+      </aside>
+      <main>
+        <header>
+          <div>
+            <p class="eyebrow" id="platform-title">HMengine-DNS</p>
+            <h1 id="page-title">运行总览</h1>
+          </div>
+          <div class="header-actions">
+            <label>后端节点<select id="backend"></select></label
+            ><button id="reload">刷新</button>
+          </div>
+        </header>
+        <div id="notice" role="status" hidden></div>
+        <section id="content"></section>
+        <footer>
+          <span>HMengine-DNS · <span id="platform-version"></span></span>
+          <span id="updated">等待采集</span>
+        </footer>
+      </main>
+    </div>
+    <dialog id="editor">
+      <form id="edit-form">
+        <div class="dialog-heading">
+          <h2 id="edit-title"></h2>
+          <button type="button" id="close-dialog" class="plain">关闭</button>
+        </div>
+        <div id="edit-fields"></div>
+        <div class="dialog-actions">
+          <button type="button" id="cancel-dialog">取消</button
+          ><button type="submit" class="primary">保存变更</button>
+        </div>
+      </form>
+    </dialog>
+  </body>
+</html>

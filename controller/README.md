@@ -1,0 +1,168 @@
+# HMengine-DNS 控制器
+
+本目录提供独立的 Go 管理服务与内嵌 Web 页面。浏览器只访问控制器 API，控制器连接全部纳管节点，自动发现 master 并路由公共配置写入。
+
+[返回项目介绍](../README.md)
+
+以下构建与验证命令均在本目录执行。Web 静态资源通过 Go embed 打包，无需 Node.js 参与镜像构建；本目录单独复制后即可测试和构建。
+
+# 组件版本
+
+- 本组件版本：`1.0-r0`
+- 默认镜像：`hazx/hmengine-dns:controller-1.0-r0`
+
+- Go 语言基线：1.24
+- DNS 协议库：`github.com/miekg/dns v1.1.68`，用于解析诊断
+- YAML：`go.yaml.in/yaml/v3 v3.0.4`
+- 密码处理：`golang.org/x/crypto` bcrypt，版本见 `go.mod`
+- 编译与运行基础镜像：`ubuntu:resolute-20261123`
+
+依赖版本和校验值由本组件 `go.mod`、`go.sum` 独立维护，不依赖后端的 Go 模块、SQLite 或 Raft 依赖。
+
+# 使用镜像
+
+复制 `config.example.yaml` 为部署配置，填写所有后端和网关的名称、API 地址，设置与这些节点一致的 `internal_password`，并通过 `admin_password` 配置内置管理员的登录密码。后端名称需与后端自身 `name` 一致，便于 master 发现和连接。
+
+```shell
+docker run -d \
+    --name controller-1 \
+    --network hmengine-dns \
+    --restart unless-stopped \
+    -p 8080:8080/tcp \
+    -v /path/to/controller/config.yaml:/etc/hmengine-dns/config.yaml:ro \
+    hazx/hmengine-dns:controller-1.0-r0
+```
+
+默认通过 `http://服务器地址:8080` 登录。需要 HTTPS 时配置 `http.cert`、`http.key` 并挂载相应文件。
+
+路径或端口 | 用途
+---|---
+`/etc/hmengine-dns/config.yaml` | 控制器独立配置
+`8080/TCP` | Web 页面与控制器 API
+进程内存 | 登录会话、指标历史和最近事件，重启后重新建立
+
+# 配置参数
+
+参数 | 功能说明 | 参数值 | 默认值
+---|---|---|---
+`platform_remark` | 平台备注 | 字符串 | 空，标题为 `HMengine-DNS`
+`history_retention` | 指标历史保留时间 | 时间字符串 | `6h`
+`collect_interval` | 指标与节点状态采集间隔 | 至少 `1s` | `10s`
+`error_rate_threshold` | 区间 DNS 错误率告警阈值 | 0 至 1 的小数 | `0.05`
+`latency_alert_ms` | 累计 P95 延迟区间上界告警阈值 | 毫秒 | `250`
+`http.listen` | 页面与 API 监听地址 | IP:端口 | `0.0.0.0:8080`
+`http.cert` / `http.key` | HTTPS 证书与私钥 | 文件路径 | 空
+`http.allowed_cidrs` | 允许访问平台的来源网段 | CIDR 列表 | 内网及回环
+`backends` | 所有纳管后端，包含名称、URL | 节点列表 | 必填
+`gateways` | 所有纳管网关，包含名称、URL | 节点列表 | 空
+`internal_password` | 与纳管网关、后端一致的内部连接密码 | 24 至 1024 字节 | 必填
+`admin_password` | 内置 admin 账户的登录密码 | 12 至 72 字节 | 必填
+`users` | 其他平台用户、角色和密码来源，不包含内置 admin | 用户列表 | 空
+
+登录页和管理页面显示控制器实际版本，节点管理页显示各网关和后端实际程序版本；程序版本与配置、DNS 数据版本分别展示。
+
+例如 `platform_remark: 上海机房` 时，平台标题为 `HMengine-DNS（上海机房）`。配置在进程启动时读取，各控制器分别维护，不互相同步。
+
+# 用户与权限
+
+内置账户名固定为 `admin`，密码由本控制器 `config.yaml` 的 `admin_password` 配置，启动时生成 bcrypt 哈希。网页和管理 API 不提供修改、重命名或删除该账户的入口；修改密码须编辑配置文件并重启控制器，原进程会话随重启失效。`users` 中不允许重复定义 admin（不区分大小写）。
+
+```yaml
+internal_password: "replace-with-one-shared-internal-password"
+admin_password: "replace-with-your-admin-password"
+users: []
+```
+
+控制器自动签名内部 API 请求并校验节点响应，内部密码不发送给浏览器。浏览器登录继续使用会话 Cookie，与组件间认证分别处理。
+
+角色 | 权限
+---|---
+`admin` | 查看、修改公共配置、备份恢复及节点操作
+`operator` | 查看及节点刷新、暂停、恢复、缓存清理
+`readonly` | 只读查看与解析诊断
+
+其他用户的密码可以通过 `password_env` 指定环境变量，也可通过 `password_hash` 保存 bcrypt 哈希。环境变量密码至少 12 字符。生成哈希的方式：
+
+```shell
+docker run --rm \
+    -e HM_DNS_PASSWORD=替换为至少12字符的密码 \
+    hazx/hmengine-dns:controller-1.0-r0 -hash-password
+```
+
+将结果填入用户的 `password_hash`，不同时设置 `password_env`。登录使用 HttpOnly、SameSite=Strict 会话 Cookie，HTTPS 下增加 Secure。服务端检查角色，修改请求执行来源和内容类型检查。
+
+# 管理功能
+
+- 总览显示节点状态、请求速率、缓存、延迟及最近事件，采集缺失不作为零值。
+- 域名记录支持增删改、启停、到期时间、自由文本备注及自定义分类，例如管理员和所属应用；支持按记录与备注搜索。
+- 区域、上游组、条件转发、解析视图和访问策略通过管理页面维护，保存前校验并预览变更。
+- 公共配置变更附带预期版本和唯一操作 ID，防止多个管理员或控制器覆盖彼此的更新；写入仅发送至已纳管的 master。
+- 节点本地刷新、暂停和恢复直接发送至目标后端，不要求目标为 master。网关缓存也分别管理。
+- 节点管理页显示各网关的缓存计费用量、预算、条数及累计容量淘汰次数。容量以 `MB`、`GB` 显示，按 1024 进位。
+- 解析诊断可指定后端、域名、类型及模拟客户端来源，查看耗时、响应码与 DNS 响应。
+- 审计按目标节点查询，包含操作人、时间、变更和执行结果。重要业务审计由后端持久化，不依赖控制器内存。
+- 备份包含公共配置、域名与分类备注；导入先校验格式和 SHA-256，预览后通过正常写入流程恢复。
+
+# 指标与离线行为
+
+每节点最多保留 10000 个采样点，纳管总节点数最多 256；通过保留时长与采样间隔控制容量。最近事件最多保留 1000 条。
+
+QPS 根据相邻成功采样的请求计数差值计算；进程计数重置、采集失败和相邻采样间隔为零时，不计算无效速率。延迟直方图展示累计分布及分位数区间上界，超出最大有限区间的结果不伪造有限上界。
+
+多个控制器独立采集和管理。全部控制器离线时，网关及后端继续正常解析、心跳、选举和同步；恢复后从新采样开始记录历史。
+
+# 编译与打包
+
+```shell
+bash build.sh
+bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:controller-1.0-r0
+```
+
+支持 `--base-image`、`--image-path`、`--image-tag`、`--image`、`--output`，以及对应的 `BASE_IMAGE`、`IMAGE_PATH`、`IMAGE_TAG`、`IMAGE_REF`、`OUTPUT_DIR` 环境变量。默认镜像为 `hazx/hmengine-dns:controller-1.0-r0`，归档默认导出至 `${project_dir}/../../output`，在本项目中与“代码”目录同级，目录名为英文 `output/`。Docker 上下文只使用本目录。
+
+构建阶段继承打包节点的大小写 HTTP 代理环境变量；基础镜像拉取由 Docker daemon/BuildKit 配置控制，构建代理不自动进入运行容器。
+
+
+## 镜像路径、tag 与程序版本
+
+`build.sh` 前部可直接配置：
+
+```shell
+IMAGE_PATH=${IMAGE_PATH:-hazx/hmengine-dns}
+IMAGE_TAG=${IMAGE_TAG:-controller-1.0-r0}
+```
+
+支持 `--image-path`、`--image-tag`，以及对应环境变量；也可使用 `--image` 或 `IMAGE_REF` 指定包含 tag 的完整镜像引用。命令行按出现顺序覆盖环境中的对应配置。
+
+tag 必须符合 `controller-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-controller-1.0-r0-<架构>.tar.gz`。
+
+默认版本保持 `1.0-r0`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-controller -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.0-r0"` 显式指定版本。
+
+## 构建代理
+
+`build.sh` 自动读取当前进程已导出的 `http_proxy`、`https_proxy`、`no_proxy`，兼容 `HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY`，无需手工补充 Docker 构建参数。
+
+- 小写变量优先，仅未设置时回退对应大写变量；显式空值保留。
+- HTTPS 代理未设置时沿用 HTTP 代理，`no_proxy` 原样传递。
+- 归一化后的大小写变量通过 Docker 预定义代理构建参数传入，供 APT、Go 模块下载等构建步骤使用；脚本不输出代理值，不将代理固化为运行镜像环境。
+- 变量中的代理地址须能从构建容器访问。拉取基础镜像使用 Docker daemon/BuildKit 自身的网络与代理配置。
+
+例如在执行构建入口的同一环境中设置：
+
+```shell
+export http_proxy=http://proxy.example.com:3128
+export https_proxy=http://proxy.example.com:3128
+export no_proxy=localhost,127.0.0.1,.internal.example
+bash build.sh
+```
+
+# 验证方法
+
+```shell
+go test ./...
+go vet ./...
+go test -race ./...
+go build -o /tmp/hmengine-dns-controller .
+```
+
+试编译输出放在源码目录之外。race 检测需要对应平台支持及 C 编译器。

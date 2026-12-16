@@ -1,0 +1,128 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/miekg/dns"
+	"hmengine-dns/gateway/internal/platform"
+	"hmengine-dns/gateway/internal/resolver"
+)
+
+func TestHeartbeatAloneControlsStaleAndRecovery(t *testing.T) {
+	var health atomic.Bool
+	health.Store(true)
+	var fails atomic.Bool
+	var queries atomic.Int32
+	server := httptest.NewServer(platform.NewAuth("123456789012345678901234", nil).Wrap(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/heartbeat" {
+			if !health.Load() {
+				w.WriteHeader(503)
+				return
+			}
+			platform.JSON(w, 200, map[string]any{"healthy": true, "cluster_id": "one", "version": "1"})
+			return
+		}
+		queries.Add(1)
+		if fails.Load() {
+			w.WriteHeader(503)
+			return
+		}
+		q := new(dns.Msg)
+		raw := make([]byte, r.ContentLength)
+		r.Body.Read(raw)
+		q.Unpack(raw)
+		m := resolver.Failure(q, 0)
+		rr, _ := dns.NewRR("a.example. 1 IN A 192.0.2.1")
+		m.Answer = []dns.RR{rr}
+		w.Header().Set("X-DNS-Version", "1")
+		w.Header().Set("X-DNS-Cluster", "one")
+		b, _ := m.Pack()
+		w.Write(b)
+	}))
+	defer server.Close()
+	g, e := New(Config{InternalPassword: "123456789012345678901234", Name: "g", Backends: []platform.Node{{Name: "b", URL: server.URL}}, HTTP: platform.HTTPConfig{Listen: "127.0.0.1:0"}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	g.check(context.Background(), 0)
+	q := new(dns.Msg)
+	q.SetQuestion("a.example.", dns.TypeA)
+	r, e := g.Query(context.Background(), q, "10.0.0.1")
+	if e != nil || len(r.Answer) != 1 {
+		t.Fatalf("%v %s", e, r)
+	}
+	for n := range g.Cache.Shards {
+		s := &g.Cache.Shards[n]
+		s.Lock()
+		for _, item := range s.items {
+			item.Value.(*cachedReply).Expires = time.Now().Add(-time.Second)
+		}
+		s.Unlock()
+	}
+	fails.Store(true)
+	if _, e = g.Query(context.Background(), q, "10.0.0.1"); e == nil {
+		t.Fatal("解析失败却使用过期缓存")
+	}
+	if !g.statuses()[0].Healthy {
+		t.Fatal("解析失败改变健康状态")
+	}
+	health.Store(false)
+	g.check(context.Background(), 0)
+	before := queries.Load()
+	r, e = g.Query(context.Background(), q, "10.0.0.1")
+	if e != nil || r.Answer[0].Header().Ttl != 30 || queries.Load() != before {
+		t.Fatalf("故障缓存异常 %v %s", e, r)
+	}
+	health.Store(true)
+	g.check(context.Background(), 0)
+	if _, e = g.Query(context.Background(), q, "10.0.0.1"); e == nil {
+		t.Fatal("心跳恢复后仍使用过期缓存")
+	}
+}
+func TestCacheIsolatesClients(t *testing.T) {
+	c := NewCache(1<<20, 100)
+	q := new(dns.Msg)
+	q.SetQuestion("a.example.", dns.TypeA)
+	m := resolver.Failure(q, 0)
+	c.Put("client-a", m, cacheEntry{Created: time.Now(), Expires: time.Now().Add(time.Hour)})
+	if _, ok, _ := c.Get("client-b", false); ok {
+		t.Fatal("跨客户端缓存泄漏")
+	}
+}
+
+func TestRecoveryVersionInvalidatesUnexpiredCache(t *testing.T) {
+	var healthy atomic.Bool
+	healthy.Store(true)
+	var version atomic.Int32
+	version.Store(1)
+	target := httptest.NewServer(platform.NewAuth("123456789012345678901234", nil).Wrap(func(w http.ResponseWriter, r *http.Request) {
+		if !healthy.Load() {
+			w.WriteHeader(503)
+			return
+		}
+		platform.JSON(w, 200, map[string]any{"healthy": true, "cluster_id": "one", "version": fmt.Sprint(version.Load())})
+	}))
+	defer target.Close()
+	g, e := New(Config{InternalPassword: "123456789012345678901234", Name: "g", Backends: []platform.Node{{Name: "b", URL: target.URL}}, HTTP: platform.HTTPConfig{Listen: "127.0.0.1:0"}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	g.check(context.Background(), 0)
+	q := new(dns.Msg)
+	q.SetQuestion("a.example.", dns.TypeA)
+	g.Cache.Put("key", resolver.Failure(q, 0), cacheEntry{Backend: "b", Created: time.Now(), Expires: time.Now().Add(time.Hour)})
+	healthy.Store(false)
+	g.check(context.Background(), 0)
+	version.Store(2)
+	healthy.Store(true)
+	g.check(context.Background(), 0)
+	if g.Cache.stats()["cache_entries"] != 0 {
+		t.Fatal("失联期间的数据变更未使旧缓存失效")
+	}
+}

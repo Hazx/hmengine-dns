@@ -1,0 +1,469 @@
+package resolver
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"sort"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/miekg/dns"
+	"golang.org/x/sync/singleflight"
+	"hmengine-dns/backend/internal/model"
+	"hmengine-dns/backend/internal/platform"
+)
+
+type entry struct {
+	rr      dns.RR
+	expires int64
+}
+type Index struct {
+	State   model.State
+	Version string
+	records map[string][]entry
+	names   map[string]bool
+}
+type Engine struct {
+	index         atomic.Pointer[Index]
+	group         atomic.Uint64
+	flights       singleflight.Group
+	Metrics       platform.Metrics
+	Timeout       time.Duration
+	HTTP          *http.Client
+	UpstreamSlots chan struct{}
+}
+
+func New() *Engine {
+	return &Engine{Timeout: 3 * time.Second, UpstreamSlots: make(chan struct{}, 4096), HTTP: &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{MaxIdleConns: 128, MaxIdleConnsPerHost: 32, IdleConnTimeout: 60 * time.Second, TLSHandshakeTimeout: 3 * time.Second}, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return errors.New("DoH 不跟随重定向") }}}
+}
+func (e *Engine) Set(s model.State) {
+	idx := &Index{State: s, Version: model.ExpiryVersion(s, time.Now()), records: map[string][]entry{}, names: map[string]bool{}}
+	now := time.Now().Unix()
+	for _, r := range s.Records {
+		if r.Disabled || (r.ExpiresAt > 0 && r.ExpiresAt <= now) {
+			continue
+		}
+		rr, err := model.RR(r)
+		if err != nil {
+			continue
+		}
+		key := r.View + "/" + r.Name
+		idx.records[key] = append(idx.records[key], entry{rr, r.ExpiresAt})
+		for n := r.Name; ; {
+			idx.names[r.View+"/"+n] = true
+			if n == "." {
+				break
+			}
+			_, rest, ok := strings.Cut(n, ".")
+			if !ok || rest == "" {
+				n = "."
+			} else {
+				n = rest
+			}
+		}
+	}
+	for _, z := range s.Zones {
+		idx.names[z.View+"/"+z.Name] = true
+	}
+	e.index.Store(idx)
+}
+func (e *Engine) Version() string {
+	if i := e.index.Load(); i != nil {
+		return i.Version
+	}
+	return ""
+}
+func (e *Engine) State() model.State { return e.index.Load().State }
+func Key(q *dns.Msg, view string) string {
+	m := q.Copy()
+	m.Id = 0
+	b, _ := m.Pack()
+	return view + "/" + hex.EncodeToString(b)
+}
+func Failure(q *dns.Msg, code int) *dns.Msg {
+	m := new(dns.Msg)
+	m.SetRcode(q, code)
+	m.RecursionAvailable = true
+	return m
+}
+func (e *Engine) Resolve(ctx context.Context, q *dns.Msg, source netip.Addr) (*dns.Msg, string, error) {
+	return e.resolveAt(ctx, q, source, e.index.Load())
+}
+func (e *Engine) ResolveVersion(ctx context.Context, q *dns.Msg, source netip.Addr) (*dns.Msg, string, string, error) {
+	i := e.index.Load()
+	m, view, err := e.resolveAt(ctx, q, source, i)
+	version := ""
+	if i != nil {
+		version = i.Version
+	}
+	return m, view, version, err
+}
+func (e *Engine) resolveAt(ctx context.Context, q *dns.Msg, source netip.Addr, i *Index) (*dns.Msg, string, error) {
+	start := time.Now()
+	e.Metrics.Requests.Add(1)
+	e.Metrics.Inflight.Add(1)
+	defer e.Metrics.Inflight.Add(-1)
+	defer e.Metrics.Observe(start)
+	if i == nil {
+		return Failure(q, dns.RcodeServerFailure), "", errors.New("解析数据未加载")
+	}
+	view := model.SelectView(i.State, source)
+	if !model.Allowed(i.State.AllowedCIDRs, source) {
+		return Failure(q, dns.RcodeRefused), view, nil
+	}
+	if q.Response || len(q.Question) != 1 || q.Opcode != dns.OpcodeQuery {
+		return Failure(q, dns.RcodeFormatError), view, nil
+	}
+	if q.Question[0].Qclass != dns.ClassINET {
+		return Failure(q, dns.RcodeRefused), view, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, e.Timeout)
+	defer cancel()
+	m, err := e.resolve(ctx, i, q.Copy(), view)
+	if err != nil {
+		e.Metrics.Errors.Add(1)
+		return Failure(q, dns.RcodeServerFailure), view, err
+	}
+	return m, view, nil
+}
+func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string) (*dns.Msg, error) {
+	name := model.Name(q.Question[0].Name)
+	typ := q.Question[0].Qtype
+	policies := append([]model.Policy(nil), i.State.Policies...)
+	sort.SliceStable(policies, func(a, b int) bool { return len(policies[a].Suffix) > len(policies[b].Suffix) })
+	for _, p := range policies {
+		if p.View != "" && p.View != view || !model.Under(name, p.Suffix) {
+			continue
+		}
+		switch p.Action {
+		case "allow":
+			goto answer
+		case "refuse":
+			return Failure(q, dns.RcodeRefused), nil
+		case "nxdomain":
+			m := Failure(q, dns.RcodeNameError)
+			m.Ns = []dns.RR{soa(p.Suffix, i.State.DNSRevision)}
+			return m, nil
+		case "address":
+			m := Failure(q, dns.RcodeSuccess)
+			ip, _ := netip.ParseAddr(p.Value)
+			if (typ == dns.TypeA && ip.Is4()) || (typ == dns.TypeAAAA && ip.Is6()) {
+				rr, _ := dns.NewRR(fmt.Sprintf("%s 60 IN %s %s", name, dns.TypeToString[typ], p.Value))
+				m.Answer = []dns.RR{rr}
+			}
+			return m, nil
+		}
+	}
+answer:
+	m := Failure(q, dns.RcodeSuccess)
+	zone := ""
+	for _, z := range i.State.Zones {
+		if (z.View == "" || z.View == view) && model.Under(name, z.Name) && len(z.Name) > len(zone) {
+			zone = z.Name
+		}
+	}
+	original := name
+	for depth := 0; depth < 16; depth++ {
+		entries, exists := i.lookup(view, name)
+		now := time.Now().Unix()
+		found := false
+		next := ""
+		for _, x := range entries {
+			if x.expires > 0 && x.expires <= now {
+				continue
+			}
+			rr := dns.Copy(x.rr)
+			rr.Header().Name = name
+			if x.expires > 0 {
+				left := uint32(x.expires - now)
+				if rr.Header().Ttl > left {
+					rr.Header().Ttl = left
+				}
+			}
+			if rr.Header().Rrtype == typ || typ == dns.TypeANY {
+				m.Answer = append(m.Answer, rr)
+				found = true
+			} else if c, ok := rr.(*dns.CNAME); ok {
+				m.Answer = append(m.Answer, c)
+				next = c.Target
+			}
+		}
+		if found {
+			m.Authoritative = zone != ""
+			return m, nil
+		}
+		if next != "" {
+			name = model.Name(next)
+			continue
+		}
+		if zone != "" && model.Under(name, zone) {
+			m.Authoritative = true
+			if name == zone && typ == dns.TypeSOA {
+				m.Answer = append(m.Answer, soa(zone, i.State.DNSRevision))
+			} else {
+				if !exists {
+					m.Rcode = dns.RcodeNameError
+				}
+				m.Ns = []dns.RR{soa(zone, i.State.DNSRevision)}
+			}
+			return m, nil
+		}
+		if name != original {
+			up := q.Copy()
+			up.Question[0].Name = name
+			r, err := e.forward(ctx, i, up, view)
+			if err != nil {
+				return nil, err
+			}
+			m.Answer = append(m.Answer, r.Answer...)
+			m.Ns = r.Ns
+			m.Extra = r.Extra
+			m.Rcode = r.Rcode
+			return m, nil
+		}
+		return e.forward(ctx, i, q, view)
+	}
+	return nil, errors.New("CNAME 链过长或存在循环")
+}
+func (i *Index) lookup(view, name string) ([]entry, bool) {
+	key := view + "/" + name
+	if rs, ok := i.records[key]; ok {
+		return rs, true
+	}
+	if rs, ok := i.records["/"+name]; ok {
+		return rs, true
+	}
+	if i.names[key] || i.names["/"+name] {
+		return nil, true
+	}
+	parent := name
+	for parent != "." {
+		_, parent, _ = strings.Cut(parent, ".")
+		if parent == "" {
+			parent = "."
+		}
+		if i.names[view+"/"+parent] || i.names["/"+parent] {
+			wild := "*." + parent
+			if parent == "." {
+				wild = "*."
+			}
+			if rs, ok := i.records[view+"/"+wild]; ok {
+				return rs, true
+			}
+			if rs, ok := i.records["/"+wild]; ok {
+				return rs, true
+			}
+			break
+		}
+	}
+	return nil, false
+}
+func soa(zone string, revision uint64) dns.RR {
+	rr, _ := dns.NewRR(fmt.Sprintf("%s 30 IN SOA ns.invalid. hostmaster.invalid. %d 3600 600 86400 30", zone, uint32(revision)))
+	return rr
+}
+func (e *Engine) forward(ctx context.Context, i *Index, q *dns.Msg, view string) (*dns.Msg, error) {
+	ch := e.flights.DoChan(i.Version+"/"+Key(q, view), func() (any, error) {
+		c, cancel := context.WithTimeout(context.Background(), e.Timeout)
+		defer cancel()
+		return e.forwardOnce(c, i, q.Copy(), view)
+	})
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case result := <-ch:
+		if result.Err != nil {
+			return nil, result.Err
+		}
+		m := result.Val.(*dns.Msg).Copy()
+		m.Id = q.Id
+		return m, nil
+	}
+}
+func (e *Engine) forwardOnce(ctx context.Context, i *Index, q *dns.Msg, view string) (*dns.Msg, error) {
+	select {
+	case e.UpstreamSlots <- struct{}{}:
+		defer func() { <-e.UpstreamSlots }()
+	default:
+		return nil, errors.New("上游并发查询已达上限")
+	}
+	group := "default"
+	best := -1
+	for _, f := range i.State.Forwards {
+		if (f.View == "" || f.View == view) && model.Under(model.Name(q.Question[0].Name), f.Suffix) && len(f.Suffix) > best {
+			group = f.Group
+			best = len(f.Suffix)
+		}
+	}
+	var servers []string
+	for _, g := range i.State.Groups {
+		if g.Name == group {
+			servers = g.Servers
+		}
+	}
+	if len(servers) == 0 {
+		return nil, errors.New("没有可用上游配置")
+	}
+	start := int(e.group.Add(1)-1) % len(servers)
+	var last error
+	for n := range servers {
+		e.Metrics.Forwarded.Add(1)
+		r, err := e.Exchange(ctx, servers[(start+n)%len(servers)], q)
+		if err == nil && r.Rcode != dns.RcodeServerFailure && r.Rcode != dns.RcodeRefused {
+			return r, nil
+		}
+		if err == nil {
+			err = fmt.Errorf("上游返回 %s", dns.RcodeToString[r.Rcode])
+		}
+		last = err
+	}
+	return nil, last
+}
+func (e *Engine) Exchange(ctx context.Context, raw string, q *dns.Msg) (*dns.Msg, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return nil, err
+	}
+	var r *dns.Msg
+	if u.Scheme == "https" {
+		b, err := q.Pack()
+		if err != nil {
+			return nil, err
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, raw, bytes.NewReader(b))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/dns-message")
+		req.Header.Set("Accept", "application/dns-message")
+		resp, err := e.HTTP.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != 200 {
+			return nil, fmt.Errorf("DoH HTTP %d", resp.StatusCode)
+		}
+		if strings.Split(resp.Header.Get("Content-Type"), ";")[0] != "application/dns-message" {
+			return nil, errors.New("DoH 响应类型无效")
+		}
+		b, err = io.ReadAll(io.LimitReader(resp.Body, 65536))
+		if err != nil {
+			return nil, err
+		}
+		r = new(dns.Msg)
+		err = r.Unpack(b)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		network := u.Scheme
+		if network == "tls" {
+			network = "tcp-tls"
+		}
+		client := &dns.Client{Net: network, Timeout: e.Timeout, UDPSize: 1232}
+		if network == "tcp-tls" {
+			serverName := u.Query().Get("server_name")
+			if serverName == "" {
+				serverName = u.Hostname()
+			}
+			client.TLSConfig = &tls.Config{ServerName: serverName, MinVersion: tls.VersionTLS12}
+		}
+		r, _, err = client.ExchangeContext(ctx, q, u.Host)
+		if err != nil {
+			return nil, err
+		}
+		if r.Truncated && network == "udp" {
+			client.Net = "tcp"
+			r, _, err = client.ExchangeContext(ctx, q, u.Host)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	if !r.Response || r.Id != q.Id || len(r.Question) != len(q.Question) {
+		return nil, errors.New("上游响应与请求不匹配")
+	}
+	for n := range q.Question {
+		if !strings.EqualFold(r.Question[n].Name, q.Question[n].Name) || r.Question[n].Qtype != q.Question[n].Qtype || r.Question[n].Qclass != q.Question[n].Qclass {
+			return nil, errors.New("上游问题字段不匹配")
+		}
+	}
+	return r, nil
+}
+
+func TTL(m *dns.Msg) uint32 {
+	if m.Truncated {
+		return 0
+	}
+	ttl := uint32(86400)
+	seen := false
+	if m.Rcode != dns.RcodeSuccess && m.Rcode != dns.RcodeNameError {
+		return 0
+	}
+	for _, rr := range append(append([]dns.RR{}, m.Answer...), m.Ns...) {
+		if rr.Header().Rrtype == dns.TypeOPT {
+			continue
+		}
+		t := rr.Header().Ttl
+		if s, ok := rr.(*dns.SOA); ok && s.Minttl < t {
+			t = s.Minttl
+		}
+		if t < ttl {
+			ttl = t
+		}
+		seen = true
+	}
+	for _, rr := range m.Extra {
+		if rr.Header().Rrtype != dns.TypeOPT && rr.Header().Ttl < ttl {
+			ttl = rr.Header().Ttl
+		}
+	}
+	if !seen {
+		return 0
+	}
+	return ttl
+}
+func Age(m *dns.Msg, seconds uint32, stale bool) {
+	if stale {
+		m.AuthenticatedData = false
+	}
+	for _, part := range [][]dns.RR{m.Answer, m.Ns, m.Extra} {
+		for _, rr := range part {
+			h := rr.Header()
+			if h.Rrtype == dns.TypeOPT {
+				continue
+			}
+			if stale {
+				h.Ttl = 30
+			} else if h.Ttl > seconds {
+				h.Ttl -= seconds
+			} else {
+				h.Ttl = 0
+			}
+		}
+	}
+}
+func Write(w dns.ResponseWriter, q, r *dns.Msg) {
+	if strings.HasPrefix(w.RemoteAddr().Network(), "udp") {
+		size := uint16(512)
+		if opt := q.IsEdns0(); opt != nil && opt.UDPSize() > size {
+			size = opt.UDPSize()
+			if size > 1232 {
+				size = 1232
+			}
+		}
+		r = r.Copy()
+		r.Truncate(int(size))
+	}
+	_ = w.WriteMsg(r)
+}

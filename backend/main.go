@@ -1,0 +1,548 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"github.com/hashicorp/raft"
+	"github.com/miekg/dns"
+	"hmengine-dns/backend/internal/model"
+	"hmengine-dns/backend/internal/platform"
+	"hmengine-dns/backend/internal/resolver"
+	"hmengine-dns/backend/internal/store"
+)
+
+type Peer struct {
+	ID   string `yaml:"id"`
+	Raft string `yaml:"raft"`
+	API  string `yaml:"api"`
+}
+type ClusterConfig struct {
+	Enabled   bool   `yaml:"enabled"`
+	Bootstrap bool   `yaml:"bootstrap"`
+	Listen    string `yaml:"listen"`
+	Advertise string `yaml:"advertise"`
+	Peers     []Peer `yaml:"peers"`
+}
+type Config struct {
+	InternalPassword string              `yaml:"internal_password" json:"-"`
+	Name             string              `yaml:"name"`
+	ClusterID        string              `yaml:"cluster_id"`
+	DataDir          string              `yaml:"data_dir"`
+	DNSListen        string              `yaml:"dns_listen"`
+	HTTP             platform.HTTPConfig `yaml:"http"`
+	Cluster          ClusterConfig       `yaml:"cluster"`
+	AuditRetention   time.Duration       `yaml:"audit_retention"`
+	QueryTimeout     time.Duration       `yaml:"query_timeout"`
+	MaxPending       int                 `yaml:"audit_max_pending"`
+	AuditMaxEvents   int                 `yaml:"audit_max_events"`
+	MaxUpstream      int                 `yaml:"max_upstream_queries"`
+}
+type Backend struct {
+	Config    Config
+	Store     *store.Store
+	Engine    *resolver.Engine
+	Raft      *raft.Raft
+	raftDB    *store.RaftDB
+	transport *raft.NetworkTransport
+	paused    atomic.Bool
+	stop      chan struct{}
+	closeOnce sync.Once
+	workers   sync.WaitGroup
+	controlMu sync.Mutex
+	writeMu   sync.Mutex
+}
+
+func Open(c Config) (b *Backend, err error) {
+	if c.Name == "" || c.ClusterID == "" || c.DataDir == "" {
+		return nil, errors.New("必须配置节点名称、cluster_id 和 data_dir")
+	}
+	if err := platform.ValidatePassword(c.InternalPassword); err != nil {
+		return nil, err
+	}
+	if err = c.HTTP.Validate(); err != nil {
+		return nil, err
+	}
+	if c.QueryTimeout <= 0 {
+		c.QueryTimeout = 3 * time.Second
+	}
+	if c.AuditRetention <= 0 {
+		c.AuditRetention = 30 * 24 * time.Hour
+	}
+	s, err := store.Open(c.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	b = &Backend{Config: c, Store: s, Engine: resolver.New(), stop: make(chan struct{})}
+	if c.MaxPending > 0 {
+		s.MaxPending = c.MaxPending
+	}
+	if c.AuditMaxEvents <= 0 {
+		c.AuditMaxEvents = 100000
+	}
+	s.MaxEvents = c.AuditMaxEvents
+	b.Config = c
+	b.Engine.Timeout = c.QueryTimeout
+	if c.MaxUpstream > 0 {
+		b.Engine.UpstreamSlots = make(chan struct{}, c.MaxUpstream)
+	}
+	b.Engine.Set(*s.State.Load())
+	if c.Cluster.Enabled {
+		if err = b.startRaft(); err != nil {
+			b.Close()
+			return nil, err
+		}
+	}
+	s.SetFailureHandler(func() {
+		if b.Raft != nil {
+			go func() { _ = b.Raft.Shutdown().Error() }()
+		}
+	})
+	b.workers.Add(2)
+	go func() { defer b.workers.Done(); s.AuditLoop(b.stop, c.AuditRetention) }()
+	go func() {
+		defer b.workers.Done()
+		t := time.NewTicker(time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-b.stop:
+				return
+			case <-t.C:
+				st := b.Store.State.Load()
+				if b.Engine.Version() != model.ExpiryVersion(*st, time.Now()) || b.Engine.State().Revision != st.Revision {
+					b.Engine.Set(*st)
+				}
+			}
+		}
+	}()
+	return b, nil
+}
+func (b *Backend) startRaft() error {
+	c := b.Config
+	db, e := store.OpenRaft(filepath.Join(c.DataDir, "raft.db"))
+	if e != nil {
+		return e
+	}
+	b.raftDB = db
+	var advertised net.Addr
+	if c.Cluster.Advertise != "" {
+		advertised, e = net.ResolveTCPAddr("tcp", c.Cluster.Advertise)
+		if e != nil {
+			return e
+		}
+	}
+	stream, e := newRaftStream(c.Cluster.Listen, advertised, c.InternalPassword, c.ClusterID)
+	if e != nil {
+		return e
+	}
+	transport := raft.NewNetworkTransport(stream, 5, 5*time.Second, os.Stderr)
+	b.transport = transport
+	snaps, e := raft.NewFileSnapshotStore(c.DataDir, 3, os.Stderr)
+	if e != nil {
+		return e
+	}
+	rc := raft.DefaultConfig()
+	rc.LocalID = raft.ServerID(c.Name)
+	rc.SnapshotInterval = 30 * time.Second
+	rc.SnapshotThreshold = 1024
+	rc.TrailingLogs = 512
+	has, e := raft.HasExistingState(db, db, snaps)
+	if e != nil {
+		return e
+	}
+	r, e := raft.NewRaft(rc, b.Store, db, db, snaps, transport)
+	if e != nil {
+		return e
+	}
+	b.Raft = r
+	if !has && c.Cluster.Bootstrap {
+		conf := raft.Configuration{}
+		for _, p := range c.Cluster.Peers {
+			conf.Servers = append(conf.Servers, raft.Server{ID: raft.ServerID(p.ID), Address: raft.ServerAddress(p.Raft), Suffrage: raft.Voter})
+		}
+		if len(conf.Servers) == 0 {
+			return errors.New("集群初始化必须配置 peers")
+		}
+		if e = r.BootstrapCluster(conf).Error(); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+func (b *Backend) Close() {
+	b.closeOnce.Do(func() {
+		if b.stop != nil {
+			close(b.stop)
+		}
+		b.workers.Wait()
+		if b.Raft != nil {
+			b.Raft.Shutdown().Error()
+		}
+		if b.transport != nil {
+			b.transport.Close()
+		}
+		if b.raftDB != nil {
+			b.raftDB.DB.Close()
+		}
+		if b.Store != nil {
+			b.Store.Close()
+		}
+	})
+}
+func (b *Backend) leader() (string, string) {
+	if b.Raft == nil {
+		return b.Config.Name, ""
+	}
+	_, id := b.Raft.LeaderWithID()
+	for _, p := range b.Config.Cluster.Peers {
+		if p.ID == string(id) {
+			return string(id), p.API
+		}
+	}
+	return string(id), ""
+}
+func (b *Backend) Handler() http.Handler {
+	mux := http.NewServeMux()
+	wrap := platform.NewAuth(b.Config.InternalPassword, b.Config.HTTP.AllowedCIDRs).Wrap
+	mux.HandleFunc("GET /heartbeat", wrap(func(w http.ResponseWriter, r *http.Request) {
+		healthy := !b.paused.Load() && b.Store.Healthy.Load()
+		status := 200
+		if !healthy {
+			status = 503
+		}
+		platform.JSON(w, status, map[string]any{"healthy": healthy, "name": b.Config.Name, "cluster_id": b.Config.ClusterID, "version": b.Engine.Version(), "program_version": Version})
+	}))
+	mux.HandleFunc("GET /api/status", wrap(func(w http.ResponseWriter, r *http.Request) {
+		id, api := b.leader()
+		out := map[string]any{"name": b.Config.Name, "version": Version, "cluster_id": b.Config.ClusterID, "master": id, "master_api": api, "paused": b.paused.Load(), "storage_healthy": b.Store.Healthy.Load(), "revision": b.Store.State.Load().Revision, "dns_version": b.Engine.Version()}
+		if b.Raft != nil {
+			out["raft"] = b.Raft.Stats()
+		}
+		if e := b.Store.AuditError.Load(); e != nil {
+			out["audit_error"] = *e
+		}
+		if pending, e := b.Store.Pending(); e == nil {
+			out["audit_pending"] = pending
+		}
+		platform.JSON(w, 200, out)
+	}))
+	mux.HandleFunc("GET /api/metrics", wrap(func(w http.ResponseWriter, r *http.Request) { platform.JSON(w, 200, b.Engine.Metrics.Snapshot()) }))
+	mux.HandleFunc("POST /api/resolve", wrap(b.resolveHTTP))
+	mux.HandleFunc("POST /api/diagnose", wrap(b.resolveHTTP))
+	mux.HandleFunc("GET /api/state", wrap(func(w http.ResponseWriter, r *http.Request) { platform.JSON(w, 200, b.Store.State.Load()) }))
+	mux.HandleFunc("PUT /api/state", wrap(b.putState))
+	mux.HandleFunc("POST /api/preview", wrap(func(w http.ResponseWriter, r *http.Request) {
+		var s model.State
+		if e := platform.Decode(w, r, &s); e != nil {
+			platform.Error(w, 400, e)
+			return
+		}
+		if e := model.Normalize(&s); e != nil {
+			platform.Error(w, 400, e)
+			return
+		}
+		platform.JSON(w, 200, map[string]any{"valid": true, "changes": model.Diff(*b.Store.State.Load(), s)})
+	}))
+	mux.HandleFunc("GET /api/backup", wrap(func(w http.ResponseWriter, r *http.Request) {
+		s := *b.Store.State.Load()
+		platform.JSON(w, 200, map[string]any{"format": "hmengine-dns/1", "state": s, "sha256": model.Hash(s)})
+	}))
+	mux.HandleFunc("POST /api/backup/preview", wrap(func(w http.ResponseWriter, r *http.Request) {
+		var backup model.Backup
+		if e := platform.Decode(w, r, &backup); e != nil {
+			platform.Error(w, 400, e)
+			return
+		}
+		if e := backup.Validate(); e != nil {
+			platform.Error(w, 400, e)
+			return
+		}
+		platform.JSON(w, 200, map[string]any{"state": backup.State, "changes": model.Diff(*b.Store.State.Load(), backup.State)})
+	}))
+	mux.HandleFunc("GET /api/audit", wrap(func(w http.ResponseWriter, r *http.Request) {
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
+		events, e := b.Store.Events(limit, before)
+		if e != nil {
+			platform.Error(w, 500, e)
+			return
+		}
+		platform.JSON(w, 200, events)
+	}))
+	mux.HandleFunc("POST /api/control", wrap(b.control))
+	mux.HandleFunc("POST /api/cluster/voter", wrap(func(w http.ResponseWriter, r *http.Request) {
+		if b.Raft == nil {
+			platform.Error(w, 400, errors.New("节点未启用 Raft"))
+			return
+		}
+		if b.Raft.State() != raft.Leader {
+			b.notMaster(w)
+			return
+		}
+		var p struct {
+			ID      string `json:"id"`
+			Address string `json:"address"`
+			Remove  bool   `json:"remove"`
+		}
+		if e := platform.Decode(w, r, &p); e != nil {
+			platform.Error(w, 400, e)
+			return
+		}
+		if p.ID == "" {
+			platform.Error(w, 400, errors.New("缺少节点 ID"))
+			return
+		}
+		var e error
+		if p.Remove {
+			e = b.Raft.RemoveServer(raft.ServerID(p.ID), 0, 5*time.Second).Error()
+		} else {
+			if _, err := net.ResolveTCPAddr("tcp", p.Address); err != nil {
+				platform.Error(w, 400, err)
+				return
+			}
+			e = b.Raft.AddVoter(raft.ServerID(p.ID), raft.ServerAddress(p.Address), 0, 5*time.Second).Error()
+		}
+		if e != nil {
+			platform.Error(w, 503, e)
+			return
+		}
+		platform.JSON(w, 200, map[string]bool{"ok": true})
+	}))
+	return mux
+}
+func (b *Backend) notMaster(w http.ResponseWriter) {
+	id, api := b.leader()
+	platform.JSON(w, 409, map[string]string{"error": "not_master", "master": id, "master_api": api})
+}
+func (b *Backend) putState(w http.ResponseWriter, r *http.Request) {
+	if b.Raft != nil && b.Raft.State() != raft.Leader {
+		b.notMaster(w)
+		return
+	}
+	var c store.Command
+	if e := platform.Decode(w, r, &c); e != nil {
+		platform.Error(w, 400, e)
+		return
+	}
+	if e := model.Normalize(&c.State); e != nil {
+		platform.Error(w, 400, e)
+		return
+	}
+	if c.Time == 0 {
+		c.Time = time.Now().Unix()
+	}
+	b.writeMu.Lock()
+	defer b.writeMu.Unlock()
+	if r.Context().Err() != nil {
+		return
+	}
+	if existing, e := b.Store.Admission(c); e != nil {
+		platform.Error(w, 503, e)
+		return
+	} else if existing != nil {
+		status := 200
+		if existing.Error != "" {
+			status = 409
+		}
+		platform.JSON(w, status, existing)
+		return
+	}
+	var result store.Result
+	if b.Raft != nil {
+		raw, _ := json.Marshal(c)
+		f := b.Raft.Apply(raw, 10*time.Second)
+		if e := f.Error(); e != nil {
+			platform.Error(w, 503, e)
+			return
+		}
+		var ok bool
+		result, ok = f.Response().(store.Result)
+		if !ok {
+			platform.Error(w, 500, errors.New("集群应用响应无效"))
+			return
+		}
+	} else {
+		result = b.Store.ApplyCommand(c)
+	}
+	if result.Error != "" {
+		platform.JSON(w, 409, result)
+		return
+	}
+	b.Engine.Set(*b.Store.State.Load())
+	platform.JSON(w, 200, result)
+}
+func (b *Backend) control(w http.ResponseWriter, r *http.Request) {
+	b.controlMu.Lock()
+	defer b.controlMu.Unlock()
+	var c struct {
+		ID     string `json:"id"`
+		Actor  string `json:"actor"`
+		Action string `json:"action"`
+	}
+	if e := platform.Decode(w, r, &c); e != nil || c.ID == "" || c.Actor == "" {
+		platform.Error(w, 400, errors.New("缺少操作 ID、操作者或请求无效"))
+		return
+	}
+	if c.Action != "pause" && c.Action != "resume" && c.Action != "refresh" {
+		platform.Error(w, 400, errors.New("动作必须为 pause、resume 或 refresh"))
+		return
+	}
+	ev := store.Event{ID: c.ID, Actor: c.Actor, Time: time.Now().Unix(), Action: c.Action, Result: "requested"}
+	previous, e := b.Store.GetEvent(c.ID)
+	if e != nil {
+		platform.Error(w, 503, e)
+		return
+	}
+	if previous != nil {
+		if previous.Actor != c.Actor || previous.Action != c.Action {
+			platform.Error(w, 409, errors.New("操作标识已被其他请求使用"))
+			return
+		}
+		if previous.Result == "success" {
+			platform.JSON(w, 200, map[string]bool{"ok": true})
+			return
+		}
+	}
+	if e := b.Store.LocalEvent(ev); e != nil {
+		platform.Error(w, 503, e)
+		return
+	}
+	var err error
+	switch c.Action {
+	case "pause":
+		b.paused.Store(true)
+	case "resume":
+		b.paused.Store(false)
+	case "refresh":
+		err = b.Store.Reload()
+		if err == nil {
+			b.Engine.Set(*b.Store.State.Load())
+		}
+	}
+	if err != nil {
+		ev.Result = err.Error()
+		_ = b.Store.FinishEvent(ev)
+		platform.Error(w, 500, err)
+		return
+	}
+	ev.Result = "success"
+	if err = b.Store.FinishEvent(ev); err != nil {
+		platform.Error(w, 503, fmt.Errorf("指令已执行但审计结果写入失败，请核对节点状态: %w", err))
+		return
+	}
+	platform.JSON(w, 200, map[string]bool{"ok": true})
+}
+func (b *Backend) resolveHTTP(w http.ResponseWriter, r *http.Request) {
+	if b.paused.Load() || !b.Store.Healthy.Load() {
+		http.Error(w, "解析服务暂停或存储异常", 503)
+		return
+	}
+	raw, e := io.ReadAll(io.LimitReader(r.Body, 65536))
+	if e != nil {
+		platform.Error(w, 400, e)
+		return
+	}
+	q := new(dns.Msg)
+	if e = q.Unpack(raw); e != nil {
+		platform.Error(w, 400, e)
+		return
+	}
+	source := platform.IP(r.RemoteAddr)
+	if h := r.Header.Get("X-DNS-Client-IP"); h != "" {
+		source, e = netip.ParseAddr(h)
+		if e != nil {
+			platform.Error(w, 400, e)
+			return
+		}
+	}
+	m, view, version, _ := b.Engine.ResolveVersion(r.Context(), q, source)
+	data, e := m.Pack()
+	if e != nil {
+		platform.Error(w, 500, e)
+		return
+	}
+	w.Header().Set("Content-Type", "application/dns-message")
+	w.Header().Set("X-DNS-View", view)
+	w.Header().Set("X-DNS-Version", version)
+	w.Header().Set("X-DNS-Cluster", b.Config.ClusterID)
+	_, _ = w.Write(data)
+}
+func (b *Backend) ServeDNS(w dns.ResponseWriter, q *dns.Msg) {
+	if b.paused.Load() || !b.Store.Healthy.Load() {
+		resolver.Write(w, q, resolver.Failure(q, dns.RcodeServerFailure))
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), b.Config.QueryTimeout)
+	defer cancel()
+	m, _, _ := b.Engine.Resolve(ctx, q, platform.IP(w.RemoteAddr().String()))
+	resolver.Write(w, q, m)
+}
+func main() {
+	path := flag.String("config", "config.yaml", "节点配置文件")
+	versionOnly := flag.Bool("version", false, "显示程序版本并退出")
+	flag.Parse()
+	if *versionOnly {
+		fmt.Printf("HMengine-DNS backend %s\n", Version)
+		return
+	}
+	c := Config{
+		DNSListen: "0.0.0.0:5353", QueryTimeout: 3 * time.Second,
+		HTTP:    platform.HTTPConfig{Listen: "0.0.0.0:8053", AllowedCIDRs: []string{"127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "::1/128", "fc00::/7"}},
+		Cluster: ClusterConfig{Listen: "0.0.0.0:8750"},
+	}
+	if e := platform.Load(*path, &c); e != nil {
+		log.Fatal(e)
+	}
+	b, e := Open(c)
+	if e != nil {
+		log.Fatal(e)
+	}
+	defer b.Close()
+	server, e := platform.Serve(c.HTTP, b.Handler())
+	if e != nil {
+		log.Fatal(e)
+	}
+	var servers []*dns.Server
+	errs := make(chan error, 2)
+	for _, network := range []string{"udp", "tcp"} {
+		s := &dns.Server{Addr: c.DNSListen, Net: network, Handler: b, UDPSize: 1232, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second}
+		servers = append(servers, s)
+		go func() {
+			if e := s.ListenAndServe(); e != nil {
+				log.Printf("DNS 监听失败: %v", e)
+				errs <- e
+			}
+		}()
+	}
+	log.Printf("后端 %s 已启动，版本 %s", c.Name, Version)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	select {
+	case <-ctx.Done():
+	case <-errs:
+	}
+	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	server.Shutdown(shutdown)
+	for _, s := range servers {
+		s.ShutdownContext(shutdown)
+	}
+	fmt.Println("后端已停止")
+}

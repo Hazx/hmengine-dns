@@ -1,0 +1,33 @@
+# 必填，填写与关联后端、控制器一致的随机内部密码，24 至 1024 字节。
+internal_password: "replace-with-one-shared-internal-password"
+# 必填，填写当前网关的唯一名称。
+name: gateway-1
+# TCP 和 UDP DNS 监听地址。
+listen: 0.0.0.0:53
+# 后端心跳间隔及单次心跳超时。
+heartbeat_interval: 10s
+heartbeat_timeout: 2s
+# 解析总超时，包括后端重试。
+query_timeout: 3s
+# 缓存预算。使用正整数及 MB 或 GB，按 1024 进位。
+cache_memory: 128MB
+# 可选条数上限，0 表示仅按缓存预算控制。
+cache_entries: 0
+# 未命中及预刷新并发上限，填写正整数。
+max_inflight: 4096
+# 剩余 TTL 达到此值时预刷新，0s 关闭。
+prefetch_before: 5s
+# 默认允许内网及回环来源。[] 表示所有来源。
+allowed_cidrs: [127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, "::1/128", "fc00::/7"]
+# 必填，配置 1 至 128 个后端。替换示例名称和 API 地址。
+backends:
+  - name: backend-1
+    url: http://backend-1:8053
+http:
+  # 管理 API 监听地址。
+  listen: 0.0.0.0:8054
+  # HTTPS 证书和私钥路径，须同时填写。空值使用 HTTP。
+  cert: ""
+  key: ""
+  # API 默认允许内网及回环来源。[] 表示不按来源过滤。
+  allowed_cidrs: [127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, "::1/128", "fc00::/7"]
