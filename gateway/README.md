@@ -108,6 +108,14 @@ tag 必须符合 `gateway-大版本号.小版本号-r修订版本号`。程序�
 
 默认版本保持 `1.0-r0`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-gateway -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.0-r0"` 显式指定版本。
 
+## 构建依赖镜像
+
+编译和运行镜像安装系统包时，`amd64` 使用清华 Ubuntu 镜像，`arm64` 使用清华 Ubuntu Ports 镜像。APT 根据基础镜像的 Ubuntu 发行代号配置常规、更新、安全和 backports 仓库，继续验证 Ubuntu 官方签名。[Ubuntu 镜像](https://mirrors.tuna.tsinghua.edu.cn/help/ubuntu/) · [Ubuntu Ports 镜像](https://mirrors.tuna.tsinghua.edu.cn/help/ubuntu-ports/)
+
+Go 模块通过 `https://goproxy.cn` 下载。校验数据经同一站点获取，继续使用官方校验签名和项目的 `go.sum`。镜像不可用或缺包时构建会报错。[Goproxy.cn](https://goproxy.cn/status/)
+
+基础镜像由 Docker 引擎拉取。使用境内镜像仓库时，可通过 `BASE_IMAGE` 或 `--base-image` 指定对应的 Ubuntu 镜像。
+
 ## 构建代理
 
 `build.sh` 自动读取当前进程已导出的 `http_proxy`、`https_proxy`、`no_proxy`，兼容 `HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY`，无需手工补充 Docker 构建参数。

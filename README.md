@@ -28,6 +28,8 @@ controller | Web 管理、节点控制、指标采集与历史展示 | [控制�
 
 各组件默认基于 `ubuntu:resolute-20261123` 构建 Docker 镜像，基础镜像可由对应 `build.sh` 配置。镜像名称通过 `--image` 指定，构建及部署方法见各模块说明。
 
+镜像构建使用清华 Ubuntu 软件包镜像和 `goproxy.cn` 下载依赖，保留 APT 签名和 Go 模块校验。
+
 镜像归档默认导出至与“代码”目录同级的 `output/`，各组件构建脚本中的默认路径为 `${project_dir}/../../output`；可通过 `OUTPUT_DIR` 或 `--output` 配置导出位置。
 
 # 镜像与版本
