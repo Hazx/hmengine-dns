@@ -34,7 +34,7 @@ cluster:
   # 集群同步监听地址。advertise 为空时使用监听地址。
   listen: 0.0.0.0:8750
   advertise: ""
-  # 默认不配置成员。新建集群时用完整成员列表替换 []。
+  # 后端集群成员。新建集群时用完整成员列表替换 []。
   peers: []
   # peers:
   #   - id: backend-1
