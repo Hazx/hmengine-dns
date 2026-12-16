@@ -25,10 +25,9 @@
 ```shell
 docker run -d \
     --name gateway-1 \
-    --network hmengine-dns \
+    -v /path/to/hmengine-dns/config-gateway.yaml:/etc/hmengine-dns/config.yaml:ro \
+    --network host \
     --restart unless-stopped \
-    -p 53:53/tcp -p 53:53/udp \
-    -v /path/to/gateway/config.yaml:/etc/hmengine-dns/config.yaml:ro \
     hazx/hmengine-dns:gateway-1.0-r0
 ```
 
