@@ -10,22 +10,26 @@
   </head>
   <body>
     <section id="login" class="login">
-      <form id="login-form" class="login-card">
-        <div class="logo">H<span>DNS</span></div>
-        <h1 id="login-title">HMengine-DNS</h1>
-        <p class="muted">内网域名与解析服务管理</p>
+      <div class="login-stack">
+        <form id="login-form" class="login-card">
+          <div class="login-heading">
+            <h1>HMengine-DNS</h1>
+            <p id="login-remark" hidden></p>
+            <p class="muted">内网域名与解析服务管理</p>
+          </div>
+          <label>
+            用户名
+            <input name="name" required autocomplete="username" />
+          </label>
+          <label>
+            密码
+            <input name="password" type="password" required autocomplete="current-password" />
+          </label>
+          <button class="primary" type="submit">登录管理平台</button>
+          <p id="login-error" role="alert"></p>
+        </form>
         <p id="login-version" class="muted"></p>
-        <label
-          >用户名<input name="name" required autocomplete="username" /></label
-        ><label
-          >密码<input
-            name="password"
-            type="password"
-            required
-            autocomplete="current-password" /></label
-        ><button class="primary" type="submit">登录管理平台</button>
-        <p id="login-error" role="alert"></p>
-      </form>
+      </div>
     </section>
     <div id="app" hidden>
       <aside>

@@ -193,7 +193,7 @@ func (c *Controller) Handler() http.Handler {
 		if c.Config.Remark != "" {
 			title += "（" + c.Config.Remark + "）"
 		}
-		platform.JSON(w, 200, map[string]string{"title": title, "version": Version})
+		platform.JSON(w, 200, map[string]string{"title": title, "remark": c.Config.Remark, "version": Version})
 	})
 	mux.HandleFunc("POST /api/login", c.login)
 	mux.HandleFunc("POST /api/logout", c.auth("read", func(w http.ResponseWriter, r *http.Request, s session) {

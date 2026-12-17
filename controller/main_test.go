@@ -74,8 +74,8 @@ func TestLoginBrandAndHistoryBounds(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &brand); err != nil {
 		t.Fatal(err)
 	}
-	if brand["version"] != Version || brand["title"] != "HMengine-DNS（上海机房）" {
-		t.Fatal("程序版本改变了标题约定或未正确返回", brand)
+	if brand["version"] != Version || brand["title"] != "HMengine-DNS（上海机房）" || brand["remark"] != "上海机房" {
+		t.Fatal("品牌接口的标题、平台备注或版本不符合约定", brand)
 	}
 	req := httptest.NewRequest("POST", "/api/login", strings.NewReader(`{"name":"user","password":"a-secure-password"}`))
 	req.Header.Set("Content-Type", "application/json")

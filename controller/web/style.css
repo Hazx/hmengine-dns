@@ -105,15 +105,18 @@ small {
   min-height: 100vh;
   display: grid;
   place-items: center;
+  padding: 18px 16px;
   background:
     radial-gradient(ellipse at 30% 20%, #e5e9ff, transparent 60%), #f4f6fa;
 }
+.login-stack {
+  width: min(420px, 100%);
+}
 .login-card {
-  width: min(420px, 92vw);
   background: white;
   border: 1px solid var(--border);
   border-radius: 14px;
-  padding: 40px;
+  padding: clamp(22px, 8vw, 40px);
   box-shadow: 0 18px 50px #25304409;
 }
 .login-card label {
@@ -123,20 +126,24 @@ small {
   width: 100%;
   margin-top: 8px;
 }
-.logo {
-  font-size: 30px;
+.login-heading {
+  text-align: center;
+}
+.login-heading h1 {
+  font-size: clamp(24px, 7vw, 30px);
   color: var(--accent);
   font-weight: 800;
-  margin-bottom: 20px;
-}
-.logo span {
-  font-size: 12px;
-  margin-left: 6px;
-  letter-spacing: 3px;
-}
-.login-card h1 {
-  font-size: 23px;
   overflow-wrap: anywhere;
+}
+#login-remark {
+  margin: 8px 0 4px;
+  font-size: 20px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+#login-version {
+  margin: 14px 0 0;
+  text-align: center;
 }
 #login-error {
   color: #b34e56;

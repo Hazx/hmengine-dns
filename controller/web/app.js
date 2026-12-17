@@ -123,7 +123,9 @@ function showLogin() {
 async function boot() {
   const brand = await api("/api/brand");
   document.title = brand.title;
-  $("#login-title").textContent = brand.title;
+  const loginRemark = $("#login-remark");
+  loginRemark.textContent = brand.remark || "";
+  loginRemark.hidden = !loginRemark.textContent.trim();
   $("#platform-title").textContent = brand.title;
   $("#login-version").textContent = `版本 ${brand.version}`;
   $("#platform-version").textContent = `控制器 ${brand.version}`;
