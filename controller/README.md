@@ -26,10 +26,9 @@
 ```shell
 docker run -d \
     --name controller-1 \
-    --network hmengine-dns \
+    -v /path/to/hmengine-dns/config-controller.yaml:/etc/hmengine-dns/config.yaml:ro \
+    --network host \
     --restart unless-stopped \
-    -p 8080:8080/tcp \
-    -v /path/to/controller/config.yaml:/etc/hmengine-dns/config.yaml:ro \
     hazx/hmengine-dns:controller-1.0-r0
 ```
 
@@ -39,7 +38,6 @@ docker run -d \
 ---|---
 `/etc/hmengine-dns/config.yaml` | 控制器独立配置
 `8080/TCP` | Web 页面与控制器 API
-进程内存 | 登录会话、指标历史和最近事件，重启后重新建立
 
 # 配置参数
 
