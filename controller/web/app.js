@@ -266,9 +266,10 @@ function overview() {
   const status = panel("节点状态");
   status.append(
     table(
-      ["节点", "采集状态", "master", "配置版本", "P95 延迟", "错误率"],
+      ["节点", "程序版本", "采集状态", "master", "配置版本", "P95 延迟", "错误率"],
       latest.map((x) => [
         x.name,
+        x.status?.version || "—",
         badge(x.error ? "采集异常" : "正常", !x.error),
         x.status?.master,
         x.status?.revision,
