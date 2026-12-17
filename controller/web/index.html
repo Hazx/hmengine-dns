@@ -69,6 +69,18 @@
         </div>
       </form>
     </dialog>
+    <dialog id="record-batch" aria-labelledby="record-batch-title">
+      <h2 id="record-batch-title"></h2>
+      <div id="record-batch-actions"></div>
+    </dialog>
+    <dialog id="record-import" aria-labelledby="record-import-title">
+      <h2 id="record-import-title">导入记录预览</h2>
+      <div id="record-import-preview"></div>
+      <div class="dialog-actions">
+        <button id="record-import-cancel" type="button">取消</button>
+        <button id="record-import-apply" class="primary" type="button">确认导入</button>
+      </div>
+    </dialog>
     <div id="message" hidden>
       <span id="message-text" role="status" aria-live="polite" aria-atomic="true"></span>
       <button id="message-close" type="button" aria-label="关闭提示" title="关闭提示">×</button>

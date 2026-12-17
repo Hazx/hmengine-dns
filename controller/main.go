@@ -248,6 +248,7 @@ func (c *Controller) Handler() http.Handler {
 		platform.JSON(w, 200, map[string]any{"history": c.history, "events": c.events})
 	}))
 	mux.HandleFunc("/api/node", c.auth("read", c.proxy))
+	mux.HandleFunc("POST /api/records/import/preview", c.auth("write", c.previewRecordImport))
 	mux.HandleFunc("POST /api/diagnose", c.auth("read", c.diagnose))
 	web, _ := fs.Sub(assets, "web")
 	mux.Handle("/", http.FileServer(http.FS(web)))

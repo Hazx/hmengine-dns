@@ -1,0 +1,321 @@
+package model
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/miekg/dns"
+)
+
+type RecordImport struct {
+	Format   string         `json:"format"`
+	Records  []Record       `json:"records"`
+	Domains  []ImportDomain `json:"domains,omitempty"`
+	TagTypes []string       `json:"tag_types,omitempty"`
+}
+
+type ImportDomain struct {
+	Name   string            `json:"name"`
+	Remark *string           `json:"remark,omitempty"`
+	Tags   map[string]string `json:"tags,omitempty"`
+}
+
+type RecordImportPreview struct {
+	State       State             `json:"state"`
+	Added       int               `json:"added"`
+	Overwritten int               `json:"overwritten"`
+	Disabled    int               `json:"disabled"`
+	TTLChanges  []ImportTTLChange `json:"ttl_changes"`
+	Changed     bool              `json:"changed"`
+}
+
+type ImportTTLChange struct {
+	Name   string `json:"name"`
+	View   string `json:"view"`
+	Type   string `json:"type"`
+	Before uint32 `json:"before"`
+	After  uint32 `json:"after"`
+}
+
+type importOwner struct{ name, view string }
+type importRRSet struct {
+	importOwner
+	kind string
+}
+type importRecordKey struct {
+	importRRSet
+	wire string
+}
+type importMatches struct {
+	enabled  []int
+	disabled []int
+}
+
+func (m *importMatches) next(disabled bool, touched map[int]bool) int {
+	indices := &m.enabled
+	if disabled {
+		indices = &m.disabled
+	}
+	for len(*indices) > 0 {
+		index := (*indices)[0]
+		*indices = (*indices)[1:]
+		if !touched[index] {
+			return index
+		}
+	}
+	return -1
+}
+
+func canonicalImportName(name string) string {
+	var wire [255]byte
+	end, err := dns.PackDomainName(name, wire[:], 0, nil, false)
+	if err == nil {
+		if decoded, _, err := dns.UnpackDomainName(wire[:end], 0); err == nil {
+			name = decoded
+		}
+	}
+	return dns.CanonicalName(name)
+}
+
+func recordImportKey(r Record) (importRecordKey, error) {
+	rr, err := RR(r)
+	if err != nil {
+		return importRecordKey{}, err
+	}
+	switch value := rr.(type) {
+	case *dns.CNAME:
+		value.Target = canonicalImportName(value.Target)
+	case *dns.NS:
+		value.Ns = canonicalImportName(value.Ns)
+	case *dns.PTR:
+		value.Ptr = canonicalImportName(value.Ptr)
+	case *dns.MX:
+		value.Mx = canonicalImportName(value.Mx)
+	case *dns.SRV:
+		value.Target = canonicalImportName(value.Target)
+	case *dns.SOA:
+		value.Ns = canonicalImportName(value.Ns)
+		value.Mbox = canonicalImportName(value.Mbox)
+	case *dns.A, *dns.AAAA, *dns.TXT:
+	default:
+		return importRecordKey{}, fmt.Errorf("不支持的记录类型 %s", r.Type)
+	}
+	// 固定报文头，比较标准化后的 DNS 记录值，不把 TTL 算作记录标识。
+	rr.Header().Name = "."
+	rr.Header().Ttl = 0
+	wire := make([]byte, dns.Len(rr))
+	end, err := dns.PackRR(rr, wire, 0, nil, false)
+	if err != nil {
+		return importRecordKey{}, err
+	}
+	return importRecordKey{
+		importRRSet: importRRSet{importOwner{canonicalImportName(r.Name), r.View}, r.Type},
+		wire:        string(wire[:end]),
+	}, nil
+}
+
+func (f RecordImport) Preview(existing State) (RecordImportPreview, error) {
+	if f.Format != "hmengine-dns-records/1" || f.Records == nil {
+		return RecordImportPreview{}, errors.New("记录文件格式无效")
+	}
+	if len(f.Records) > 100000 || len(f.Domains) > 100000 {
+		return RecordImportPreview{}, errors.New("导入文件的记录或域名数量超过 100000")
+	}
+	result := RecordImportPreview{State: existing, TTLChanges: []ImportTTLChange{}}
+	result.State.Records = slices.Clone(existing.Records)
+	result.State.Zones = slices.Clone(existing.Zones)
+	result.State.Forwards = slices.Clone(existing.Forwards)
+	result.State.Policies = slices.Clone(existing.Policies)
+
+	keys := make([]importRecordKey, len(f.Records))
+	incoming := slices.Clone(f.Records)
+	importedOwners := make(map[importOwner]bool)
+	importedTTLs := make(map[importRRSet]uint32)
+	seenActive := make(map[importRecordKey]bool)
+	for i := range incoming {
+		r := &incoming[i]
+		r.Name, r.Type = Name(r.Name), strings.ToUpper(r.Type)
+		key, err := recordImportKey(*r)
+		if err != nil {
+			return RecordImportPreview{}, fmt.Errorf("导入记录 %d (%s): %w", i+1, r.Name, err)
+		}
+		keys[i] = key
+		if r.Disabled {
+			continue
+		}
+		if seenActive[key] {
+			return RecordImportPreview{}, fmt.Errorf("导入文件中存在重复的启用记录 %s %s", r.Name, r.Type)
+		}
+		seenActive[key] = true
+		isCNAME := r.Type == "CNAME"
+		if previous, ok := importedOwners[key.importOwner]; ok && (isCNAME || previous) {
+			return RecordImportPreview{}, fmt.Errorf("导入文件中 %s 的启用记录与 CNAME 冲突", r.Name)
+		}
+		importedOwners[key.importOwner] = isCNAME
+		if ttl, ok := importedTTLs[key.importRRSet]; ok && ttl != r.TTL {
+			return RecordImportPreview{}, fmt.Errorf("导入文件中 %s %s 的记录集 TTL 不一致", r.Name, r.Type)
+		}
+		importedTTLs[key.importRRSet] = r.TTL
+	}
+
+	// 同一记录的历史停用副本仍可存在。每条导入记录最多覆盖一条现有记录。
+	byKey := make(map[importRecordKey]*importMatches, len(existing.Records))
+	byID := make(map[string]int, len(existing.Records))
+	oldTTLs := make(map[importRRSet]uint32)
+	existingKeys := make([]importRecordKey, 0, len(existing.Records)+len(incoming))
+	for i, r := range existing.Records {
+		key, err := recordImportKey(r)
+		if err != nil {
+			return RecordImportPreview{}, fmt.Errorf("现有记录 %s: %w", r.Name, err)
+		}
+		existingKeys = append(existingKeys, key)
+		matches := byKey[key]
+		if matches == nil {
+			matches = &importMatches{}
+			byKey[key] = matches
+		}
+		byID[r.ID] = i
+		if r.Disabled {
+			matches.disabled = append(matches.disabled, i)
+		} else {
+			matches.enabled = append(matches.enabled, i)
+			oldTTLs[key.importRRSet] = r.TTL
+		}
+	}
+	touched := make(map[int]bool, len(incoming))
+	for _, disabled := range []bool{false, true} {
+		for i, r := range incoming {
+			if r.Disabled != disabled {
+				continue
+			}
+			key := keys[i]
+			sameID, idExists := byID[r.ID]
+			if !idExists || touched[sameID] || existingKeys[sameID] != key {
+				sameID = -1
+			}
+			index := sameID
+			if matches := byKey[key]; matches != nil && (sameID < 0 || result.State.Records[sameID].Disabled != r.Disabled) {
+				if sameStatus := matches.next(r.Disabled, touched); sameStatus >= 0 {
+					index = sameStatus
+				} else if index < 0 {
+					index = matches.next(!r.Disabled, touched)
+				}
+			}
+			if index >= 0 {
+				old := result.State.Records[index]
+				r.ID, r.Name, r.Value = old.ID, old.Name, old.Value
+				if r != old {
+					result.Overwritten++
+					result.State.Records[index] = r
+				}
+				touched[index] = true
+				continue
+			}
+			for idExists || r.ID == "" {
+				var id [16]byte
+				if _, err := rand.Read(id[:]); err != nil {
+					return RecordImportPreview{}, err
+				}
+				r.ID = hex.EncodeToString(id[:])
+				_, idExists = byID[r.ID]
+			}
+			byID[r.ID] = len(result.State.Records)
+			touched[len(result.State.Records)] = true
+			result.State.Records = append(result.State.Records, r)
+			existingKeys = append(existingKeys, key)
+			result.Added++
+		}
+	}
+	for i := range result.State.Records {
+		r := &result.State.Records[i]
+		if r.Disabled {
+			continue
+		}
+		key := existingKeys[i]
+		if newCNAME, imported := importedOwners[key.importOwner]; imported && !touched[i] && (newCNAME || r.Type == "CNAME") {
+			r.Disabled = true
+			result.Disabled++
+			continue
+		}
+		if ttl, imported := importedTTLs[key.importRRSet]; imported {
+			r.TTL = ttl
+		}
+	}
+	for set, ttl := range importedTTLs {
+		if old, ok := oldTTLs[set]; ok && old != ttl {
+			result.TTLChanges = append(result.TTLChanges, ImportTTLChange{
+				Name: set.name, View: set.view, Type: set.kind, Before: old, After: ttl,
+			})
+		}
+	}
+	sort.Slice(result.TTLChanges, func(i, j int) bool {
+		a, b := result.TTLChanges[i], result.TTLChanges[j]
+		if a.Name != b.Name {
+			return a.Name < b.Name
+		}
+		if a.View != b.View {
+			return a.View < b.View
+		}
+		return a.Type < b.Type
+	})
+	if err := f.mergeDomains(&result.State); err != nil {
+		return RecordImportPreview{}, err
+	}
+	if err := Normalize(&result.State); err != nil {
+		return RecordImportPreview{}, err
+	}
+	result.Changed = Hash(existing) != Hash(result.State)
+	return result, nil
+}
+
+func (f RecordImport) mergeDomains(state *State) error {
+	state.Domains = slices.Clone(state.Domains)
+	state.TagTypes = slices.Clone(state.TagTypes)
+	types := make(map[string]bool, len(state.TagTypes))
+	for _, name := range state.TagTypes {
+		types[name] = true
+	}
+	for _, name := range f.TagTypes {
+		if !types[name] {
+			types[name] = true
+			state.TagTypes = append(state.TagTypes, name)
+		}
+	}
+	indices := make(map[string]int, len(state.Domains))
+	for i, domain := range state.Domains {
+		indices[domain.Name] = i
+	}
+	seen := make(map[string]bool, len(f.Domains))
+	for _, incoming := range f.Domains {
+		name := Name(incoming.Name)
+		if seen[name] {
+			return fmt.Errorf("导入文件中 %s 的域名备注重复", name)
+		}
+		seen[name] = true
+		index, ok := indices[name]
+		if !ok {
+			index = len(state.Domains)
+			state.Domains = append(state.Domains, Domain{Name: name})
+		}
+		domain := &state.Domains[index]
+		if incoming.Remark != nil {
+			domain.Remark = *incoming.Remark
+		}
+		if len(incoming.Tags) > 0 {
+			tags := make(map[string]string, len(domain.Tags)+len(incoming.Tags))
+			for k, v := range domain.Tags {
+				tags[k] = v
+			}
+			for k, v := range incoming.Tags {
+				tags[k] = v
+			}
+			domain.Tags = tags
+		}
+	}
+	return nil
+}

@@ -153,55 +153,114 @@ window.DNSForms = {
   },
   recordsTools(actions) {
     if (!editable()) return;
+    const input = el("input");
+    input.id = "record-import-file";
+    input.type = "file";
+    input.accept = ".json";
+    input.hidden = true;
+    input.onchange = async () => {
+      const target = current;
+      const file = input.files[0];
+      input.value = "";
+      if (!file) return;
+      try {
+        let data;
+        try {
+          data = JSON.parse(await file.text());
+        } catch {
+          throw Error("记录文件格式无效，请选择导出的 JSON 文件。");
+        }
+        const preview = await api("/api/records/import/preview", {
+          method: "POST",
+          body: JSON.stringify({ node: target, data }),
+        });
+        if (current !== target || page !== "records") return;
+        if (!preview.changed) notice("导入文件与现有记录一致。", true);
+        else if ($("dialog[open]")) notice("请关闭当前窗口后重新导入记录。");
+        else DNSForms.showRecordImport(preview, target);
+      } catch (err) {
+        notice(err.message);
+      }
+    };
     actions.append(
       button("批量操作", () => DNSForms.batchRecords()),
       button("导出记录", () => {
+        const selected = selectedRecordIDs.size > 0;
+        const records = selected
+          ? (state.records || []).filter((record) => selectedRecordIDs.has(record.id))
+          : state.records || [];
+        const names = new Set(records.map((record) => record.name));
+        const domains = selected
+          ? (state.domains || []).filter((domain) => names.has(domain.name))
+          : state.domains || [];
+        const usedTypes = new Set(domains.flatMap((domain) => Object.keys(domain.tags || {})));
         DNSForms.download("hmengine-dns-records.json", {
           format: "hmengine-dns-records/1",
-          records: state.records || [],
-          domains: state.domains || [],
-          tag_types: state.tag_types || [],
+          records,
+          domains,
+          tag_types: selected
+            ? (state.tag_types || []).filter((name) => usedTypes.has(name))
+            : state.tag_types || [],
         });
       }),
-      button("导入记录", () => {
-        const input = el("input");
-        input.type = "file";
-        input.accept = ".json";
-        input.onchange = async () => {
-          try {
-            const data = JSON.parse(await input.files[0].text());
-            if (
-              data.format !== "hmengine-dns-records/1" ||
-              !Array.isArray(data.records)
-            )
-              throw Error("记录文件格式无效");
-            const next = structuredClone(state),
-              map = new Map((next.records || []).map((r) => [r.id, r]));
-            for (const record of data.records) {
-              record.id = record.id || newID();
-              map.set(record.id, record);
-            }
-            next.records = [...map.values()];
-            const domains = new Map(
-              (next.domains || []).map((d) => [d.name, d]),
-            );
-            for (const domain of data.domains || [])
-              domains.set(domain.name, domain);
-            next.domains = [...domains.values()];
-            next.tag_types = [
-              ...new Set([
-                ...(next.tag_types || []),
-                ...(data.tag_types || []),
-              ]),
-            ];
-            await save(next);
-          } catch (err) {
-            notice(err.message);
-          }
-        };
-        input.click();
-      }),
+      button("导入记录", () => input.click()),
+      input,
     );
+  },
+  showRecordImport(preview, target) {
+    const dialog = $("#record-import");
+    const apply = $("#record-import-apply");
+    const cancel = $("#record-import-cancel");
+    const stats = el("dl", undefined, "backup-counts");
+    for (const [label, count] of [
+      ["新增", preview.added],
+      ["覆盖", preview.overwritten],
+      ["停用冲突记录", preview.disabled],
+    ]) {
+      const item = el("div");
+      item.append(el("dt", label), el("dd", String(count)));
+      stats.append(item);
+    }
+    const contents = $("#record-import-preview");
+    contents.replaceChildren(el("p", `目标后端：${target}`, "muted"), stats);
+    if (preview.ttl_changes.length > 0) {
+      contents.append(
+        el("h3", "记录集 TTL 调整"),
+        table(
+          ["域名", "视图", "类型", "原 TTL", "导入 TTL"],
+          preview.ttl_changes.map((change) => [
+            change.name, change.view || "默认", change.type, change.before, change.after,
+          ]),
+        ),
+      );
+    }
+    cancel.onclick = () => dialog.close();
+    dialog.oncancel = (event) => {
+      if (apply.disabled) event.preventDefault();
+    };
+    dialog.onclose = () => {
+      if (dialog.open) return;
+      contents.replaceChildren();
+      apply.onclick = null;
+      cancel.onclick = null;
+    };
+    apply.onclick = async () => {
+      apply.disabled = cancel.disabled = true;
+      try {
+        await writeState(preview.state, preview.state.revision, target);
+        dialog.close();
+        notice("记录已导入，后端会同步更新解析数据。", true);
+        if (current === target) {
+          await refresh().catch((err) => notice("记录已导入，页面刷新失败：" + err.message));
+        }
+      } catch (err) {
+        notice("导入失败：" + err.message);
+      } finally {
+        apply.disabled = cancel.disabled = false;
+      }
+    };
+    dialog.showModal();
+    syncMessageSurface();
   },
   download(name, data) {
     const a = el("a");
@@ -213,58 +272,72 @@ window.DNSForms = {
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   },
   batchRecords() {
-    const grid = el("div", undefined, "form-grid"),
-      label = el("label", "操作"),
-      select = el("select");
-    select.name = "action";
-    for (const [value, text] of [
-      ["enable", "启用"],
-      ["disable", "停用"],
-      ["delete", "删除"],
-    ]) {
-      const option = el("option", text);
-      option.value = value;
-      select.append(option);
+    const baseline = state;
+    const target = current;
+    const ids = new Set((baseline.records || [])
+      .filter((record) => selectedRecordIDs.has(record.id))
+      .map((record) => record.id));
+    if (!ids.size) {
+      notice("请先勾选记录");
+      return;
     }
-    label.append(select);
-    grid.append(label);
-    const list = el("div", undefined, "full");
-    for (const record of state.records || []) {
-      const l = el("label"),
-        input = el("input");
-      input.type = "checkbox";
-      input.name = "record";
-      input.value = record.id;
-      l.className = "status-line";
-      l.append(
-        input,
-        el("span", record.name + " · " + record.type + " · " + record.value),
-      );
-      list.append(l);
-    }
-    grid.append(list);
-    $("#edit-title").textContent = "批量操作域名记录";
-    $("#edit-fields").replaceChildren(grid);
-    $("#edit-form").onsubmit = async (e) => {
-      e.preventDefault();
+    const dialog = $("#record-batch");
+    const actions = $("#record-batch-actions");
+    const events = new AbortController();
+    this.batchEvents?.abort();
+    this.batchEvents = events;
+    let busy = false;
+    const close = () => {
+      events.abort();
+      if (this.batchEvents === events) dialog.close();
+    };
+    const apply = async (action, label) => {
+      if (busy || !dialog.open) return;
+      busy = true;
+      for (const button of controls) button.disabled = true;
       try {
-        const data = new FormData(e.target),
-          ids = new Set(data.getAll("record"));
-        if (!ids.size) throw Error("请至少选择一条记录");
-        const next = structuredClone(state),
-          action = data.get("action");
+        const next = structuredClone(baseline);
         if (action === "delete")
           next.records = next.records.filter((r) => !ids.has(r.id));
         else
           for (const record of next.records)
             if (ids.has(record.id)) record.disabled = action === "disable";
-        await save(next);
-        $("#editor").close();
+        await writeState(next, baseline.revision, target);
+        if (action === "delete") {
+          for (const id of ids) selectedRecordIDs.delete(id);
+        }
+        notice(`已${label} ${ids.size} 条记录。`, true);
+        if (current === target) {
+          await refresh().catch((err) => notice("批量操作已完成，页面刷新失败：" + err.message));
+        }
+        close();
       } catch (err) {
         notice(err.message);
+      } finally {
+        busy = false;
+        for (const button of controls) button.disabled = false;
       }
     };
-    openEditor();
+    $("#record-batch-title").textContent = `批量操作 ${ids.size} 条记录`;
+    const controls = [
+      recordHoldButton("启用", () => apply("enable", "启用"), events.signal),
+      recordHoldButton("停用", () => apply("disable", "停用"), events.signal),
+      recordHoldButton("删除", () => apply("delete", "删除"), events.signal),
+      button("取消", close, "batch-cancel"),
+    ];
+    controls[2].classList.add("danger");
+    actions.replaceChildren(...controls);
+    dialog.oncancel = (event) => {
+      event.preventDefault();
+      if (!busy) close();
+    };
+    dialog.onclose = () => {
+      if (dialog.open) return;
+      events.abort();
+      actions.replaceChildren();
+    };
+    dialog.showModal();
+    syncMessageSurface();
   },
   async batchNodes(action) {
     if (!confirm("对全部后端执行此操作？")) return;
@@ -287,3 +360,84 @@ window.DNSForms = {
     $("#content").prepend(p);
   },
 };
+
+function recordHoldButton(label, execute, signal) {
+  const control = el("button", label, "record-hold");
+  control.type = "button";
+  const ring = el("span", undefined, "record-hold-progress");
+  ring.hidden = true;
+  ring.setAttribute("aria-hidden", "true");
+  control.append(ring);
+  const hint = "需要长按3秒执行批量命令";
+  const duration = 3000;
+  let hold = null;
+  let completed = false;
+
+  function stop() {
+    if (!hold) return;
+    cancelAnimationFrame(hold.frame);
+    hold = null;
+    ring.hidden = true;
+  }
+  function progress(now) {
+    const elapsed = now - hold.started;
+    if (elapsed < duration) {
+      ring.style.setProperty("--hold-progress", `${Math.max(0, elapsed) / duration * 100}%`);
+      hold.frame = requestAnimationFrame(progress);
+      return;
+    }
+    stop();
+    completed = true;
+    execute();
+  }
+  function start(pointerID) {
+    if (hold || control.disabled) return;
+    completed = false;
+    ring.style.setProperty("--hold-progress", "0%");
+    ring.hidden = false;
+    hold = { pointerID, started: performance.now(), frame: requestAnimationFrame(progress) };
+  }
+
+  control.onpointerdown = (event) => {
+    if (!event.isPrimary || event.button !== 0) return;
+    control.setPointerCapture(event.pointerId);
+    start(event.pointerId);
+  };
+  control.onpointermove = (event) => {
+    if (hold?.pointerID !== event.pointerId) return;
+    const bounds = control.getBoundingClientRect();
+    if (event.clientX < bounds.left || event.clientX > bounds.right ||
+        event.clientY < bounds.top || event.clientY > bounds.bottom) {
+      stop();
+      control.releasePointerCapture(event.pointerId);
+    }
+  };
+  control.onpointerup = control.onpointercancel = control.onlostpointercapture = (event) => {
+    if (hold?.pointerID === event.pointerId) stop();
+  };
+  control.oncontextmenu = (event) => event.preventDefault();
+  control.onclick = () => {
+    if (!completed && !control.disabled) notice(hint);
+  };
+  function holdKey(event) {
+    return event.key === " " || event.key === "Enter";
+  }
+  control.onkeydown = (event) => {
+    if (!holdKey(event)) return;
+    event.preventDefault();
+    if (!event.repeat) start(null);
+  };
+  control.onkeyup = (event) => {
+    if (!holdKey(event)) return;
+    event.preventDefault();
+    if (hold?.pointerID === null) {
+      stop();
+      notice(hint);
+    }
+  };
+  control.onblur = stop;
+  window.addEventListener("blur", stop, { signal });
+  document.addEventListener("visibilitychange", stop, { signal });
+  signal.addEventListener("abort", stop, { once: true });
+  return control;
+}

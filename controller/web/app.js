@@ -24,6 +24,7 @@ let sessionDeadline = 0,
   activityTimer,
   lastActivityRequest = 0;
 const sessionTimeoutMessage = "长时间未操作，请重新登录";
+const selectedRecordIDs = new Set();
 const pages = [
   ["overview", "◫", "运行总览"],
   ["records", "≡", "域名与记录"],
@@ -99,8 +100,7 @@ function pauseMessage() {
   messagePopup.classList.remove("leaving");
 }
 function syncMessageSurface() {
-  const editor = $("#editor");
-  const parent = editor.open ? editor : document.body;
+  const parent = $("dialog[open]") || document.body;
   if (messagePopup.parentElement !== parent) parent.append(messagePopup);
 }
 function notice(text, success = false) {
@@ -147,7 +147,12 @@ function table(head, rows) {
     t = el("table"),
     th = el("thead"),
     tr = el("tr");
-  head.forEach((h) => tr.append(el("th", h)));
+  head.forEach((header) => {
+    const cell = el("th");
+    if (header instanceof Node) cell.append(header);
+    else cell.textContent = header;
+    tr.append(cell);
+  });
   th.append(tr);
   t.append(th);
   const body = el("tbody");
@@ -180,7 +185,8 @@ function showLogin(message = "") {
   clearTimeout(sessionTimer);
   clearTimeout(activityTimer);
   activityTimer = undefined;
-  $("#editor").close();
+  document.querySelectorAll("dialog[open]").forEach((dialog) => dialog.close());
+  selectedRecordIDs.clear();
   $("#login").hidden = false;
   $("#app").hidden = true;
   clearInterval(timer);
@@ -455,22 +461,35 @@ function chart(canvas) {
 function records() {
   const input = el("input");
   input.placeholder = "搜索域名、记录值、备注或归属";
+  const allRecords = state.records || [];
+  const domains = new Map((state.domains || []).map((d) => [d.name, d]));
+  const currentIDs = new Set(allRecords.map((r) => r.id));
+  for (const id of selectedRecordIDs) {
+    if (!currentIDs.has(id)) selectedRecordIDs.delete(id);
+  }
+  const selectionCount = el("small", "", "record-selection-count");
+  selectionCount.setAttribute("role", "status");
+  const showSelection = () => {
+    selectionCount.textContent = `已选 ${selectedRecordIDs.size} 条`;
+  };
   const p = panel("域名记录", [
     input,
     ...(editable()
       ? [
           button("添加记录", () => recordEditor(), "primary"),
           button("备注分类", () => jsonDialog("备注分类", "tag_types")),
+          selectionCount,
         ]
       : []),
   ]);
-  const rows = el("div");
+  const rows = el("div", undefined, "record-table");
   p.append(rows);
   const draw = () => {
     const search = input.value.toLowerCase();
     rows.replaceChildren(
       table(
         [
+          el("span", "选择", "visually-hidden"),
           "域名",
           "视图",
           "类型",
@@ -480,14 +499,24 @@ function records() {
           "状态",
           "操作",
         ],
-        (state.records || [])
+        allRecords
           .filter((r) => {
-            const d = (state.domains || []).find((d) => d.name === r.name);
-            return JSON.stringify([r, d]).toLowerCase().includes(search);
+            return JSON.stringify([r, domains.get(r.name)]).toLowerCase().includes(search);
           })
           .map((r) => {
-            const d = (state.domains || []).find((d) => d.name === r.name),
+            const d = domains.get(r.name),
               a = el("div");
+            const checkbox = el("input", undefined, "record-selection");
+            checkbox.type = "checkbox";
+            checkbox.value = r.id;
+            checkbox.checked = selectedRecordIDs.has(r.id);
+            checkbox.disabled = !editable();
+            checkbox.setAttribute("aria-label", `选择 ${r.name} ${r.type} ${r.value}`);
+            checkbox.onchange = () => {
+              if (checkbox.checked) selectedRecordIDs.add(r.id);
+              else selectedRecordIDs.delete(r.id);
+              showSelection();
+            };
             if (editable()) {
               a.append(
                 button("编辑", () => recordEditor(r)),
@@ -526,6 +555,7 @@ function records() {
             ));
             if (r.force_resolve) recordStatus.append(badge("强制解析"));
             return [
+              checkbox,
               r.name,
               r.view || "默认",
               badge(r.type),
@@ -541,6 +571,7 @@ function records() {
   };
   DNSForms.recordsTools(p.querySelector(".actions"));
   input.oninput = draw;
+  showSelection();
   draw();
   $("#content").append(p);
 }
@@ -1071,12 +1102,15 @@ $("#logout").onclick = async () => {
 };
 $("#reload").onclick = () => refresh().catch((e) => notice(e.message));
 $("#backend").onchange = () => {
+  selectedRecordIDs.clear();
   current = $("#backend").value;
   refresh().catch((e) => notice(e.message));
 };
 $("#close-dialog").onclick = $("#cancel-dialog").onclick = () =>
   $("#editor").close();
-$("#editor").addEventListener("close", syncMessageSurface);
+document.querySelectorAll("dialog").forEach((dialog) => {
+  dialog.addEventListener("close", syncMessageSurface);
+});
 $("#message-close").onclick = closeMessage;
 messagePopup.addEventListener("pointerenter", (event) => {
   if (event.pointerType !== "touch") pauseMessage();
