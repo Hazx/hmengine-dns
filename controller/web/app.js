@@ -408,6 +408,16 @@ function records() {
             ]
               .filter(Boolean)
               .join(" · ");
+            const recordStatus = el("span", undefined, "record-status");
+            recordStatus.append(badge(
+              r.disabled
+                ? "已停用"
+                : r.expires_at && r.expires_at < Date.now() / 1000
+                  ? "已到期"
+                  : "启用",
+              !r.disabled,
+            ));
+            if (r.force_resolve) recordStatus.append(badge("强制解析"));
             return [
               r.name,
               r.view || "默认",
@@ -415,14 +425,7 @@ function records() {
               r.value,
               r.ttl,
               notes || "—",
-              badge(
-                r.disabled
-                  ? "已停用"
-                  : r.expires_at && r.expires_at < Date.now() / 1000
-                    ? "已到期"
-                    : "启用",
-                !r.disabled,
-              ),
+              recordStatus,
               a,
             ];
           }),
@@ -449,6 +452,29 @@ function recordEditor(record) {
   const r = record || { name: "", type: "A", value: "", ttl: 300, view: "" };
   const d = (state.domains || []).find((d) => d.name === r.name) || {};
   const grid = el("div", undefined, "form-grid");
+  const forceResolve = el("input", undefined, "record-force-switch");
+  forceResolve.type = "checkbox";
+  forceResolve.name = "force_resolve";
+  forceResolve.checked = !!r.force_resolve;
+  forceResolve.setAttribute("role", "switch");
+  const forceLabel = el("label", undefined, "record-force-label");
+  forceLabel.append(forceResolve, el("span", "强制解析"));
+  const hint = el("p", "忽略当前域名在上游的其他类型解析", "record-force-hint");
+  hint.id = "record-force-hint";
+  hint.hidden = true;
+  const help = button("?", () => {
+    hint.hidden = !hint.hidden;
+    help.setAttribute("aria-expanded", String(!hint.hidden));
+  }, "record-help-button");
+  help.title = hint.textContent;
+  help.setAttribute("aria-label", "强制解析说明");
+  help.setAttribute("aria-controls", hint.id);
+  help.setAttribute("aria-expanded", "false");
+  forceResolve.setAttribute("aria-describedby", hint.id);
+  const forceRow = el("div", undefined, "record-force-row");
+  forceRow.append(forceLabel, help);
+  const forceField = el("div", undefined, "record-force-field");
+  forceField.append(forceRow, hint);
   grid.append(
     field("域名", "name", r.name),
     field("记录类型", "type", r.type),
@@ -468,6 +494,7 @@ function recordEditor(record) {
         : "",
       "datetime-local",
     ),
+    forceField,
     field("备注", "remark", d.remark || "", "textarea", true),
     field(
       "分类信息 / 每行“分类=内容”",
@@ -504,6 +531,7 @@ function recordEditor(record) {
         value: data.value,
         ttl: Number(data.ttl),
         view: data.view,
+        force_resolve: forceResolve.checked,
         expires_at: data.expires
           ? Math.floor(new Date(data.expires).getTime() / 1000)
           : 0,

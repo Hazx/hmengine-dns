@@ -41,6 +41,8 @@ POST | `/api/cluster/voter` | 管理写入 | 增加或移除投票节点
 
 程序版本与配置、DNS 数据版本分别管理。`/api/status` 的 `version` 返回程序版本；`/heartbeat` 的 `program_version` 返回程序版本，而 `version` 保持为解析数据版本，供网关判断缓存是否需要失效。
 
+记录的可选布尔字段 `force_resolve` 默认为 `false`。开启后，如果为当前名称和视图选中的有效本地记录包含强制记录，本地未配置的类型返回 `NOERROR` 和空答案。CNAME 仍按其目标名称继续解析。该字段随解析配置保存，并参与缓存版本更新。
+
 先通过 `/api/state` 读取当前配置，以其 `revision` 为提交的 `expected`。`id` 为唯一操作标识，同一操作重试时保留 ID 和内容；`actor` 为操作人。控制器会使用当前登录用户名覆盖浏览器传入的操作人。
 
 ```json

@@ -23,8 +23,9 @@ import (
 )
 
 type entry struct {
-	rr      dns.RR
-	expires int64
+	rr           dns.RR
+	expires      int64
+	forceResolve bool
 }
 type Index struct {
 	State   model.State
@@ -57,7 +58,7 @@ func (e *Engine) Set(s model.State) {
 			continue
 		}
 		key := r.View + "/" + r.Name
-		idx.records[key] = append(idx.records[key], entry{rr, r.ExpiresAt})
+		idx.records[key] = append(idx.records[key], entry{rr: rr, expires: r.ExpiresAt, forceResolve: r.ForceResolve})
 		for n := r.Name; ; {
 			idx.names[r.View+"/"+n] = true
 			if n == "." {
@@ -180,11 +181,13 @@ answer:
 		entries, exists := i.lookup(view, name)
 		now := time.Now().Unix()
 		found := false
+		forceResolve := false
 		next := ""
 		for _, x := range entries {
 			if x.expires > 0 && x.expires <= now {
 				continue
 			}
+			forceResolve = forceResolve || x.forceResolve
 			rr := dns.Copy(x.rr)
 			rr.Header().Name = name
 			if x.expires > 0 {
@@ -219,6 +222,10 @@ answer:
 				}
 				m.Ns = []dns.RR{soa(zone, i.State.DNSRevision)}
 			}
+			return m, nil
+		}
+		if forceResolve {
+			// 本地记录已确定该名称存在。未配置的类型返回 NODATA。
 			return m, nil
 		}
 		if name != original {

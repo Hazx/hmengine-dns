@@ -16,14 +16,15 @@ import (
 )
 
 type Record struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Type      string `json:"type"`
-	Value     string `json:"value"`
-	TTL       uint32 `json:"ttl"`
-	View      string `json:"view,omitempty"`
-	Disabled  bool   `json:"disabled,omitempty"`
-	ExpiresAt int64  `json:"expires_at,omitempty"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Type         string `json:"type"`
+	Value        string `json:"value"`
+	TTL          uint32 `json:"ttl"`
+	View         string `json:"view,omitempty"`
+	Disabled     bool   `json:"disabled,omitempty"`
+	ExpiresAt    int64  `json:"expires_at,omitempty"`
+	ForceResolve bool   `json:"force_resolve,omitempty"`
 }
 type Domain struct {
 	Name   string            `json:"name"`

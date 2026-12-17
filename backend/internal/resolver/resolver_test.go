@@ -52,6 +52,91 @@ func TestLocalZonesViewsCNAME(t *testing.T) {
 		})
 	}
 }
+func TestForceResolveSuppressesUpstreamForMissingTypes(t *testing.T) {
+	packet, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { packet.Close() })
+	var upstreamQueries atomic.Int64
+	started := make(chan struct{})
+	server := &dns.Server{
+		PacketConn:        packet,
+		NotifyStartedFunc: func() { close(started) },
+		Handler: dns.HandlerFunc(func(w dns.ResponseWriter, q *dns.Msg) {
+			upstreamQueries.Add(1)
+			m := Failure(q, dns.RcodeSuccess)
+			rr := &dns.AAAA{
+				Hdr:  dns.RR_Header{Name: q.Question[0].Name, Rrtype: dns.TypeAAAA, Class: dns.ClassINET, Ttl: 60},
+				AAAA: net.ParseIP("2001:db8::53"),
+			}
+			m.Answer = []dns.RR{rr}
+			w.WriteMsg(m)
+		}),
+	}
+	go server.ActivateAndServe()
+	t.Cleanup(func() { server.Shutdown() })
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("测试上游未启动")
+	}
+
+	s := model.Default()
+	s.Groups[0].Servers = []string{"udp://" + packet.LocalAddr().String()}
+	s.Views = []model.View{{Name: "office", CIDRs: []string{"10.0.0.0/8"}}}
+	s.Records = []model.Record{
+		{ID: "default", Name: "app.example.", Type: "A", Value: "192.0.2.1"},
+		{ID: "office", Name: "app.example.", Type: "A", Value: "10.0.0.1", View: "office", ForceResolve: true},
+		{ID: "dual-a", Name: "dual.example.", Type: "A", Value: "192.0.2.2", ForceResolve: true},
+		{ID: "dual-aaaa", Name: "dual.example.", Type: "AAAA", Value: "2001:db8::2"},
+		{ID: "disabled", Name: "disabled.example.", Type: "A", Value: "192.0.2.3", ForceResolve: true, Disabled: true},
+		{ID: "expired", Name: "expired.example.", Type: "A", Value: "192.0.2.4", ForceResolve: true, ExpiresAt: time.Now().Add(-time.Minute).Unix()},
+		{ID: "alias", Name: "alias.example.", Type: "CNAME", Value: "target.example.", ForceResolve: true},
+	}
+	e := engine(t, s)
+	for _, tc := range []struct {
+		description, name, client string
+		typ                       uint16
+		upstream                  int64
+		want                      []string
+	}{
+		{"本地 A", "app.example.", "10.0.0.2", dns.TypeA, 0, []string{"10.0.0.1"}},
+		{"屏蔽上游 AAAA", "app.example.", "10.0.0.2", dns.TypeAAAA, 0, nil},
+		{"其他视图回退", "app.example.", "192.0.2.10", dns.TypeAAAA, 1, []string{"2001:db8::53"}},
+		{"保留本地 AAAA", "dual.example.", "192.0.2.10", dns.TypeAAAA, 0, []string{"2001:db8::2"}},
+		{"子域独立回退", "sub.app.example.", "10.0.0.2", dns.TypeAAAA, 1, []string{"2001:db8::53"}},
+		{"停用后回退", "disabled.example.", "192.0.2.10", dns.TypeAAAA, 1, []string{"2001:db8::53"}},
+		{"到期后回退", "expired.example.", "192.0.2.10", dns.TypeAAAA, 1, []string{"2001:db8::53"}},
+		{"CNAME 继续查询目标", "alias.example.", "192.0.2.10", dns.TypeAAAA, 1, []string{"target.example.", "2001:db8::53"}},
+	} {
+		t.Run(tc.description, func(t *testing.T) {
+			before := upstreamQueries.Load()
+			r, _, err := e.Resolve(context.Background(), question(tc.name, tc.typ), netip.MustParseAddr(tc.client))
+			if err != nil || r == nil || r.Rcode != dns.RcodeSuccess || len(r.Answer) != len(tc.want) {
+				t.Fatalf("解析结果 %v，错误 %v", r, err)
+			}
+			if got := upstreamQueries.Load() - before; got != tc.upstream {
+				t.Fatalf("上游查询 %d 次，期望 %d 次", got, tc.upstream)
+			}
+			for i, rr := range r.Answer {
+				var value string
+				switch answer := rr.(type) {
+				case *dns.A:
+					value = answer.A.String()
+				case *dns.AAAA:
+					value = answer.AAAA.String()
+				case *dns.CNAME:
+					value = answer.Target
+				}
+				if value != tc.want[i] {
+					t.Fatalf("记录 %s，期望 %q", rr, tc.want[i])
+				}
+			}
+		})
+	}
+}
+
 func TestForwardTruncationFallsBackTCP(t *testing.T) {
 	tcp, e := net.Listen("tcp", "127.0.0.1:0")
 	if e != nil {
