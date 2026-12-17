@@ -137,10 +137,7 @@ small {
   font-weight: 800;
   overflow-wrap: anywhere;
 }
-#login-remark {
-  margin: 4px 0;
-  font-size: 20px;
-  font-weight: 650;
+#login-subtitle {
   overflow-wrap: anywhere;
 }
 #login-version {
