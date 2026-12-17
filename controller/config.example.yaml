@@ -1,33 +1,34 @@
-# 必填，填写内置 admin 的登录密码，12 至 72 字节。
-admin_password: "replace-with-your-admin-password"
-# 必填，填写与纳管网关及后端一致的随机内部密码，24 至 1024 字节。
+# 内部通信密码，所有组件及节点需要配置一致，24 至 1024 字节
 internal_password: "replace-with-one-shared-internal-password"
-# 平台备注。空值使用默认标题 HMengine-DNS。
+# 可选平台备注，空值使用默认标题
 platform_remark: ""
-# 指标历史保留时间及采样间隔。间隔至少 1s，每节点最多 10000 个样本。
+# 指标历史保留时间
 history_retention: 6h
+# 指标采样间隔。间隔至少 1s，每节点最多 10000 个样本
 collect_interval: 10s
-# 错误率告警阈值，范围大于 0 至 1。0 使用默认值 0.05。
+# 错误率告警阈值，范围大于 0 至 1。0 使用默认值 0.05
 error_rate_threshold: 0.05
-# 累计 P95 延迟区间告警阈值，单位毫秒。
+# 累计 P95 延迟区间告警阈值，单位毫秒
 latency_alert_ms: 250
 http:
-  # 管理页面及 API 监听地址。
+  # 管理页面及 API 监听地址
   listen: 0.0.0.0:8080
-  # HTTPS 证书和私钥路径，须同时填写。空值使用 HTTP。
+  # HTTPS 证书和私钥路径，须同时填写。空值使用 HTTP
   cert: ""
   key: ""
-  # 默认允许内网及回环来源。[] 表示不按来源过滤。
+  # 默认允许内网及回环来源。[] 表示不按来源过滤
   allowed_cidrs: [127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, "::1/128", "fc00::/7"]
-# 必填，填写后端名称和 API 地址。后端名称须与其自身配置一致。
+# 后端对接配置
 backends:
   - name: backend-1
     url: http://backend-1:8053
-# 网关列表默认空。后端和网关总数不超过 256。
-gateways: []
-# gateways:
-#   - name: gateway-1
-#     url: http://gateway-1:8054
+# 网关对接配置
+gateways:
+  - name: gateway-1
+    url: http://gateway-1:8054
+
+# 管理员密码，12 至 72 字节
+admin_password: "replace-with-your-admin-password"
 # 默认只有内置 admin。其他用户角色为 admin、operator 或 readonly。
 # 每个用户选择 password_hash 或 password_env，其中另一项留空。
 users: []
