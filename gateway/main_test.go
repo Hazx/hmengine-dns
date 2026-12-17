@@ -25,7 +25,7 @@ func TestHeartbeatAloneControlsStaleAndRecovery(t *testing.T) {
 				w.WriteHeader(503)
 				return
 			}
-			platform.JSON(w, 200, map[string]any{"healthy": true, "cluster_id": "one", "version": "1"})
+			platform.JSON(w, 200, map[string]any{"healthy": true, "cluster_id": "one", "version": "1", "query_acl": aclReport(0)})
 			return
 		}
 		queries.Add(1)
@@ -106,7 +106,7 @@ func TestRecoveryVersionInvalidatesUnexpiredCache(t *testing.T) {
 			w.WriteHeader(503)
 			return
 		}
-		platform.JSON(w, 200, map[string]any{"healthy": true, "cluster_id": "one", "version": fmt.Sprint(version.Load())})
+		platform.JSON(w, 200, map[string]any{"healthy": true, "cluster_id": "one", "version": fmt.Sprint(version.Load()), "query_acl": aclReport(0)})
 	}))
 	defer target.Close()
 	g, e := New(Config{InternalPassword: "123456789012345678901234", Name: "g", Backends: []platform.Node{{Name: "b", URL: target.URL}}, HTTP: platform.HTTPConfig{Listen: "127.0.0.1:0"}})

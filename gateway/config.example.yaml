@@ -18,8 +18,6 @@ cache_entries: 0
 max_inflight: 4096
 # 剩余 TTL 达到此值时预刷新，0s 关闭
 prefetch_before: 5s
-# 默认允许内网及回环来源。[] 表示所有来源
-allowed_cidrs: [127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, "::1/128", "fc00::/7"]
 # 后端对接配置
 backends:
   - name: backend-1

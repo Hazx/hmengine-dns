@@ -37,6 +37,8 @@ POST | `/api/cluster/voter` | 管理写入 | 增加或移除投票节点
 
 # 配置与版本
 
+心跳的 `query_acl` 包含 `revision`（DNS 数据修订号）和 `allowed_cidrs`（允许发起查询的客户端 CIDR 列表）。这两个字段与心跳中的解析数据版本来自同一份已应用的快照。`allowed_cidrs: []` 表示允许所有来源。网关通过签名心跳读取规则，并按所属集群应用最新已知修订号。
+
 程序版本与配置、DNS 数据版本分别管理。`/api/status` 的 `version` 返回程序版本；`/heartbeat` 的 `program_version` 返回程序版本，而 `version` 保持为解析数据版本，供网关判断缓存是否需要失效。
 
 先通过 `/api/state` 读取当前配置，以其 `revision` 为提交的 `expected`。`id` 为唯一操作标识，同一操作重试时保留 ID 和内容；`actor` 为操作人。控制器会使用当前登录用户名覆盖浏览器传入的操作人。

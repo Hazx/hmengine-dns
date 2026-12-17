@@ -558,7 +558,7 @@ function routing() {
   jsonSection(
     "允许查询的来源网段",
     "allowed_cidrs",
-    "空列表表示不按来源网段限制；实际访问仍受入口网络配置约束。",
+    "请使用 CIDR 格式填写，每行一项，例如 192.168.10.0/24。空列表允许所有来源。保存后由后端执行，网关通过心跳同步。",
   );
 }
 async function nodePage() {

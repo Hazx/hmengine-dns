@@ -51,7 +51,6 @@ docker run -d \
 `cache_entries` | 可选缓存总条数上限，`0` 时仅按预算控制 | 非负整数 | `0`
 `max_inflight` | 缓存未命中与预刷新并发上限 | 正整数 | `4096`
 `prefetch_before` | 缓存剩余 TTL 达阈值时后台刷新，0 禁用 | 时间字符串 | `5s`
-`allowed_cidrs` | 允许 DNS 查询的来源网段 | CIDR 列表 | 内网及回环
 `http.listen` | 管理监听地址 | IP:端口 | `0.0.0.0:8054`
 `http.cert` / `http.key` | HTTPS 证书及私钥 | 同时配置 | 空
 `http.allowed_cidrs` | 管理 API 允许的来源网段 | CIDR 列表 | 内网及回环

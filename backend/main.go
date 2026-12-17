@@ -227,7 +227,14 @@ func (b *Backend) Handler() http.Handler {
 		if !healthy {
 			status = 503
 		}
-		platform.JSON(w, status, map[string]any{"healthy": healthy, "name": b.Config.Name, "cluster_id": b.Config.ClusterID, "version": b.Engine.Version(), "program_version": Version})
+		state, version := b.Engine.StateWithVersion()
+		platform.JSON(w, status, map[string]any{
+			"healthy": healthy, "name": b.Config.Name, "cluster_id": b.Config.ClusterID,
+			"version": version, "program_version": Version,
+			"query_acl": map[string]any{
+				"revision": state.DNSRevision, "allowed_cidrs": append([]string{}, state.AllowedCIDRs...),
+			},
+		})
 	}))
 	mux.HandleFunc("GET /api/status", wrap(func(w http.ResponseWriter, r *http.Request) {
 		id, api := b.leader()

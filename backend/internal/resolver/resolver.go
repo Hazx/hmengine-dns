@@ -83,6 +83,10 @@ func (e *Engine) Version() string {
 	return ""
 }
 func (e *Engine) State() model.State { return e.index.Load().State }
+func (e *Engine) StateWithVersion() (model.State, string) {
+	i := e.index.Load()
+	return i.State, i.Version
+}
 func Key(q *dns.Msg, view string) string {
 	m := q.Copy()
 	m.Id = 0
