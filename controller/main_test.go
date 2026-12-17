@@ -96,6 +96,109 @@ func TestLoginBrandAndHistoryBounds(t *testing.T) {
 	}
 }
 
+func TestSessionIdleTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name, configured string
+		want             time.Duration
+	}{
+		{name: "default", want: 72 * time.Hour},
+		{name: "custom", configured: "30m", want: 30 * time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := New(Config{
+				AdminPassword:      "a-fixed-admin-password",
+				InternalPassword:   "secret-backend-token-12345678",
+				HTTP:               platform.HTTPConfig{Listen: "127.0.0.1:0"},
+				Backends:           []platform.Node{{Name: "backend-1", URL: "http://127.0.0.1:1"}},
+				SessionIdleTimeout: tc.configured,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			h := c.Handler()
+			request := func(method, path, body string, cookie *http.Cookie) *httptest.ResponseRecorder {
+				t.Helper()
+				r := httptest.NewRequest(method, "https://controller.test"+path, strings.NewReader(body))
+				r.Header.Set("Content-Type", "application/json")
+				if cookie != nil {
+					r.AddCookie(cookie)
+				}
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, r)
+				return w
+			}
+			checkDeadline := func(before time.Time, token string) {
+				t.Helper()
+				expires := c.sessions[token].Expires
+				if expires.Before(before.Add(tc.want)) || expires.After(time.Now().Add(tc.want)) {
+					t.Fatalf("会话到期时间 %v 与配置时长 %v 不符", expires, tc.want)
+				}
+			}
+			checkCookie := func(w *httptest.ResponseRecorder) *http.Cookie {
+				t.Helper()
+				cookies := w.Result().Cookies()
+				if w.Code != 200 || len(cookies) != 1 {
+					t.Fatalf("%d %s", w.Code, w.Body)
+				}
+				cookie := cookies[0]
+				if cookie.Name != "hm_dns" || cookie.MaxAge != int(tc.want/time.Second) ||
+					!cookie.HttpOnly || !cookie.Secure || cookie.SameSite != http.SameSiteStrictMode {
+					t.Fatalf("会话 Cookie 不符合配置: %v", cookie)
+				}
+				var info struct {
+					Remaining int64 `json:"idle_remaining_ms"`
+				}
+				if err := json.Unmarshal(w.Body.Bytes(), &info); err != nil || info.Remaining <= 0 ||
+					info.Remaining > tc.want.Milliseconds() {
+					t.Fatalf("剩余会话时长不正确: %s", w.Body)
+				}
+				return cookie
+			}
+
+			before := time.Now()
+			login := request("POST", "/api/login", `{"name":"admin","password":"a-fixed-admin-password"}`, nil)
+			cookie := checkCookie(login)
+			checkDeadline(before, cookie.Value)
+
+			s := c.sessions[cookie.Value]
+			s.Expires = time.Now().Add(time.Minute)
+			c.sessions[cookie.Value] = s
+			for _, path := range []string{"/api/me", "/api/history"} {
+				w := request("GET", path, "", cookie)
+				if w.Code != 200 || len(w.Result().Cookies()) != 0 || c.sessions[cookie.Value].Expires != s.Expires {
+					t.Fatalf("查询 %s 影响了会话期限: %d %s", path, w.Code, w.Body)
+				}
+			}
+			before = time.Now()
+			active := request("POST", "/api/session/activity", "", cookie)
+			if renewed := checkCookie(active); renewed.Value != cookie.Value {
+				t.Fatal("续期更换了会话标识")
+			}
+			checkDeadline(before, cookie.Value)
+
+			s.Expires = time.Now().Add(-time.Second)
+			c.sessions[cookie.Value] = s
+			expired := request("POST", "/api/session/activity", "", cookie)
+			if expired.Code != 401 || !strings.Contains(expired.Body.String(), "长时间未操作") ||
+				len(expired.Result().Cookies()) != 0 {
+				t.Fatalf("已到期会话发生续期: %d %s", expired.Code, expired.Body)
+			}
+			if _, ok := c.sessions[cookie.Value]; ok {
+				t.Fatal("已到期会话未回收")
+			}
+			if w := request("GET", "/api/me", "", cookie); w.Code != 401 {
+				t.Fatalf("旧会话仍可访问: %d %s", w.Code, w.Body)
+			}
+		})
+	}
+	for _, invalid := range []string{"3d", "0s", "-1s", "500ms"} {
+		if _, err := New(Config{SessionIdleTimeout: invalid}); err == nil ||
+			!strings.Contains(err.Error(), "session_idle_timeout") {
+			t.Errorf("无效时长 %q 未被拒绝: %v", invalid, err)
+		}
+	}
+}
+
 func TestCollectionFailureEmitsOneAlertAndRecovery(t *testing.T) {
 	var failed atomic.Bool
 	failed.Store(true)

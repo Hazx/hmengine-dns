@@ -55,6 +55,7 @@ docker run -d \
 `gateways` | 所有纳管网关，包含名称、URL | 节点列表 | 空
 `internal_password` | 与纳管网关、后端一致的内部连接密码 | 24 至 1024 字节 | 必填
 `admin_password` | 内置 admin 账户的登录密码 | 12 至 72 字节 | 必填
+`session_idle_timeout` | 登录后无操作的超时时长 | 至少 `1s`，可使用 `30m`、`24h` 等时长 | `72h`（3 天）
 `users` | 其他平台用户、角色和密码来源，不包含内置 admin | 用户列表 | 空
 
 
@@ -87,6 +88,8 @@ docker run --rm \
 ```
 
 将结果填入用户的 `password_hash`，不同时设置 `password_env`。登录使用 HttpOnly、SameSite=Strict 会话 Cookie，HTTPS 下增加 Secure。服务端检查角色，修改请求执行来源和内容类型检查。
+
+所有管理平台账号默认在连续 `72h`（3 天）未操作后退出。点击、键盘输入等主动操作会重新计时，页面自动刷新和指标轮询不会续期。会话到期后，需要重新登录。修改控制器配置中的 `session_idle_timeout` 并重启后生效。
 
 # 管理功能
 

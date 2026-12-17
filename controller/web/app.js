@@ -19,6 +19,11 @@ let user,
   current = "",
   timer,
   editing;
+let sessionDeadline = 0,
+  sessionTimer,
+  activityTimer,
+  lastActivityRequest = 0;
+const sessionTimeoutMessage = "长时间未操作，请重新登录";
 const pages = [
   ["overview", "◫", "运行总览"],
   ["records", "≡", "域名与记录"],
@@ -32,20 +37,25 @@ const pages = [
   ["backup", "↓", "备份与恢复"],
 ];
 async function api(path, options = {}) {
+  const requestingUser = user;
   const r = await fetch(path, {
     ...options,
     headers: { "Content-Type": "application/json", ...options.headers },
   });
-  if (r.status === 401 && path != "/api/login") {
-    showLogin();
-    throw Error("请重新登录");
-  }
   const text = await r.text();
   let value;
   try {
     value = JSON.parse(text);
   } catch {
     value = { error: text };
+  }
+  if (r.status === 401 && path !== "/api/login") {
+    const expired =
+      String(value.error || "").trim() === sessionTimeoutMessage ||
+      (requestingUser === user && user && Date.now() >= sessionDeadline);
+    const message = expired ? sessionTimeoutMessage : "请重新登录";
+    if (requestingUser === user) showLogin(expired || user ? message : "");
+    throw Error(message);
   }
   if (!r.ok) throw Error(value.error || `请求失败 ${r.status}`);
   return value;
@@ -115,10 +125,60 @@ function badge(text, good) {
     "badge " + (good === true ? "good" : good === false ? "bad" : ""),
   );
 }
-function showLogin() {
+function showLogin(message = "") {
+  user = undefined;
+  sessionDeadline = 0;
+  lastActivityRequest = 0;
+  clearTimeout(sessionTimer);
+  clearTimeout(activityTimer);
+  activityTimer = undefined;
+  $("#editor").close();
+  $("#login-error").textContent = message;
   $("#login").hidden = false;
   $("#app").hidden = true;
   clearInterval(timer);
+}
+function scheduleSessionCheck(delay) {
+  clearTimeout(sessionTimer);
+  sessionTimer = setTimeout(checkSession, Math.min(delay, 2147483647));
+}
+function updateSessionDeadline(info) {
+  sessionDeadline = Math.max(sessionDeadline, Date.now() + info.idle_remaining_ms);
+  scheduleSessionCheck(sessionDeadline - Date.now());
+}
+async function checkSession() {
+  const currentUser = user;
+  if (!currentUser) return;
+  if (Date.now() < sessionDeadline) {
+    scheduleSessionCheck(sessionDeadline - Date.now());
+    return;
+  }
+  try {
+    const info = await api("/api/me");
+    if (user === currentUser) updateSessionDeadline(info);
+  } catch {
+    if (user === currentUser) scheduleSessionCheck(5000);
+  }
+}
+async function sendActivity() {
+  activityTimer = undefined;
+  const currentUser = user;
+  if (!currentUser) return;
+  lastActivityRequest = Date.now();
+  try {
+    const info = await api("/api/session/activity", { method: "POST" });
+    if (user === currentUser) updateSessionDeadline(info);
+  } catch {
+    // 网络错误时，下次实际操作会重新报告活动。
+  }
+}
+function reportActivity(event) {
+  if (!event.isTrusted || !user || $("#app").hidden || event.target.closest?.("#logout")) return;
+  if (activityTimer !== undefined) return;
+  const now = Date.now();
+  const delay = sessionDeadline - now > 1000 ? lastActivityRequest + 1000 - now : 0;
+  if (delay > 0) activityTimer = setTimeout(sendActivity, delay);
+  else void sendActivity();
 }
 async function boot() {
   const brand = await api("/api/brand");
@@ -133,10 +193,11 @@ async function boot() {
     user = await api("/api/me");
     await start();
   } catch {
-    showLogin();
+    if (user) showLogin();
   }
 }
 async function start() {
+  updateSessionDeadline(user);
   nodes = await api("/api/nodes");
   current = nodes.backends.some((n) => n.name === current)
     ? current
@@ -898,6 +959,7 @@ $("#login-form").onsubmit = async (e) => {
       method: "POST",
       body: JSON.stringify(Object.fromEntries(new FormData(e.target))),
     });
+    $("#login-error").textContent = "";
     e.target.reset();
     await start();
   } catch (err) {
@@ -905,6 +967,8 @@ $("#login-form").onsubmit = async (e) => {
   }
 };
 $("#logout").onclick = async () => {
+  clearTimeout(activityTimer);
+  activityTimer = undefined;
   await api("/api/logout", { method: "POST", body: "{}" });
   showLogin();
 };
@@ -915,6 +979,12 @@ $("#backend").onchange = () => {
 };
 $("#close-dialog").onclick = $("#cancel-dialog").onclick = () =>
   $("#editor").close();
+for (const event of ["pointerdown", "keydown", "input", "wheel"]) {
+  document.addEventListener(event, reportActivity, { capture: true, passive: true });
+}
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && user && Date.now() >= sessionDeadline) scheduleSessionCheck(0);
+});
 boot().catch((e) => {
   $("#login-error").textContent = e.message;
 });

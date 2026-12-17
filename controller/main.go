@@ -38,17 +38,18 @@ type User struct {
 	PasswordEnv  string `yaml:"password_env" json:"-"`
 }
 type Config struct {
-	AdminPassword    string              `yaml:"admin_password" json:"-"`
-	InternalPassword string              `yaml:"internal_password" json:"-"`
-	Remark           string              `yaml:"platform_remark"`
-	HTTP             platform.HTTPConfig `yaml:"http"`
-	Backends         []platform.Node     `yaml:"backends"`
-	Gateways         []platform.Node     `yaml:"gateways"`
-	Users            []User              `yaml:"users"`
-	Retention        time.Duration       `yaml:"history_retention"`
-	Interval         time.Duration       `yaml:"collect_interval"`
-	ErrorThreshold   float64             `yaml:"error_rate_threshold"`
-	LatencyThreshold float64             `yaml:"latency_alert_ms"`
+	AdminPassword      string              `yaml:"admin_password" json:"-"`
+	InternalPassword   string              `yaml:"internal_password" json:"-"`
+	Remark             string              `yaml:"platform_remark"`
+	HTTP               platform.HTTPConfig `yaml:"http"`
+	Backends           []platform.Node     `yaml:"backends"`
+	Gateways           []platform.Node     `yaml:"gateways"`
+	Users              []User              `yaml:"users"`
+	SessionIdleTimeout string              `yaml:"session_idle_timeout"`
+	Retention          time.Duration       `yaml:"history_retention"`
+	Interval           time.Duration       `yaml:"collect_interval"`
+	ErrorThreshold     float64             `yaml:"error_rate_threshold"`
+	LatencyThreshold   float64             `yaml:"latency_alert_ms"`
 }
 type Sample struct {
 	Time      time.Time      `json:"time"`
@@ -63,22 +64,37 @@ type session struct {
 	Role    string
 	Expires time.Time
 }
+
+func (s session) status() map[string]any {
+	return map[string]any{
+		"name": s.User, "role": s.Role, "idle_remaining_ms": max(0, time.Until(s.Expires).Milliseconds()),
+	}
+}
+
 type attempt struct {
 	Count int
 	Start time.Time
 }
 type Controller struct {
-	Config   Config
-	Client   *http.Client
-	mu       sync.Mutex
-	sessions map[string]session
-	attempts map[string]attempt
-	history  map[string][]Sample
-	events   []map[string]any
-	alerts   map[string]bool
+	Config             Config
+	Client             *http.Client
+	mu                 sync.Mutex
+	sessions           map[string]session
+	sessionIdleTimeout time.Duration
+	attempts           map[string]attempt
+	history            map[string][]Sample
+	events             []map[string]any
+	alerts             map[string]bool
 }
 
 func New(c Config) (*Controller, error) {
+	if c.SessionIdleTimeout == "" {
+		c.SessionIdleTimeout = "72h"
+	}
+	idleTimeout, err := time.ParseDuration(c.SessionIdleTimeout)
+	if err != nil || idleTimeout < time.Second {
+		return nil, errors.New("session_idle_timeout 必须为至少 1s 的时长")
+	}
 	if c.ErrorThreshold == 0 {
 		c.ErrorThreshold = .05
 	}
@@ -147,7 +163,21 @@ func New(c Config) (*Controller, error) {
 			seen[node.Name] = true
 		}
 	}
-	return &Controller{Config: c, Client: &http.Client{Timeout: 5 * time.Second, Transport: platform.NewTransport(c.InternalPassword, &http.Transport{MaxIdleConns: 256, MaxIdleConnsPerHost: 8, IdleConnTimeout: 60 * time.Second}), CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return errors.New("不跟随节点重定向") }}, sessions: map[string]session{}, attempts: map[string]attempt{}, history: map[string][]Sample{}, events: []map[string]any{}}, nil
+	return &Controller{
+		Config: c,
+		Client: &http.Client{
+			Timeout: 5 * time.Second,
+			Transport: platform.NewTransport(c.InternalPassword, &http.Transport{
+				MaxIdleConns: 256, MaxIdleConnsPerHost: 8, IdleConnTimeout: 60 * time.Second,
+			}),
+			CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return errors.New("不跟随节点重定向") },
+		},
+		sessionIdleTimeout: idleTimeout,
+		sessions:           map[string]session{},
+		attempts:           map[string]attempt{},
+		history:            map[string][]Sample{},
+		events:             []map[string]any{},
+	}, nil
 }
 func (c *Controller) node(name string) (platform.Node, bool) {
 	for _, g := range [][]platform.Node{c.Config.Backends, c.Config.Gateways} {
@@ -204,9 +234,11 @@ func (c *Controller) Handler() http.Handler {
 		http.SetCookie(w, &http.Cookie{Name: "hm_dns", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
 		platform.JSON(w, 200, map[string]bool{"ok": true})
 	}))
-	mux.HandleFunc("GET /api/me", c.auth("read", func(w http.ResponseWriter, r *http.Request, s session) {
-		platform.JSON(w, 200, map[string]string{"name": s.User, "role": s.Role})
-	}))
+	sessionStatus := func(w http.ResponseWriter, r *http.Request, s session) {
+		platform.JSON(w, 200, s.status())
+	}
+	mux.HandleFunc("GET /api/me", c.auth("read", sessionStatus))
+	mux.HandleFunc("POST /api/session/activity", c.withSession("read", true, sessionStatus))
 	mux.HandleFunc("GET /api/nodes", c.auth("read", func(w http.ResponseWriter, r *http.Request, s session) {
 		platform.JSON(w, 200, map[string]any{"backends": c.Config.Backends, "gateways": c.Config.Gateways})
 	}))
@@ -248,6 +280,10 @@ func (c *Controller) Handler() http.Handler {
 	})
 }
 func (c *Controller) auth(action string, h func(http.ResponseWriter, *http.Request, session)) http.HandlerFunc {
+	return c.withSession(action, false, h)
+}
+
+func (c *Controller) withSession(action string, renew bool, h func(http.ResponseWriter, *http.Request, session)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		cookie, e := r.Cookie("hm_dns")
 		if e != nil {
@@ -255,19 +291,44 @@ func (c *Controller) auth(action string, h func(http.ResponseWriter, *http.Reque
 			return
 		}
 		c.mu.Lock()
+		now := time.Now()
 		s, ok := c.sessions[cookie.Value]
-		c.mu.Unlock()
-		if !ok || time.Now().After(s.Expires) {
+		if !ok {
+			c.mu.Unlock()
 			http.Error(w, "登录已失效", 401)
 			return
 		}
+		if !now.Before(s.Expires) {
+			delete(c.sessions, cookie.Value)
+			c.mu.Unlock()
+			http.Error(w, "长时间未操作，请重新登录", 401)
+			return
+		}
 		if !platform.Can(s.Role, action) {
+			c.mu.Unlock()
 			http.Error(w, "权限不足", 403)
 			return
+		}
+		if renew {
+			s.Expires = now.Add(c.sessionIdleTimeout)
+			c.sessions[cookie.Value] = s
+		}
+		c.mu.Unlock()
+		if renew {
+			c.setSessionCookie(w, r, cookie.Value)
 		}
 		h(w, r, s)
 	}
 }
+
+func (c *Controller) setSessionCookie(w http.ResponseWriter, r *http.Request, token string) {
+	maxAge := int((c.sessionIdleTimeout-1)/time.Second) + 1
+	http.SetCookie(w, &http.Cookie{
+		Name: "hm_dns", Value: token, Path: "/", MaxAge: maxAge,
+		HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode,
+	})
+}
+
 func (c *Controller) login(w http.ResponseWriter, r *http.Request) {
 	ip := platform.IP(r.RemoteAddr).String()
 	c.mu.Lock()
@@ -305,8 +366,9 @@ func (c *Controller) login(w http.ResponseWriter, r *http.Request) {
 			}
 			token := hex.EncodeToString(raw)
 			c.mu.Lock()
+			now := time.Now()
 			for k, s := range c.sessions {
-				if time.Now().After(s.Expires) {
+				if !now.Before(s.Expires) {
 					delete(c.sessions, k)
 				}
 			}
@@ -315,10 +377,11 @@ func (c *Controller) login(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "会话数量已达上限", 503)
 				return
 			}
-			c.sessions[token] = session{u.Name, u.Role, time.Now().Add(8 * time.Hour)}
+			s := session{User: u.Name, Role: u.Role, Expires: now.Add(c.sessionIdleTimeout)}
+			c.sessions[token] = s
 			c.mu.Unlock()
-			http.SetCookie(w, &http.Cookie{Name: "hm_dns", Value: token, Path: "/", MaxAge: 28800, HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode})
-			platform.JSON(w, 200, map[string]string{"name": u.Name, "role": u.Role})
+			c.setSessionCookie(w, r, token)
+			platform.JSON(w, 200, s.status())
 			return
 		}
 	}

@@ -29,6 +29,8 @@ gateways:
 
 # 管理员密码，12 至 72 字节
 admin_password: "replace-with-your-admin-password"
+# 登录后无操作的超时时间，默认 72h（3 天），最短 1s；例如 30m、24h
+session_idle_timeout: 72h
 # 默认只有内置 admin。其他用户角色为 admin、operator 或 readonly。
 # 每个用户选择 password_hash 或 password_env，其中另一项留空。
 users: []
