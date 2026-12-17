@@ -60,11 +60,59 @@ async function api(path, options = {}) {
   if (!r.ok) throw Error(value.error || `请求失败 ${r.status}`);
   return value;
 }
-function notice(text, error = false) {
-  const box = $("#notice");
-  box.hidden = false;
-  box.className = error ? "error" : "";
-  box.textContent = text;
+const messagePopup = $("#message");
+const messageText = $("#message-text");
+let messageTimer = null,
+  messageFadeTimer = null,
+  messageRemaining = 0,
+  messageStarted = 0;
+
+function clearMessageTimers() {
+  clearTimeout(messageTimer);
+  clearTimeout(messageFadeTimer);
+  messageTimer = messageFadeTimer = null;
+}
+function closeMessage() {
+  clearMessageTimers();
+  messageRemaining = 0;
+  messagePopup.hidden = true;
+  messagePopup.classList.remove("leaving");
+  messageText.textContent = "";
+}
+function fadeMessage() {
+  messageTimer = null;
+  messageRemaining = 0;
+  messagePopup.classList.add("leaving");
+  messageFadeTimer = setTimeout(closeMessage, 250);
+}
+function resumeMessage() {
+  if (messagePopup.hidden || messageTimer !== null || messageFadeTimer !== null) return;
+  messageStarted = performance.now();
+  messageTimer = setTimeout(fadeMessage, messageRemaining);
+}
+function pauseMessage() {
+  if (messagePopup.hidden) return;
+  if (messageTimer !== null) {
+    messageRemaining = Math.max(0, messageRemaining - (performance.now() - messageStarted));
+  }
+  clearMessageTimers();
+  messagePopup.classList.remove("leaving");
+}
+function syncMessageSurface() {
+  const editor = $("#editor");
+  const parent = editor.open ? editor : document.body;
+  if (messagePopup.parentElement !== parent) parent.append(messagePopup);
+}
+function notice(text, success = false) {
+  clearMessageTimers();
+  syncMessageSurface();
+  messageText.textContent = text;
+  messagePopup.className = success ? "success" : "";
+  messagePopup.hidden = false;
+  messageRemaining = 5000;
+  if (!matchMedia("(any-hover: hover)").matches || !messagePopup.matches(":hover")) {
+    resumeMessage();
+  }
 }
 function nodeAPI(path, options = {}, node = current) {
   return api("/api/node?" + new URLSearchParams({ node, path }), options);
@@ -81,7 +129,7 @@ function button(text, fn, cls) {
   b.onclick = () =>
     Promise.resolve()
       .then(fn)
-      .catch((e) => notice(e.message, true));
+      .catch((e) => notice(e.message));
   return b;
 }
 function panel(title, actions = []) {
@@ -133,10 +181,10 @@ function showLogin(message = "") {
   clearTimeout(activityTimer);
   activityTimer = undefined;
   $("#editor").close();
-  $("#login-error").textContent = message;
   $("#login").hidden = false;
   $("#app").hidden = true;
   clearInterval(timer);
+  if (message) notice(message);
 }
 function scheduleSessionCheck(delay) {
   clearTimeout(sessionTimer);
@@ -192,8 +240,8 @@ async function boot() {
   try {
     user = await api("/api/me");
     await start();
-  } catch {
-    if (user) showLogin();
+  } catch (err) {
+    if (user) showLogin(err.message);
   }
 }
 async function start() {
@@ -228,7 +276,7 @@ async function start() {
       history = await api("/api/history");
       if (page === "overview") render();
     } catch (e) {
-      notice(e.message, true);
+      notice(e.message);
     }
   }, 10000);
 }
@@ -510,6 +558,7 @@ function openEditor(recordLayout = false) {
   const editor = $("#editor");
   editor.classList.toggle("record-dialog", recordLayout);
   editor.showModal();
+  syncMessageSurface();
   if (recordLayout) editor.scrollTop = 0;
 }
 function recordEditor(record) {
@@ -648,7 +697,7 @@ function recordEditor(record) {
       await save(next);
       $("#editor").close();
     } catch (err) {
-      notice(err.message, true);
+      notice(err.message);
     }
   };
   openEditor(true);
@@ -661,7 +710,7 @@ async function save(next) {
   if (!confirm(`本次将修改 ${preview.changes?.length || 0} 项内容。确认保存？`))
     return;
   await writeState(next, state.revision);
-  notice("配置已提交，后端会同步更新解析数据。");
+  notice("配置已提交，后端会同步更新解析数据。", true);
   await refresh();
 }
 async function writeState(next, expected, node) {
@@ -735,7 +784,7 @@ async function nodePage() {
               { method: "POST", body: JSON.stringify({ id: newID(), action }) },
               node.name,
             );
-            notice(node.name + "：" + JSON.stringify(result));
+            notice(node.name + "：" + JSON.stringify(result), true);
           }),
         );
     }
@@ -743,7 +792,7 @@ async function nodePage() {
       actions.append(
         button("查看缓存", async () => {
           const cache = await nodeAPI("/api/cache", {}, node.name);
-          notice(`${node.name} 缓存列表已加载`);
+          notice(`${node.name} 缓存列表已加载`, true);
           const view = panel(node.name + " · 缓存");
           view.append(el("pre", JSON.stringify(cache, null, 2)));
           $("#content").append(view);
@@ -757,7 +806,7 @@ async function nodePage() {
             { method: "POST", body: JSON.stringify({ zone }) },
             node.name,
           );
-          notice(node.name + "：已清理 " + result.cleared + " 条缓存");
+          notice(node.name + "：已清理 " + result.cleared + " 条缓存", true);
         }),
       );
     }
@@ -800,7 +849,7 @@ function diagnose() {
       });
       out.textContent = `耗时 ${result.elapsed_ms.toFixed(2)} ms · ${result.rcode}\n\n${result.response}`;
     } catch (err) {
-      out.textContent = err.message;
+      notice(err.message);
     }
   };
   p.append(f, out);
@@ -828,7 +877,7 @@ async function audit() {
     detail.append(summary, el("pre", JSON.stringify(events, null, 2)));
     p.append(detail);
   } catch (err) {
-    p.append(el("p", err.message, "help"));
+    notice(err.message);
   }
 }
 function backup() {
@@ -871,9 +920,6 @@ function backupRestoreCard(target) {
   const fileRow = el("div", undefined, "backup-file");
   fileRow.append(input, picker, filename);
 
-  const status = el("p", "", "backup-status");
-  status.setAttribute("role", "status");
-  status.hidden = true;
   const summary = el("div", undefined, "backup-summary");
   const apply = button("确认恢复", restore, "danger");
   const result = el("div", undefined, "backup-preview");
@@ -884,20 +930,14 @@ function backupRestoreCard(target) {
   card.append(
     el("h2", "恢复备份"),
     el("p", "选择备份文件，校验通过后查看变更，再确认恢复。", "backup-help"),
-    fileRow, check, status, result,
+    fileRow, check, result,
   );
 
   let draft = null;
   const active = () => card.isConnected && current === target;
-  function showStatus(message, failed = false) {
-    status.textContent = message;
-    status.classList.toggle("error", failed);
-    status.hidden = !message;
-  }
   function clearPreview() {
     draft = null;
     result.hidden = true;
-    showStatus("");
   }
   function setBusy(busy) {
     input.disabled = picker.disabled = busy;
@@ -938,7 +978,7 @@ function backupRestoreCard(target) {
       apply.hidden = !draft;
       result.hidden = false;
     } catch (err) {
-      if (active()) showStatus("校验失败：" + err.message, true);
+      if (active()) notice("校验失败：" + err.message);
     } finally {
       check.textContent = "校验并预览";
       setBusy(false);
@@ -954,7 +994,7 @@ function backupRestoreCard(target) {
     } catch (err) {
       clearPreview();
       if (active())
-        showStatus("恢复失败：" + err.message + "。请重新校验并预览。", true);
+        notice("恢复失败：" + err.message + "。请重新校验并预览。");
       return;
     } finally {
       apply.textContent = "确认恢复";
@@ -962,11 +1002,11 @@ function backupRestoreCard(target) {
     }
     clearPreview();
     if (!active()) return;
-    notice("备份已恢复，后端会同步更新解析数据。");
+    notice("备份已恢复，后端会同步更新解析数据。", true);
     try {
       await refresh();
     } catch (err) {
-      showStatus("备份已恢复，页面刷新失败：" + err.message, true);
+      notice("备份已恢复，页面刷新失败：" + err.message);
     }
   }
   return card;
@@ -1003,32 +1043,53 @@ $("#login-form").onsubmit = async (e) => {
       method: "POST",
       body: JSON.stringify(Object.fromEntries(new FormData(e.target))),
     });
-    $("#login-error").textContent = "";
+    closeMessage();
     e.target.reset();
     await start();
   } catch (err) {
-    $("#login-error").textContent = err.message;
+    notice(err.message);
   }
 };
 $("#logout").onclick = async () => {
   clearTimeout(activityTimer);
   activityTimer = undefined;
-  await api("/api/logout", { method: "POST", body: "{}" });
-  showLogin();
+  try {
+    await api("/api/logout", { method: "POST", body: "{}" });
+    showLogin();
+  } catch (err) {
+    notice(err.message);
+  }
 };
-$("#reload").onclick = () => refresh().catch((e) => notice(e.message, true));
+$("#reload").onclick = () => refresh().catch((e) => notice(e.message));
 $("#backend").onchange = () => {
   current = $("#backend").value;
-  refresh().catch((e) => notice(e.message, true));
+  refresh().catch((e) => notice(e.message));
 };
 $("#close-dialog").onclick = $("#cancel-dialog").onclick = () =>
   $("#editor").close();
+$("#editor").addEventListener("close", syncMessageSurface);
+$("#message-close").onclick = closeMessage;
+messagePopup.addEventListener("pointerenter", (event) => {
+  if (event.pointerType !== "touch") pauseMessage();
+});
+messagePopup.addEventListener("pointerleave", resumeMessage);
+let invalidField;
+document.addEventListener("invalid", (event) => {
+  event.preventDefault();
+  if (invalidField) return;
+  invalidField = event.target;
+  setTimeout(() => {
+    const field = invalidField;
+    invalidField = undefined;
+    if (!field.isConnected || field.validity.valid) return;
+    field.focus();
+    notice(field.validationMessage);
+  }, 0);
+}, true);
 for (const event of ["pointerdown", "keydown", "input", "wheel"]) {
   document.addEventListener(event, reportActivity, { capture: true, passive: true });
 }
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && user && Date.now() >= sessionDeadline) scheduleSessionCheck(0);
 });
-boot().catch((e) => {
-  $("#login-error").textContent = e.message;
-});
+boot().catch((e) => notice(e.message));

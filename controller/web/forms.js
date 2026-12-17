@@ -146,7 +146,7 @@ window.DNSForms = {
         await save(next);
         $("#editor").close();
       } catch (err) {
-        notice(err.message, true);
+        notice(err.message);
       }
     };
     openEditor();
@@ -196,7 +196,7 @@ window.DNSForms = {
             ];
             await save(next);
           } catch (err) {
-            notice(err.message, true);
+            notice(err.message);
           }
         };
         input.click();
@@ -261,7 +261,7 @@ window.DNSForms = {
         await save(next);
         $("#editor").close();
       } catch (err) {
-        notice(err.message, true);
+        notice(err.message);
       }
     };
     openEditor();

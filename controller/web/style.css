@@ -144,10 +144,6 @@ small {
   margin: 14px 0 0;
   text-align: center;
 }
-#login-error {
-  color: #b34e56;
-  margin-top: 12px;
-}
 aside {
   position: fixed;
   width: 226px;
@@ -470,16 +466,79 @@ pre {
   transform: rotate(45deg);
   background: inherit;
 }
-#notice {
-  background: #edf0ff;
-  color: #4656bf;
-  border-radius: 7px;
-  padding: 12px 16px;
-  margin-bottom: 18px;
+#message {
+  position: fixed;
+  top: 24px;
+  right: 24px;
+  z-index: 1000;
+  width: max-content;
+  max-width: calc((100vw - 210px) * 2 / 3);
+  padding: 16px 42px 16px 18px;
+  border: 1px solid #dbb979;
+  border-radius: 9px;
+  background: #fff7e8;
+  color: #825d25;
+  box-shadow: 0 8px 28px #23314a24;
+  animation: message-in 0.2s ease-out both;
 }
-#notice.error {
-  background: #fff0ee;
-  color: #ad4f48;
+#message-text {
+  display: block;
+  max-height: calc(100vh - 82px);
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+#message-close {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font-size: 22px;
+  line-height: 1;
+}
+#message-close:hover {
+  background: #0000000d;
+}
+#message.success {
+  background: #edf9f3;
+  border-color: #b7dfca;
+  color: #276648;
+}
+#message.leaving {
+  animation: message-out 0.25s ease-in both;
+}
+@keyframes message-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes message-out {
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 0; transform: translateY(-6px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #message,
+  #message.leaving {
+    animation: none;
+  }
+}
+@media (max-width: 640px) {
+  #message {
+    top: 12px;
+    right: 12px;
+    max-width: calc(100vw - 24px);
+  }
+  #message-text {
+    max-height: calc(100vh - 58px);
+  }
 }
 footer {
   display: flex;
@@ -593,17 +652,12 @@ dialog::backdrop {
   color: var(--muted);
   overflow-wrap: anywhere;
 }
-.backup-status,
 .backup-preview {
   margin: 14px 0 0;
   padding: 12px;
   border-radius: 8px;
   background: #f7f8fc;
   overflow-wrap: anywhere;
-}
-.backup-status.error {
-  color: #922d40;
-  background: #fdf0f1;
 }
 .backup-counts {
   display: grid;

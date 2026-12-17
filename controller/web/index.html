@@ -25,7 +25,6 @@
             <input name="password" type="password" required autocomplete="current-password" />
           </label>
           <button class="primary" type="submit">登录管理平台</button>
-          <p id="login-error" role="alert"></p>
         </form>
         <p id="login-version" class="muted"></p>
       </div>
@@ -50,7 +49,6 @@
             ><button id="reload">刷新</button>
           </div>
         </header>
-        <div id="notice" role="status" hidden></div>
         <section id="content"></section>
         <footer>
           <span>HMengine-DNS · <span id="platform-version"></span></span>
@@ -71,5 +69,9 @@
         </div>
       </form>
     </dialog>
+    <div id="message" hidden>
+      <span id="message-text" role="status" aria-live="polite" aria-atomic="true"></span>
+      <button id="message-close" type="button" aria-label="关闭提示" title="关闭提示">×</button>
+    </div>
   </body>
 </html>
