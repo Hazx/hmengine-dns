@@ -151,7 +151,7 @@ async function start() {
     }),
   );
   $("#backend").value = current;
-  $("#identity").textContent = `${user.name} · ${user.role}`;
+  $("#identity").textContent = user.name;
   $("#nav").replaceChildren(
     ...pages.map(([id, icon, title]) => {
       const b = button("", () => navigate(id));
