@@ -437,6 +437,80 @@ dialog::backdrop {
   color: var(--muted);
   max-width: 800px;
 }
+.backup-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr));
+  align-items: start;
+  gap: 16px;
+  max-width: 980px;
+}
+.backup-card {
+  min-width: 0;
+  min-height: 210px;
+  margin: 0;
+}
+.backup-card h2 {
+  margin-bottom: 8px;
+}
+.backup-help {
+  color: var(--muted);
+  margin-bottom: 16px;
+}
+.backup-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border: 1px dashed #dce1ec;
+  border-radius: 8px;
+  background: #f7f8fc;
+}
+.backup-filename {
+  flex: 1 1 8em;
+  min-width: 0;
+  margin: 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.backup-status,
+.backup-preview {
+  margin: 14px 0 0;
+  padding: 12px;
+  border-radius: 8px;
+  background: #f7f8fc;
+  overflow-wrap: anywhere;
+}
+.backup-status.error {
+  color: #922d40;
+  background: #fdf0f1;
+}
+.backup-counts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 10px 0 12px;
+}
+.backup-counts div {
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: white;
+}
+.backup-counts dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+.backup-counts dd {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.backup-preview .backup-help {
+  margin: 8px 0;
+}
 .inline-form {
   display: flex;
   gap: 12px;
@@ -528,6 +602,9 @@ canvas {
   }
   .panel {
     padding: 16px;
+  }
+  .backup-card {
+    min-height: 0;
   }
   .form-grid {
     grid-template-columns: 1fr;

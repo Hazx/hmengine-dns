@@ -528,17 +528,24 @@ async function save(next) {
   });
   if (!confirm(`本次将修改 ${preview.changes?.length || 0} 项内容。确认保存？`))
     return;
-  await nodeAPI("/api/state", {
-    method: "PUT",
-    body: JSON.stringify({
-      id: newID(),
-      expected: state.revision,
-      time: Math.floor(Date.now() / 1000),
-      state: next,
-    }),
-  });
+  await writeState(next, state.revision);
   notice("配置已提交，后端会同步更新解析数据。");
   await refresh();
+}
+async function writeState(next, expected, node) {
+  await nodeAPI(
+    "/api/state",
+    {
+      method: "PUT",
+      body: JSON.stringify({
+        id: newID(),
+        expected,
+        time: Math.floor(Date.now() / 1000),
+        state: next,
+      }),
+    },
+    node,
+  );
 }
 function jsonDialog(title, key) {
   DNSForms.dialog(title, key);
@@ -693,17 +700,13 @@ async function audit() {
   }
 }
 function backup() {
-  const p = panel("配置备份与恢复");
-  p.append(
-    el(
-      "p",
-      "备份包含公共配置、域名数据与分类备注。节点专属配置分别管理。恢复前显示变更预览，并校验当前版本。",
-      "help",
-    ),
-  );
-  p.append(
+  const grid = el("div", undefined, "backup-grid");
+  const download = el("section", undefined, "panel backup-card");
+  download.append(
+    el("h2", "导出备份"),
+    el("p", "下载公共配置、域名记录与分类备注。节点专属配置需另行备份。", "backup-help"),
     button(
-      "导出备份",
+      "下载 JSON 备份",
       async () => {
         const data = await nodeAPI("/api/backup");
         const blob = new Blob([JSON.stringify(data, null, 2)], {
@@ -718,33 +721,148 @@ function backup() {
       "primary",
     ),
   );
+  grid.append(download);
   if (editable()) {
-    const input = el("input");
-    input.type = "file";
-    input.accept = ".json";
-    input.onchange = async () => {
-      try {
-        const backup = JSON.parse(await input.files[0].text());
-        if (
-          backup.format !== "hmengine-dns/1" ||
-          !backup.state ||
-          !backup.sha256
-        )
-          throw Error("备份格式无效");
-        const checked = await nodeAPI("/api/backup/preview", {
-          method: "POST",
-          body: JSON.stringify(backup),
-        });
-        await save(checked.state);
-      } catch (err) {
-        notice(err.message, true);
-      }
-    };
-    const label = el("label", "导入备份并预览");
-    label.append(input);
-    p.append(label);
+    grid.append(backupRestoreCard(current));
   }
-  $("#content").append(p);
+  $("#content").append(grid);
+}
+function backupRestoreCard(target) {
+  const card = el("section", undefined, "panel backup-card");
+  const input = el("input");
+  input.type = "file";
+  input.accept = ".json,application/json";
+  input.hidden = true;
+  const picker = button("选择 JSON 文件", () => input.click());
+  const filename = el("p", "未选择文件", "backup-filename");
+  filename.setAttribute("aria-live", "polite");
+  const fileRow = el("div", undefined, "backup-file");
+  fileRow.append(input, picker, filename);
+
+  const status = el("p", "", "backup-status");
+  status.setAttribute("role", "status");
+  status.hidden = true;
+  const summary = el("div", undefined, "backup-summary");
+  const apply = button("确认恢复", restore, "danger");
+  const result = el("div", undefined, "backup-preview");
+  result.hidden = true;
+  result.append(summary, apply);
+  const check = button("校验并预览", preview, "primary");
+  check.disabled = true;
+  card.append(
+    el("h2", "恢复备份"),
+    el("p", "选择备份文件，校验通过后查看变更，再确认恢复。", "backup-help"),
+    fileRow, check, status, result,
+  );
+
+  let draft = null;
+  const active = () => card.isConnected && current === target;
+  function showStatus(message, failed = false) {
+    status.textContent = message;
+    status.classList.toggle("error", failed);
+    status.hidden = !message;
+  }
+  function clearPreview() {
+    draft = null;
+    result.hidden = true;
+    showStatus("");
+  }
+  function setBusy(busy) {
+    input.disabled = picker.disabled = busy;
+    check.disabled = busy || !input.files.length;
+    apply.disabled = busy || !draft;
+  }
+  input.onchange = () => {
+    clearPreview();
+    filename.textContent = input.files[0]?.name || "未选择文件";
+    setBusy(false);
+  };
+
+  async function preview() {
+    const file = input.files[0];
+    if (!file || !active() || check.disabled) return;
+    clearPreview();
+    setBusy(true);
+    check.textContent = "正在校验…";
+    try {
+      let data;
+      try {
+        data = JSON.parse(await file.text());
+      } catch {
+        throw Error("无法读取备份。请选择有效的 JSON 文件。");
+      }
+      if (data?.format !== "hmengine-dns/1" || !data.state || !data.sha256)
+        throw Error("备份格式无效。请选择从 HMengine-DNS 导出的备份。");
+
+      const baseline = await nodeAPI("/api/state", {}, target);
+      const verified = await nodeAPI("/api/backup/preview", {
+        method: "POST",
+        body: JSON.stringify(data),
+      }, target);
+      if (!active()) return;
+      const changes = verified.changes || [];
+      if (changes.length) draft = { state: verified.state, expected: baseline.revision };
+      summary.replaceChildren(backupChanges(changes, target));
+      apply.hidden = !draft;
+      result.hidden = false;
+    } catch (err) {
+      if (active()) showStatus("校验失败：" + err.message, true);
+    } finally {
+      check.textContent = "校验并预览";
+      setBusy(false);
+    }
+  }
+
+  async function restore() {
+    if (!draft || !active() || apply.disabled) return;
+    setBusy(true);
+    apply.textContent = "正在恢复…";
+    try {
+      await writeState(draft.state, draft.expected, target);
+    } catch (err) {
+      clearPreview();
+      if (active())
+        showStatus("恢复失败：" + err.message + "。请重新校验并预览。", true);
+      return;
+    } finally {
+      apply.textContent = "确认恢复";
+      setBusy(false);
+    }
+    clearPreview();
+    if (!active()) return;
+    notice("备份已恢复，后端会同步更新解析数据。");
+    try {
+      await refresh();
+    } catch (err) {
+      showStatus("备份已恢复，页面刷新失败：" + err.message, true);
+    }
+  }
+  return card;
+}
+function backupChanges(changes, target) {
+  const contents = el("div");
+  if (!changes.length) {
+    contents.append(el("strong", "备份和当前配置一致"), el("p", "没有需要恢复的变更。", "backup-help"));
+    return contents;
+  }
+  const stats = { 新增: 0, 修改: 0, 删除: 0 };
+  for (const { before, after } of changes) {
+    if (!before && after) stats.新增++;
+    else if (before && !after) stats.删除++;
+    else stats.修改++;
+  }
+  const list = el("dl", undefined, "backup-counts");
+  for (const [label, count] of Object.entries(stats)) {
+    const item = el("div");
+    item.append(el("dt", label), el("dd", String(count)));
+    list.append(item);
+  }
+  contents.append(
+    el("strong", `变更预览 · ${changes.length} 项`),
+    list,
+    el("p", `确认后将用备份替换节点 ${target} 对应的公共配置。`, "backup-help"),
+  );
+  return contents;
 }
 $("#login-form").onsubmit = async (e) => {
   e.preventDefault();
