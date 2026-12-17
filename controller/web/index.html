@@ -45,8 +45,11 @@
         <header>
           <h1 id="page-title">运行总览</h1>
           <div class="header-actions">
-            <label>后端节点<select id="backend"></select></label
-            ><button id="reload">刷新</button>
+            <label>
+              <span>后端节点</span>
+              <select id="backend"></select>
+            </label>
+            <button id="reload">刷新</button>
           </div>
         </header>
         <section id="content"></section>
@@ -73,10 +76,6 @@
       <h2 id="record-columns-title">选择列</h2>
       <div id="record-column-list"></div>
       <div class="dialog-actions"><button id="record-columns-close" type="button">关闭</button></div>
-    </dialog>
-    <dialog id="record-actions" aria-labelledby="record-actions-title">
-      <h2 id="record-actions-title"></h2>
-      <div id="record-action-buttons"></div>
     </dialog>
     <dialog id="record-batch" aria-labelledby="record-batch-title">
       <h2 id="record-batch-title"></h2>

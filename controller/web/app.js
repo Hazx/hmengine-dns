@@ -29,7 +29,7 @@ const recordPageSizes = [25, 50, 100, 200];
 const recordPageSizeKey = "hmengine-dns.records.pageSize";
 const recordColumnsKey = "hmengine-dns.records.columns";
 const recordColumns = [
-  { key: "name", label: "域名", required: true, value: recordNameCell },
+  { key: "name", label: "域名", required: true, value: (r) => r.name },
   { key: "view", label: "视图", initial: true, value: (r) => r.view || "默认" },
   { key: "type", label: "类型", required: true, value: (r) => badge(r.type) },
   { key: "value", label: "记录", required: true, value: (r) => r.value },
@@ -534,8 +534,11 @@ function recordPager(draw) {
   target.setAttribute("aria-label", "跳转页码");
   jumpLabel.append("跳转", target, "页");
   jump.append(jumpLabel);
-  const pageLabel = el("span", "", "record-current-page");
-  pageLabel.setAttribute("role", "status");
+  const pageStatus = el("div", undefined, "record-page-status");
+  pageStatus.setAttribute("role", "status");
+  const currentPage = el("span", "", "record-current-page");
+  const totalPages = el("span", "", "record-total-pages");
+  pageStatus.append(currentPage, " ", totalPages);
   const previous = button("上一页", () => {
     recordPage--;
     draw();
@@ -558,7 +561,7 @@ function recordPager(draw) {
   };
   const pageButtons = el("div", undefined, "record-page-buttons");
   pageButtons.append(previous, next);
-  controls.append(size, jump, pageLabel, pageButtons);
+  controls.append(size, jump, pageStatus, pageButtons);
   pager.append(selectLabel, controls);
   return {
     element: pager,
@@ -566,7 +569,8 @@ function recordPager(draw) {
     update(pageCount) {
       lastPage = pageCount;
       target.value = "";
-      pageLabel.textContent = `当前第 ${recordPage} 页`;
+      currentPage.textContent = `当前第 ${recordPage} 页`;
+      totalPages.textContent = `共 ${pageCount} 页`;
       previous.disabled = recordPage <= 1;
       next.disabled = recordPage >= lastPage;
     },
@@ -632,7 +636,7 @@ function records() {
     const columns = recordColumns.filter((column) => visibleRecordColumns.has(column.key));
     rows.replaceChildren(
       table(
-        [el("span", "选择", "visually-hidden"), ...columns.map((column) => column.label)],
+        [el("span", "选择", "visually-hidden"), ...columns.map((column) => column.label), "操作"],
         currentRecords.map((r) => {
           const checkbox = el("input", undefined, "record-selection");
           checkbox.type = "checkbox";
@@ -644,7 +648,7 @@ function records() {
             else selectedRecordIDs.delete(r.id);
             showSelection();
           };
-          return [checkbox, ...columns.map((column) => column.value(r))];
+          return [checkbox, ...columns.map((column) => column.value(r)), recordActionsCell(r)];
         }),
       ),
     );
@@ -705,42 +709,24 @@ function chooseRecordColumns(draw) {
   dialog.showModal();
   syncMessageSurface();
 }
-function recordNameCell(record) {
-  const cell = el("div", undefined, "record-name-cell");
-  cell.append(el("span", record.name, "record-name"));
-  if (editable()) {
-    const menu = button("", () => openRecordActions(record), "record-action-menu");
-    menu.setAttribute("aria-label", `操作 ${record.name} ${record.type} ${record.value}`);
-    menu.setAttribute("aria-haspopup", "dialog");
-    cell.append(menu);
-  }
-  return cell;
-}
-function openRecordActions(record) {
-  const dialog = $("#record-actions");
-  $("#record-actions-title").textContent = record.name;
-  $("#record-action-buttons").replaceChildren(
-    button("编辑", () => {
-      dialog.close();
-      recordEditor(record);
-    }),
+function recordActionsCell(record) {
+  if (!editable()) return "";
+  const cell = el("div", undefined, "record-row-actions");
+  cell.append(
+    button("编辑", () => recordEditor(record)),
     button(record.disabled ? "启用" : "停用", async () => {
-      dialog.close();
       const next = structuredClone(state);
       next.records.find((item) => item.id === record.id).disabled = !record.disabled;
       await save(next);
     }),
     button("删除", async () => {
-      dialog.close();
       if (!confirm("删除记录 " + record.name + "？")) return;
       const next = structuredClone(state);
       next.records = next.records.filter((item) => item.id !== record.id);
       await save(next);
     }, "danger"),
-    button("取消", () => dialog.close()),
   );
-  dialog.showModal();
-  syncMessageSurface();
+  return cell;
 }
 function recordStatusCell(record) {
   const cell = el("span", undefined, "record-status");

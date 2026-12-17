@@ -226,8 +226,14 @@ header {
 }
 .header-actions {
   display: flex;
-  align-items: end;
+  align-items: center;
   gap: 12px;
+}
+.header-actions label {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 8px;
+  white-space: nowrap;
 }
 .header-actions select {
   min-width: 150px;
@@ -354,20 +360,8 @@ td button {
 .record-selection-count {
   white-space: nowrap;
 }
-.record-name-cell {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.record-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.record-action-menu::before {
-  content: "⋯";
-}
-.record-action-menu {
-  flex: none;
+.record-row-actions {
+  white-space: nowrap;
 }
 .record-pager,
 .record-page-controls,
@@ -408,7 +402,9 @@ td button {
   padding-inline: 6px;
   text-align: center;
 }
-.record-current-page {
+.record-page-status {
+  display: flex;
+  gap: 10px;
   color: var(--muted);
 }
 .badge {
@@ -695,18 +691,13 @@ dialog::backdrop {
   margin-top: 24px;
 }
 #record-batch,
-#record-columns,
-#record-actions {
+#record-columns {
   width: min(300px, calc(100vw - 32px));
 }
 #record-batch-actions,
-#record-action-buttons,
 #record-column-list {
   display: grid;
   gap: 9px;
-}
-#record-actions-title {
-  overflow-wrap: anywhere;
 }
 .record-column-choice {
   display: flex;
@@ -898,6 +889,9 @@ canvas {
   }
   .header-actions label {
     flex: 1;
+  }
+  .header-actions select {
+    min-width: 0;
   }
   .cards {
     gap: 10px;
