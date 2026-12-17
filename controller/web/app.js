@@ -281,6 +281,10 @@ async function start() {
     try {
       history = await api("/api/history");
       if (page === "overview") render();
+      else if (page === "nodes") {
+        updateNodeStatuses();
+        markUpdated();
+      }
     } catch (e) {
       notice(e.message);
     }
@@ -289,8 +293,11 @@ async function start() {
 async function refresh() {
   state = await nodeAPI("/api/state");
   history = await api("/api/history");
-  $("#updated").textContent = "更新于 " + new Date().toLocaleTimeString();
+  markUpdated();
   render();
+}
+function markUpdated() {
+  $("#updated").textContent = "更新于 " + new Date().toLocaleTimeString();
 }
 function navigate(id) {
   page = id;
@@ -791,7 +798,7 @@ function routing() {
     "请使用 CIDR 格式填写，每行一项，例如 192.168.10.0/24。空列表允许所有来源。保存后由后端执行，网关通过心跳同步。",
   );
 }
-async function nodePage() {
+function nodePage() {
   const p = panel(
     "全部节点",
     control()
@@ -803,13 +810,8 @@ async function nodePage() {
   );
   $("#content").append(p);
   const rows = [];
-  const cacheSize = (bytes) =>
-    bytes >= 1024 ** 3
-      ? `${(bytes / 1024 ** 3).toLocaleString(undefined, { maximumFractionDigits: 3 })} GB`
-      : `${(bytes / 1024 ** 2).toLocaleString(undefined, { maximumFractionDigits: 3 })} MB`;
   for (const node of [...nodes.backends, ...nodes.gateways]) {
-    const sample = history.history[node.name]?.at(-1),
-      actions = el("div");
+    const actions = el("div");
     if (control() && nodes.backends.includes(node)) {
       for (const [action, title] of [
         ["refresh", "刷新"],
@@ -850,22 +852,38 @@ async function nodePage() {
         }),
       );
     }
+    rows.push([node.name, nodes.backends.includes(node) ? "后端" : "网关", "", "", "", "", "", actions]);
+  }
+  const statusTable = table(["节点", "类型", "程序版本", "master", "状态", "数据版本", "缓存用量 / 预算", "操作"], rows);
+  statusTable.id = "node-status-table";
+  p.append(statusTable);
+  updateNodeStatuses();
+}
+function updateNodeStatuses() {
+  const rows = $("#node-status-table tbody")?.rows;
+  if (!rows) return;
+  const cacheSize = (bytes) =>
+    bytes >= 1024 ** 3
+      ? `${(bytes / 1024 ** 3).toLocaleString(undefined, { maximumFractionDigits: 3 })} GB`
+      : `${(bytes / 1024 ** 2).toLocaleString(undefined, { maximumFractionDigits: 3 })} MB`;
+  for (const row of rows) {
+    const sample = history.history[row.cells[0].textContent]?.at(-1);
     const status = sample?.status;
-    const cache = nodes.gateways.includes(node) && Number.isFinite(status?.cache_budget_bytes)
+    const cache = row.cells[1].textContent === "网关" && Number.isFinite(status?.cache_budget_bytes)
       ? `${cacheSize(status.cache_used_bytes)} / ${cacheSize(status.cache_budget_bytes)} · ${status.cache_entries.toLocaleString()} 条 · 淘汰 ${status.cache_evictions.toLocaleString()} 次`
       : "—";
-    rows.push([
-      node.name,
-      nodes.backends.includes(node) ? "后端" : "网关",
-      sample?.status?.version || "—",
-      sample?.status?.master || "—",
-      sample?.status?.paused ? "已暂停" : sample?.error || "正常",
-      sample?.status?.dns_version || "—",
+    const fields = [
+      status?.version || "—",
+      status?.master || "—",
+      status?.paused ? "已暂停" : sample?.error || "正常",
+      status?.dns_version || "—",
       cache,
-      actions,
-    ]);
+    ];
+    fields.forEach((value, index) => {
+      const cell = row.cells[index + 2];
+      if (cell.textContent !== value) cell.textContent = value;
+    });
   }
-  p.append(table(["节点", "类型", "程序版本", "master", "状态", "数据版本", "缓存用量 / 预算", "操作"], rows));
 }
 function diagnose() {
   const p = panel("解析诊断"),
