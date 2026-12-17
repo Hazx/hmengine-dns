@@ -25,7 +25,7 @@
 
 ```shell
 docker run -d \
-    --name controller-1 \
+    --name dns-controller-1 \
     -v /path/to/hmengine-dns/config-controller.yaml:/etc/hmengine-dns/config.yaml:ro \
     --network host \
     --restart unless-stopped \
