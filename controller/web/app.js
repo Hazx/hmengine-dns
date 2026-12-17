@@ -660,8 +660,11 @@ function recordEditor(record) {
   );
   $("#edit-title").textContent = record ? "编辑记录" : "添加记录";
   $("#edit-fields").replaceChildren(grid);
+  let saving = false;
   $("#edit-form").onsubmit = async (e) => {
     e.preventDefault();
+    if (saving) return;
+    saving = true;
     try {
       const data = Object.fromEntries(new FormData(e.target)),
         next = structuredClone(state),
@@ -694,10 +697,13 @@ function recordEditor(record) {
       else next.records.push(item);
       next.domains = (next.domains || []).filter((d) => d.name !== name);
       next.domains.push({ name, remark: data.remark, tags });
-      await save(next);
-      $("#editor").close();
+      await submitChanges(next, next.revision);
+      await refresh().catch((err) => notice("配置已提交，页面刷新失败：" + err.message));
+      if (grid.isConnected) $("#editor").close();
     } catch (err) {
       notice(err.message);
+    } finally {
+      saving = false;
     }
   };
   openEditor(true);
@@ -709,9 +715,12 @@ async function save(next) {
   });
   if (!confirm(`本次将修改 ${preview.changes?.length || 0} 项内容。确认保存？`))
     return;
-  await writeState(next, state.revision);
-  notice("配置已提交，后端会同步更新解析数据。", true);
+  await submitChanges(next, state.revision);
   await refresh();
+}
+async function submitChanges(next, expected) {
+  await writeState(next, expected);
+  notice("配置已提交，后端会同步更新解析数据。", true);
 }
 async function writeState(next, expected, node) {
   await nodeAPI(
