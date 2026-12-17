@@ -160,9 +160,7 @@ aside {
   padding: 28px 17px;
 }
 .brand {
-  display: flex;
-  gap: 11px;
-  align-items: center;
+  text-align: center;
   padding: 0 8px 30px;
 }
 .brand strong {
@@ -173,17 +171,6 @@ aside {
   font-size: 11px;
   letter-spacing: 2px;
   margin-top: 2px;
-}
-.mark {
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 37px;
-  background: var(--accent);
-  border-radius: 9px;
-  color: #fff;
-  font-weight: 800;
-  font-size: 22px;
 }
 nav {
   display: grid;
@@ -239,12 +226,6 @@ header {
   justify-content: space-between;
   gap: 18px;
   margin-bottom: 27px;
-}
-.eyebrow {
-  font-size: 11px;
-  letter-spacing: 1px;
-  color: var(--muted);
-  margin-bottom: 6px;
 }
 .header-actions {
   display: flex;
