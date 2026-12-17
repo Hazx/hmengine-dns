@@ -123,9 +123,12 @@ function showLogin() {
 async function boot() {
   const brand = await api("/api/brand");
   document.title = brand.title;
+  const remark = brand.remark || "";
+  const hasRemark = !!remark.trim();
   const loginRemark = $("#login-remark");
-  loginRemark.textContent = brand.remark || "";
-  loginRemark.hidden = !loginRemark.textContent.trim();
+  loginRemark.textContent = remark;
+  loginRemark.hidden = !hasRemark;
+  $("#sidebar-subtitle").textContent = hasRemark ? remark : "网络基础设施";
   $("#login-version").textContent = `版本 ${brand.version}`;
   $("#platform-version").textContent = `控制器 ${brand.version}`;
   try {
