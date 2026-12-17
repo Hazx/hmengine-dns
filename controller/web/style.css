@@ -130,13 +130,15 @@ small {
   text-align: center;
 }
 .login-heading h1 {
+  font-family: "Microsoft YaHei", "PingFang SC", "Heiti SC", system-ui, sans-serif;
   font-size: clamp(24px, 7vw, 30px);
+  line-height: 1.25;
   color: var(--accent);
   font-weight: 800;
   overflow-wrap: anywhere;
 }
 #login-remark {
-  margin: 8px 0 4px;
+  margin: 4px 0;
   font-size: 20px;
   font-weight: 650;
   overflow-wrap: anywhere;
