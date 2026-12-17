@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -25,6 +26,12 @@ type Record struct {
 	Disabled     bool   `json:"disabled,omitempty"`
 	ExpiresAt    int64  `json:"expires_at,omitempty"`
 	ForceResolve bool   `json:"force_resolve,omitempty"`
+	Owner        string `json:"owner,omitempty"`
+	Project      string `json:"project,omitempty"`
+	Remark       string `json:"remark,omitempty"`
+	CreatedBy    string `json:"created_by,omitempty"`
+	CreatedAt    int64  `json:"created_at,omitempty"`
+	UpdatedAt    int64  `json:"updated_at,omitempty"`
 }
 type Domain struct {
 	Name   string            `json:"name"`
@@ -78,11 +85,12 @@ func (b *Backup) Validate() error {
 	if b.Format != "hmengine-dns/1" || b.SHA256 != Hash(b.State) {
 		return errors.New("备份格式或 SHA-256 校验失败")
 	}
+	MigrateLegacyRemarks(&b.State)
 	return Normalize(&b.State)
 }
 
 func Default() State {
-	return State{Groups: []Group{{Name: "default", Servers: []string{"udp://223.5.5.5:53", "tcp://223.5.5.5:53"}}}, TagTypes: []string{"管理员", "所属应用"}}
+	return State{Groups: []Group{{Name: "default", Servers: []string{"udp://223.5.5.5:53", "tcp://223.5.5.5:53"}}}}
 }
 func Name(s string) string { return strings.ToLower(dns.Fqdn(strings.TrimSpace(s))) }
 func Under(name, zone string) bool {
@@ -102,7 +110,57 @@ func DNSHash(s State) string {
 	s.DNSRevision = 0
 	s.Domains = nil
 	s.TagTypes = nil
+	s.Records = slices.Clone(s.Records)
+	for i := range s.Records {
+		r := &s.Records[i]
+		r.Owner, r.Project, r.Remark, r.CreatedBy = "", "", "", ""
+		r.CreatedAt, r.UpdatedAt = 0, 0
+	}
 	return Hash(s)
+}
+
+// MigrateLegacyRemarks moves the old domain remark to each corresponding record.
+// Remarks without matching records stay available for a later import or write.
+func MigrateLegacyRemarks(s *State) bool {
+	if s.Domains == nil && s.TagTypes == nil {
+		return false
+	}
+	remarks := make(map[string]string, len(s.Domains))
+	for _, domain := range s.Domains {
+		if domain.Remark != "" {
+			remarks[Name(domain.Name)] = domain.Remark
+		}
+	}
+	matched := make(map[string]bool, len(remarks))
+	for i := range s.Records {
+		record := &s.Records[i]
+		name := Name(record.Name)
+		if remark, ok := remarks[name]; ok {
+			matched[name] = true
+			if record.Remark == "" {
+				record.Remark = remark
+			}
+		}
+	}
+	changed := s.TagTypes != nil || (s.Domains != nil && len(s.Domains) == 0)
+	s.TagTypes = nil
+	kept := make([]Domain, 0, len(s.Domains))
+	for _, domain := range s.Domains {
+		if domain.Remark == "" || matched[Name(domain.Name)] {
+			changed = true
+			continue
+		}
+		if domain.Tags != nil {
+			changed = true
+			domain.Tags = nil
+		}
+		kept = append(kept, domain)
+	}
+	s.Domains = nil
+	if len(kept) > 0 {
+		s.Domains = kept
+	}
+	return changed
 }
 func RR(r Record) (dns.RR, error) {
 	return dns.NewRR(fmt.Sprintf("%s %d IN %s %s", r.Name, r.TTL, r.Type, r.Value))
@@ -115,7 +173,6 @@ func Normalize(s *State) error {
 	views := map[string]bool{"": true}
 	groups := map[string]bool{}
 	ids := map[string]bool{}
-	types := map[string]bool{}
 	for i := range s.Views {
 		v := &s.Views[i]
 		if v.Name == "" || views[v.Name] || len(v.CIDRs) == 0 {
@@ -132,12 +189,6 @@ func Normalize(s *State) error {
 		if _, e := netip.ParsePrefix(c); e != nil {
 			return e
 		}
-	}
-	for _, t := range s.TagTypes {
-		if strings.TrimSpace(t) == "" || len(t) > 128 || types[t] {
-			return errors.New("备注分类为空、重复或过长")
-		}
-		types[t] = true
 	}
 	for i := range s.Groups {
 		g := &s.Groups[i]
@@ -196,6 +247,12 @@ func Normalize(s *State) error {
 			return errors.New("记录 ID、域名、视图或到期时间无效")
 		}
 		ids[r.ID] = true
+		if len(r.Owner) > 4096 || len(r.Project) > 4096 || len(r.Remark) > 4096 {
+			return fmt.Errorf("记录 %s 的负责人、项目或备注过长", r.Name)
+		}
+		if r.CreatedAt < 0 || r.UpdatedAt < 0 {
+			return fmt.Errorf("记录 %s 的时间无效", r.Name)
+		}
 		switch r.Type {
 		case "A", "AAAA", "CNAME", "TXT", "MX", "SRV", "PTR", "SOA", "NS":
 		default:
@@ -236,15 +293,10 @@ func Normalize(s *State) error {
 	for i := range s.Domains {
 		d := &s.Domains[i]
 		d.Name = Name(d.Name)
-		if !ValidName(d.Name) || domains[d.Name] || len(d.Remark) > 4096 || len(d.Tags) > 64 {
+		if !ValidName(d.Name) || domains[d.Name] || len(d.Remark) > 4096 {
 			return errors.New("域名备注无效、重复或过长")
 		}
 		domains[d.Name] = true
-		for k, v := range d.Tags {
-			if !types[k] || len(v) > 4096 {
-				return errors.New("备注分类不存在或内容过长")
-			}
-		}
 	}
 	for i := range s.Policies {
 		p := &s.Policies[i]

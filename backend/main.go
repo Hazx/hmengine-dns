@@ -261,6 +261,7 @@ func (b *Backend) Handler() http.Handler {
 			platform.Error(w, 400, e)
 			return
 		}
+		model.MigrateLegacyRemarks(&s)
 		if e := model.Normalize(&s); e != nil {
 			platform.Error(w, 400, e)
 			return
@@ -283,6 +284,7 @@ func (b *Backend) Handler() http.Handler {
 		}
 		platform.JSON(w, 200, map[string]any{"state": backup.State, "changes": model.Diff(*b.Store.State.Load(), backup.State)})
 	}))
+	mux.HandleFunc("POST /api/backup/restore", wrap(b.restoreBackup))
 	mux.HandleFunc("GET /api/audit", wrap(func(w http.ResponseWriter, r *http.Request) {
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 		before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
@@ -348,13 +350,40 @@ func (b *Backend) putState(w http.ResponseWriter, r *http.Request) {
 		platform.Error(w, 400, e)
 		return
 	}
+	c.Restore = false
+	b.commitState(w, r, c)
+}
+func (b *Backend) restoreBackup(w http.ResponseWriter, r *http.Request) {
+	if b.Raft != nil && b.Raft.State() != raft.Leader {
+		b.notMaster(w)
+		return
+	}
+	var request struct {
+		ID       string       `json:"id"`
+		Actor    string       `json:"actor"`
+		Expected uint64       `json:"expected"`
+		Backup   model.Backup `json:"backup"`
+	}
+	if err := platform.Decode(w, r, &request); err != nil {
+		platform.Error(w, 400, err)
+		return
+	}
+	if err := request.Backup.Validate(); err != nil {
+		platform.Error(w, 400, err)
+		return
+	}
+	b.commitState(w, r, store.Command{
+		ID: request.ID, Actor: request.Actor, Expected: request.Expected,
+		State: request.Backup.State, Restore: true,
+	})
+}
+func (b *Backend) commitState(w http.ResponseWriter, r *http.Request, c store.Command) {
 	if e := model.Normalize(&c.State); e != nil {
 		platform.Error(w, 400, e)
 		return
 	}
-	if c.Time == 0 {
-		c.Time = time.Now().Unix()
-	}
+	c.Time = time.Now().Unix()
+	c.TrackRecordHistory = true
 	b.writeMu.Lock()
 	defer b.writeMu.Unlock()
 	if r.Context().Err() != nil {

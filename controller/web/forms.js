@@ -35,7 +35,7 @@ window.DNSForms = {
         : [],
     );
     p.append(el("p", help, "help"));
-    if (key === "allowed_cidrs" || key === "tag_types") {
+    if (key === "allowed_cidrs") {
       p.append(
         table(
           ["内容"],
@@ -80,7 +80,7 @@ window.DNSForms = {
     $("#content").append(p);
   },
   dialog(title, key, index) {
-    const strings = key === "allowed_cidrs" || key === "tag_types";
+    const strings = key === "allowed_cidrs";
     const row = index === undefined ? {} : (state[key] || [])[index];
     const grid = el("div", undefined, "form-grid");
     if (strings)
@@ -189,18 +189,9 @@ window.DNSForms = {
         const records = selected
           ? (state.records || []).filter((record) => selectedRecordIDs.has(record.id))
           : state.records || [];
-        const names = new Set(records.map((record) => record.name));
-        const domains = selected
-          ? (state.domains || []).filter((domain) => names.has(domain.name))
-          : state.domains || [];
-        const usedTypes = new Set(domains.flatMap((domain) => Object.keys(domain.tags || {})));
         DNSForms.download("hmengine-dns-records.json", {
-          format: "hmengine-dns-records/1",
+          format: "hmengine-dns-records/2",
           records,
-          domains,
-          tag_types: selected
-            ? (state.tag_types || []).filter((name) => usedTypes.has(name))
-            : state.tag_types || [],
         });
       }),
       button("导入记录", () => input.click()),

@@ -120,7 +120,8 @@ func recordImportKey(r Record) (importRecordKey, error) {
 }
 
 func (f RecordImport) Preview(existing State) (RecordImportPreview, error) {
-	if f.Format != "hmengine-dns-records/1" || f.Records == nil {
+	legacy := f.Format == "hmengine-dns-records/1"
+	if (!legacy && f.Format != "hmengine-dns-records/2") || f.Records == nil {
 		return RecordImportPreview{}, errors.New("记录文件格式无效")
 	}
 	if len(f.Records) > 100000 || len(f.Domains) > 100000 {
@@ -134,12 +135,26 @@ func (f RecordImport) Preview(existing State) (RecordImportPreview, error) {
 
 	keys := make([]importRecordKey, len(f.Records))
 	incoming := slices.Clone(f.Records)
+	remarks := make(map[string]*string, len(f.Domains))
+	if legacy {
+		for _, domain := range f.Domains {
+			name := Name(domain.Name)
+			if _, exists := remarks[name]; exists {
+				return RecordImportPreview{}, fmt.Errorf("导入文件中 %s 的域名备注重复", name)
+			}
+			remarks[name] = domain.Remark
+		}
+	}
 	importedOwners := make(map[importOwner]bool)
 	importedTTLs := make(map[importRRSet]uint32)
 	seenActive := make(map[importRecordKey]bool)
 	for i := range incoming {
 		r := &incoming[i]
 		r.Name, r.Type = Name(r.Name), strings.ToUpper(r.Type)
+		r.CreatedBy, r.CreatedAt, r.UpdatedAt = "", 0, 0
+		if remark := remarks[r.Name]; remark != nil && r.Remark == "" {
+			r.Remark = *remark
+		}
 		key, err := recordImportKey(*r)
 		if err != nil {
 			return RecordImportPreview{}, fmt.Errorf("导入记录 %d (%s): %w", i+1, r.Name, err)
@@ -209,6 +224,18 @@ func (f RecordImport) Preview(existing State) (RecordImportPreview, error) {
 			if index >= 0 {
 				old := result.State.Records[index]
 				r.ID, r.Name, r.Value = old.ID, old.Name, old.Value
+				r.CreatedBy, r.CreatedAt, r.UpdatedAt = old.CreatedBy, old.CreatedAt, old.UpdatedAt
+				if legacy {
+					if r.Owner == "" {
+						r.Owner = old.Owner
+					}
+					if r.Project == "" {
+						r.Project = old.Project
+					}
+					if r.Remark == "" && remarks[r.Name] == nil {
+						r.Remark = old.Remark
+					}
+				}
 				if r != old {
 					result.Overwritten++
 					result.State.Records[index] = r
@@ -263,59 +290,11 @@ func (f RecordImport) Preview(existing State) (RecordImportPreview, error) {
 		}
 		return a.Type < b.Type
 	})
-	if err := f.mergeDomains(&result.State); err != nil {
-		return RecordImportPreview{}, err
-	}
+	result.State.Domains = slices.Clone(existing.Domains)
+	MigrateLegacyRemarks(&result.State)
 	if err := Normalize(&result.State); err != nil {
 		return RecordImportPreview{}, err
 	}
 	result.Changed = Hash(existing) != Hash(result.State)
 	return result, nil
-}
-
-func (f RecordImport) mergeDomains(state *State) error {
-	state.Domains = slices.Clone(state.Domains)
-	state.TagTypes = slices.Clone(state.TagTypes)
-	types := make(map[string]bool, len(state.TagTypes))
-	for _, name := range state.TagTypes {
-		types[name] = true
-	}
-	for _, name := range f.TagTypes {
-		if !types[name] {
-			types[name] = true
-			state.TagTypes = append(state.TagTypes, name)
-		}
-	}
-	indices := make(map[string]int, len(state.Domains))
-	for i, domain := range state.Domains {
-		indices[domain.Name] = i
-	}
-	seen := make(map[string]bool, len(f.Domains))
-	for _, incoming := range f.Domains {
-		name := Name(incoming.Name)
-		if seen[name] {
-			return fmt.Errorf("导入文件中 %s 的域名备注重复", name)
-		}
-		seen[name] = true
-		index, ok := indices[name]
-		if !ok {
-			index = len(state.Domains)
-			state.Domains = append(state.Domains, Domain{Name: name})
-		}
-		domain := &state.Domains[index]
-		if incoming.Remark != nil {
-			domain.Remark = *incoming.Remark
-		}
-		if len(incoming.Tags) > 0 {
-			tags := make(map[string]string, len(domain.Tags)+len(incoming.Tags))
-			for k, v := range domain.Tags {
-				tags[k] = v
-			}
-			for k, v := range incoming.Tags {
-				tags[k] = v
-			}
-			domain.Tags = tags
-		}
-	}
-	return nil
 }

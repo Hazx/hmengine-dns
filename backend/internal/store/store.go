@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -20,11 +21,13 @@ import (
 var ErrConflict = errors.New("配置版本冲突，请刷新后重新提交")
 
 type Command struct {
-	ID       string      `json:"id"`
-	Actor    string      `json:"actor"`
-	Time     int64       `json:"time"`
-	Expected uint64      `json:"expected"`
-	State    model.State `json:"state"`
+	ID                 string      `json:"id"`
+	Actor              string      `json:"actor"`
+	Time               int64       `json:"time"`
+	Expected           uint64      `json:"expected"`
+	State              model.State `json:"state"`
+	Restore            bool        `json:"restore,omitempty"`
+	TrackRecordHistory bool        `json:"track_record_history,omitempty"`
 }
 type Event struct {
 	ID       string         `json:"id"`
@@ -104,9 +107,17 @@ func Open(dir string) (*Store, error) {
 		s.Close()
 		return nil, e
 	}
+	migrated := model.MigrateLegacyRemarks(&st)
 	if e = model.Normalize(&st); e != nil {
 		s.Close()
 		return nil, e
+	}
+	if migrated {
+		raw, _ = json.Marshal(st)
+		if _, e = db.Exec("UPDATE state SET data=? WHERE id=1", raw); e != nil {
+			s.Close()
+			return nil, e
+		}
 	}
 	s.State.Store(&st)
 	s.Healthy.Store(true)
@@ -132,11 +143,7 @@ func (s *Store) ApplyCommand(c Command) Result {
 	if e := model.Normalize(&c.State); e != nil {
 		return Result{Error: e.Error()}
 	}
-	finger := model.Hash(struct {
-		Actor    string
-		Expected uint64
-		State    model.State
-	}{c.Actor, c.Expected, c.State})
+	finger := commandHash(c)
 	var oldHash string
 	var oldRevision uint64
 	e := s.DB.QueryRow("SELECT hash,revision FROM operations WHERE id=?", c.ID).Scan(&oldHash, &oldRevision)
@@ -153,6 +160,10 @@ func (s *Store) ApplyCommand(c Command) Result {
 	if c.Expected != old.Revision {
 		return Result{Error: ErrConflict.Error()}
 	}
+	model.MigrateLegacyRemarks(&c.State)
+	if c.TrackRecordHistory && !c.Restore {
+		applyRecordHistory(&c.State, old.Records, c.Actor, c.Time)
+	}
 	if e = model.Normalize(&c.State); e != nil {
 		return Result{Error: e.Error()}
 	}
@@ -162,7 +173,11 @@ func (s *Store) ApplyCommand(c Command) Result {
 		c.State.DNSRevision++
 	}
 	raw, _ := json.Marshal(c.State)
-	ev := Event{ID: c.ID, Actor: c.Actor, Time: c.Time, Revision: c.State.Revision, Action: "state.replace", Changes: model.Diff(*old, c.State), Result: "success"}
+	action := "state.replace"
+	if c.Restore {
+		action = "backup.restore"
+	}
+	ev := Event{ID: c.ID, Actor: c.Actor, Time: c.Time, Revision: c.State.Revision, Action: action, Changes: model.Diff(*old, c.State), Result: "success"}
 	event, _ := json.Marshal(ev)
 	tx, e := s.DB.Begin()
 	if e != nil {
@@ -184,6 +199,33 @@ func (s *Store) ApplyCommand(c Command) Result {
 	s.State.Store(&c.State)
 	return Result{Revision: c.State.Revision}
 }
+func commandHash(c Command) string {
+	return model.Hash(struct {
+		Actor    string
+		Expected uint64
+		State    model.State
+		Restore  bool `json:",omitempty"`
+	}{c.Actor, c.Expected, c.State, c.Restore})
+}
+func applyRecordHistory(state *model.State, previous []model.Record, actor string, at int64) {
+	oldByID := make(map[string]model.Record, len(previous))
+	for _, record := range previous {
+		oldByID[record.ID] = record
+	}
+	state.Records = slices.Clone(state.Records)
+	for i := range state.Records {
+		record := &state.Records[i]
+		old, exists := oldByID[record.ID]
+		if !exists {
+			record.CreatedBy, record.CreatedAt, record.UpdatedAt = actor, at, at
+			continue
+		}
+		record.CreatedBy, record.CreatedAt, record.UpdatedAt = old.CreatedBy, old.CreatedAt, old.UpdatedAt
+		if *record != old && at > record.UpdatedAt {
+			record.UpdatedAt = at
+		}
+	}
+}
 func (s *Store) failure(e error) Result {
 	if s.Healthy.Swap(false) && s.onFailure != nil {
 		s.onFailure()
@@ -203,11 +245,7 @@ func (s *Store) Admission(c Command) (*Result, error) {
 	var revision uint64
 	err := s.DB.QueryRow("SELECT hash,revision FROM operations WHERE id=?", c.ID).Scan(&fingerprint, &revision)
 	if err == nil {
-		actual := model.Hash(struct {
-			Actor    string
-			Expected uint64
-			State    model.State
-		}{c.Actor, c.Expected, c.State})
+		actual := commandHash(c)
 		result := &Result{Revision: revision}
 		if actual != fingerprint {
 			result.Error = "操作标识已被其他请求使用"
@@ -443,6 +481,7 @@ func (s *Store) Restore(r io.ReadCloser) error {
 	if e := json.NewDecoder(io.LimitReader(r, 256<<20)).Decode(&d); e != nil {
 		return e
 	}
+	model.MigrateLegacyRemarks(&d.State)
 	if e := model.Normalize(&d.State); e != nil {
 		return e
 	}

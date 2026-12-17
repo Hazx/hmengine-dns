@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -59,6 +60,85 @@ func TestAtomicMutationAuditAndRecovery(t *testing.T) {
 	s.DB.QueryRow("SELECT count(*) FROM outbox").Scan(&count)
 	if count != 0 {
 		t.Fatal("未确认已转存事件")
+	}
+}
+
+func TestRecordMetadataMigrationAndHistory(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := model.Default()
+	legacy.Revision, legacy.DNSRevision = 2, 1
+	legacy.Records = []model.Record{
+		{ID: "a", Name: "app.example.", Type: "A", Value: "192.0.2.1", TTL: 60},
+		{ID: "aaaa", Name: "app.example.", Type: "AAAA", Value: "2001:db8::1", TTL: 60},
+	}
+	legacy.Domains = []model.Domain{
+		{Name: "app.example.", Remark: "普通备注", Tags: map[string]string{"管理员": "旧值"}},
+		{Name: "orphan.example.", Remark: "孤立备注", Tags: map[string]string{"管理员": "旧值"}},
+	}
+	legacy.TagTypes = []string{"管理员"}
+	raw, _ := json.Marshal(legacy)
+	if _, err = s.DB.Exec("UPDATE state SET data=? WHERE id=1", raw); err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	s.Close()
+	s, err = Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	current := s.State.Load()
+	if current.Revision != 2 || current.DNSRevision != 1 || model.DNSHash(*current) != model.DNSHash(legacy) {
+		t.Fatal("备注迁移改变了业务或解析版本")
+	}
+	if len(current.TagTypes) != 0 || len(current.Domains) != 1 || current.Domains[0].Remark != "孤立备注" || len(current.Domains[0].Tags) != 0 {
+		t.Fatal("分类数据仍在，或孤立备注未保留")
+	}
+	for _, r := range current.Records {
+		if r.Remark != "普通备注" || r.Owner != "" || r.CreatedBy != "" || r.CreatedAt != 0 {
+			t.Fatalf("迁移的记录不正确：%+v", r)
+		}
+	}
+	if err = s.DB.QueryRow("SELECT data FROM state WHERE id=1").Scan(&raw); err != nil || strings.Contains(string(raw), "旧值") {
+		t.Fatalf("分类值仍在已保存的活动记录内：%s %v", raw, err)
+	}
+	edit := *current
+	edit.Records = slices.Clone(current.Records)
+	edit.Records[0].Owner = "维护组"
+	edit.Records[0].CreatedBy = "伪造创建者"
+	edit.Records[0].CreatedAt = 5
+	result := s.ApplyCommand(Command{ID: "edit", Actor: "editor", Time: 20, Expected: 2, State: edit, TrackRecordHistory: true})
+	if result.Error != "" {
+		t.Fatal(result)
+	}
+	current = s.State.Load()
+	if r := current.Records[0]; r.Owner != "维护组" || r.CreatedBy != "" || r.CreatedAt != 0 || r.UpdatedAt != 20 || current.Records[1].UpdatedAt != 0 || current.DNSRevision != 1 {
+		t.Fatalf("旧记录修改留下错误的作者、时间或版本：%+v", r)
+	}
+
+	add := *current
+	add.Records = append(slices.Clone(current.Records), model.Record{
+		ID: "new", Name: "app.example.", Type: "TXT", Value: `"hello"`, TTL: 60, CreatedBy: "伪造",
+	})
+	cmd := Command{ID: "add", Actor: "author", Time: 30, Expected: 3, State: add, TrackRecordHistory: true}
+	if result := s.ApplyCommand(cmd); result.Error != "" || s.ApplyCommand(cmd) != result {
+		t.Fatalf("记录提交或幂等失败：%+v", result)
+	}
+	current = s.State.Load()
+	if r := current.Records[2]; r.CreatedBy != "author" || r.CreatedAt != 30 || r.UpdatedAt != 30 {
+		t.Fatalf("未保存服务端创建信息：%+v", r)
+	}
+	next := *current
+	next.Records = slices.Clone(current.Records)
+	next.Records[2].Project = "新项目"
+	next.Records[2].CreatedBy, next.Records[2].CreatedAt = "修改人", 100
+	result = s.ApplyCommand(Command{ID: "edit-new", Actor: "editor", Time: 40, Expected: 4, State: next, TrackRecordHistory: true})
+	if r := s.State.Load().Records[2]; result.Error != "" || r.CreatedBy != "author" || r.CreatedAt != 30 || r.UpdatedAt != 40 || r.Project != "新项目" {
+		t.Fatalf("修改记录未保留创建信息：%+v %+v", result, r)
 	}
 }
 func TestSnapshotPreservesIdempotencyAndPending(t *testing.T) {

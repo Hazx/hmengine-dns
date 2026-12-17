@@ -407,7 +407,7 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		case path == "/api/state" && r.Method == "PUT":
 			allowed = true
 			action = "write"
-		case (path == "/api/preview" || path == "/api/backup/preview") && r.Method == "POST":
+		case (path == "/api/preview" || path == "/api/backup/preview" || path == "/api/backup/restore") && r.Method == "POST":
 			allowed = true
 			action = "write"
 		case path == "/api/control" && r.Method == "POST":
@@ -451,13 +451,16 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		}
 		body, _ = json.Marshal(cmd)
 	}
-	if path == "/api/control" {
-		var obj map[string]any
-		if e := json.Unmarshal(body, &obj); e != nil {
+	if path == "/api/control" || path == "/api/backup/restore" {
+		var obj map[string]json.RawMessage
+		if e := json.Unmarshal(body, &obj); e != nil || obj == nil {
+			if e == nil {
+				e = errors.New("请求必须为 JSON 对象")
+			}
 			platform.Error(w, 400, e)
 			return
 		}
-		obj["actor"] = s.User
+		obj["actor"], _ = json.Marshal(s.User)
 		body, _ = json.Marshal(obj)
 	}
 	if action == "write" && path != "/api/preview" && path != "/api/backup/preview" {

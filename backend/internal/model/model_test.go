@@ -1,6 +1,11 @@
 package model
 
-import "testing"
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"testing"
+)
 
 func TestRecordValidation(t *testing.T) {
 	cases := []struct {
@@ -32,6 +37,24 @@ func TestMetadataDoesNotChangeDNSHash(t *testing.T) {
 	changes := Diff(a, b)
 	if len(changes) != 1 || changes[0].Kind != "domain" {
 		t.Fatal(changes)
+	}
+}
+
+func TestLegacyBackupChecksumAndRemarkMigration(t *testing.T) {
+	const legacy = `{"revision":7,"dns_revision":3,"records":[{"id":"a","name":"app.example.","type":"A","value":"192.0.2.10","ttl":60}],"domains":[{"name":"app.example.","remark":"普通备注","tags":{"管理员":"旧负责人"}}],"tag_types":["管理员"],"zones":null,"views":null,"groups":[{"name":"default","servers":["udp://223.5.5.5:53"]}],"forwards":null,"policies":null,"allowed_cidrs":null}`
+	var state State
+	if err := json.Unmarshal([]byte(legacy), &state); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte(legacy))
+	backup := Backup{Format: "hmengine-dns/1", State: state, SHA256: hex.EncodeToString(sum[:])}
+	if err := backup.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	record := backup.State.Records[0]
+	if record.Remark != "普通备注" || record.Owner != "" || record.CreatedBy != "" ||
+		len(backup.State.Domains) != 0 || len(backup.State.TagTypes) != 0 {
+		t.Fatalf("旧备份的普通备注或分类迁移有误：%+v", backup.State)
 	}
 }
 

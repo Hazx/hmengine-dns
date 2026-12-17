@@ -332,10 +332,13 @@ td button {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+.records-panel {
+  --record-selection-inset: 10px;
+}
 .record-table :is(th, td):first-child {
   width: 36px;
-  padding-inline: 10px;
-  text-align: center;
+  padding-inline: var(--record-selection-inset);
+  text-align: left;
 }
 .record-selection {
   width: 14px;
@@ -349,6 +352,63 @@ td button {
 }
 .record-selection-count {
   white-space: nowrap;
+}
+.record-name-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.record-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.record-action-menu::before {
+  content: "⋯";
+}
+.record-action-menu {
+  flex: none;
+}
+.record-pager,
+.record-page-controls,
+.record-page-buttons,
+.record-select-all,
+.record-page-jump label {
+  display: flex;
+  gap: 8px;
+  white-space: nowrap;
+}
+.record-pager {
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px clamp(10px, 1.8vw, 18px);
+  margin-top: 16px;
+}
+.record-select-all {
+  align-items: center;
+  min-height: 36px;
+  padding-inline-start: var(--record-selection-inset);
+}
+.record-page-controls {
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  column-gap: clamp(12px, 1.5vw, 20px);
+  font-size: 12px;
+}
+.record-page-size {
+  width: auto;
+}
+.record-page-jump label {
+  align-items: center;
+}
+.record-page-jump input {
+  width: 54px;
+  padding-inline: 6px;
+  text-align: center;
+}
+.record-current-page {
+  color: var(--muted);
 }
 .badge {
   display: inline-block;
@@ -402,6 +462,9 @@ pre {
 .form-grid input[type="checkbox"] {
   width: auto;
   justify-self: start;
+}
+.record-metadata-field textarea {
+  min-height: 0;
 }
 .record-status,
 .record-force-row,
@@ -630,12 +693,24 @@ dialog::backdrop {
   gap: 10px;
   margin-top: 24px;
 }
-#record-batch {
+#record-batch,
+#record-columns,
+#record-actions {
   width: min(300px, calc(100vw - 32px));
 }
-#record-batch-actions {
+#record-batch-actions,
+#record-action-buttons,
+#record-column-list {
   display: grid;
   gap: 9px;
+}
+#record-actions-title {
+  overflow-wrap: anywhere;
+}
+.record-column-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 #record-batch-actions button:focus-visible {
   outline: 2px solid #9ba9d8;

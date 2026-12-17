@@ -10,7 +10,7 @@ func TestRecordImportMergesByCanonicalRecord(t *testing.T) {
 	current.Revision = 23
 	current.Views = []View{{Name: "office", CIDRs: []string{"10.0.0.0/8"}}}
 	current.Records = []Record{
-		{ID: "address", Name: "app.example.", Type: "A", Value: "192.0.2.1", TTL: 60},
+		{ID: "address", Name: "app.example.", Type: "A", Value: "192.0.2.1", TTL: 60, Owner: "甲", Project: "办公", CreatedBy: "author", CreatedAt: 10, UpdatedAt: 11},
 		{ID: "second", Name: "app.example.", Type: "A", Value: "192.0.2.2", TTL: 60},
 		{ID: "ipv6", Name: "app.example.", Type: "AAAA", Value: "2001:db8::1", TTL: 60},
 		{ID: "office", Name: "app.example.", Type: "A", Value: "192.0.2.1", TTL: 40, View: "office"},
@@ -50,13 +50,36 @@ func TestRecordImportMergesByCanonicalRecord(t *testing.T) {
 	if r[3].TTL != 40 || r[3].Disabled || !r[4].Disabled || r[5].Disabled || r[7].ID == "office" {
 		t.Fatalf("跨视图、CNAME 或 ID 冲突处理错误：%+v", r)
 	}
-	domain := preview.State.Domains[0]
-	if domain.Remark != remark || domain.Tags["管理员"] != "乙" || domain.Tags["所属应用"] != "办公" || domain.Tags["维护组"] != "基础设施" {
-		t.Fatalf("备注分类未按键合并：%+v", domain)
+	if len(preview.State.Domains) != 0 || len(preview.State.TagTypes) != 0 ||
+		r[0].Remark != remark || r[0].Owner != "甲" || r[0].Project != "办公" ||
+		r[0].CreatedBy != "author" || r[0].CreatedAt != 10 || r[0].UpdatedAt != 11 ||
+		r[3].Remark != "旧备注" {
+		t.Fatalf("旧备注迁移或记录归属错误：%+v", r)
 	}
 	again, err := file.Preview(preview.State)
 	if err != nil || again.Changed || again.Added != 0 || again.Overwritten != 0 || again.Disabled != 0 {
 		t.Fatalf("重复导入发生了额外变化：%+v %v", again, err)
+	}
+}
+
+func TestRecordImportV2UsesFixedMetadataAndLocalHistory(t *testing.T) {
+	current := Default()
+	current.Records = []Record{
+		{ID: "old", Name: "app.example.", Type: "A", Value: "192.0.2.1", TTL: 60, Owner: "甲", CreatedBy: "local-user", CreatedAt: 10, UpdatedAt: 20},
+	}
+	file := RecordImport{Format: "hmengine-dns-records/2", Records: []Record{
+		{ID: "edited", Name: "app.example.", Type: "A", Value: "192.0.2.1", TTL: 60, Owner: "乙", Project: "应用", Remark: "备注", CreatedBy: "remote-user", CreatedAt: 30, UpdatedAt: 40},
+		{ID: "new", Name: "app.example.", Type: "A", Value: "192.0.2.2", TTL: 60, Owner: "丙", CreatedBy: "remote-user", CreatedAt: 50},
+	}}
+	preview, err := file.Preview(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := preview.State.Records
+	if preview.Added != 1 || preview.Overwritten != 1 || r[0].Owner != "乙" || r[0].Project != "应用" || r[0].Remark != "备注" ||
+		r[0].CreatedBy != "local-user" || r[0].CreatedAt != 10 || r[0].UpdatedAt != 20 ||
+		r[1].Owner != "丙" || r[1].CreatedBy != "" || r[1].CreatedAt != 0 {
+		t.Fatalf("导入未正确保留本地历史或固定字段：%+v", preview)
 	}
 }
 

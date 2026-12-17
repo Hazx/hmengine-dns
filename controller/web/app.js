@@ -25,6 +25,27 @@ let sessionDeadline = 0,
   lastActivityRequest = 0;
 const sessionTimeoutMessage = "长时间未操作，请重新登录";
 const selectedRecordIDs = new Set();
+const recordPageSizes = [25, 50, 100, 200];
+const recordPageSizeKey = "hmengine-dns.records.pageSize";
+const recordColumnsKey = "hmengine-dns.records.columns";
+const recordColumns = [
+  { key: "name", label: "域名", required: true, value: recordNameCell },
+  { key: "view", label: "视图", initial: true, value: (r) => r.view || "默认" },
+  { key: "type", label: "类型", required: true, value: (r) => badge(r.type) },
+  { key: "value", label: "记录", required: true, value: (r) => r.value },
+  { key: "ttl", label: "TTL", initial: true, value: (r) => r.ttl },
+  { key: "owner", label: "负责人", value: (r) => r.owner || "—" },
+  { key: "project", label: "项目", value: (r) => r.project || "—" },
+  { key: "remark", label: "备注", value: (r) => r.remark || "—" },
+  { key: "created_by", label: "操作员", value: (r) => r.created_by || "—" },
+  { key: "status", label: "状态", required: true, value: recordStatusCell },
+  { key: "created_at", label: "创建时间", value: (r) => recordTime(r.created_at) },
+  { key: "updated_at", label: "修改时间", value: (r) => recordTime(r.updated_at) },
+];
+const visibleRecordColumns = readRecordColumns();
+let recordPage = 1;
+let recordSearch = "";
+let recordPageSize = readRecordPageSize();
 const pages = [
   ["overview", "◫", "运行总览"],
   ["records", "≡", "域名与记录"],
@@ -186,7 +207,7 @@ function showLogin(message = "") {
   clearTimeout(activityTimer);
   activityTimer = undefined;
   document.querySelectorAll("dialog[open]").forEach((dialog) => dialog.close());
-  selectedRecordIDs.clear();
+  resetRecordView();
   $("#login").hidden = false;
   $("#app").hidden = true;
   clearInterval(timer);
@@ -465,122 +486,274 @@ function chart(canvas) {
     h - 5,
   );
 }
+function readRecordPageSize() {
+  try {
+    const saved = Number(localStorage.getItem(recordPageSizeKey));
+    if (recordPageSizes.includes(saved)) return saved;
+  } catch {
+    // 浏览器禁用存储时使用默认条数。
+  }
+  return recordPageSizes[0];
+}
+function resetRecordView() {
+  selectedRecordIDs.clear();
+  recordPage = 1;
+  recordSearch = "";
+}
+function recordPager(draw) {
+  const pager = el("div", undefined, "record-pager");
+  pager.setAttribute("role", "navigation");
+  pager.setAttribute("aria-label", "域名记录分页");
+
+  const selectAll = el("input", undefined, "record-selection");
+  selectAll.type = "checkbox";
+  const selectLabel = el("label", undefined, "record-select-all");
+  selectLabel.append(selectAll, el("span", "全选"));
+
+  const controls = el("div", undefined, "record-page-controls");
+  const size = el("select", undefined, "record-page-size");
+  size.setAttribute("aria-label", "每页条数");
+  for (const count of recordPageSizes) size.add(new Option(`每页 ${count} 条`, count));
+  size.value = String(recordPageSize);
+  size.onchange = () => {
+    recordPageSize = Number(size.value);
+    recordPage = 1;
+    try {
+      localStorage.setItem(recordPageSizeKey, size.value);
+    } catch {
+      // 浏览器禁用存储时仍可调整当前的每页条数。
+    }
+    draw();
+  };
+
+  const jump = el("form", undefined, "record-page-jump");
+  const jumpLabel = el("label");
+  const target = el("input");
+  target.type = "text";
+  target.inputMode = "numeric";
+  target.setAttribute("aria-label", "跳转页码");
+  jumpLabel.append("跳转", target, "页");
+  jump.append(jumpLabel);
+  const pageLabel = el("span", "", "record-current-page");
+  pageLabel.setAttribute("role", "status");
+  const previous = button("上一页", () => {
+    recordPage--;
+    draw();
+  });
+  const next = button("下一页", () => {
+    recordPage++;
+    draw();
+  });
+  let lastPage = 1;
+  jump.onsubmit = (event) => {
+    event.preventDefault();
+    const value = target.value.trim();
+    const number = Number(value);
+    if (!/^\d+$/.test(value) || number < 1 || number > lastPage) {
+      notice(`请输入 1 至 ${lastPage} 之间的页码。`);
+      return;
+    }
+    recordPage = number;
+    draw();
+  };
+  const pageButtons = el("div", undefined, "record-page-buttons");
+  pageButtons.append(previous, next);
+  controls.append(size, jump, pageLabel, pageButtons);
+  pager.append(selectLabel, controls);
+  return {
+    element: pager,
+    selectAll,
+    update(pageCount) {
+      lastPage = pageCount;
+      target.value = "";
+      pageLabel.textContent = `当前第 ${recordPage} 页`;
+      previous.disabled = recordPage <= 1;
+      next.disabled = recordPage >= lastPage;
+    },
+  };
+}
 function records() {
   const input = el("input");
-  input.placeholder = "搜索域名、记录值、备注或归属";
+  input.placeholder = "搜索域名、记录、负责人、项目或备注";
+  input.value = recordSearch;
   const allRecords = state.records || [];
-  const domains = new Map((state.domains || []).map((d) => [d.name, d]));
   const currentIDs = new Set(allRecords.map((r) => r.id));
   for (const id of selectedRecordIDs) {
     if (!currentIDs.has(id)) selectedRecordIDs.delete(id);
   }
   const selectionCount = el("small", "", "record-selection-count");
   selectionCount.setAttribute("role", "status");
+  const pager = recordPager(draw);
+  let visibleCheckboxes = [];
   const showSelection = () => {
     selectionCount.textContent = `已选 ${selectedRecordIDs.size} 条`;
+    let checked = 0;
+    for (const checkbox of visibleCheckboxes) {
+      checkbox.checked = selectedRecordIDs.has(checkbox.value);
+      if (checkbox.checked) checked++;
+    }
+    pager.selectAll.disabled = !editable() || visibleCheckboxes.length === 0;
+    pager.selectAll.checked = checked > 0 && checked === visibleCheckboxes.length;
+    pager.selectAll.indeterminate = checked > 0 && checked < visibleCheckboxes.length;
+  };
+  pager.selectAll.onchange = () => {
+    for (const checkbox of visibleCheckboxes) {
+      if (pager.selectAll.checked) selectedRecordIDs.add(checkbox.value);
+      else selectedRecordIDs.delete(checkbox.value);
+    }
+    showSelection();
   };
   const p = panel("域名记录", [
     input,
     ...(editable()
-      ? [
-          button("添加记录", () => recordEditor(), "primary"),
-          button("备注分类", () => jsonDialog("备注分类", "tag_types")),
-          selectionCount,
-        ]
+      ? [button("添加记录", () => recordEditor(), "primary")]
       : []),
+    button("选择列", () => chooseRecordColumns(draw)),
+    ...(editable() ? [selectionCount] : []),
   ]);
+  p.classList.add("records-panel");
   const rows = el("div", undefined, "record-table");
-  p.append(rows);
-  const draw = () => {
-    const search = input.value.toLowerCase();
+  p.append(rows, pager.element);
+  let matchingRecords;
+  function filterRecords() {
+    const search = recordSearch.toLowerCase();
+    matchingRecords = search
+      ? allRecords.filter((r) =>
+          [r.name, r.view, r.type, r.value, r.owner, r.project, r.remark, r.created_by]
+            .some((value) => value?.toLowerCase().includes(search)),
+        )
+      : allRecords;
+  }
+  function draw() {
+    const pageCount = Math.max(1, Math.ceil(matchingRecords.length / recordPageSize));
+    recordPage = Math.max(1, Math.min(recordPage, pageCount));
+    const start = (recordPage - 1) * recordPageSize;
+    const currentRecords = matchingRecords.slice(start, start + recordPageSize);
+    const columns = recordColumns.filter((column) => visibleRecordColumns.has(column.key));
     rows.replaceChildren(
       table(
-        [
-          el("span", "选择", "visually-hidden"),
-          "域名",
-          "视图",
-          "类型",
-          "记录值",
-          "TTL",
-          "备注 / 分类",
-          "状态",
-          "操作",
-        ],
-        allRecords
-          .filter((r) => {
-            return JSON.stringify([r, domains.get(r.name)]).toLowerCase().includes(search);
-          })
-          .map((r) => {
-            const d = domains.get(r.name),
-              a = el("div");
-            const checkbox = el("input", undefined, "record-selection");
-            checkbox.type = "checkbox";
-            checkbox.value = r.id;
-            checkbox.checked = selectedRecordIDs.has(r.id);
-            checkbox.disabled = !editable();
-            checkbox.setAttribute("aria-label", `选择 ${r.name} ${r.type} ${r.value}`);
-            checkbox.onchange = () => {
-              if (checkbox.checked) selectedRecordIDs.add(r.id);
-              else selectedRecordIDs.delete(r.id);
-              showSelection();
-            };
-            if (editable()) {
-              a.append(
-                button("编辑", () => recordEditor(r)),
-                button(r.disabled ? "启用" : "停用", async () => {
-                  const next = structuredClone(state);
-                  next.records.find((x) => x.id === r.id).disabled =
-                    !r.disabled;
-                  await save(next);
-                }),
-                button(
-                  "删除",
-                  async () => {
-                    if (!confirm("删除记录 " + r.name + "？")) return;
-                    const next = structuredClone(state);
-                    next.records = next.records.filter((x) => x.id !== r.id);
-                    await save(next);
-                  },
-                  "danger",
-                ),
-              );
-            }
-            const notes = [
-              d?.remark,
-              ...Object.entries(d?.tags || {}).map(([k, v]) => k + "：" + v),
-            ]
-              .filter(Boolean)
-              .join(" · ");
-            const recordStatus = el("span", undefined, "record-status");
-            recordStatus.append(badge(
-              r.disabled
-                ? "已停用"
-                : r.expires_at && r.expires_at < Date.now() / 1000
-                  ? "已到期"
-                  : "启用",
-              !r.disabled,
-            ));
-            if (r.force_resolve) recordStatus.append(badge("强制解析"));
-            return [
-              checkbox,
-              r.name,
-              r.view || "默认",
-              badge(r.type),
-              r.value,
-              r.ttl,
-              notes || "—",
-              recordStatus,
-              a,
-            ];
-          }),
+        [el("span", "选择", "visually-hidden"), ...columns.map((column) => column.label)],
+        currentRecords.map((r) => {
+          const checkbox = el("input", undefined, "record-selection");
+          checkbox.type = "checkbox";
+          checkbox.value = r.id;
+          checkbox.disabled = !editable();
+          checkbox.setAttribute("aria-label", `选择 ${r.name} ${r.type} ${r.value}`);
+          checkbox.onchange = () => {
+            if (checkbox.checked) selectedRecordIDs.add(r.id);
+            else selectedRecordIDs.delete(r.id);
+            showSelection();
+          };
+          return [checkbox, ...columns.map((column) => column.value(r))];
+        }),
       ),
     );
-  };
+    visibleCheckboxes = rows.querySelectorAll(".record-selection");
+    pager.update(pageCount);
+    showSelection();
+  }
   DNSForms.recordsTools(p.querySelector(".actions"));
-  input.oninput = draw;
-  showSelection();
+  input.oninput = () => {
+    recordSearch = input.value;
+    recordPage = 1;
+    filterRecords();
+    draw();
+  };
+  filterRecords();
   draw();
   $("#content").append(p);
+}
+function readRecordColumns() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(recordColumnsKey));
+    if (Array.isArray(saved)) {
+      return new Set(recordColumns
+        .filter((column) => column.required || saved.includes(column.key))
+        .map((column) => column.key));
+    }
+  } catch {
+    // 浏览器禁用存储或设置无效时使用默认列。
+  }
+  return new Set(recordColumns
+    .filter((column) => column.required || column.initial)
+    .map((column) => column.key));
+}
+function chooseRecordColumns(draw) {
+  const dialog = $("#record-columns");
+  const list = $("#record-column-list");
+  list.replaceChildren(...recordColumns.map((column) => {
+    const label = el("label", undefined, "record-column-choice");
+    const checkbox = el("input", undefined, "record-selection");
+    checkbox.type = "checkbox";
+    checkbox.value = column.key;
+    checkbox.checked = visibleRecordColumns.has(column.key);
+    checkbox.disabled = !!column.required;
+    checkbox.onchange = () => {
+      if (checkbox.checked) visibleRecordColumns.add(column.key);
+      else visibleRecordColumns.delete(column.key);
+      try {
+        localStorage.setItem(recordColumnsKey, JSON.stringify([...visibleRecordColumns]));
+      } catch {
+        // 浏览器禁用存储时仍可调整当前显示。
+      }
+      draw();
+    };
+    label.append(checkbox, el("span", column.label));
+    return label;
+  }));
+  $("#record-columns-close").onclick = () => dialog.close();
+  dialog.showModal();
+  syncMessageSurface();
+}
+function recordNameCell(record) {
+  const cell = el("div", undefined, "record-name-cell");
+  cell.append(el("span", record.name, "record-name"));
+  if (editable()) {
+    const menu = button("", () => openRecordActions(record), "record-action-menu");
+    menu.setAttribute("aria-label", `操作 ${record.name} ${record.type} ${record.value}`);
+    menu.setAttribute("aria-haspopup", "dialog");
+    cell.append(menu);
+  }
+  return cell;
+}
+function openRecordActions(record) {
+  const dialog = $("#record-actions");
+  $("#record-actions-title").textContent = record.name;
+  $("#record-action-buttons").replaceChildren(
+    button("编辑", () => {
+      dialog.close();
+      recordEditor(record);
+    }),
+    button(record.disabled ? "启用" : "停用", async () => {
+      dialog.close();
+      const next = structuredClone(state);
+      next.records.find((item) => item.id === record.id).disabled = !record.disabled;
+      await save(next);
+    }),
+    button("删除", async () => {
+      dialog.close();
+      if (!confirm("删除记录 " + record.name + "？")) return;
+      const next = structuredClone(state);
+      next.records = next.records.filter((item) => item.id !== record.id);
+      await save(next);
+    }, "danger"),
+    button("取消", () => dialog.close()),
+  );
+  dialog.showModal();
+  syncMessageSurface();
+}
+function recordStatusCell(record) {
+  const cell = el("span", undefined, "record-status");
+  const expired = record.expires_at && record.expires_at < Date.now() / 1000;
+  cell.append(
+    badge(record.disabled ? "已停用" : expired ? "已到期" : "启用", !record.disabled && !expired),
+  );
+  if (record.force_resolve) cell.append(badge("强制解析"));
+  return cell;
+}
+function recordTime(timestamp) {
+  const date = new Date(timestamp * 1000);
+  return timestamp && Number.isFinite(date.getTime()) ? date.toLocaleString() : "—";
 }
 function field(label, name, value = "", type = "text", full = false) {
   const l = el("label", label);
@@ -602,7 +775,6 @@ function openEditor(recordLayout = false) {
 function recordEditor(record) {
   editing = record;
   const r = record || { name: "", type: "A", value: "", ttl: 300, view: "" };
-  const d = (state.domains || []).find((d) => d.name === r.name) || {};
   const grid = el("div", undefined, "form-grid");
   const typeLabel = el("label", "记录类型");
   const recordType = el("select");
@@ -685,17 +857,13 @@ function recordEditor(record) {
       "datetime-local",
     ),
     forceRow,
-    field("备注", "remark", d.remark || "", "textarea", true),
-    field(
-      "分类信息 / 每行“分类=内容”",
-      "tags",
-      Object.entries(d.tags || {})
-        .map(([k, v]) => `${k}=${v}`)
-        .join("\n"),
-      "textarea",
-      true,
-    ),
   );
+  for (const [name, title] of [["owner", "负责人"], ["project", "项目"], ["remark", "备注"]]) {
+    const label = field(title, name, r[name] || "", "textarea", true);
+    label.classList.add("record-metadata-field");
+    $("textarea", label).rows = 1;
+    grid.append(label);
+  }
   $("#edit-title").textContent = record ? "编辑记录" : "添加记录";
   $("#edit-fields").replaceChildren(grid);
   let saving = false;
@@ -706,16 +874,7 @@ function recordEditor(record) {
     try {
       const data = Object.fromEntries(new FormData(e.target)),
         next = structuredClone(state),
-        name = data.name.toLowerCase().replace(/\.$/, "") + ".",
-        tags = Object.create(null);
-      next.tag_types = next.tag_types || [];
-      for (const line of data.tags.split("\n").filter((x) => x.trim())) {
-        const at = line.indexOf("=");
-        if (at <= 0) throw Error("分类信息请使用“分类=内容”格式");
-        const k = line.slice(0, at).trim();
-        tags[k] = line.slice(at + 1).trim();
-        if (!next.tag_types.includes(k)) next.tag_types.push(k);
-      }
+        name = data.name.toLowerCase().replace(/\.$/, "") + ".";
       const item = {
         ...r,
         id: r.id || newID(),
@@ -724,6 +883,9 @@ function recordEditor(record) {
         value: data.value,
         ttl: Number(data.ttl),
         view: data.view,
+        owner: data.owner,
+        project: data.project,
+        remark: data.remark,
         force_resolve: forceResolve.checked,
         expires_at: data.expires
           ? Math.floor(new Date(data.expires).getTime() / 1000)
@@ -733,8 +895,6 @@ function recordEditor(record) {
       const i = next.records.findIndex((x) => x.id === item.id);
       if (i >= 0) next.records[i] = item;
       else next.records.push(item);
-      next.domains = (next.domains || []).filter((d) => d.name !== name);
-      next.domains.push({ name, remark: data.remark, tags });
       await submitChanges(next, next.revision);
       await refresh().catch((err) => notice("配置已提交，页面刷新失败：" + err.message));
       if (grid.isConnected) $("#editor").close();
@@ -943,7 +1103,7 @@ function backup() {
   const download = el("section", undefined, "panel backup-card");
   download.append(
     el("h2", "导出备份"),
-    el("p", "下载公共配置、域名记录与分类备注。节点专属配置需另行备份。", "backup-help"),
+    el("p", "下载公共配置、域名记录及记录管理字段。节点专属配置需另行备份。", "backup-help"),
     button(
       "下载 JSON 备份",
       async () => {
@@ -1031,7 +1191,7 @@ function backupRestoreCard(target) {
       }, target);
       if (!active()) return;
       const changes = verified.changes || [];
-      if (changes.length) draft = { state: verified.state, expected: baseline.revision };
+      if (changes.length) draft = { backup: data, expected: baseline.revision };
       summary.replaceChildren(backupChanges(changes, target));
       apply.hidden = !draft;
       result.hidden = false;
@@ -1048,7 +1208,10 @@ function backupRestoreCard(target) {
     setBusy(true);
     apply.textContent = "正在恢复…";
     try {
-      await writeState(draft.state, draft.expected, target);
+      await nodeAPI("/api/backup/restore", {
+        method: "POST",
+        body: JSON.stringify({ id: newID(), expected: draft.expected, backup: draft.backup }),
+      }, target);
     } catch (err) {
       clearPreview();
       if (active())
@@ -1120,7 +1283,7 @@ $("#logout").onclick = async () => {
 };
 $("#reload").onclick = () => refresh().catch((e) => notice(e.message));
 $("#backend").onchange = () => {
-  selectedRecordIDs.clear();
+  resetRecordView();
   current = $("#backend").value;
   refresh().catch((e) => notice(e.message));
 };

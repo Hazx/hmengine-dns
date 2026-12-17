@@ -16,6 +16,7 @@ POST | `/api/preview` | 管理写入 | 校验配置并返回变更差异
 PUT | `/api/state` | 管理写入 | 提交完整公共配置
 GET | `/api/backup` | 读取 | 导出带 SHA-256 的配置备份
 POST | `/api/backup/preview` | 管理写入 | 校验备份并预览恢复内容
+POST | `/api/backup/restore` | 管理写入 | 提交预览版本及原备份并恢复记录
 GET | `/api/audit?limit=100&before=时间戳` | 读取 | 分页读取本节点审计历史
 POST | `/api/control` | 节点控制 | 本地刷新、暂停与恢复
 POST | `/api/cluster/voter` | 管理写入 | 增加或移除投票节点
@@ -49,18 +50,13 @@ POST | `/api/cluster/voter` | 管理写入 | 增加或移除投票节点
 {
   "id": "唯一操作标识",
   "actor": "admin",
-  "time": 1797206400,
   "expected": 0,
   "state": {
     "revision": 0,
     "dns_revision": 0,
     "records": [
-      {"id":"app-a","name":"app.example.","type":"A","value":"10.0.0.20","ttl":300,"view":"","disabled":false,"expires_at":0}
+      {"id":"app-a","name":"app.example.","type":"A","value":"10.0.0.20","ttl":300,"owner":"张三","project":"办公系统","remark":"内部办公入口"}
     ],
-    "domains": [
-      {"name":"app.example.","remark":"内部办公入口","tags":{"管理员":"张三","所属应用":"办公系统"}}
-    ],
-    "tag_types": ["管理员", "所属应用"],
     "zones": [{"name":"example.","view":""}],
     "views": [],
     "groups": [{"name":"default","servers":["udp://223.5.5.5:53","tcp://223.5.5.5:53","udp://223.6.6.6:53","tcp://223.6.6.6:53"]}],
@@ -72,6 +68,10 @@ POST | `/api/cluster/voter` | 管理写入 | 增加或移除投票节点
 ```
 
 此接口替换完整公共配置，编辑时保留不涉及的字段。服务器生成新配置版本和解析版本；纯备注变更不增加解析版本。格式无效返回 400；版本冲突、操作 ID 内容冲突或审计积压返回 409。非 master 的公共写入返回 `not_master`、master ID 和已配置的 API 地址；集群暂不可提交时返回 503。
+
+管理字段 `owner`、`project`、`remark` 分别为负责人、项目和备注。普通写入由服务端记录 `created_by`、`created_at` 和 `updated_at`，时间使用 Unix 秒。编辑保留创建信息。
+
+备份恢复请求包含 `id`、`actor`、`expected` 和原始 `backup` 对象。后端重新校验备份的 SHA-256 与业务版本，恢复备份中的记录管理字段。旧版备份的原普通备注自动迁入对应记录，分类及其值在恢复时清除。
 
 # 规则格式
 
