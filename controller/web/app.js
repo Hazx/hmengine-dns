@@ -511,6 +511,15 @@ function recordEditor(record) {
   const r = record || { name: "", type: "A", value: "", ttl: 300, view: "" };
   const d = (state.domains || []).find((d) => d.name === r.name) || {};
   const grid = el("div", undefined, "form-grid");
+  const typeLabel = el("label", "记录类型");
+  const recordType = el("select");
+  recordType.name = "type";
+  recordType.required = true;
+  const recordTypes = ["A", "AAAA", "CNAME", "TXT", "MX", "SRV", "PTR", "SOA", "NS"];
+  for (const type of recordTypes) recordType.add(new Option(type + "记录", type));
+  recordType.value = r.type;
+  typeLabel.append(recordType);
+
   const forceResolve = el("input", undefined, "record-force-switch");
   forceResolve.type = "checkbox";
   forceResolve.name = "force_resolve";
@@ -536,7 +545,7 @@ function recordEditor(record) {
   forceField.append(forceRow, hint);
   grid.append(
     field("域名", "name", r.name),
-    field("记录类型", "type", r.type),
+    typeLabel,
     field("记录值", "value", r.value, "text", true),
     field("TTL / 秒", "ttl", r.ttl, "number"),
     field("视图名称 / 留空为默认", "view", r.view),
