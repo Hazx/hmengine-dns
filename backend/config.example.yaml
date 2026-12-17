@@ -21,20 +21,20 @@ audit_max_pending: 10000
 http:
   # 后端 API 监听地址
   listen: 0.0.0.0:8053
-  # HTTPS 证书和私钥路径，须同时填写。空值使用 HTTP。
+  # HTTPS 证书和私钥路径，须同时填写。空值使用 HTTP
   cert: ""
   key: ""
-  # API 默认允许内网及回环来源。[] 表示不按来源过滤。
+  # API 默认允许内网及回环来源。[] 表示不按来源过滤
   allowed_cidrs: [127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, "::1/128", "fc00::/7"]
 cluster:
   # 单节点默认关闭 Raft
   enabled: false
   # 仅需初始化新集群时启用 bootstrap
   bootstrap: false
-  # 集群同步监听地址。advertise 为空时使用监听地址。
+  # 集群同步监听地址。advertise 为空时使用监听地址
   listen: 0.0.0.0:8750
   advertise: ""
-  # 后端集群成员。新建集群时用完整成员列表替换 []。
+  # 后端集群成员。新建集群时用完整成员列表替换 []
   peers: []
   # peers:
   #   - id: backend-1
