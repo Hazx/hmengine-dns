@@ -149,7 +149,7 @@ window.DNSForms = {
         notice(err.message, true);
       }
     };
-    $("#editor").showModal();
+    openEditor();
   },
   recordsTools(actions) {
     if (!editable()) return;
@@ -264,7 +264,7 @@ window.DNSForms = {
         notice(err.message, true);
       }
     };
-    $("#editor").showModal();
+    openEditor();
   },
   async batchNodes(action) {
     if (!confirm("对全部后端执行此操作？")) return;

@@ -388,9 +388,9 @@ pre {
   align-items: center;
   gap: 7px;
 }
-.record-force-field {
-  align-self: end;
-  padding-block: 4px;
+.record-force-row {
+  align-self: center;
+  justify-content: center;
 }
 .record-force-label {
   cursor: pointer;
@@ -422,6 +422,10 @@ pre {
 .record-force-switch:checked::before {
   transform: translateX(14px);
 }
+.record-help {
+  position: relative;
+  display: inline-flex;
+}
 .record-help-button {
   display: inline-grid;
   width: 20px;
@@ -433,9 +437,38 @@ pre {
   line-height: 1;
 }
 .record-force-hint {
-  margin: 6px 0 0;
+  position: absolute;
+  z-index: 1;
+  right: 0;
+  bottom: calc(100% + 8px);
+  width: max-content;
+  max-width: min(220px, 65vw);
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: #253044;
+  color: white;
   font-size: 12px;
-  color: var(--muted);
+  line-height: 1.4;
+}
+.record-force-hint::before,
+.record-force-hint::after {
+  position: absolute;
+  content: "";
+}
+.record-force-hint::before {
+  right: 0;
+  bottom: -8px;
+  width: 20px;
+  height: 8px;
+}
+.record-force-hint::after {
+  right: 6px;
+  bottom: -4px;
+  width: 8px;
+  height: 8px;
+  transform: rotate(45deg);
+  background: inherit;
 }
 #notice {
   background: #edf0ff;
@@ -455,13 +488,44 @@ footer {
   font-size: 10px;
   padding: 12px 0;
 }
-dialog {
+dialog,
+.record-dialog > form {
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 26px;
   width: min(740px, 94vw);
-  max-height: 90vh;
   box-shadow: 0 25px 80px #121e3930;
+}
+dialog {
+  max-height: 90vh;
+}
+:root:has(.record-dialog[open]) {
+  overflow: hidden;
+}
+.record-dialog[open] {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: clamp(16px, 5vh, 48px) 3vw;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.record-dialog > form {
+  flex: none;
+  width: min(740px, 100%);
+  margin: auto;
+  background: white;
 }
 dialog::backdrop {
   background: #18244366;

@@ -506,6 +506,12 @@ function field(label, name, value = "", type = "text", full = false) {
   l.append(input);
   return l;
 }
+function openEditor(recordLayout = false) {
+  const editor = $("#editor");
+  editor.classList.toggle("record-dialog", recordLayout);
+  editor.showModal();
+  if (recordLayout) editor.scrollTop = 0;
+}
 function recordEditor(record) {
   editing = record;
   const r = record || { name: "", type: "A", value: "", ttl: 300, view: "" };
@@ -527,22 +533,51 @@ function recordEditor(record) {
   forceResolve.setAttribute("role", "switch");
   const forceLabel = el("label", undefined, "record-force-label");
   forceLabel.append(forceResolve, el("span", "强制解析"));
-  const hint = el("p", "忽略当前域名在上游的其他类型解析", "record-force-hint");
+  const hint = el("span", "忽略当前域名在上游的其他类型解析", "record-force-hint");
   hint.id = "record-force-hint";
+  hint.setAttribute("role", "tooltip");
   hint.hidden = true;
+  let hintPinned = false;
+  const showHint = (visible) => {
+    hint.hidden = !visible;
+    help.setAttribute("aria-expanded", String(visible));
+  };
+  const closeHint = () => {
+    hintPinned = false;
+    showHint(false);
+  };
   const help = button("?", () => {
-    hint.hidden = !hint.hidden;
-    help.setAttribute("aria-expanded", String(!hint.hidden));
+    hintPinned = !hintPinned;
+    showHint(hintPinned);
   }, "record-help-button");
-  help.title = hint.textContent;
   help.setAttribute("aria-label", "强制解析说明");
+  help.setAttribute("aria-describedby", hint.id);
   help.setAttribute("aria-controls", hint.id);
   help.setAttribute("aria-expanded", "false");
   forceResolve.setAttribute("aria-describedby", hint.id);
+  const helpAnchor = el("span", undefined, "record-help");
+  helpAnchor.append(help, hint);
+  helpAnchor.onpointerenter = (event) => {
+    if (event.pointerType !== "touch") showHint(true);
+  };
+  helpAnchor.onpointerleave = () => {
+    if (!hintPinned && !help.matches(":focus-visible")) showHint(false);
+  };
+  help.onfocus = () => {
+    if (help.matches(":focus-visible")) showHint(true);
+  };
+  help.onblur = closeHint;
+  grid.addEventListener("pointerdown", (event) => {
+    if (!hint.hidden && !helpAnchor.contains(event.target)) closeHint();
+  });
+  grid.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !hint.hidden) {
+      event.preventDefault();
+      closeHint();
+    }
+  });
   const forceRow = el("div", undefined, "record-force-row");
-  forceRow.append(forceLabel, help);
-  const forceField = el("div", undefined, "record-force-field");
-  forceField.append(forceRow, hint);
+  forceRow.append(forceLabel, helpAnchor);
   grid.append(
     field("域名", "name", r.name),
     typeLabel,
@@ -562,7 +597,7 @@ function recordEditor(record) {
         : "",
       "datetime-local",
     ),
-    forceField,
+    forceRow,
     field("备注", "remark", d.remark || "", "textarea", true),
     field(
       "分类信息 / 每行“分类=内容”",
@@ -616,7 +651,7 @@ function recordEditor(record) {
       notice(err.message, true);
     }
   };
-  $("#editor").showModal();
+  openEditor(true);
 }
 async function save(next) {
   const preview = await nodeAPI("/api/preview", {
