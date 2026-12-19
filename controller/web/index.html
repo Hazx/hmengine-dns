@@ -89,6 +89,18 @@
         <button id="record-import-apply" class="primary" type="button">确认导入</button>
       </div>
     </dialog>
+    <dialog id="ha-switch" aria-labelledby="ha-switch-title">
+      <h2 id="ha-switch-title">确认主备切换</h2>
+      <div id="ha-switch-preview"></div>
+      <div class="dialog-actions">
+        <button id="ha-switch-cancel" type="button">取消</button>
+        <button id="ha-switch-apply" class="primary" type="button">确认切换</button>
+      </div>
+    </dialog>
+    <div id="sync-status" role="status" aria-live="polite" hidden>
+      <span class="sync-spinner" aria-hidden="true"></span>
+      <span id="sync-status-text">正在同步</span>
+    </div>
     <div id="message" hidden>
       <span id="message-text" role="status" aria-live="polite" aria-atomic="true"></span>
       <button id="message-close" type="button" aria-label="关闭提示" title="关闭提示">×</button>

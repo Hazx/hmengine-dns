@@ -68,7 +68,14 @@ docker run -d \
 `http.cert` / `http.key` | HTTPS 证书与私钥 | 文件路径，同时设置 | 空
 `http.allowed_cidrs` | API 来源网段 | CIDR 列表 | 内网及回环
 `internal_password` | 内部 API 与 Raft 双向认证密码 | 24 至 1024 字节 | 必填
-`cluster.enabled` | 启用 Raft | 布尔值 | `false`
+`cluster.enabled` | auto 模式下启用后端集群 | 布尔值 | `false`
+`cluster.mode` | 运行模式，auto 在启用集群后按成员数选择 | `auto`、`standalone`、`pair`、`raft` | `auto`
+`cluster.primary` | 主备双方相同的初始主节点名称 | pair 模式必填 | 空
+`cluster.probe_interval` | 主备相互探测间隔 | 正时间字符串 | `2s`
+`cluster.probe_timeout` | 主备单次探测超时 | 正时间字符串 | `2s`
+`cluster.replication_timeout` | 主备单次复制、快照分块及交接请求超时 | 正时间字符串 | `30s`
+`cluster.failure_timeout` | 判定失联并进入只读的时间阈值 | 大于间隔与超时之和 | `10s`
+`cluster.log_entries` | 主备保留的最近复制日志条数 | 正整数 | `1024`
 `cluster.bootstrap` | 对没有集群历史的节点初始化固定成员配置 | 布尔值 | `false`
 `cluster.listen` | Raft 监听地址 | IP:端口 | `0.0.0.0:8750`
 `cluster.advertise` | 其他节点连接本节点的地址 | IP:端口 | 空时使用监听地址
@@ -79,6 +86,28 @@ docker run -d \
 内部 API 对请求及响应进行 HMAC-SHA256 签名校验，覆盖正文、原始客户端来源及 DNS 数据版本，拒绝过期和重复请求。节点时钟需保持同步，允许的请求时间偏差为 30 秒。通过内部密码认证的组件可调用内部 API，Web 用户的管理员、运维和只读权限由控制器服务端执行，内部密码不下发给浏览器。修改配置文件后重启对应组件生效。
 
 # 高可用集群
+
+单节点使用 `standalone`。双节点使用 `pair`，三个及以上节点使用 `raft`。默认 `auto` 在 `cluster.enabled: true` 时按成员数选择。各节点使用独立数据目录。
+
+双节点在双方配置相同的 `primary` 和完整 `peers` 列表，`peers` 中的 `api` 为各自可访问的管理接口地址。网关和控制器的 `backends` 列表也需配置双方地址。主节点本地持久化变更后返回成功，备节点异步复制，两个节点均提供 DNS 解析。判定对端失联后停止管理写入，保留现有解析能力。重连后先恢复可追平的日志或快照，数据一致后恢复最后确认的主备关系。
+
+无法自动确认一致性时，在控制器「节点管理」中选择保留数据的节点，预览后执行「设为主节点」。双方在线后才能交接，目标节点的业务数据将覆盖另一节点，覆盖前的快照保存在各节点数据目录的 `recovery/`，审计历史分别保留。切换中断后由后端继续恢复，完成一致性检查后开放主节点写入。
+
+异步复制期间，备节点可能返回较早的解析数据。主节点永久损坏时，尚未复制的已确认修改可能丢失。
+
+双节点配置示例如下，分别设置各节点的 `name` 和 `data_dir`，双方的 `cluster` 配置一致。
+
+```yaml
+cluster:
+  mode: pair
+  enabled: true
+  primary: backend-1
+  peers:
+    - {id: backend-1, api: "http://10.0.0.11:8053"}
+    - {id: backend-2, api: "http://10.0.0.12:8053"}
+```
+
+Raft 部署示例如下。
 
 三个节点分别使用不同 `name`、监听/通告地址及数据目录，配置相同的 `internal_password`、`cluster_id` 和初始 `peers` 列表：
 

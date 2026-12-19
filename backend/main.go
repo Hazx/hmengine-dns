@@ -34,11 +34,18 @@ type Peer struct {
 	API  string `yaml:"api"`
 }
 type ClusterConfig struct {
-	Enabled   bool   `yaml:"enabled"`
-	Bootstrap bool   `yaml:"bootstrap"`
-	Listen    string `yaml:"listen"`
-	Advertise string `yaml:"advertise"`
-	Peers     []Peer `yaml:"peers"`
+	Mode               string        `yaml:"mode"`
+	Primary            string        `yaml:"primary"`
+	ProbeInterval      time.Duration `yaml:"probe_interval"`
+	ProbeTimeout       time.Duration `yaml:"probe_timeout"`
+	ReplicationTimeout time.Duration `yaml:"replication_timeout"`
+	FailureTimeout     time.Duration `yaml:"failure_timeout"`
+	LogEntries         int           `yaml:"log_entries"`
+	Enabled            bool          `yaml:"enabled"`
+	Bootstrap          bool          `yaml:"bootstrap"`
+	Listen             string        `yaml:"listen"`
+	Advertise          string        `yaml:"advertise"`
+	Peers              []Peer        `yaml:"peers"`
 }
 type Config struct {
 	InternalPassword string              `yaml:"internal_password" json:"-"`
@@ -67,9 +74,14 @@ type Backend struct {
 	workers   sync.WaitGroup
 	controlMu sync.Mutex
 	writeMu   sync.Mutex
+	pair      *pairRuntime
+	switchMu  sync.Mutex
 }
 
 func Open(c Config) (b *Backend, err error) {
+	if err = normalizeMode(&c); err != nil {
+		return nil, err
+	}
 	if c.Name == "" || c.ClusterID == "" || c.DataDir == "" {
 		return nil, errors.New("必须配置节点名称、cluster_id 和 data_dir")
 	}
@@ -103,8 +115,14 @@ func Open(c Config) (b *Backend, err error) {
 		b.Engine.UpstreamSlots = make(chan struct{}, c.MaxUpstream)
 	}
 	b.Engine.Set(*s.State.Load())
-	if c.Cluster.Enabled {
+	if c.Cluster.Mode == "raft" {
 		if err = b.startRaft(); err != nil {
+			b.Close()
+			return nil, err
+		}
+	}
+	if c.Cluster.Mode == "pair" {
+		if err = b.startPair(); err != nil {
 			b.Close()
 			return nil, err
 		}
@@ -188,10 +206,23 @@ func (b *Backend) startRaft() error {
 }
 func (b *Backend) Close() {
 	b.closeOnce.Do(func() {
+		if b.pair != nil {
+			b.pair.cancel()
+		}
 		if b.stop != nil {
 			close(b.stop)
 		}
 		b.workers.Wait()
+		b.switchMu.Lock()
+		defer b.switchMu.Unlock()
+		b.writeMu.Lock()
+		defer b.writeMu.Unlock()
+		if b.pair != nil {
+			b.pair.client.CloseIdleConnections()
+			for _, transfer := range b.pair.transfers {
+				_ = os.Remove(transfer.file)
+			}
+		}
 		if b.Raft != nil {
 			b.Raft.Shutdown().Error()
 		}
@@ -207,6 +238,19 @@ func (b *Backend) Close() {
 	})
 }
 func (b *Backend) leader() (string, string) {
+	if b.pair != nil {
+		b.writeMu.Lock()
+		defer b.writeMu.Unlock()
+		name := b.pair.meta.Primary
+		if !b.pairConnectedLocked() {
+			name = b.Config.Name
+		}
+		for _, peer := range b.Config.Cluster.Peers {
+			if peer.ID == name {
+				return name, peer.API
+			}
+		}
+	}
 	if b.Raft == nil {
 		return b.Config.Name, ""
 	}
@@ -221,6 +265,7 @@ func (b *Backend) leader() (string, string) {
 func (b *Backend) Handler() http.Handler {
 	mux := http.NewServeMux()
 	wrap := platform.NewAuth(b.Config.InternalPassword, b.Config.HTTP.AllowedCIDRs).Wrap
+	b.pairRoutes(mux, wrap)
 	mux.HandleFunc("GET /heartbeat", wrap(func(w http.ResponseWriter, r *http.Request) {
 		healthy := !b.paused.Load() && b.Store.Healthy.Load()
 		status := 200
@@ -238,9 +283,29 @@ func (b *Backend) Handler() http.Handler {
 	}))
 	mux.HandleFunc("GET /api/status", wrap(func(w http.ResponseWriter, r *http.Request) {
 		id, api := b.leader()
-		out := map[string]any{"name": b.Config.Name, "version": Version, "cluster_id": b.Config.ClusterID, "master": id, "master_api": api, "paused": b.paused.Load(), "storage_healthy": b.Store.Healthy.Load(), "revision": b.Store.State.Load().Revision, "dns_version": b.Engine.Version()}
+		state := b.Store.State.Load()
+		out := map[string]any{"name": b.Config.Name, "version": Version, "cluster_id": b.Config.ClusterID, "master": id, "master_api": api, "paused": b.paused.Load(), "storage_healthy": b.Store.Healthy.Load(), "revision": state.Revision, "dns_version": b.Engine.Version()}
+		out["mode"] = b.Config.Cluster.Mode
+		out["data_hash"] = model.Hash(*state)
+		out["ha"] = b.haStatus()
+		members := []string{b.Config.Name}
+		if b.Config.Cluster.Mode != "standalone" {
+			members = nil
+			for _, p := range b.Config.Cluster.Peers {
+				members = append(members, p.ID)
+			}
+		}
+		out["members"] = members
 		if b.Raft != nil {
 			out["raft"] = b.Raft.Stats()
+			configuration := b.Raft.GetConfiguration()
+			if configuration.Error() == nil && len(configuration.Configuration().Servers) > 0 {
+				members = nil
+				for _, member := range configuration.Configuration().Servers {
+					members = append(members, string(member.ID))
+				}
+				out["members"] = members
+			}
 		}
 		if e := b.Store.AuditError.Load(); e != nil {
 			out["audit_error"] = *e
@@ -386,6 +451,12 @@ func (b *Backend) commitState(w http.ResponseWriter, r *http.Request, c store.Co
 	c.TrackRecordHistory = true
 	b.writeMu.Lock()
 	defer b.writeMu.Unlock()
+	if b.pair != nil {
+		if reason := b.pairWriteReasonLocked(); reason != "" {
+			platform.JSON(w, 409, map[string]any{"error": reason, "master": b.pair.meta.Primary, "read_only": true})
+			return
+		}
+	}
 	if r.Context().Err() != nil {
 		return
 	}
@@ -422,6 +493,7 @@ func (b *Backend) commitState(w http.ResponseWriter, r *http.Request, c store.Co
 		return
 	}
 	b.Engine.Set(*b.Store.State.Load())
+	b.wakePair()
 	platform.JSON(w, 200, result)
 }
 func (b *Backend) control(w http.ResponseWriter, r *http.Request) {

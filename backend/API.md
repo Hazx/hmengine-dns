@@ -20,6 +20,8 @@ POST | `/api/backup/restore` | 管理写入 | 提交预览版本及原备份并�
 GET | `/api/audit?limit=100&before=时间戳` | 读取 | 分页读取本节点审计历史
 POST | `/api/control` | 节点控制 | 本地刷新、暂停与恢复
 POST | `/api/cluster/voter` | 管理写入 | 增加或移除投票节点
+POST | `/api/ha/preview` | 主备管理 | 指定 `target`，预览角色切换、数据差异和覆盖方向
+POST | `/api/ha/switch` | 主备管理 | 提交预览参数、唯一 `id` 及 `actor`，执行并恢复主备交接
 
 所有内部组件使用相同的连接密码认证，控制器服务端再按登录用户的角色检查页面操作权限。密码只保存在节点配置文件中，修改后重启生效，不进入公共业务配置或浏览器页面。
 
@@ -37,6 +39,12 @@ POST | `/api/cluster/voter` | 管理写入 | 增加或移除投票节点
 各组件自动完成上述签名及验证。API HTTPS 按 `http.cert`、`http.key` 配置；签名用于认证与完整性校验，HTTPS 用于传输加密。
 
 # 配置与版本
+
+`/api/status` 的 `mode` 为 `standalone`、`pair` 或 `raft`，`members` 为所属组成员名，`data_hash` 为完整业务状态摘要。主备模式的 `ha` 包含 `primary`、`generation`、`read_only`、`reason`、`sync`、`revision`、`hash`、`peer_revision`、`pending` 和 `last_sync`。版本及摘要须结合组身份判断。
+
+主备管理由管理员通过控制器调用。预览返回 `target`、`generation`、`expected`、`force`、`revision`、`dns_revision`、`result_hash`、`changes` 和双方状态 `nodes`。切换命令提交前七项，并增加 `id` 和 `actor`。`changes`、`nodes` 用于预览展示。同一请求重试使用相同 ID 和内容。任一方数据或角色在预览后变化会拒绝切换。覆盖前快照位于数据目录的 `recovery/`。
+
+后端间的 `/api/ha/probe`、`/api/ha/sync`、`/api/ha/catchup`、`/api/ha/snapshot`、`/api/ha/snapshot/start`、`/api/ha/snapshot/chunk`、`/api/ha/prepare`、`/api/ha/install` 和 `/api/ha/finish` 使用统一内部认证，供节点探测、复制和恢复交接使用。快照采用摘要校验和分块传输，完整快照上限为 256MB。
 
 心跳的 `query_acl` 包含 `revision`（DNS 数据修订号）和 `allowed_cidrs`（允许发起查询的客户端 CIDR 列表）。这两个字段与心跳中的解析数据版本来自同一份已应用的快照。`allowed_cidrs: []` 表示允许所有来源。网关通过签名心跳读取规则，并按所属集群应用最新已知修订号。
 

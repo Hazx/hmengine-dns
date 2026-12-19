@@ -19,6 +19,7 @@ import (
 	"os/signal"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -48,6 +49,8 @@ type Config struct {
 	SessionIdleTimeout string              `yaml:"session_idle_timeout"`
 	Retention          time.Duration       `yaml:"history_retention"`
 	Interval           time.Duration       `yaml:"collect_interval"`
+	SyncInterval       time.Duration       `yaml:"sync_interval"`
+	SyncTimeout        time.Duration       `yaml:"sync_timeout"`
 	ErrorThreshold     float64             `yaml:"error_rate_threshold"`
 	LatencyThreshold   float64             `yaml:"latency_alert_ms"`
 }
@@ -76,6 +79,11 @@ type attempt struct {
 	Start time.Time
 }
 type Controller struct {
+	syncVersion        atomic.Uint64
+	syncSampleVersion  uint64
+	syncMu             sync.Mutex
+	syncAt             time.Time
+	syncView           synchronizationView
 	Config             Config
 	Client             *http.Client
 	mu                 sync.Mutex
@@ -127,6 +135,15 @@ func New(c Config) (*Controller, error) {
 	}
 	if c.Interval < time.Second {
 		c.Interval = 10 * time.Second
+	}
+	if c.SyncInterval == 0 {
+		c.SyncInterval = 2 * time.Second
+	}
+	if c.SyncTimeout == 0 {
+		c.SyncTimeout = 2 * time.Second
+	}
+	if c.SyncInterval < time.Second || c.SyncTimeout < time.Second {
+		return nil, errors.New("sync_interval 和 sync_timeout 至少为 1s")
 	}
 	if c.Retention/c.Interval > 10000 {
 		return nil, errors.New("每节点历史采样点不能超过 10000")
@@ -247,6 +264,7 @@ func (c *Controller) Handler() http.Handler {
 		defer c.mu.Unlock()
 		platform.JSON(w, 200, map[string]any{"history": c.history, "events": c.events})
 	}))
+	mux.HandleFunc("GET /api/sync-status", c.auth("read", c.synchronization))
 	mux.HandleFunc("/api/node", c.auth("read", c.proxy))
 	mux.HandleFunc("POST /api/records/import/preview", c.auth("write", c.previewRecordImport))
 	mux.HandleFunc("POST /api/diagnose", c.auth("read", c.diagnose))
@@ -419,6 +437,9 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		case path == "/api/cluster/voter" && r.Method == "POST":
 			allowed = true
 			action = "write"
+		case (path == "/api/ha/preview" || path == "/api/ha/switch") && r.Method == "POST":
+			allowed = true
+			action = "write"
 		}
 	}
 	if !allowed {
@@ -451,7 +472,7 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		}
 		body, _ = json.Marshal(cmd)
 	}
-	if path == "/api/control" || path == "/api/backup/restore" {
+	if path == "/api/control" || path == "/api/backup/restore" || path == "/api/ha/switch" {
 		var obj map[string]json.RawMessage
 		if e := json.Unmarshal(body, &obj); e != nil || obj == nil {
 			if e == nil {
@@ -463,7 +484,7 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		obj["actor"], _ = json.Marshal(s.User)
 		body, _ = json.Marshal(obj)
 	}
-	if action == "write" && path != "/api/preview" && path != "/api/backup/preview" {
+	if action == "write" && path != "/api/preview" && path != "/api/backup/preview" && path != "/api/ha/preview" && path != "/api/ha/switch" {
 		code, raw, e := c.call(r.Context(), node, "GET", "/api/status", nil, nil)
 		if e != nil || code != 200 {
 			platform.Error(w, 503, errors.New("无法发现 master"))
@@ -492,6 +513,10 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("X-HM-Sync-Node", node.Name)
+	if code >= 200 && code < 300 && action == "write" {
+		c.syncVersion.Add(1)
+	}
 	w.WriteHeader(code)
 	_, _ = w.Write(raw)
 }

@@ -27,14 +27,27 @@ http:
   # API 默认允许内网及回环来源。[] 表示不按来源过滤
   allowed_cidrs: [127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, "::1/128", "fc00::/7"]
 cluster:
-  # 单节点默认关闭 Raft
+  # auto 按 enabled 和成员数选择模式。也可指定 standalone、pair 或 raft
+  mode: auto
+  # auto 模式下启用集群。两个成员采用主备，三个及以上采用 Raft
   enabled: false
+  # 主备双方配置相同的初始主节点名称，pair 模式必填。角色切换后按持久化记录恢复
+  primary: ""
+  # 主备相互探测间隔、单次超时、失联只读阈值，均须为正时间
+  # failure_timeout 须大于 probe_interval 与 probe_timeout 之和
+  probe_interval: 2s
+  probe_timeout: 2s
+  # 单次日志、快照分块及交接请求的超时，正时间字符串
+  replication_timeout: 30s
+  failure_timeout: 10s
+  # 主备保留的最近复制日志条数，至少 1 条。日志已压缩时按共同检查点恢复快照
+  log_entries: 1024
   # 仅需初始化新集群时启用 bootstrap
   bootstrap: false
   # 集群同步监听地址。advertise 为空时使用监听地址
   listen: 0.0.0.0:8750
   advertise: ""
-  # 后端集群成员。新建集群时用完整成员列表替换 []
+  # 后端集群成员。主备必须包含双方，Raft 至少三个。api 必填，raft 仅 Raft 模式使用
   peers: []
   # peers:
   #   - id: backend-1

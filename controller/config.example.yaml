@@ -6,6 +6,10 @@ platform_remark: ""
 history_retention: 6h
 # 指标采样间隔。间隔至少 1s，每节点最多 10000 个样本
 collect_interval: 10s
+# 主备与 Raft 数据同步状态的检查间隔，至少 1s
+sync_interval: 2s
+# 每次检查所有后端的总超时，至少 1s
+sync_timeout: 2s
 # 错误率告警阈值，范围大于 0 至 1。0 使用默认值 0.05
 error_rate_threshold: 0.05
 # 累计 P95 延迟区间告警阈值，单位毫秒

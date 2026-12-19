@@ -43,14 +43,16 @@ type Result struct {
 	Error    string `json:"error,omitempty"`
 }
 type Store struct {
-	DB, Audi   *sql.DB
-	mu         sync.Mutex
-	State      atomic.Pointer[model.State]
-	Healthy    atomic.Bool
-	AuditError atomic.Pointer[string]
-	MaxPending int
-	MaxEvents  int
-	onFailure  func()
+	DB, Audi        *sql.DB
+	mu              sync.Mutex
+	State           atomic.Pointer[model.State]
+	Healthy         atomic.Bool
+	AuditError      atomic.Pointer[string]
+	MaxPending      int
+	MaxEvents       int
+	Replication     bool
+	ReplicaLogLimit int
+	onFailure       func()
 }
 
 func OpenDB(path string) (*sql.DB, error) {
@@ -189,6 +191,14 @@ func (s *Store) ApplyCommand(c Command) Result {
 	}
 	if e == nil {
 		_, e = tx.Exec("INSERT INTO outbox(id,data) VALUES(?,?)", c.ID, event)
+	}
+	if e == nil && s.Replication {
+		entry := ReplicaEntry{Before: model.Hash(*old), After: model.Hash(c.State), State: c.State,
+			Operation: Operation{ID: c.ID, Hash: finger, Revision: c.State.Revision}, Event: event}
+		e = putReplicaEntry(tx, entry)
+		if e == nil {
+			e = trimReplicaTx(tx, s.ReplicaLogLimit)
+		}
 	}
 	if e == nil {
 		e = tx.Commit()
@@ -348,12 +358,12 @@ func (s *Store) AuditLoop(stop <-chan struct{}, retention time.Duration) {
 			}
 			n++
 			if n%60 == 0 {
-				_, e = s.Audi.Exec("DELETE FROM events WHERE id IN (SELECT id FROM events WHERE time<? ORDER BY time LIMIT 1000)", time.Now().Add(-retention).Unix())
+				_, e = s.Audi.Exec("DELETE FROM events WHERE id IN (SELECT id FROM events WHERE time<? AND NOT (json_extract(data,'$.action') LIKE 'pair.switch.%' AND json_extract(data,'$.result')='requested') ORDER BY time LIMIT 1000)", time.Now().Add(-retention).Unix())
 				if e != nil {
 					v := e.Error()
 					s.AuditError.Store(&v)
 				}
-				_, e = s.Audi.Exec("DELETE FROM events WHERE id IN (SELECT id FROM events ORDER BY time DESC LIMIT 1000 OFFSET ?)", s.MaxEvents)
+				_, e = s.Audi.Exec("DELETE FROM events WHERE id IN (SELECT id FROM events WHERE NOT (json_extract(data,'$.action') LIKE 'pair.switch.%' AND json_extract(data,'$.result')='requested') ORDER BY time DESC LIMIT 1000 OFFSET ?)", s.MaxEvents)
 				if e != nil {
 					v := e.Error()
 					s.AuditError.Store(&v)

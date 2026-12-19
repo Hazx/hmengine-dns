@@ -25,6 +25,8 @@ let sessionDeadline = 0,
   lastActivityRequest = 0;
 const sessionTimeoutMessage = "长时间未操作，请重新登录";
 const selectedRecordIDs = new Set();
+let syncTimer, syncRequest, synchronization = { nodes: [], groups: [] };
+const syncTargets = new Map();
 const recordPageSizes = [25, 50, 100, 200];
 const recordPageSizeKey = "hmengine-dns.records.pageSize";
 const recordColumnsKey = "hmengine-dns.records.columns";
@@ -80,7 +82,62 @@ async function api(path, options = {}) {
     throw Error(message);
   }
   if (!r.ok) throw Error(value.error || `请求失败 ${r.status}`);
+  if (path.startsWith("/api/node?") && options.method && options.method !== "GET") {
+    const route = new URLSearchParams(path.split("?")[1]).get("path");
+    if (["/api/state", "/api/backup/restore", "/api/ha/switch"].includes(route)) {
+      const command = JSON.parse(options.body || "{}");
+      const node = r.headers.get("X-HM-Sync-Node") || current;
+      const revision = value.revision || command.revision || command.expected + 1;
+      if (Number.isFinite(revision)) syncTargets.set(node, Math.max(syncTargets.get(node) || 0, revision));
+      showSyncStatus("syncing");
+      updateSynchronization();
+    }
+  }
   return value;
+}
+
+function showSyncStatus(status, details = "") {
+  const popup = $("#sync-status");
+  if (!popup) return;
+  const labels = { syncing: "正在同步", checking: "正在核对数据", offline: "节点失联", conflict: "数据不一致", error: "同步异常", unknown: "同步状态未知" };
+  popup.hidden = status === "synced";
+  popup.dataset.state = ["syncing", "checking"].includes(status) ? "pending" : "error";
+  $("#sync-status-text").textContent = labels[status] || "同步状态未知";
+  popup.title = details;
+  document.body.classList.toggle("has-sync-status", !popup.hidden);
+}
+
+async function updateSynchronization() {
+  clearTimeout(syncTimer);
+  if (!user) return;
+  if (syncRequest) return syncRequest;
+  const account = user;
+  syncRequest = (async () => {
+    let interval = 2000;
+    try {
+      const data = await api("/api/sync-status");
+      if (user !== account) return;
+      synchronization = data;
+      interval = data.interval_ms;
+      const states = data.groups.map(group => group.state);
+      for (const [node, revision] of syncTargets) {
+        const group = data.groups.find(group => group.nodes.includes(node));
+        if (group?.state === "synced" && group.revision >= revision) syncTargets.delete(node);
+        else states.push("syncing");
+      }
+      const priority = ["conflict", "offline", "error", "unknown", "checking", "syncing"];
+      const status = priority.find(status => states.includes(status)) || "synced";
+      showSyncStatus(status, data.groups.filter(group => group.state !== "synced").map(group => `${group.id} · ${group.nodes.join("、")}`).join("\n"));
+      if (page === "nodes") updateNodeStatuses();
+    } catch {
+      if (user === account) showSyncStatus("unknown");
+    } finally {
+      syncRequest = undefined;
+      if (user === account) syncTimer = setTimeout(updateSynchronization, Math.max(1000, interval || 2000));
+      else if (user) syncTimer = setTimeout(updateSynchronization, 0);
+    }
+  })();
+  return syncRequest;
 }
 const messagePopup = $("#message");
 const messageText = $("#message-text");
@@ -200,6 +257,10 @@ function badge(text, good) {
   );
 }
 function showLogin(message = "") {
+  clearTimeout(syncTimer);
+  syncTargets.clear();
+  synchronization = { nodes: [], groups: [] };
+  showSyncStatus("synced");
   user = undefined;
   sessionDeadline = 0;
   lastActivityRequest = 0;
@@ -272,8 +333,10 @@ async function boot() {
   }
 }
 async function start() {
+  updateSynchronization();
   updateSessionDeadline(user);
   nodes = await api("/api/nodes");
+  nodes.gateways ||= [];
   current = nodes.backends.some((n) => n.name === current)
     ? current
     : nodes.backends[0].name;
@@ -976,6 +1039,12 @@ function nodePage() {
           }),
         );
     }
+    if (editable() && nodes.backends.includes(node)) {
+      const switchButton = button("设为主节点", () => previewHASwitch(node.name));
+      switchButton.dataset.haSwitch = node.name;
+      switchButton.hidden = true;
+      actions.append(switchButton);
+    }
     if (control() && nodes.gateways.includes(node)) {
       actions.append(
         button("查看缓存", async () => {
@@ -998,9 +1067,9 @@ function nodePage() {
         }),
       );
     }
-    rows.push([node.name, nodes.backends.includes(node) ? "后端" : "网关", "", "", "", "", "", actions]);
+    rows.push([node.name, nodes.backends.includes(node) ? "后端" : "网关", "", "", "", "", "", "", "", "", actions]);
   }
-  const statusTable = table(["节点", "类型", "程序版本", "master", "状态", "数据版本", "缓存用量 / 预算", "操作"], rows);
+  const statusTable = table(["节点", "类型", "程序版本", "运行模式 / 角色", "状态", "数据版本", "缓存用量 / 预算", "同步状态", "数据摘要", "最后同步", "操作"], rows);
   statusTable.id = "node-status-table";
   p.append(statusTable);
   updateNodeStatuses();
@@ -1014,22 +1083,66 @@ function updateNodeStatuses() {
       : `${(bytes / 1024 ** 2).toLocaleString(undefined, { maximumFractionDigits: 3 })} MB`;
   for (const row of rows) {
     const sample = history.history[row.cells[0].textContent]?.at(-1);
-    const status = sample?.status;
+    const fresh = synchronization.nodes.find(node => node.name === row.cells[0].textContent);
+    const status = fresh ? fresh.status : sample?.status;
+    const ha = status?.ha;
+    const modes = {standalone: "单节点", pair: "主备", raft: "Raft"};
+    const states = {synced: "已同步", syncing: "正在同步", checking: "正在核对", switching: "正在切换", offline: "节点失联", conflict: "数据不一致", error: "同步异常"};
+    const group = synchronization.groups.find(group => group.nodes.includes(row.cells[0].textContent));
+    const switchButton = row.querySelector("[data-ha-switch]");
+    if (switchButton) switchButton.hidden = status?.mode !== "pair";
+    let role = status?.master === row.cells[0].textContent ? "主" : "备";
+    if (ha && ha.primary !== status.master) role += `（原${ha.primary === row.cells[0].textContent ? "主" : "备"}）`;
     const cache = row.cells[1].textContent === "网关" && Number.isFinite(status?.cache_budget_bytes)
       ? `${cacheSize(status.cache_used_bytes)} / ${cacheSize(status.cache_budget_bytes)} · ${status.cache_entries.toLocaleString()} 条 · 淘汰 ${status.cache_evictions.toLocaleString()} 次`
       : "—";
     const fields = [
       status?.version || "—",
-      status?.master || "—",
-      status?.paused ? "已暂停" : sample?.error || "正常",
-      status?.dns_version || "—",
+      status?.mode ? `${modes[status.mode] || status.mode} · ${role}` : "—",
+      fresh?.error || (status?.paused ? "已暂停" : ha?.read_only ? `只读 · ${ha.reason}` : sample?.error || "正常"),
+      status ? `业务 ${status.revision} · 解析 ${status.dns_version}` : "—",
       cache,
+      ha ? `${states[ha.sync] || ha.sync} · 对端 ${ha.peer_revision} · 待同步 ${ha.pending}` : states[group?.state] || "—",
+      status?.data_hash || "—",
+      ha?.last_sync > 0 ? new Date(ha.last_sync * 1000).toLocaleString() : "—",
     ];
     fields.forEach((value, index) => {
       const cell = row.cells[index + 2];
       if (cell.textContent !== value) cell.textContent = value;
     });
   }
+}
+
+async function previewHASwitch(node) {
+  const preview = await nodeAPI("/api/ha/preview", {method: "POST", body: JSON.stringify({target: node})}, node);
+  const {changes, nodes: previewNodes, ...command} = preview;
+  const dialog = $("#ha-switch");
+  const contents = $("#ha-switch-preview");
+  contents.replaceChildren(
+    el("p", `将 ${node} 设为主节点，另一节点作为备节点。`),
+    el("p", preview.force ? "双方数据不一致。确认后将以此节点的业务数据完整覆盖另一节点，覆盖前保存恢复快照。" : "双方数据一致，确认后交接主备角色。"),
+    table(["节点", "业务版本", "摘要"], previewNodes.map(value => [value.name, value.revision, value.hash])),
+    el("h3", "覆盖变更"),
+    el("pre", JSON.stringify(changes, null, 2)),
+  );
+  const apply = $("#ha-switch-apply"), cancel = $("#ha-switch-cancel");
+  const operationID = newID();
+  apply.textContent = preview.force ? "确认强制覆盖并设为主节点" : "确认切换";
+  cancel.onclick = () => dialog.close();
+  dialog.oncancel = event => { if (apply.disabled) event.preventDefault(); };
+  apply.onclick = async () => {
+    apply.disabled = cancel.disabled = true;
+    try {
+      await nodeAPI("/api/ha/switch", {method: "POST", body: JSON.stringify({...command, id: operationID})}, node);
+      dialog.close();
+      notice("主备交接已完成，正在确认同步状态。", true);
+      await updateSynchronization();
+    } catch (err) {
+      notice(err.message);
+    } finally { apply.disabled = cancel.disabled = false; }
+  };
+  dialog.showModal();
+  syncMessageSurface();
 }
 function diagnose() {
   const p = panel("解析诊断"),
