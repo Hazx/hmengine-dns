@@ -27,6 +27,10 @@ const sessionTimeoutMessage = "长时间未操作，请重新登录";
 const selectedRecordIDs = new Set();
 let syncTimer, syncRequest, synchronization = { nodes: [], groups: [] };
 const syncTargets = new Map();
+let managementGroups = [], managementKey = "", managementReadOnly = true, managementReason = "正在确认主节点";
+let refreshSerial = 0, trendNode = "", auditNode = "";
+const managementPages = new Set(["records", "zones", "routing", "views", "policies", "backup"]);
+const managementPaths = new Set(["/api/state", "/api/preview", "/api/backup", "/api/backup/preview", "/api/backup/restore"]);
 const recordPageSizes = [25, 50, 100, 200];
 const recordPageSizeKey = "hmengine-dns.records.pageSize";
 const recordColumnsKey = "hmengine-dns.records.columns";
@@ -82,6 +86,19 @@ async function api(path, options = {}) {
     throw Error(message);
   }
   if (!r.ok) throw Error(value.error || `请求失败 ${r.status}`);
+  if (path.startsWith("/api/node?")) {
+    const query = new URLSearchParams(path.split("?")[1]);
+    if (query.get("scope") === "management" && query.get("node") === current && (!query.get("group") || query.get("group") === managementKey)) {
+      const readOnly = r.headers.get("X-HM-Read-Only");
+      if (readOnly !== null) {
+        managementReadOnly = readOnly === "true";
+        managementReason = decodeURIComponent((r.headers.get("X-HM-Read-Reason") || "").replace(/\+/g, " "));
+        const group = managementGroups.find(group => group.key === managementKey);
+        if (group) { group.master = r.headers.get("X-HM-Management-Master") || ""; group.read_node = r.headers.get("X-HM-Sync-Node") || group.read_node; }
+        updateManagementHeader();
+      }
+    }
+  }
   if (path.startsWith("/api/node?") && options.method && options.method !== "GET") {
     const route = new URLSearchParams(path.split("?")[1]).get("path");
     if (["/api/state", "/api/backup/restore", "/api/ha/switch"].includes(route)) {
@@ -118,6 +135,7 @@ async function updateSynchronization() {
       const data = await api("/api/sync-status");
       if (user !== account) return;
       synchronization = data;
+      updateManagement(data.management || []);
       interval = data.interval_ms;
       const states = data.groups.map(group => group.state);
       for (const [node, revision] of syncTargets) {
@@ -193,7 +211,53 @@ function notice(text, success = false) {
   }
 }
 function nodeAPI(path, options = {}, node = current) {
-  return api("/api/node?" + new URLSearchParams({ node, path }), options);
+  const query = new URLSearchParams({node, path});
+  if (managementPaths.has(path)) {
+    const group = managementGroups.find(group => group.key === managementKey && group.members.includes(node)) || managementGroups.find(group => group.members.includes(node));
+    query.set("scope", "management");
+    if (group) query.set("group", group.key);
+  }
+  return api("/api/node?" + query, options);
+}
+function businessEditable() { return editable() && !managementReadOnly && !!state; }
+function requireBusinessWrite() { if (!businessEditable()) throw Error(managementReason || "当前管理对象只读，请刷新后重试"); }
+
+function updateManagement(groups) {
+  managementGroups = groups;
+  const previous = managementReadOnly;
+  const selected = groups.find(group => group.key === managementKey) || groups.find(group => group.members.includes(current)) || (!managementKey ? groups[0] : null);
+  if (selected) {
+    managementKey = selected.key;
+    if (!selected.members.includes(current)) current = selected.anchor;
+    managementReadOnly = selected.read_only;
+    managementReason = selected.reason;
+  } else { managementReadOnly = true; managementReason = "管理对象不可用，请检查后端连接"; }
+  const select = $("#backend");
+  select.replaceChildren(...groups.map(group => { const option = new Option(group.label, group.key); return option; }));
+  select.value = managementKey;
+  updateManagementHeader();
+  if (previous !== managementReadOnly && managementPages.has(page) && state && !$("dialog[open]")) render();
+  const submit = $("#editor [type=submit]");
+  if (submit && managementPages.has(page) && (managementReadOnly || previous !== managementReadOnly)) submit.disabled = !businessEditable();
+}
+function updateManagementHeader() {
+  const relevant = managementPages.has(page);
+  const group = managementGroups.find(group => group.key === managementKey);
+  $("#management-picker").hidden = !relevant || managementGroups.length < 2;
+  $("#management-status").hidden = !relevant;
+  $("#management-status").textContent = group?.master ? `主节点 ${group.master}${managementReadOnly ? " · 只读" : ""}` : "当前无可写主节点";
+  const warning = $("#management-warning");
+  warning.hidden = !relevant || !managementReadOnly;
+  warning.textContent = managementReason + (group?.read_node ? `。当前查看 ${group.read_node} 的数据。` : "");
+}
+function nodeSelect(value, changed, candidates = nodes.backends) {
+  const label = el("label", undefined, "node-picker");
+  const select = el("select"); select.name = "node";
+  for (const node of candidates) select.add(new Option(node.name, node.name));
+  select.value = candidates.some(node => node.name === value) ? value : candidates[0]?.name || "";
+  select.onchange = () => changed?.(select.value);
+  label.append(el("span", "目标节点"), select);
+  return label;
 }
 function editable() {
   return user?.role === "admin";
@@ -257,6 +321,8 @@ function badge(text, good) {
   );
 }
 function showLogin(message = "") {
+  managementGroups = []; managementKey = ""; current = ""; state = null;
+  managementReadOnly = true; managementReason = "正在确认主节点";
   clearTimeout(syncTimer);
   syncTargets.clear();
   synchronization = { nodes: [], groups: [] };
@@ -333,21 +399,10 @@ async function boot() {
   }
 }
 async function start() {
-  updateSynchronization();
   updateSessionDeadline(user);
   nodes = await api("/api/nodes");
   nodes.gateways ||= [];
-  current = nodes.backends.some((n) => n.name === current)
-    ? current
-    : nodes.backends[0].name;
-  $("#backend").replaceChildren(
-    ...nodes.backends.map((n) => {
-      const o = el("option", n.name);
-      o.value = n.name;
-      return o;
-    }),
-  );
-  $("#backend").value = current;
+  await updateSynchronization();
   $("#identity").textContent = user.name;
   $("#nav").replaceChildren(
     ...pages.map(([id, icon, title]) => {
@@ -375,8 +430,21 @@ async function start() {
   }, 10000);
 }
 async function refresh() {
-  state = await nodeAPI("/api/state");
-  history = await api("/api/history");
+  const serial = ++refreshSerial, activePage = page, target = current;
+  const nextHistory = await api("/api/history");
+  if (managementPages.has(activePage)) {
+    try {
+      const next = await nodeAPI("/api/state", {}, target);
+      if (serial !== refreshSerial || activePage !== page || target !== current) return;
+      state = next;
+    } catch (err) {
+      if (serial !== refreshSerial || activePage !== page || target !== current) return;
+      managementReadOnly = true; managementReason = err.message;
+      state ||= {records: []};
+    }
+  }
+  if (serial !== refreshSerial || activePage !== page) return;
+  history = nextHistory;
   markUpdated();
   render();
 }
@@ -385,9 +453,10 @@ function markUpdated() {
 }
 function navigate(id) {
   page = id;
-  render();
+  refresh().catch(err => notice(err.message));
 }
 function render() {
+  updateManagementHeader();
   const item = pages.find((p) => p[0] === page);
   $("#page-title").textContent = item[2];
   document
@@ -462,11 +531,13 @@ function overview() {
     cards.append(c);
   });
   $("#content").append(cards);
-  const p = panel("请求速率趋势");
+  const picker = nodeSelect(trendNode, value => { trendNode = value; chart(canvas, trendNode); }, [...nodes.backends, ...nodes.gateways]);
+  trendNode = picker.querySelector("select").value;
+  const p = panel("请求速率趋势", [picker]);
   const canvas = el("canvas", undefined, "chart");
   p.append(canvas);
   $("#content").append(p);
-  requestAnimationFrame(() => chart(canvas));
+  requestAnimationFrame(() => chart(canvas, trendNode));
   const status = panel("节点状态");
   status.append(
     table(
@@ -502,7 +573,7 @@ function overview() {
   );
   $("#content").append(events);
 }
-function chart(canvas) {
+function chart(canvas, node) {
   const rect = canvas.getBoundingClientRect(),
     dpr = window.devicePixelRatio || 1;
   canvas.width = Math.max(1, rect.width * dpr);
@@ -511,7 +582,7 @@ function chart(canvas) {
   ctx.scale(dpr, dpr);
   const w = rect.width,
     h = rect.height;
-  const list = history.history[current] || [];
+  const list = history.history[node] || [];
   const max = Math.max(1, ...list.map((s) => s.qps || 0));
   ctx.font = "10px system-ui";
   for (let i = 0; i < 5; i++) {
@@ -542,7 +613,7 @@ function chart(canvas) {
   ctx.stroke();
   ctx.fillStyle = "#98a1b4";
   ctx.fillText(
-    current +
+    node +
       " · " +
       (list.length ? new Date(list[0].time).toLocaleTimeString() : "等待采集"),
     40,
@@ -659,7 +730,7 @@ function records() {
       checkbox.checked = selectedRecordIDs.has(checkbox.value);
       if (checkbox.checked) checked++;
     }
-    pager.selectAll.disabled = !editable() || visibleCheckboxes.length === 0;
+    pager.selectAll.disabled = !businessEditable() || visibleCheckboxes.length === 0;
     pager.selectAll.checked = checked > 0 && checked === visibleCheckboxes.length;
     pager.selectAll.indeterminate = checked > 0 && checked < visibleCheckboxes.length;
   };
@@ -672,11 +743,11 @@ function records() {
   };
   const p = panel("域名记录", [
     input,
-    ...(editable()
+    ...(businessEditable()
       ? [button("添加记录", () => recordEditor(), "primary")]
       : []),
     button("选择列", () => chooseRecordColumns(draw)),
-    ...(editable() ? [selectionCount] : []),
+    ...(businessEditable() ? [selectionCount] : []),
   ]);
   p.classList.add("records-panel");
   const rows = el("div", undefined, "record-table");
@@ -704,7 +775,7 @@ function records() {
           const checkbox = el("input", undefined, "record-selection");
           checkbox.type = "checkbox";
           checkbox.value = r.id;
-          checkbox.disabled = !editable();
+          checkbox.disabled = !businessEditable();
           checkbox.setAttribute("aria-label", `选择 ${r.name} ${r.type} ${r.value}`);
           checkbox.onchange = () => {
             if (checkbox.checked) selectedRecordIDs.add(r.id);
@@ -773,7 +844,7 @@ function chooseRecordColumns(draw) {
   syncMessageSurface();
 }
 function recordActionsCell(record) {
-  if (!editable()) return "";
+  if (!businessEditable()) return "";
   const cell = el("div", undefined, "record-row-actions");
   cell.append(
     button("编辑", () => recordEditor(record)),
@@ -816,6 +887,7 @@ function field(label, name, value = "", type = "text", full = false) {
 }
 function openEditor(recordLayout = false) {
   const editor = $("#editor");
+  editor.querySelector("[type=submit]").disabled = !businessEditable();
   editor.classList.toggle("record-dialog", recordLayout);
   editor.showModal();
   syncMessageSurface();
@@ -970,6 +1042,7 @@ async function submitChanges(next, expected) {
   notice("配置已提交，后端会同步更新解析数据。", true);
 }
 async function writeState(next, expected, node) {
+  requireBusinessWrite();
   await nodeAPI(
     "/api/state",
     {
@@ -1150,6 +1223,7 @@ function diagnose() {
   const p = panel("解析诊断"),
     f = el("form", undefined, "inline-form");
   f.append(
+    nodeSelect(""),
     field("域名", "name", ""),
     field("记录类型", "type", "A"),
     field("模拟客户端 IP / 可选", "source", ""),
@@ -1164,7 +1238,7 @@ function diagnose() {
       const values = Object.fromEntries(new FormData(f));
       const result = await api("/api/diagnose", {
         method: "POST",
-        body: JSON.stringify({ ...values, node: current }),
+        body: JSON.stringify(values),
       });
       out.textContent = `耗时 ${result.elapsed_ms.toFixed(2)} ms · ${result.rcode}\n\n${result.response}`;
     } catch (err) {
@@ -1175,29 +1249,34 @@ function diagnose() {
   $("#content").append(p);
 }
 async function audit() {
-  const p = panel("节点操作审计");
+  const picker = nodeSelect(auditNode, value => { auditNode = value; load(); });
+  auditNode = picker.querySelector("select").value;
+  const p = panel("节点操作审计", [picker]);
+  const contents = el("div"); p.append(contents);
   $("#content").append(p);
-  try {
-    const events = await nodeAPI("/api/audit");
-    p.append(
-      table(
-        ["时间", "操作人", "动作", "配置版本", "结果"],
-        events.map((e) => [
-          new Date(e.time * 1000).toLocaleString(),
-          e.actor,
-          e.action,
-          e.revision,
-          e.result,
-        ]),
-      ),
-    );
-    const detail = el("details"),
-      summary = el("summary", "查看变更详情");
-    detail.append(summary, el("pre", JSON.stringify(events, null, 2)));
-    p.append(detail);
-  } catch (err) {
-    notice(err.message);
+  let sequence = 0;
+  async function load() {
+    const serial = ++sequence, target = auditNode;
+    try {
+      const events = await nodeAPI("/api/audit", {}, target);
+      if (!p.isConnected || serial !== sequence) return;
+      contents.replaceChildren(
+        table(
+          ["时间", "操作人", "动作", "配置版本", "结果"],
+          events.map((e) => [
+            new Date(e.time * 1000).toLocaleString(),
+            e.actor, e.action, e.revision, e.result,
+          ]),
+        ),
+      );
+      const detail = el("details"), summary = el("summary", "查看变更详情");
+      detail.append(summary, el("pre", JSON.stringify(events, null, 2)));
+      contents.append(detail);
+    } catch (err) {
+      if (p.isConnected && serial === sequence) notice(err.message);
+    }
   }
+  await load();
 }
 function backup() {
   const grid = el("div", undefined, "backup-grid");
@@ -1222,7 +1301,7 @@ function backup() {
     ),
   );
   grid.append(download);
-  if (editable()) {
+  if (businessEditable()) {
     grid.append(backupRestoreCard(current));
   }
   $("#content").append(grid);
@@ -1261,7 +1340,7 @@ function backupRestoreCard(target) {
   function setBusy(busy) {
     input.disabled = picker.disabled = busy;
     check.disabled = busy || !input.files.length;
-    apply.disabled = busy || !draft;
+    apply.disabled = busy || !draft || !businessEditable();
   }
   input.onchange = () => {
     clearPreview();
@@ -1354,7 +1433,7 @@ function backupChanges(changes, target) {
   contents.append(
     el("strong", `变更预览 · ${changes.length} 项`),
     list,
-    el("p", `确认后将用备份替换节点 ${target} 对应的公共配置。`, "backup-help"),
+    el("p", `确认后将用备份恢复管理对象 ${managementGroups.find(group => group.members.includes(target))?.label || target} 的公共配置。`, "backup-help"),
   );
   return contents;
 }
@@ -1384,8 +1463,12 @@ $("#logout").onclick = async () => {
 };
 $("#reload").onclick = () => refresh().catch((e) => notice(e.message));
 $("#backend").onchange = () => {
+  if ($("dialog[open]")) { $("#backend").value = managementKey; notice("请先关闭当前窗口再切换管理对象。"); return; }
+  const group = managementGroups.find(group => group.key === $("#backend").value);
+  if (!group) return;
   resetRecordView();
-  current = $("#backend").value;
+  managementKey = group.key; current = group.anchor; state = null;
+  managementReadOnly = group.read_only; managementReason = group.reason;
   refresh().catch((e) => notice(e.message));
 };
 $("#close-dialog").onclick = $("#cancel-dialog").onclick = () =>

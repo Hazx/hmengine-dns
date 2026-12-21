@@ -30,7 +30,7 @@ window.DNSForms = {
   section(title, key, help) {
     const p = panel(
       title,
-      editable()
+      businessEditable()
         ? [button("添加", () => DNSForms.dialog(title, key), "primary")]
         : [],
     );
@@ -42,7 +42,7 @@ window.DNSForms = {
           (state[key] || []).map((v) => [v]),
         ),
       );
-      if (editable())
+      if (businessEditable())
         p.append(button("修改列表", () => DNSForms.dialog(title, key)));
     } else {
       const schema = DNSFormSchemas[key];
@@ -51,7 +51,7 @@ window.DNSForms = {
           [...schema.map((f) => f[1].split(" / ")[0]), "操作"],
           (state[key] || []).map((row, index) => {
             const actions = el("div");
-            if (editable())
+            if (businessEditable())
               actions.append(
                 button("编辑", () => DNSForms.dialog(title, key, index)),
                 button(
@@ -172,7 +172,7 @@ window.DNSForms = {
         }
         const preview = await api("/api/records/import/preview", {
           method: "POST",
-          body: JSON.stringify({ node: target, data }),
+          body: JSON.stringify({ node: target, group: managementKey, data }),
         });
         if (current !== target || page !== "records") return;
         if (!preview.changed) notice("导入文件与现有记录一致。", true);
@@ -182,8 +182,11 @@ window.DNSForms = {
         notice(err.message);
       }
     };
+    const batch = button("批量操作", () => DNSForms.batchRecords());
+    const importButton = button("导入记录", () => input.click());
+    batch.disabled = importButton.disabled = !businessEditable();
     actions.append(
-      button("批量操作", () => DNSForms.batchRecords()),
+      batch,
       button("导出记录", () => {
         const selected = selectedRecordIDs.size > 0;
         const records = selected
@@ -194,7 +197,7 @@ window.DNSForms = {
           records,
         });
       }),
-      button("导入记录", () => input.click()),
+      importButton,
       input,
     );
   },
@@ -213,7 +216,8 @@ window.DNSForms = {
       stats.append(item);
     }
     const contents = $("#record-import-preview");
-    contents.replaceChildren(el("p", `目标后端：${target}`, "muted"), stats);
+    const group = managementGroups.find(group => group.members.includes(target));
+    contents.replaceChildren(el("p", `管理对象：${group?.label || target}`, "muted"), stats);
     if (preview.ttl_changes.length > 0) {
       contents.append(
         el("h3", "记录集 TTL 调整"),

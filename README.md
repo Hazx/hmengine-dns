@@ -28,12 +28,12 @@ controller | 提供 Web 管理台，配置解析规则并监控节点 | [控制�
 
 # 镜像与版本
 
-三个组件默认版本均为 `1.0-r0`，共用镜像路径 `hazx/hmengine-dns`：
+各组件分别维护版本，共用镜像路径 `hazx/hmengine-dns`。
 
 组件 | 默认镜像
 ---|---
 gateway | `hazx/hmengine-dns:gateway-1.0-r0`
 backend | `hazx/hmengine-dns:backend-1.0-r0`
-controller | `hazx/hmengine-dns:controller-1.0-r0`
+controller | `hazx/hmengine-dns:controller-1.1-r0`
 
 镜像路径和 tag 在各组件的 `build.sh` 前部配置。程序启动时记录实际版本。

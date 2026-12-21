@@ -79,6 +79,8 @@ type attempt struct {
 	Start time.Time
 }
 type Controller struct {
+	managementMu       sync.Mutex
+	managementKnown    map[string]managementGroup
 	syncVersion        atomic.Uint64
 	syncSampleVersion  uint64
 	syncMu             sync.Mutex
@@ -450,6 +452,15 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		http.Error(w, "权限不足", 403)
 		return
 	}
+	managed := r.URL.Query().Get("scope") == "management"
+	if scope := r.URL.Query().Get("scope"); scope != "" && scope != "management" {
+		platform.Error(w, 400, errors.New("管理范围无效"))
+		return
+	}
+	if managed && (!c.isBackend(node.Name) || !managementPath(path)) {
+		platform.Error(w, 400, errors.New("该接口不属于公共配置管理"))
+		return
+	}
 	var body []byte
 	if r.Body != nil {
 		r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
@@ -484,7 +495,16 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		obj["actor"], _ = json.Marshal(s.User)
 		body, _ = json.Marshal(obj)
 	}
-	if action == "write" && path != "/api/preview" && path != "/api/backup/preview" && path != "/api/ha/preview" && path != "/api/ha/switch" {
+	anchor := node.Name
+	if managed {
+		group, target, err := c.managementTarget(r.Context(), anchor, action == "write", r.URL.Query().Get("group"))
+		if err != nil {
+			platform.Error(w, 503, err)
+			return
+		}
+		node = target
+		setManagementHeaders(w, group)
+	} else if action == "write" && path != "/api/preview" && path != "/api/backup/preview" && path != "/api/ha/preview" && path != "/api/ha/switch" {
 		code, raw, e := c.call(r.Context(), node, "GET", "/api/status", nil, nil)
 		if e != nil || code != 200 {
 			platform.Error(w, 503, errors.New("无法发现 master"))
@@ -508,6 +528,18 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		path += "?limit=100"
 	}
 	code, raw, e := c.call(r.Context(), node, r.Method, path, body, nil)
+	if managed && code == 409 && e == nil {
+		var rejected struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(raw, &rejected) == nil && rejected.Error == "not_master" {
+			if group, target, err := c.managementTarget(r.Context(), anchor, action == "write", r.URL.Query().Get("group")); err == nil {
+				node = target
+				setManagementHeaders(w, group)
+				code, raw, e = c.call(r.Context(), node, r.Method, path, body, nil)
+			}
+		}
+	}
 	if e != nil {
 		platform.Error(w, 502, e)
 		return

@@ -25,18 +25,25 @@ type syncGroup struct {
 	Revision uint64   `json:"revision"`
 }
 type synchronizationView struct {
-	Time     time.Time   `json:"time"`
-	Interval int64       `json:"interval_ms"`
-	Nodes    []syncNode  `json:"nodes"`
-	Groups   []syncGroup `json:"groups"`
+	Time       time.Time         `json:"time"`
+	Interval   int64             `json:"interval_ms"`
+	Nodes      []syncNode        `json:"nodes"`
+	Groups     []syncGroup       `json:"groups"`
+	Management []managementGroup `json:"management"`
 }
 
 func (c *Controller) synchronization(w http.ResponseWriter, r *http.Request, _ session) {
+	view := c.synchronizationSnapshot(r.Context(), false)
+	view.Management = c.managementOptions(view)
+	platform.JSON(w, 200, view)
+}
+
+func (c *Controller) synchronizationSnapshot(parent context.Context, force bool) synchronizationView {
 	c.syncMu.Lock()
 	defer c.syncMu.Unlock()
 	version := c.syncVersion.Load()
-	if c.syncAt.IsZero() || time.Since(c.syncAt) >= c.Config.SyncInterval || c.syncSampleVersion != version {
-		ctx, cancel := context.WithTimeout(r.Context(), c.Config.SyncTimeout)
+	if force || c.syncAt.IsZero() || time.Since(c.syncAt) >= c.Config.SyncInterval || c.syncSampleVersion != version {
+		ctx, cancel := context.WithTimeout(parent, c.Config.SyncTimeout)
 		defer cancel()
 		view := synchronizationView{Time: time.Now(), Interval: c.Config.SyncInterval.Milliseconds(), Nodes: make([]syncNode, len(c.Config.Backends))}
 		var workers sync.WaitGroup
@@ -78,7 +85,7 @@ func (c *Controller) synchronization(w http.ResponseWriter, r *http.Request, _ s
 		c.syncAt = time.Now()
 		c.syncSampleVersion = version
 	}
-	platform.JSON(w, 200, c.syncView)
+	return c.syncView
 }
 
 func groupSynchronization(nodes []syncNode) []syncGroup {

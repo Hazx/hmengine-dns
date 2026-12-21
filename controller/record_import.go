@@ -11,8 +11,9 @@ import (
 
 func (c *Controller) previewRecordImport(w http.ResponseWriter, r *http.Request, _ session) {
 	var request struct {
-		Node string             `json:"node"`
-		Data model.RecordImport `json:"data"`
+		Node  string             `json:"node"`
+		Group string             `json:"group,omitempty"`
+		Data  model.RecordImport `json:"data"`
 	}
 	if err := platform.Decode(w, r, &request); err != nil {
 		platform.Error(w, http.StatusBadRequest, err)
@@ -23,6 +24,13 @@ func (c *Controller) previewRecordImport(w http.ResponseWriter, r *http.Request,
 		platform.Error(w, http.StatusBadRequest, errors.New("请选择要导入记录的后端"))
 		return
 	}
+	group, target, err := c.managementTarget(r.Context(), node.Name, true, request.Group)
+	if err != nil {
+		platform.Error(w, 503, err)
+		return
+	}
+	node = target
+	setManagementHeaders(w, group)
 	code, raw, err := c.call(r.Context(), node, http.MethodGet, "/api/state", nil, nil)
 	var state model.State
 	if err != nil || code != http.StatusOK || json.Unmarshal(raw, &state) != nil {

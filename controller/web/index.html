@@ -45,13 +45,15 @@
         <header>
           <h1 id="page-title">运行总览</h1>
           <div class="header-actions">
-            <label>
-              <span>后端节点</span>
+            <label id="management-picker" hidden>
+              <span>管理对象</span>
               <select id="backend"></select>
             </label>
+            <span id="management-status"></span>
             <button id="reload">刷新</button>
           </div>
         </header>
+        <p id="management-warning" class="help" hidden></p>
         <section id="content"></section>
         <footer>
           <span>HMengine-DNS · <span id="platform-version"></span></span>
