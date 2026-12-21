@@ -1100,7 +1100,9 @@ function updateNodeStatuses() {
       status?.version || "—",
       status?.mode ? `${modes[status.mode] || status.mode} · ${role}` : "—",
       fresh?.error || (status?.paused ? "已暂停" : ha?.read_only ? `只读 · ${ha.reason}` : sample?.error || "正常"),
-      status ? `业务 ${status.revision} · 解析 ${status.dns_version}` : "—",
+      row.cells[1].textContent === "后端" && status
+        ? `业务 ${status.revision ?? "—"} · 解析 ${status.dns_version || "—"}`
+        : "—",
       cache,
       ha ? `${states[ha.sync] || ha.sync} · 对端 ${ha.peer_revision} · 待同步 ${ha.pending}` : states[group?.state] || "—",
       status?.data_hash || "—",
