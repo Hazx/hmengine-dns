@@ -40,6 +40,19 @@ POST | `/api/ha/switch` | 主备管理 | 提交预览参数、唯一 `id` 及 `a
 
 # 配置与版本
 
+上游组的 `servers` 是首选列表，`fallback_servers` 是可选备用列表，每个列表最多 32 项。`primary_timeout`、`server_timeout`、`fallback_server_timeout` 为正时间字符串，双层组默认分别为 `2s`、`1s`、`300ms`。未配置备用且 `server_timeout` 为空时，单次尝试使用剩余总查询时间。字段省略时由解析程序采用默认值。
+
+```json
+{
+  "name": "default",
+  "servers": ["https://dns.alidns.com/dns-query"],
+  "fallback_servers": ["udp://223.5.5.5:53", "udp://223.6.6.6:53"],
+  "primary_timeout": "2s",
+  "server_timeout": "1s",
+  "fallback_server_timeout": "300ms"
+}
+```
+
 `/api/status` 的 `mode` 为 `standalone`、`pair` 或 `raft`，`members` 为所属组成员名，`data_hash` 为完整业务状态摘要。主备模式的 `ha` 包含 `primary`、`generation`、`read_only`、`reason`、`sync`、`revision`、`hash`、`peer_revision`、`pending` 和 `last_sync`。版本及摘要须结合组身份判断。
 
 主备管理由管理员通过控制器调用。预览返回 `target`、`generation`、`expected`、`force`、`revision`、`dns_revision`、`result_hash`、`changes` 和双方状态 `nodes`。切换命令提交前七项，并增加 `id` 和 `actor`。`changes`、`nodes` 用于预览展示。同一请求重试使用相同 ID 和内容。任一方数据或角色在预览后变化会拒绝切换。覆盖前快照位于数据目录的 `recovery/`。

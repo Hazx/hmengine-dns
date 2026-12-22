@@ -7,7 +7,11 @@ const DNSFormSchemas = {
   ],
   groups: [
     ["name", "上游组名称"],
-    ["servers", "上游地址 / 每行一项", "lines"],
+    ["servers", "首选上游 / 每行一项", "lines"],
+    ["fallback_servers", "备用上游 / 每行一项，可留空", "lines"],
+    ["primary_timeout", "首选阶段超时", "duration", "2s"],
+    ["server_timeout", "首选单次超时 / 单层留空跟随总超时", "duration", "1s"],
+    ["fallback_server_timeout", "备用单次超时", "duration", "300ms"],
   ],
   forwards: [
     ["suffix", "匹配域名后缀"],
@@ -69,7 +73,7 @@ window.DNSForms = {
               ...schema.map((f) =>
                 Array.isArray(row[f[0]])
                   ? row[f[0]].join("；")
-                  : row[f[0]] || "默认",
+                  : row[f[0]] || (f[0] === "server_timeout" && !row.fallback_servers?.length ? "跟随总超时" : f[3]) || "默认",
               ),
               actions,
             ];
@@ -94,7 +98,7 @@ window.DNSForms = {
         ),
       );
     else
-      for (const [name, label, kind] of DNSFormSchemas[key]) {
+      for (const [name, label, kind, defaultValue] of DNSFormSchemas[key]) {
         if (kind === "action" || name === "view") {
           const l = el("label", label),
             select = el("select");
@@ -116,7 +120,7 @@ window.DNSForms = {
             field(
               label,
               name,
-              kind === "lines" ? (row[name] || []).join("\n") : row[name] || "",
+              kind === "lines" ? (row[name] || []).join("\n") : row[name] || (name === "server_timeout" && row.name && !row.fallback_servers?.length ? "" : defaultValue) || "",
               kind === "lines" ? "textarea" : "text",
               kind === "lines",
             ),

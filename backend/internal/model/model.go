@@ -47,8 +47,12 @@ type View struct {
 	CIDRs []string `json:"cidrs"`
 }
 type Group struct {
-	Name    string   `json:"name"`
-	Servers []string `json:"servers"`
+	Name                  string   `json:"name"`
+	Servers               []string `json:"servers"`
+	FallbackServers       []string `json:"fallback_servers,omitempty"`
+	PrimaryTimeout        string   `json:"primary_timeout,omitempty"`
+	ServerTimeout         string   `json:"server_timeout,omitempty"`
+	FallbackServerTimeout string   `json:"fallback_server_timeout,omitempty"`
 }
 type Forward struct {
 	Suffix string `json:"suffix"`
@@ -192,11 +196,14 @@ func Normalize(s *State) error {
 	}
 	for i := range s.Groups {
 		g := &s.Groups[i]
-		if g.Name == "" || groups[g.Name] || len(g.Servers) == 0 || len(g.Servers) > 32 {
+		if g.Name == "" || groups[g.Name] || len(g.Servers) == 0 || len(g.Servers) > 32 || len(g.FallbackServers) > 32 {
 			return errors.New("上游组名称重复或服务器数量无效")
 		}
 		groups[g.Name] = true
-		for _, raw := range g.Servers {
+		if _, _, _, err := g.Timeouts(); err != nil {
+			return fmt.Errorf("上游组 %s: %w", g.Name, err)
+		}
+		for _, raw := range append(append([]string{}, g.Servers...), g.FallbackServers...) {
 			u, e := url.Parse(raw)
 			if e != nil || u.Hostname() == "" || u.User != nil {
 				return errors.New("上游地址无效")

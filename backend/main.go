@@ -111,6 +111,7 @@ func Open(c Config) (b *Backend, err error) {
 	s.MaxEvents = c.AuditMaxEvents
 	b.Config = c
 	b.Engine.Timeout = c.QueryTimeout
+	b.Engine.HTTP.Timeout = c.QueryTimeout
 	if c.MaxUpstream > 0 {
 		b.Engine.UpstreamSlots = make(chan struct{}, c.MaxUpstream)
 	}

@@ -28,14 +28,14 @@ type entry struct {
 	forceResolve bool
 }
 type Index struct {
-	State   model.State
-	Version string
-	records map[string][]entry
-	names   map[string]bool
+	State     model.State
+	Version   string
+	records   map[string][]entry
+	names     map[string]bool
+	upstreams map[string]*upstreamGroup
 }
 type Engine struct {
 	index         atomic.Pointer[Index]
-	group         atomic.Uint64
 	flights       singleflight.Group
 	Metrics       platform.Metrics
 	Timeout       time.Duration
@@ -48,6 +48,17 @@ func New() *Engine {
 }
 func (e *Engine) Set(s model.State) {
 	idx := &Index{State: s, Version: model.ExpiryVersion(s, time.Now()), records: map[string][]entry{}, names: map[string]bool{}}
+	idx.upstreams = make(map[string]*upstreamGroup, len(s.Groups))
+	previous := e.index.Load()
+	for _, group := range s.Groups {
+		if previous != nil {
+			if existing := previous.upstreams[group.Name]; existing != nil && model.Hash(existing.config) == model.Hash(group) {
+				idx.upstreams[group.Name] = existing
+				continue
+			}
+		}
+		idx.upstreams[group.Name] = &upstreamGroup{config: group}
+	}
 	now := time.Now().Unix()
 	for _, r := range s.Records {
 		if r.Disabled || (r.ExpiresAt > 0 && r.ExpiresAt <= now) {
@@ -283,8 +294,12 @@ func soa(zone string, revision uint64) dns.RR {
 	return rr
 }
 func (e *Engine) forward(ctx context.Context, i *Index, q *dns.Msg, view string) (*dns.Msg, error) {
+	timeout := e.Timeout
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < timeout {
+		timeout = time.Until(deadline)
+	}
 	ch := e.flights.DoChan(i.Version+"/"+Key(q, view), func() (any, error) {
-		c, cancel := context.WithTimeout(context.Background(), e.Timeout)
+		c, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		return e.forwardOnce(c, i, q.Copy(), view)
 	})
@@ -315,20 +330,58 @@ func (e *Engine) forwardOnce(ctx context.Context, i *Index, q *dns.Msg, view str
 			best = len(f.Suffix)
 		}
 	}
-	var servers []string
-	for _, g := range i.State.Groups {
-		if g.Name == group {
-			servers = g.Servers
-		}
-	}
-	if len(servers) == 0 {
+	upstream := i.upstreams[group]
+	if upstream == nil || len(upstream.config.Servers) == 0 {
 		return nil, errors.New("没有可用上游配置")
 	}
-	start := int(e.group.Add(1)-1) % len(servers)
+	return e.queryGroup(ctx, upstream, q)
+}
+
+type upstreamGroup struct {
+	config   model.Group
+	primary  atomic.Uint64
+	fallback atomic.Uint64
+}
+
+func (e *Engine) queryGroup(ctx context.Context, group *upstreamGroup, q *dns.Msg) (*dns.Msg, error) {
+	primaryTimeout, attemptTimeout, fallbackTimeout, err := group.config.Timeouts()
+	if err != nil {
+		return nil, err
+	}
+	if len(group.config.FallbackServers) == 0 {
+		if group.config.ServerTimeout == "" {
+			attemptTimeout = e.Timeout
+		}
+		return e.queryTier(ctx, group.config.Servers, &group.primary, attemptTimeout, q)
+	}
+	// 首选阶段最多使用剩余时间的三分之二，保障备用查询的时间预算。
+	if deadline, ok := ctx.Deadline(); ok {
+		remaining := time.Until(deadline)
+		primaryTimeout = min(primaryTimeout, remaining-remaining/3)
+	}
+	primaryContext, cancel := context.WithTimeout(ctx, primaryTimeout)
+	response, err := e.queryTier(primaryContext, group.config.Servers, &group.primary, attemptTimeout, q)
+	cancel()
+	if err == nil {
+		return response, nil
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return e.queryTier(ctx, group.config.FallbackServers, &group.fallback, fallbackTimeout, q)
+}
+
+func (e *Engine) queryTier(ctx context.Context, servers []string, counter *atomic.Uint64, timeout time.Duration, q *dns.Msg) (*dns.Msg, error) {
+	start := int((counter.Add(1) - 1) % uint64(len(servers)))
 	var last error
 	for n := range servers {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		e.Metrics.Forwarded.Add(1)
-		r, err := e.Exchange(ctx, servers[(start+n)%len(servers)], q)
+		attempt, cancel := context.WithTimeout(ctx, timeout)
+		r, err := e.Exchange(attempt, servers[(start+n)%len(servers)], q)
+		cancel()
 		if err == nil && r.Rcode != dns.RcodeServerFailure && r.Rcode != dns.RcodeRefused {
 			return r, nil
 		}

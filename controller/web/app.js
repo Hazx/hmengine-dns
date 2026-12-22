@@ -1067,7 +1067,7 @@ function routing() {
   jsonSection(
     "上游服务器组",
     "groups",
-    "支持 udp://、tcp://、tls://、https://。default 为默认上游组。",
+    "支持 UDP、TCP、DoT 和 DoH。首选与备用分别轮询，首选失败或阶段超时后使用备用。default 为默认上游组。",
   );
   jsonSection(
     "条件转发",

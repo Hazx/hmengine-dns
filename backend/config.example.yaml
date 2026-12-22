@@ -8,7 +8,7 @@ name: backend-1
 data_dir: /var/lib/hmengine-dns
 # 后端 DNS 服务监听地址
 dns_listen: 0.0.0.0:5353
-# 单次解析超时时间
+# 单次解析总超时，首选与备用上游的所有尝试共同受此时间限制
 query_timeout: 3s
 # 上游查询并发数
 max_upstream_queries: 4096
