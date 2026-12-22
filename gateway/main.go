@@ -54,6 +54,7 @@ type Gateway struct {
 	Client      *http.Client
 	Cache       *Cache
 	Metrics     platform.Metrics
+	cacheWindow *cacheWindow
 	mu          sync.RWMutex
 	health      []health
 	next        atomic.Uint64
@@ -99,6 +100,7 @@ func New(c Config) (*Gateway, error) {
 		seen[n.Name] = true
 	}
 	g := &Gateway{Config: c, Client: &http.Client{Timeout: c.QueryTimeout, Transport: platform.NewTransport(c.InternalPassword, &http.Transport{MaxIdleConns: 256, MaxIdleConnsPerHost: 128, IdleConnTimeout: 60 * time.Second}), CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return errors.New("不跟随后端重定向") }}, Cache: NewCache(cacheBudget, c.CacheEntries), health: make([]health, len(c.Backends)), slots: make(chan struct{}, c.MaxInflight)}
+	g.cacheWindow = newCacheWindow(time.Now())
 	return g, nil
 }
 func (g *Gateway) check(ctx context.Context, n int) {
@@ -426,6 +428,7 @@ func (g *Gateway) Handler() http.Handler {
 	}))
 	mux.HandleFunc("GET /api/metrics", wrap(func(w http.ResponseWriter, r *http.Request) {
 		metrics := g.Metrics.Snapshot()
+		metrics["cache_window"] = g.cacheWindowSnapshot()
 		for key, value := range g.Cache.stats() {
 			metrics[key] = value
 		}
@@ -471,6 +474,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go g.Heartbeat(ctx)
+	go g.collectCacheWindow(ctx)
 	server, e := platform.Serve(c.HTTP, g.Handler())
 	if e != nil {
 		log.Fatal(e)

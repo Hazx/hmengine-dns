@@ -589,13 +589,29 @@ function render() {
       break;
   }
 }
+function cacheWindowPresentation(window = summary.cache_window) {
+  const coverage = seconds => {
+    const minutes = Math.floor(seconds / 60);
+    if (minutes < 1) return "不足1分钟";
+    if (minutes < 60) return `${minutes}分钟`;
+    const hours = Math.floor(minutes / 60), rest = minutes % 60;
+    return `${hours}小时${rest ? `${rest}分钟` : ""}`;
+  };
+  const value = key => window?.available && /^\d+$/.test(window[key] || "") ? BigInt(window[key]).toLocaleString() : "—";
+  let subtitle = "最近24小时";
+  if (!window || !window.available) subtitle += window?.expected === 0 ? " · 未纳管网关" : " · 数据不可用";
+  else if (window.reporting < window.expected) subtitle += " · 部分网关缺失";
+  else if (!window.complete) subtitle += ` · ${window.expected > 1 ? "最短覆盖" : "已覆盖"}${coverage(window.covered_seconds)}`;
+  const details = (window?.nodes || []).map(node => `${node.name}：${!node.available ? node.reason : node.complete ? "最近24小时（10秒粒度）" : `已覆盖${coverage(node.covered_seconds)}`}`).join("\n");
+  return {hits: value("cache_hits"), stale: value("stale"), subtitle, details};
+}
 function overview() {
   const latest = Object.entries(summary.latest).map(([name, sample]) => ({
       name,
       ...sample,
     })),
-    healthy = latest.filter((x) => !x.error),
-    sum = (k) => healthy.reduce((a, x) => a + (Number(x.metrics?.[k]) || 0), 0);
+    healthy = latest.filter((x) => !x.error);
+  const cacheWindow = cacheWindowPresentation();
   const cards = el("div", undefined, "cards");
   [
     ["纳管节点", nodes.backends.length + nodes.gateways.length, "网关与后端"],
@@ -604,10 +620,11 @@ function overview() {
       healthy.reduce((a, x) => a + (x.qps || 0), 0).toFixed(1),
       "各节点处理速率之和 · 次/秒",
     ],
-    ["缓存命中", sum("cache_hits").toLocaleString(), "网关进程累计"],
-    ["过期缓存响应", sum("stale").toLocaleString(), "网关进程累计"],
-  ].forEach(([name, value, sub]) => {
+    ["缓存命中", cacheWindow.hits, cacheWindow.subtitle, cacheWindow.details],
+    ["过期缓存响应", cacheWindow.stale, cacheWindow.subtitle, cacheWindow.details],
+  ].forEach(([name, value, sub, details]) => {
     const c = el("div", undefined, "card");
+    if (details) c.title = details;
     c.append(el("p", name), el("strong", value), el("small", sub));
     cards.append(c);
   });

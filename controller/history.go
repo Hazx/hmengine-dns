@@ -31,7 +31,7 @@ func (c *Controller) summaryResponse(w http.ResponseWriter, r *http.Request, _ s
 	start := max(0, len(c.events)-10)
 	events := append([]map[string]any{}, c.events[start:]...)
 	c.metricsMu.RUnlock()
-	platform.JSON(w, http.StatusOK, map[string]any{"latest": latest, "events": events})
+	platform.JSON(w, http.StatusOK, map[string]any{"latest": latest, "events": events, "cache_window": c.cacheWindowSummary(latest, time.Now())})
 }
 
 type trendPoint struct {
