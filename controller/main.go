@@ -89,6 +89,7 @@ type Controller struct {
 	Config             Config
 	Client             *http.Client
 	mu                 sync.Mutex
+	metricsMu          sync.RWMutex
 	sessions           map[string]session
 	sessionIdleTimeout time.Duration
 	attempts           map[string]attempt
@@ -261,11 +262,9 @@ func (c *Controller) Handler() http.Handler {
 	mux.HandleFunc("GET /api/nodes", c.auth("read", func(w http.ResponseWriter, r *http.Request, s session) {
 		platform.JSON(w, 200, map[string]any{"backends": c.Config.Backends, "gateways": c.Config.Gateways})
 	}))
-	mux.HandleFunc("GET /api/history", c.auth("read", func(w http.ResponseWriter, r *http.Request, s session) {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		platform.JSON(w, 200, map[string]any{"history": c.history, "events": c.events})
-	}))
+	mux.HandleFunc("GET /api/history", c.auth("read", c.historyResponse))
+	mux.HandleFunc("GET /api/summary", c.auth("read", c.summaryResponse))
+	mux.HandleFunc("GET /api/trend", c.auth("read", c.trendResponse))
 	mux.HandleFunc("GET /api/sync-status", c.auth("read", c.synchronization))
 	mux.HandleFunc("/api/node", c.auth("read", c.proxy))
 	mux.HandleFunc("POST /api/records/import/preview", c.auth("write", c.previewRecordImport))
@@ -528,16 +527,21 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		path += "?limit=100"
 	}
 	code, raw, e := c.call(r.Context(), node, r.Method, path, body, nil)
+	retryDiscovery := managed && action == "read" && (e != nil || code == http.StatusServiceUnavailable)
 	if managed && code == 409 && e == nil {
 		var rejected struct {
 			Error string `json:"error"`
 		}
 		if json.Unmarshal(raw, &rejected) == nil && rejected.Error == "not_master" {
-			if group, target, err := c.managementTarget(r.Context(), anchor, action == "write", r.URL.Query().Get("group")); err == nil {
-				node = target
-				setManagementHeaders(w, group)
-				code, raw, e = c.call(r.Context(), node, r.Method, path, body, nil)
-			}
+			retryDiscovery = true
+		}
+	}
+	if retryDiscovery && r.Context().Err() == nil {
+		c.syncVersion.Add(1)
+		if group, target, err := c.managementTarget(r.Context(), anchor, action == "write", r.URL.Query().Get("group")); err == nil {
+			node = target
+			setManagementHeaders(w, group)
+			code, raw, e = c.call(r.Context(), node, r.Method, path, body, nil)
 		}
 	}
 	if e != nil {
@@ -627,8 +631,8 @@ func (c *Controller) CollectOnce(ctx context.Context) {
 				} else if sample.Error == "" {
 					sample.Error = "节点状态采集失败"
 				}
-				c.mu.Lock()
-				defer c.mu.Unlock()
+				c.metricsMu.Lock()
+				defer c.metricsMu.Unlock()
 				hist := c.history[n.Name]
 				if len(hist) > 0 {
 					prev := hist[len(hist)-1]
@@ -683,8 +687,8 @@ func (c *Controller) CollectOnce(ctx context.Context) {
 		}
 	}
 	wg.Wait()
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.metricsMu.Lock()
+	defer c.metricsMu.Unlock()
 	maxRevision := map[string]float64{}
 	for _, node := range c.Config.Backends {
 		hist := c.history[node.Name]

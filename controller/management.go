@@ -230,7 +230,7 @@ func (c *Controller) managementTarget(ctx context.Context, anchor string, write 
 	if !c.isBackend(anchor) {
 		return managementGroup{}, platform.Node{}, errors.New("请选择已纳管的后端管理对象")
 	}
-	groups := c.managementOptions(c.synchronizationSnapshot(ctx, true))
+	groups := c.managementOptions(c.synchronizationSnapshot(ctx, write))
 	for _, group := range groups {
 		if !containsMember(group.Members, anchor) || key != "" && key != group.Key {
 			continue

@@ -15,7 +15,8 @@ let user,
   nodes = { backends: [], gateways: [] },
   state,
   page = "overview",
-  history = { history: {}, events: [] },
+  summary = { latest: {}, events: [] },
+  trend = { node: "", points: [] },
   current = "",
   timer,
   editing;
@@ -29,6 +30,7 @@ let syncTimer, syncRequest, synchronization = { nodes: [], groups: [] };
 const syncTargets = new Map();
 let managementGroups = [], managementKey = "", managementReadOnly = true, managementReason = "正在确认主节点";
 let refreshSerial = 0, trendNode = "", auditNode = "";
+let pageController, refreshPending = false, trendRequest;
 const managementPages = new Set(["records", "zones", "routing", "views", "policies", "backup"]);
 const managementPaths = new Set(["/api/state", "/api/preview", "/api/backup", "/api/backup/preview", "/api/backup/restore"]);
 const recordPageSizes = [25, 50, 100, 200];
@@ -236,7 +238,7 @@ function updateManagement(groups) {
   select.replaceChildren(...groups.map(group => { const option = new Option(group.label, group.key); return option; }));
   select.value = managementKey;
   updateManagementHeader();
-  if (previous !== managementReadOnly && managementPages.has(page) && state && !$("dialog[open]")) render();
+  if (previous !== managementReadOnly && managementPages.has(page) && state && !refreshPending && !$("dialog[open]")) render();
   const submit = $("#editor [type=submit]");
   if (submit && managementPages.has(page) && (managementReadOnly || previous !== managementReadOnly)) submit.disabled = !businessEditable();
 }
@@ -321,6 +323,10 @@ function badge(text, good) {
   );
 }
 function showLogin(message = "") {
+  ++refreshSerial;
+  pageController?.abort();
+  trendRequest?.abort();
+  summary = { latest: {}, events: [] }; trend = { node: "", points: [] };
   managementGroups = []; managementKey = ""; current = ""; state = null;
   managementReadOnly = true; managementReason = "正在确认主节点";
   clearTimeout(syncTimer);
@@ -418,35 +424,73 @@ async function start() {
   clearInterval(timer);
   timer = setInterval(async () => {
     try {
-      history = await api("/api/history");
-      if (page === "overview") render();
-      else if (page === "nodes") {
-        updateNodeStatuses();
-        markUpdated();
-      }
+      if (["overview", "nodes"].includes(page)) await refresh({background: true});
     } catch (e) {
       notice(e.message);
     }
   }, 10000);
 }
-async function refresh() {
-  const serial = ++refreshSerial, activePage = page, target = current;
-  const nextHistory = await api("/api/history");
-  if (managementPages.has(activePage)) {
-    try {
-      const next = await nodeAPI("/api/state", {}, target);
-      if (serial !== refreshSerial || activePage !== page || target !== current) return;
-      state = next;
-    } catch (err) {
-      if (serial !== refreshSerial || activePage !== page || target !== current) return;
-      managementReadOnly = true; managementReason = err.message;
-      state ||= {records: []};
+async function refresh({background = false} = {}) {
+  if (background && refreshPending) return;
+  pageController?.abort();
+  const controller = new AbortController();
+  pageController = controller;
+  refreshPending = true;
+  const serial = ++refreshSerial, activePage = page, target = current, account = user;
+  const valid = () => !controller.signal.aborted && serial === refreshSerial && activePage === page && target === current && account === user;
+  if (!background && !$("dialog[open]")) showPageLoading();
+  try {
+    if (managementPages.has(activePage)) {
+      try {
+        const next = await nodeAPI("/api/state", {signal: controller.signal}, target);
+        if (!valid()) return;
+        state = next;
+      } catch (err) {
+        if (!valid()) return;
+        managementReadOnly = true; managementReason = err.message;
+        state ||= {records: []};
+      }
+    } else if (["overview", "nodes"].includes(activePage)) {
+      const [next] = await Promise.all([
+        api("/api/summary", {signal: controller.signal}),
+        activePage === "overview" ? loadTrend(controller.signal) : Promise.resolve(),
+      ]);
+      if (!valid()) return;
+      summary = next;
+    }
+    if (!valid()) return;
+    markUpdated();
+    if (background && activePage === "nodes") updateNodeStatuses();
+    else if (!background || !$("dialog[open]")) await render();
+  } catch (err) {
+    if (!valid() || err.name === "AbortError") return;
+    if (!background && !$("dialog[open]")) showPageLoading("加载失败，请点击刷新重试。");
+    throw err;
+  } finally {
+    if (serial === refreshSerial) {
+      refreshPending = false;
+      $("#content").removeAttribute("aria-busy");
     }
   }
-  if (serial !== refreshSerial || activePage !== page) return;
-  history = nextHistory;
-  markUpdated();
-  render();
+}
+async function loadTrend(signal) {
+  trendRequest?.abort();
+  const controller = new AbortController(), account = user;
+  trendRequest = controller;
+  const cancel = () => controller.abort();
+  signal?.addEventListener("abort", cancel, {once: true});
+  if (signal?.aborted) controller.abort();
+  const candidates = [...nodes.backends, ...nodes.gateways];
+  const node = candidates.find(node => node.name === trendNode)?.name || candidates[0]?.name || "";
+  trendNode = node;
+  try {
+    if (!node) { trend = {node: "", points: []}; return; }
+    const next = await api("/api/trend?" + new URLSearchParams({node, points: "600"}), {signal: controller.signal});
+    if (!controller.signal.aborted && trendNode === node && page === "overview" && user === account) trend = next;
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+    if (trendRequest === controller) trendRequest = undefined;
+  }
 }
 function markUpdated() {
   $("#updated").textContent = "更新于 " + new Date().toLocaleTimeString();
@@ -455,13 +499,51 @@ function navigate(id) {
   page = id;
   refresh().catch(err => notice(err.message));
 }
-function render() {
+function renderHeader() {
   updateManagementHeader();
   const item = pages.find((p) => p[0] === page);
   $("#page-title").textContent = item[2];
   document
     .querySelectorAll("#nav button")
     .forEach((n) => n.classList.toggle("active", n.dataset.page === page));
+}
+function showPageLoading(message = "") {
+  renderHeader();
+  if (message) {
+    const error = el("p", message, "help"); error.setAttribute("role", "alert");
+    $("#content").replaceChildren(error);
+    return;
+  }
+  const loading = el("div", undefined, "page-skeleton");
+  loading.setAttribute("role", "status");
+  loading.setAttribute("aria-label", "内容加载中");
+  const placeholder = (kind = "") => {
+    const box = el("section", undefined, "panel skeleton-panel" + (kind ? " skeleton-" + kind : ""));
+    box.setAttribute("aria-hidden", "true");
+    box.append(el("div", undefined, "skeleton-surface"));
+    return box;
+  };
+  if (page === "overview") {
+    const cards = el("div", undefined, "cards");
+    for (let index = 0; index < 4; index++) cards.append(placeholder("stat"));
+    loading.append(cards, placeholder("chart"), placeholder(), placeholder());
+  } else if (page === "routing") {
+    loading.append(placeholder(), placeholder(), placeholder());
+  } else if (page === "backup") {
+    const grid = el("div", undefined, "backup-grid");
+    grid.append(placeholder());
+    if (editable() && !managementReadOnly) grid.append(placeholder());
+    loading.append(grid);
+  } else {
+    const kinds = {records: "records", nodes: "nodes", diagnose: "form"};
+    loading.append(placeholder(kinds[page] || ""));
+  }
+  $("#content").replaceChildren(loading);
+  $("#content").setAttribute("aria-busy", "true");
+}
+function render() {
+  renderHeader();
+  $("#content").removeAttribute("aria-busy");
   $("#content").replaceChildren();
   switch (page) {
     case "overview":
@@ -501,17 +583,16 @@ function render() {
       diagnose();
       break;
     case "audit":
-      audit();
-      break;
+      return audit();
     case "backup":
       backup();
       break;
   }
 }
 function overview() {
-  const latest = Object.entries(history.history).map(([name, list]) => ({
+  const latest = Object.entries(summary.latest).map(([name, sample]) => ({
       name,
-      ...list.at(-1),
+      ...sample,
     })),
     healthy = latest.filter((x) => !x.error),
     sum = (k) => healthy.reduce((a, x) => a + (Number(x.metrics?.[k]) || 0), 0);
@@ -531,7 +612,11 @@ function overview() {
     cards.append(c);
   });
   $("#content").append(cards);
-  const picker = nodeSelect(trendNode, value => { trendNode = value; chart(canvas, trendNode); }, [...nodes.backends, ...nodes.gateways]);
+  const picker = nodeSelect(trendNode, async value => {
+    trendNode = value; trend = {node: value, points: []}; chart(canvas, value);
+    try { await loadTrend(pageController?.signal); if (canvas.isConnected) chart(canvas, trendNode); }
+    catch (err) { if (err.name !== "AbortError" && canvas.isConnected) notice(err.message); }
+  }, [...nodes.backends, ...nodes.gateways]);
   trendNode = picker.querySelector("select").value;
   const p = panel("请求速率趋势", [picker]);
   const canvas = el("canvas", undefined, "chart");
@@ -560,7 +645,7 @@ function overview() {
   events.append(
     table(
       ["时间", "节点", "类型", "内容"],
-      (history.events || [])
+      (summary.events || [])
         .slice(-10)
         .reverse()
         .map((e) => [
@@ -582,7 +667,9 @@ function chart(canvas, node) {
   ctx.scale(dpr, dpr);
   const w = rect.width,
     h = rect.height;
-  const list = history.history[node] || [];
+  const list = trend.node === node ? trend.points : [];
+  const first = list.length ? new Date(list[0].time).getTime() : 0;
+  const last = list.length ? new Date(list.at(-1).time).getTime() : first;
   const max = Math.max(1, ...list.map((s) => s.qps || 0));
   ctx.font = "10px system-ui";
   for (let i = 0; i < 5; i++) {
@@ -604,7 +691,7 @@ function chart(canvas, node) {
       connected = false;
       return;
     }
-    const x = 40 + ((w - 50) * i) / Math.max(1, list.length - 1),
+    const x = 40 + ((w - 50) * (new Date(s.time).getTime() - first)) / Math.max(1, last - first),
       y = 12 + (h - 40) * (1 - s.qps / max);
     if (connected) ctx.lineTo(x, y);
     else ctx.moveTo(x, y);
@@ -1155,7 +1242,7 @@ function updateNodeStatuses() {
       ? `${(bytes / 1024 ** 3).toLocaleString(undefined, { maximumFractionDigits: 3 })} GB`
       : `${(bytes / 1024 ** 2).toLocaleString(undefined, { maximumFractionDigits: 3 })} MB`;
   for (const row of rows) {
-    const sample = history.history[row.cells[0].textContent]?.at(-1);
+    const sample = summary.latest[row.cells[0].textContent];
     const fresh = synchronization.nodes.find(node => node.name === row.cells[0].textContent);
     const status = fresh ? fresh.status : sample?.status;
     const ha = status?.ha;
@@ -1249,17 +1336,19 @@ function diagnose() {
   $("#content").append(p);
 }
 async function audit() {
+  const signal = pageController?.signal, account = user, pageSerial = refreshSerial;
   const picker = nodeSelect(auditNode, value => { auditNode = value; load(); });
   auditNode = picker.querySelector("select").value;
   const p = panel("节点操作审计", [picker]);
   const contents = el("div"); p.append(contents);
-  $("#content").append(p);
-  let sequence = 0;
+  showPageLoading();
+  let sequence = 0, shown = false;
   async function load() {
     const serial = ++sequence, target = auditNode;
+    const active = () => !signal?.aborted && user === account && page === "audit" && pageSerial === refreshSerial && serial === sequence && (!shown || p.isConnected);
     try {
-      const events = await nodeAPI("/api/audit", {}, target);
-      if (!p.isConnected || serial !== sequence) return;
+      const events = await nodeAPI("/api/audit", {signal}, target);
+      if (!active()) return;
       contents.replaceChildren(
         table(
           ["时间", "操作人", "动作", "配置版本", "结果"],
@@ -1272,8 +1361,12 @@ async function audit() {
       const detail = el("details"), summary = el("summary", "查看变更详情");
       detail.append(summary, el("pre", JSON.stringify(events, null, 2)));
       contents.append(detail);
+      if (!shown) { $("#content").replaceChildren(p); shown = true; }
     } catch (err) {
-      if (p.isConnected && serial === sequence) notice(err.message);
+      if (err.name !== "AbortError" && active()) {
+        if (!shown) { contents.append(el("p", "读取失败，请刷新重试。", "help")); $("#content").replaceChildren(p); shown = true; }
+        notice(err.message);
+      }
     }
   }
   await load();

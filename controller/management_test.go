@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"hmengine-dns/controller/internal/model"
 	"hmengine-dns/controller/internal/platform"
@@ -93,12 +94,14 @@ func TestManagementRoutesReadsPreviewsAndWritesToMaster(t *testing.T) {
 		t.Fatal("错误管理对象仍可写入", response.Code)
 	}
 	primary.Store(1)
+	c.syncVersion.Add(1) // 模拟缓存窗口结束后的角色重新发现。
 	response = request("GET", "/api/node?scope=management&node=backend-2&path=/api/state", ``)
 	if response.Code != 200 || response.Header().Get("X-HM-Sync-Node") != "backend-1" {
 		t.Fatal("未跟随切换后的主节点", response.Code, response.Body.String())
 	}
 	primary.Store(2)
 	offline.Store(true)
+	c.syncVersion.Add(1)
 	response = request("GET", "/api/node?scope=management&node=backend-2&path=/api/state", ``)
 	if response.Code != 200 || response.Header().Get("X-HM-Read-Only") != "true" || response.Header().Get("X-HM-Sync-Node") != "backend-1" {
 		t.Fatal("失联时未回退到只读快照", response.Code, response.Body.String())
@@ -110,6 +113,54 @@ func TestManagementRoutesReadsPreviewsAndWritesToMaster(t *testing.T) {
 	response = request("POST", "/api/node?node=backend-1&path=/api/control", `{"id":"refresh","action":"refresh"}`)
 	if response.Code != 200 {
 		t.Fatal("只读影响节点控制", response.Code, response.Body.String())
+	}
+}
+
+func TestManagementReadCacheAndFreshWriteDiscovery(t *testing.T) {
+	const secret = "secret-backend-token-12345678"
+	var leader, statusCalls atomic.Int32
+	leader.Store(1)
+	servers := make([]*httptest.Server, 2)
+	for i := range servers {
+		i := i + 1
+		name := []string{"backend-1", "backend-2"}[i-1]
+		servers[i-1] = httptest.NewServer(platform.NewAuth(secret, nil).Wrap(func(w http.ResponseWriter, r *http.Request) {
+			master := []string{"backend-1", "backend-2"}[leader.Load()-1]
+			if r.URL.Path == "/api/status" {
+				statusCalls.Add(1)
+				platform.JSON(w, 200, map[string]any{"name": name, "mode": "pair", "cluster_id": "local", "master": master, "members": []string{"backend-1", "backend-2"}, "ha": map[string]any{"primary": master, "read_only": name != master}})
+				return
+			}
+			if r.Method == "PUT" && name != master {
+				t.Error("write used cached old primary")
+			}
+			platform.JSON(w, 200, map[string]string{"node": name})
+		}))
+		defer servers[i-1].Close()
+	}
+	c := controller(t, "admin", servers[0].URL)
+	c.Config.Backends = append(c.Config.Backends, platform.Node{Name: "backend-2", URL: servers[1].URL})
+	c.Config.SyncInterval = time.Minute
+	call := func(method string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "/api/node?scope=management&node=backend-1&path=/api/state", strings.NewReader(`{"id":"fresh","expected":1,"state":{}}`))
+		r.Header.Set("Content-Type", "application/json")
+		r.AddCookie(&http.Cookie{Name: "hm_dns", Value: "test"})
+		w := httptest.NewRecorder()
+		c.Handler().ServeHTTP(w, r)
+		return w
+	}
+	for range 2 {
+		if w := call("GET"); w.Code != 200 {
+			t.Fatal(w.Code, w.Body)
+		}
+	}
+	if statusCalls.Load() != 2 {
+		t.Fatal("reads did not share valid discovery", statusCalls.Load())
+	}
+	leader.Store(2)
+	w := call("PUT")
+	if w.Code != 200 || w.Header().Get("X-HM-Sync-Node") != "backend-2" || statusCalls.Load() != 4 {
+		t.Fatal("write did not rediscover", w.Code, w.Body, statusCalls.Load())
 	}
 }
 
