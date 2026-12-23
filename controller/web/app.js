@@ -824,7 +824,7 @@ function recordSortHeader(column, change) {
   header.classList.toggle("active", active);
   header.title = `按${column.label}${next}排列`;
   header.setAttribute("aria-label", header.title);
-  const icon = el("span", active ? recordSort.direction === "asc" ? "↑" : "↓" : "↕", "record-sort-icon");
+  const icon = el("span", active ? recordSort.direction === "asc" ? "↑" : "↓" : "", "record-sort-icon");
   icon.setAttribute("aria-hidden", "true");
   header.append(el("span", column.label), icon);
   return header;
