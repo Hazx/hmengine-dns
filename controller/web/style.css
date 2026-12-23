@@ -469,6 +469,43 @@ td button {
 .record-selection-count {
   white-space: nowrap;
 }
+.record-table th.record-sort-header {
+  padding: 0;
+}
+.record-sort-button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 12px 13px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+}
+.record-sort-button:hover {
+  background: #edf0fa;
+  color: var(--accent);
+}
+.record-sort-button.active {
+  color: var(--accent);
+}
+.record-sort-button:focus-visible {
+  outline: 2px solid #aebafd;
+  outline-offset: -3px;
+}
+.record-sort-icon {
+  display: inline-block;
+  width: 12px;
+  flex: none;
+  opacity: 0.45;
+}
+.record-sort-button.active .record-sort-icon {
+  opacity: 1;
+}
 .record-row-actions {
   white-space: nowrap;
 }

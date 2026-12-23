@@ -37,6 +37,8 @@ const managementPaths = new Set(["/api/state", "/api/preview", "/api/backup", "/
 const recordPageSizes = [25, 50, 100, 200];
 const recordPageSizeKey = "hmengine-dns.records.pageSize";
 const recordColumnsKey = "hmengine-dns.records.columns";
+const recordSortKey = "hmengine-dns.records.sort";
+const recordTextOrder = new Intl.Collator("zh-CN", {numeric: true, sensitivity: "base"});
 const recordColumns = [
   { key: "name", label: "域名", required: true, value: (r) => r.name },
   { key: "view", label: "视图", initial: true, value: (r) => r.view || "默认" },
@@ -52,6 +54,7 @@ const recordColumns = [
   { key: "updated_at", label: "修改时间", value: (r) => recordTime(r.updated_at) },
 ];
 const visibleRecordColumns = readRecordColumns();
+let recordSort = readRecordSort();
 let recordPage = 1;
 let recordSearch = "";
 let recordPageSize = readRecordPageSize();
@@ -775,6 +778,57 @@ function readRecordPageSize() {
   }
   return recordPageSizes[0];
 }
+function readRecordSort() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(recordSortKey));
+    if (saved && recordColumns.some(column => column.key === saved.key) && ["asc", "desc"].includes(saved.direction)) {
+      return {key: saved.key, direction: saved.direction};
+    }
+  } catch {
+    // 浏览器存储不可用或内容无效时使用默认排序。
+  }
+  return {key: "created_at", direction: "desc"};
+}
+function recordStatusOrder(record, now = Date.now() / 1000) {
+  return record.disabled ? 1 : record.expires_at && record.expires_at < now ? 2 : 0;
+}
+function recordSortValue(record, key, now) {
+  if (key === "status") return recordStatusOrder(record, now);
+  if (key === "view") return record.view || "默认";
+  const raw = record[key];
+  if (raw === undefined || raw === null || raw === "") return null;
+  if (["ttl", "created_at", "updated_at"].includes(key)) {
+    const value = Number(raw);
+    return Number.isFinite(value) && (key === "ttl" ? value >= 0 : value > 0 && Number.isFinite(new Date(value * 1000).getTime())) ? value : null;
+  }
+  return String(raw).trim() || null;
+}
+function sortRecords(records) {
+  const now = Date.now() / 1000, direction = recordSort.direction === "asc" ? 1 : -1;
+  return records.map((record, index) => ({record, index, value: recordSortValue(record, recordSort.key, now), created: recordSortValue(record, "created_at", now) || 0}))
+    .sort((a, b) => {
+      if (a.value === null || b.value === null) {
+        if (a.value !== b.value) return a.value === null ? 1 : -1;
+      } else {
+        const compared = typeof a.value === "number" ? a.value - b.value : recordTextOrder.compare(a.value, b.value);
+        if (compared) return compared * direction;
+      }
+      return b.created - a.created || (a.record.id < b.record.id ? -1 : a.record.id > b.record.id ? 1 : 0) || a.index - b.index;
+    }).map(item => item.record);
+}
+function recordSortHeader(column, change) {
+  const active = recordSort.key === column.key;
+  const next = active && recordSort.direction === "asc" ? "降序" : "升序";
+  const header = button("", () => change(column.key), "record-sort-button");
+  header.dataset.recordSort = column.key;
+  header.classList.toggle("active", active);
+  header.title = `按${column.label}${next}排列`;
+  header.setAttribute("aria-label", header.title);
+  const icon = el("span", active ? recordSort.direction === "asc" ? "↑" : "↓" : "↕", "record-sort-icon");
+  icon.setAttribute("aria-hidden", "true");
+  header.append(el("span", column.label), icon);
+  return header;
+}
 function resetRecordView() {
   selectedRecordIDs.clear();
   recordPage = 1;
@@ -901,12 +955,25 @@ function records() {
   let matchingRecords;
   function filterRecords() {
     const search = recordSearch.toLowerCase();
-    matchingRecords = search
+    const filtered = search
       ? allRecords.filter((r) =>
           [r.name, r.view, r.type, r.value, r.owner, r.project, r.remark, r.created_by]
             .some((value) => value?.toLowerCase().includes(search)),
         )
       : allRecords;
+    matchingRecords = sortRecords(filtered);
+  }
+  function changeSort(key) {
+    recordSort = {key, direction: recordSort.key === key && recordSort.direction === "asc" ? "desc" : "asc"};
+    try {
+      localStorage.setItem(recordSortKey, JSON.stringify(recordSort));
+    } catch {
+      // 浏览器禁用存储时仍可在当前页面排序。
+    }
+    recordPage = 1;
+    filterRecords();
+    draw();
+    rows.querySelector(`[data-record-sort="${key}"]`)?.focus({preventScroll: true});
   }
   function draw() {
     const pageCount = Math.max(1, Math.ceil(matchingRecords.length / recordPageSize));
@@ -914,24 +981,32 @@ function records() {
     const start = (recordPage - 1) * recordPageSize;
     const currentRecords = matchingRecords.slice(start, start + recordPageSize);
     const columns = recordColumns.filter((column) => visibleRecordColumns.has(column.key));
-    rows.replaceChildren(
-      table(
-        [el("span", "选择", "visually-hidden"), ...columns.map((column) => column.label), "操作"],
-        currentRecords.map((r) => {
-          const checkbox = el("input", undefined, "record-selection");
-          checkbox.type = "checkbox";
-          checkbox.value = r.id;
-          checkbox.disabled = !businessEditable();
-          checkbox.setAttribute("aria-label", `选择 ${r.name} ${r.type} ${r.value}`);
-          checkbox.onchange = () => {
-            if (checkbox.checked) selectedRecordIDs.add(r.id);
-            else selectedRecordIDs.delete(r.id);
-            showSelection();
-          };
-          return [checkbox, ...columns.map((column) => column.value(r)), recordActionsCell(r)];
-        }),
-      ),
+    const grid = table(
+      [el("span", "选择", "visually-hidden"), ...columns.map(column => recordSortHeader(column, changeSort)), "操作"],
+      currentRecords.map((r) => {
+        const checkbox = el("input", undefined, "record-selection");
+        checkbox.type = "checkbox";
+        checkbox.value = r.id;
+        checkbox.disabled = !businessEditable();
+        checkbox.setAttribute("aria-label", `选择 ${r.name} ${r.type} ${r.value}`);
+        checkbox.onchange = () => {
+          if (checkbox.checked) selectedRecordIDs.add(r.id);
+          else selectedRecordIDs.delete(r.id);
+          showSelection();
+        };
+        return [checkbox, ...columns.map((column) => column.value(r)), recordActionsCell(r)];
+      }),
     );
+    const headers = grid.querySelectorAll("th");
+    columns.forEach((column, index) => {
+      const header = headers[index + 1];
+      header.classList.add("record-sort-header");
+      header.setAttribute("scope", "col");
+      header.setAttribute("aria-sort", recordSort.key === column.key ? recordSort.direction === "asc" ? "ascending" : "descending" : "none");
+    });
+    const scrollLeft = rows.querySelector(".table-wrap")?.scrollLeft || 0;
+    rows.replaceChildren(grid);
+    grid.scrollLeft = scrollLeft;
     visibleCheckboxes = rows.querySelectorAll(".record-selection");
     pager.update(pageCount);
     showSelection();
@@ -1010,9 +1085,9 @@ function recordActionsCell(record) {
 }
 function recordStatusCell(record) {
   const cell = el("span", undefined, "record-status");
-  const expired = record.expires_at && record.expires_at < Date.now() / 1000;
+  const status = recordStatusOrder(record);
   cell.append(
-    badge(record.disabled ? "已停用" : expired ? "已到期" : "启用", !record.disabled && !expired),
+    badge(["启用", "已停用", "已到期"][status], status === 0),
   );
   if (record.force_resolve) cell.append(badge("强制解析"));
   return cell;
