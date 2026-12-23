@@ -534,6 +534,8 @@ function showPageLoading(message = "") {
     const cards = el("div", undefined, "cards");
     for (let index = 0; index < 5; index++) cards.append(placeholder("stat"));
     loading.append(cards, placeholder("chart"), placeholder(), placeholder());
+  } else if (page === "nodes") {
+    loading.append(placeholder("nodes"), placeholder("nodes"));
   } else if (page === "routing") {
     loading.append(placeholder(), placeholder(), placeholder());
   } else if (page === "backup") {
@@ -542,7 +544,7 @@ function showPageLoading(message = "") {
     if (editable() && !managementReadOnly) grid.append(placeholder());
     loading.append(grid);
   } else {
-    const kinds = {records: "records", blocks: "records", nodes: "nodes", diagnose: "form"};
+    const kinds = {records: "records", blocks: "records", diagnose: "form"};
     loading.append(placeholder(kinds[page] || ""));
   }
   $("#content").replaceChildren(loading);
@@ -1417,114 +1419,6 @@ function routing() {
     "请使用 CIDR 格式填写，每行一项，例如 192.168.10.0/24。空列表允许所有来源。保存后由后端执行，网关通过心跳同步。",
   );
 }
-function nodePage() {
-  const p = panel(
-    "全部节点",
-    control()
-      ? [
-          button("全部刷新", () => DNSForms.batchNodes("refresh")),
-          button("全部恢复", () => DNSForms.batchNodes("resume")),
-        ]
-      : [],
-  );
-  $("#content").append(p);
-  const rows = [];
-  for (const node of [...nodes.backends, ...nodes.gateways]) {
-    const actions = el("div");
-    if (control() && nodes.backends.includes(node)) {
-      for (const [action, title] of [
-        ["refresh", "刷新"],
-        ["pause", "暂停"],
-        ["resume", "恢复"],
-      ])
-        actions.append(
-          button(title, async () => {
-            if (!confirm(`${title}节点 ${node.name}？`)) return;
-            const result = await nodeAPI(
-              "/api/control",
-              { method: "POST", body: JSON.stringify({ id: newID(), action }) },
-              node.name,
-            );
-            notice(node.name + "：" + JSON.stringify(result), true);
-          }),
-        );
-    }
-    if (editable() && nodes.backends.includes(node)) {
-      const switchButton = button("设为主节点", () => previewHASwitch(node.name));
-      switchButton.dataset.haSwitch = node.name;
-      switchButton.hidden = true;
-      actions.append(switchButton);
-    }
-    if (control() && nodes.gateways.includes(node)) {
-      actions.append(
-        button("查看缓存", async () => {
-          const cache = await nodeAPI("/api/cache", {}, node.name);
-          notice(`${node.name} 缓存列表已加载`, true);
-          const view = panel(node.name + " · 缓存");
-          view.append(el("pre", JSON.stringify(cache, null, 2)));
-          $("#content").append(view);
-        }),
-        button("清理缓存", async () => {
-          const zone = prompt("输入要清理的域名区域；留空清理全部缓存");
-          if (zone === null) return;
-          if (!confirm("确认清理网关 " + node.name + " 的缓存？")) return;
-          const result = await nodeAPI(
-            "/api/cache/clear",
-            { method: "POST", body: JSON.stringify({ zone }) },
-            node.name,
-          );
-          notice(node.name + "：已清理 " + result.cleared + " 条缓存", true);
-        }),
-      );
-    }
-    rows.push([node.name, nodes.backends.includes(node) ? "后端" : "网关", "", "", "", "", "", "", "", "", actions]);
-  }
-  const statusTable = table(["节点", "类型", "程序版本", "运行模式 / 角色", "状态", "数据版本", "缓存用量 / 预算", "同步状态", "数据摘要", "最后同步", "操作"], rows);
-  statusTable.id = "node-status-table";
-  p.append(statusTable);
-  updateNodeStatuses();
-}
-function updateNodeStatuses() {
-  const rows = $("#node-status-table tbody")?.rows;
-  if (!rows) return;
-  const cacheSize = (bytes) =>
-    bytes >= 1024 ** 3
-      ? `${(bytes / 1024 ** 3).toLocaleString(undefined, { maximumFractionDigits: 3 })} GB`
-      : `${(bytes / 1024 ** 2).toLocaleString(undefined, { maximumFractionDigits: 3 })} MB`;
-  for (const row of rows) {
-    const sample = summary.latest[row.cells[0].textContent];
-    const fresh = synchronization.nodes.find(node => node.name === row.cells[0].textContent);
-    const status = fresh ? fresh.status : sample?.status;
-    const ha = status?.ha;
-    const modes = {standalone: "单节点", pair: "主备", raft: "Raft"};
-    const states = {synced: "已同步", syncing: "正在同步", checking: "正在核对", switching: "正在切换", offline: "节点失联", conflict: "数据不一致", error: "同步异常"};
-    const group = synchronization.groups.find(group => group.nodes.includes(row.cells[0].textContent));
-    const switchButton = row.querySelector("[data-ha-switch]");
-    if (switchButton) switchButton.hidden = status?.mode !== "pair";
-    let role = status?.master === row.cells[0].textContent ? "主" : "备";
-    if (ha && ha.primary !== status.master) role += `（原${ha.primary === row.cells[0].textContent ? "主" : "备"}）`;
-    const cache = row.cells[1].textContent === "网关" && Number.isFinite(status?.cache_budget_bytes)
-      ? `${cacheSize(status.cache_used_bytes)} / ${cacheSize(status.cache_budget_bytes)} · ${status.cache_entries.toLocaleString()} 条 · 淘汰 ${status.cache_evictions.toLocaleString()} 次`
-      : "—";
-    const fields = [
-      status?.version || "—",
-      status?.mode ? `${modes[status.mode] || status.mode} · ${role}` : "—",
-      fresh?.error || (status?.paused ? "已暂停" : ha?.read_only ? `只读 · ${ha.reason}` : sample?.error || "正常"),
-      row.cells[1].textContent === "后端" && status
-        ? `业务 ${status.revision ?? "—"} · 解析 ${status.dns_version || "—"}`
-        : "—",
-      cache,
-      ha ? `${states[ha.sync] || ha.sync} · 对端 ${ha.peer_revision} · 待同步 ${ha.pending}` : states[group?.state] || "—",
-      status?.data_hash || "—",
-      ha?.last_sync > 0 ? new Date(ha.last_sync * 1000).toLocaleString() : "—",
-    ];
-    fields.forEach((value, index) => {
-      const cell = row.cells[index + 2];
-      if (cell.textContent !== value) cell.textContent = value;
-    });
-  }
-}
-
 async function previewHASwitch(node) {
   const preview = await nodeAPI("/api/ha/preview", {method: "POST", body: JSON.stringify({target: node})}, node);
   const {changes, nodes: previewNodes, ...command} = preview;

@@ -5,8 +5,10 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>HMengine-DNS</title>
     <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/nodes.css" />
     <script defer src="/forms.js"></script>
     <script defer src="/login.js"></script>
+    <script defer src="/nodes.js"></script>
     <script defer src="/app.js"></script>
   </head>
   <body>
@@ -98,6 +100,13 @@
         <button id="record-import-cancel" type="button">取消</button>
         <button id="record-import-apply" class="primary" type="button">确认导入</button>
       </div>
+    </dialog>
+    <dialog id="node-details" aria-labelledby="node-details-title">
+      <div class="dialog-heading">
+        <h2 id="node-details-title"></h2>
+        <form method="dialog"><button class="plain">关闭</button></form>
+      </div>
+      <div id="node-details-body"></div>
     </dialog>
     <dialog id="ha-switch" aria-labelledby="ha-switch-title">
       <h2 id="ha-switch-title">确认主备切换</h2>
