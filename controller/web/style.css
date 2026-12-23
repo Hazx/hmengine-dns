@@ -204,6 +204,7 @@ aside {
 nav {
   display: grid;
   gap: 5px;
+  overflow: auto;
 }
 nav button {
   text-align: left;
@@ -226,13 +227,24 @@ nav button span:first-child {
 }
 .sidebar-bottom {
   margin-top: auto;
+  padding: 10px 8px 0;
+  text-align: center;
+  font-size: 11px;
+  color: var(--muted);
+}
+.sidebar-account {
   display: flex;
   gap: 8px;
   align-items: center;
   justify-content: center;
-  font-size: 11px;
-  color: var(--muted);
-  padding: 10px 8px;
+  margin-bottom: 4px;
+}
+#identity {
+  overflow-wrap: anywhere;
+}
+#platform-version {
+  font-size: 10px;
+  color: #9ca5b6;
 }
 .dot {
   width: 6px;
@@ -773,8 +785,7 @@ pre {
   }
 }
 footer {
-  display: flex;
-  justify-content: space-between;
+  text-align: right;
   color: #9ca5b6;
   font-size: 10px;
   padding: 12px 0;
@@ -1013,14 +1024,10 @@ canvas {
   }
   nav {
     display: flex;
-    overflow: auto;
   }
   nav button {
     white-space: nowrap;
     padding: 8px 12px;
-  }
-  .sidebar-bottom {
-    display: none;
   }
   main {
     margin-left: 0;
@@ -1065,9 +1072,6 @@ canvas {
   }
   .chart {
     height: 180px;
-  }
-  footer {
-    gap: 20px;
   }
   .form-grid .full {
     grid-column: auto;

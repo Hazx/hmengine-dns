@@ -37,8 +37,12 @@
         </div>
         <nav id="nav"></nav>
         <div class="sidebar-bottom">
-          <span class="dot"></span><span id="identity"></span
-          ><button id="logout" class="plain">退出</button>
+          <div class="sidebar-account">
+            <span class="dot"></span>
+            <span id="identity"></span>
+            <button id="logout" class="plain">退出</button>
+          </div>
+          <span id="platform-version"></span>
         </div>
       </aside>
       <main>
@@ -56,7 +60,6 @@
         <p id="management-warning" class="help" hidden></p>
         <section id="content"></section>
         <footer>
-          <span>HMengine-DNS · <span id="platform-version"></span></span>
           <span id="updated">等待采集</span>
         </footer>
       </main>
