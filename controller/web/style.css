@@ -294,6 +294,9 @@ header {
   gap: 18px;
   margin-bottom: 27px;
 }
+#page-title {
+  transform: translateX(3px);
+}
 .header-actions {
   display: flex;
   align-items: center;
