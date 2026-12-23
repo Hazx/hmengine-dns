@@ -315,6 +315,28 @@ header {
   pointer-events: none;
   user-select: none;
 }
+#content.page-revealing {
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+}
+.page-skeleton-outgoing {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 1;
+  animation: page-skeleton-fade 200ms ease-out both;
+}
+.page-reveal-item {
+  animation: page-content-fade 200ms ease-out both;
+}
+@keyframes page-skeleton-fade {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes page-content-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
 .skeleton-panel {
   height: 210px;
 }
@@ -358,6 +380,7 @@ header {
 }
 @media (prefers-reduced-motion: reduce) {
   .skeleton-surface::after { animation-duration: 3.4s; }
+  .page-skeleton-outgoing, .page-reveal-item { animation: none; }
 }
 .toolbar {
   display: flex;

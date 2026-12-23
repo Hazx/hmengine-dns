@@ -31,6 +31,7 @@ const syncTargets = new Map();
 let managementGroups = [], managementKey = "", managementReadOnly = true, managementReason = "正在确认主节点";
 let refreshSerial = 0, trendNode = "", auditNode = "";
 let pageController, refreshPending = false, trendRequest;
+let pageReveal;
 const managementPages = new Set(["records", "zones", "routing", "views", "policies", "backup"]);
 const managementPaths = new Set(["/api/state", "/api/preview", "/api/backup", "/api/backup/preview", "/api/backup/restore"]);
 const recordPageSizes = [25, 50, 100, 200];
@@ -326,6 +327,7 @@ function showLogin(message = "") {
   ++refreshSerial;
   pageController?.abort();
   trendRequest?.abort();
+  cancelPageReveal();
   summary = { latest: {}, events: [] }; trend = { node: "", points: [] };
   managementGroups = []; managementKey = ""; current = ""; state = null;
   managementReadOnly = true; managementReason = "正在确认主节点";
@@ -508,10 +510,12 @@ function renderHeader() {
     .forEach((n) => n.classList.toggle("active", n.dataset.page === page));
 }
 function showPageLoading(message = "") {
+  cancelPageReveal();
   renderHeader();
   if (message) {
     const error = el("p", message, "help"); error.setAttribute("role", "alert");
     $("#content").replaceChildren(error);
+    $("#content").removeAttribute("aria-busy");
     return;
   }
   const loading = el("div", undefined, "page-skeleton");
@@ -541,10 +545,49 @@ function showPageLoading(message = "") {
   $("#content").replaceChildren(loading);
   $("#content").setAttribute("aria-busy", "true");
 }
+function cancelPageReveal() {
+  if (!pageReveal) return;
+  const previous = pageReveal;
+  pageReveal = undefined;
+  clearTimeout(previous.timeout);
+  previous.skeleton.removeEventListener("animationend", previous.onEnd);
+  previous.skeleton.remove();
+  previous.items.forEach(item => item.classList.remove("page-reveal-item"));
+  previous.content.classList.remove("page-revealing");
+}
+function replacePageContent(...children) {
+  const content = $("#content");
+  const skeleton = Array.from(content.children).find(item => item.classList.contains("page-skeleton") && !item.classList.contains("page-skeleton-outgoing"));
+  cancelPageReveal();
+  content.replaceChildren(...children);
+  content.removeAttribute("aria-busy");
+  return skeleton;
+}
+function revealPageContent(skeleton) {
+  if (!skeleton || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const content = $("#content"), items = Array.from(content.children);
+  if (!items.length) return;
+  const reveal = {content, skeleton, items};
+  const finish = () => { if (pageReveal === reveal) cancelPageReveal(); };
+  reveal.onEnd = event => {
+    if (event.target === skeleton && event.animationName === "page-skeleton-fade") finish();
+  };
+  pageReveal = reveal;
+  skeleton.removeAttribute("role");
+  skeleton.removeAttribute("aria-label");
+  skeleton.setAttribute("aria-hidden", "true");
+  skeleton.classList.add("page-skeleton-outgoing");
+  skeleton.addEventListener("animationend", reveal.onEnd);
+  content.classList.add("page-revealing");
+  items.forEach(item => item.classList.add("page-reveal-item"));
+  content.append(skeleton);
+  // 关闭动画或页面在后台时，也回收过渡层。
+  reveal.timeout = setTimeout(finish, 350);
+}
 function render() {
   renderHeader();
-  $("#content").removeAttribute("aria-busy");
-  $("#content").replaceChildren();
+  if (page === "audit") return audit();
+  const skeleton = replacePageContent();
   switch (page) {
     case "overview":
       overview();
@@ -582,12 +625,11 @@ function render() {
     case "diagnose":
       diagnose();
       break;
-    case "audit":
-      return audit();
     case "backup":
       backup();
       break;
   }
+  revealPageContent(skeleton);
 }
 function cacheWindowPresentation(window = summary.cache_window) {
   const coverage = seconds => {
@@ -1378,10 +1420,10 @@ async function audit() {
       const detail = el("details"), summary = el("summary", "查看变更详情");
       detail.append(summary, el("pre", JSON.stringify(events, null, 2)));
       contents.append(detail);
-      if (!shown) { $("#content").replaceChildren(p); shown = true; }
+      if (!shown) { revealPageContent(replacePageContent(p)); shown = true; }
     } catch (err) {
       if (err.name !== "AbortError" && active()) {
-        if (!shown) { contents.append(el("p", "读取失败，请刷新重试。", "help")); $("#content").replaceChildren(p); shown = true; }
+        if (!shown) { contents.append(el("p", "读取失败，请刷新重试。", "help")); revealPageContent(replacePageContent(p)); shown = true; }
         notice(err.message);
       }
     }
