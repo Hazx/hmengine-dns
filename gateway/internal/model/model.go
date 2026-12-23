@@ -7,6 +7,11 @@ import (
 	"github.com/miekg/dns"
 )
 
+type View struct {
+	Name  string   `json:"name"`
+	CIDRs []string `json:"cidrs"`
+}
+
 func Name(s string) string { return strings.ToLower(dns.Fqdn(strings.TrimSpace(s))) }
 func Under(name, zone string) bool {
 	return name == zone || strings.HasSuffix(name, "."+zone) || zone == "."

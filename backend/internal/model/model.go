@@ -66,6 +66,7 @@ type Policy struct {
 	Value  string `json:"value,omitempty"`
 }
 type State struct {
+	Blocks       []Block   `json:"blocks,omitempty"`
 	Revision     uint64    `json:"revision"`
 	DNSRevision  uint64    `json:"dns_revision"`
 	Records      []Record  `json:"records"`
@@ -114,6 +115,12 @@ func DNSHash(s State) string {
 	s.DNSRevision = 0
 	s.Domains = nil
 	s.TagTypes = nil
+	s.Blocks = slices.Clone(s.Blocks)
+	for i := range s.Blocks {
+		b := &s.Blocks[i]
+		b.ID, b.Remark, b.CreatedBy = "", "", ""
+		b.CreatedAt, b.UpdatedAt = 0, 0
+	}
 	s.Records = slices.Clone(s.Records)
 	for i := range s.Records {
 		r := &s.Records[i]
@@ -188,6 +195,9 @@ func Normalize(s *State) error {
 				return fmt.Errorf("视图网段: %w", e)
 			}
 		}
+	}
+	if err := normalizeBlocks(s.Blocks, views); err != nil {
+		return err
 	}
 	for _, c := range s.AllowedCIDRs {
 		if _, e := netip.ParsePrefix(c); e != nil {
@@ -384,6 +394,9 @@ func Diff(a, b State) []Change {
 				if r["view"] != nil {
 					key += string(r["view"])
 				}
+				if kind == "block" {
+					key = string(r["id"])
+				}
 				if kind == "forward" || kind == "policy" {
 					key = fmt.Sprintf("%d/%s", position, key)
 				}
@@ -407,6 +420,7 @@ func Diff(a, b State) []Change {
 		}
 	}
 	entity("record", a.Records, b.Records)
+	entity("block", a.Blocks, b.Blocks)
 	entity("domain", a.Domains, b.Domains)
 	entity("zone", a.Zones, b.Zones)
 	entity("view", a.Views, b.Views)

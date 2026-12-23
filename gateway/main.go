@@ -41,13 +41,16 @@ type Config struct {
 	Prefetch         time.Duration       `yaml:"prefetch_before"`
 }
 type health struct {
-	Healthy bool      `json:"healthy"`
-	Cluster string    `json:"cluster_id"`
-	Version string    `json:"version"`
-	Name    string    `json:"name"`
-	Error   string    `json:"error,omitempty"`
-	Checked time.Time `json:"checked"`
-	acl     *queryACL
+	Healthy              bool      `json:"healthy"`
+	Cluster              string    `json:"cluster_id"`
+	Version              string    `json:"version"`
+	Name                 string    `json:"name"`
+	Error                string    `json:"error,omitempty"`
+	Checked              time.Time `json:"checked"`
+	acl                  *queryACL
+	blocks               *blockSnapshot
+	reportedBlockVersion string
+	BlockPending         bool `json:"block_pending,omitempty"`
 }
 type Gateway struct {
 	Config      Config
@@ -59,6 +62,8 @@ type Gateway struct {
 	health      []health
 	next        atomic.Uint64
 	flights     singleflight.Group
+	blockLoads  singleflight.Group
+	blocked     atomic.Uint64
 	slots       chan struct{}
 	prefetching sync.Map
 }
@@ -110,7 +115,8 @@ func (g *Gateway) check(ctx context.Context, n int) {
 	req, _ := http.NewRequestWithContext(ctx, "GET", strings.TrimRight(node.URL, "/")+"/heartbeat", nil)
 	var report struct {
 		health
-		QueryACL *heartbeatACL `json:"query_acl"`
+		BlockVersion string        `json:"block_version"`
+		QueryACL     *heartbeatACL `json:"query_acl"`
 	}
 	var reportedACL *queryACL
 	resp, e := g.Client.Do(req)
@@ -128,7 +134,12 @@ func (g *Gateway) check(ctx context.Context, n int) {
 			e = fmt.Errorf("心跳 HTTP %d", resp.StatusCode)
 		}
 	}
+	var snapshot *blockSnapshot
+	if e == nil {
+		snapshot = g.loadBlocks(ctx, node.URL, report.Cluster, report.BlockVersion, reportedACL.revision)
+	}
 	h := report.health
+	h.reportedBlockVersion = report.BlockVersion
 	h.Name = node.Name
 	h.Checked = time.Now()
 	g.mu.Lock()
@@ -143,7 +154,11 @@ func (g *Gateway) check(ctx context.Context, n int) {
 		h.Cluster = old.Cluster
 		h.Version = old.Version
 		h.acl = old.acl
+		h.blocks = old.blocks
+	} else {
+		h.blocks = g.installBlocks(h.Cluster, snapshot)
 	}
+	h.BlockPending = h.blocks != nil && h.blocks.pending
 	if h.Healthy && old.Version != "" && (old.Version != h.Version || old.Cluster != h.Cluster) {
 		g.Cache.Clear(node.Name, "", "", "")
 	}
@@ -172,17 +187,31 @@ func (g *Gateway) statuses() []health {
 	return append([]health(nil), g.health...)
 }
 
-func (g *Gateway) cached(n int, key string, source netip.Addr, stale bool) (*dns.Msg, bool, bool) {
+func (g *Gateway) cached(n int, key string, source netip.Addr, stale bool, q *dns.Msg) (message *dns.Msg, expired, blocked bool) {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
-	wantHealthy := !stale
-	if h := g.health[n]; h.Healthy != wantHealthy || !h.acl.allows(source) {
+	h := g.health[n]
+	if h.Healthy == stale || !h.acl.allows(source) {
 		return nil, false, false
 	}
-	return g.Cache.Get(key, stale)
+	if h.blocked(q, nil, source) {
+		return nil, false, true
+	}
+	if h.BlockPending && !stale {
+		return nil, false, false
+	}
+	m, ok, expired := g.Cache.Get(key, stale)
+	if !ok {
+		return nil, false, false
+	}
+	if h.blocks != nil && h.blocks.index != nil && h.blocks.index.MatchAliases(m, h.blocks.index.View(source)) != nil {
+		return nil, false, true
+	}
+	return m, expired, false
 }
 
 type forwardedReply struct {
+	blocked bool
 	message *dns.Msg
 	backend int
 	cluster string
@@ -220,7 +249,9 @@ func (g *Gateway) Query(ctx context.Context, q *dns.Msg, source string) (*dns.Ms
 				continue
 			}
 			allowed = true
-			if m, ok, stale := g.cached(n, keyFor(n), clientIP, true); ok {
+			if m, stale, denied := g.cached(n, keyFor(n), clientIP, true, q); denied {
+				return g.deny(q), nil
+			} else if m != nil {
 				g.Metrics.Hits.Add(1)
 				if stale {
 					g.Metrics.Stale.Add(1)
@@ -241,7 +272,9 @@ func (g *Gateway) Query(ctx context.Context, q *dns.Msg, source string) (*dns.Ms
 	for offset := range healthy {
 		n := healthy[(start+offset)%len(healthy)]
 		key := keyFor(n)
-		if m, ok, _ := g.cached(n, key, clientIP, false); ok {
+		if m, _, denied := g.cached(n, key, clientIP, false, q); denied {
+			return g.deny(q), nil
+		} else if m != nil {
 			g.Metrics.Hits.Add(1)
 			if g.Config.Prefetch > 0 && resolver.TTL(m) <= uint32(g.Config.Prefetch/time.Second) {
 				g.prefetch(n, q, source, key)
@@ -274,7 +307,14 @@ func (g *Gateway) Query(ctx context.Context, q *dns.Msg, source string) (*dns.Ms
 			if !current.acl.allows(clientIP) {
 				continue
 			}
-			m, version, cluster, e := g.forward(ctx, n, q, source)
+			if current.behindBlockPolicy() {
+				last = errors.New("该后端的域名屏蔽规则尚未同步")
+				continue
+			}
+			if current.blocked(q, nil, clientIP) {
+				return forwardedReply{blocked: true, backend: n, cluster: current.Cluster}, nil
+			}
+			m, version, cluster, blocked, e := g.forward(ctx, n, q, source)
 			if e != nil {
 				last = e
 				continue
@@ -291,12 +331,18 @@ func (g *Gateway) Query(ctx context.Context, q *dns.Msg, source string) (*dns.Ms
 				g.mu.RUnlock()
 				continue
 			}
-			if ttl > 0 && current.Healthy && current.Version == version && current.Cluster == cluster {
+			if current.behindBlockPolicy() {
+				g.mu.RUnlock()
+				last = errors.New("域名屏蔽规则已变化")
+				continue
+			}
+			blocked = blocked || current.blocked(q, m, clientIP)
+			if !blocked && !current.BlockPending && ttl > 0 && current.Healthy && current.Version == version && current.Cluster == cluster {
 				now := time.Now()
 				g.Cache.Put(keyFor(n), m.Copy(), cacheEntry{now, now.Add(time.Duration(ttl) * time.Second), g.Config.Backends[n].Name, model.Name(q.Question[0].Name), dns.TypeToString[q.Question[0].Qtype], version})
 			}
 			g.mu.RUnlock()
-			return forwardedReply{message: m, backend: n, cluster: cluster}, nil
+			return forwardedReply{blocked: blocked, message: m, backend: n, cluster: cluster}, nil
 		}
 		if last == nil {
 			last = errSourceRefused
@@ -323,6 +369,12 @@ func (g *Gateway) Query(ctx context.Context, q *dns.Msg, source string) (*dns.Ms
 		if !current.acl.allows(clientIP) {
 			return resolver.Failure(q, dns.RcodeRefused), nil
 		}
+		if current.behindBlockPolicy() {
+			return resolver.Failure(q, dns.RcodeServerFailure), errors.New("域名屏蔽规则已变化")
+		}
+		if reply.blocked || current.blocked(q, reply.message, clientIP) {
+			return g.deny(q), nil
+		}
 		m := reply.message.Copy()
 		m.Id = q.Id
 		return m, nil
@@ -347,10 +399,10 @@ func (g *Gateway) prefetch(n int, q *dns.Msg, source, key string) {
 		g.mu.RLock()
 		current := g.health[n]
 		g.mu.RUnlock()
-		if !current.Healthy || !current.acl.allows(clientIP) {
+		if !current.Healthy || current.BlockPending || current.blocked(q, nil, clientIP) || !current.acl.allows(clientIP) {
 			return
 		}
-		m, version, cluster, e := g.forward(ctx, n, q, source)
+		m, version, cluster, blocked, e := g.forward(ctx, n, q, source)
 		if e != nil {
 			return
 		}
@@ -361,7 +413,7 @@ func (g *Gateway) prefetch(n int, q *dns.Msg, source, key string) {
 		g.mu.RLock()
 		defer g.mu.RUnlock()
 		current = g.health[n]
-		if !current.Healthy || current.Version != version || current.Cluster != cluster || !current.acl.allows(clientIP) {
+		if blocked || current.BlockPending || current.blocked(q, m, clientIP) || !current.Healthy || current.Version != version || current.Cluster != cluster || !current.acl.allows(clientIP) {
 			return
 		}
 		now := time.Now()
@@ -369,39 +421,39 @@ func (g *Gateway) prefetch(n int, q *dns.Msg, source, key string) {
 	}()
 }
 
-func (g *Gateway) forward(ctx context.Context, n int, q *dns.Msg, source string) (*dns.Msg, string, string, error) {
+func (g *Gateway) forward(ctx context.Context, n int, q *dns.Msg, source string) (*dns.Msg, string, string, bool, error) {
 	node := g.Config.Backends[n]
 	raw, e := q.Pack()
 	if e != nil {
-		return nil, "", "", e
+		return nil, "", "", false, e
 	}
-	req, _ := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(node.URL, "/")+"/api/resolve", bytes.NewReader(raw))
+	req, _ := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(node.URL, "/")+"/api/resolve?details=1", bytes.NewReader(raw))
 	req.Header.Set("Content-Type", "application/dns-message")
 	req.Header.Set("X-DNS-Client-IP", source)
 	g.Metrics.Forwarded.Add(1)
 	resp, e := g.Client.Do(req)
 	if e != nil {
-		return nil, "", "", e
+		return nil, "", "", false, e
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return nil, "", "", fmt.Errorf("后端 HTTP %d", resp.StatusCode)
+		return nil, "", "", false, fmt.Errorf("后端 HTTP %d", resp.StatusCode)
 	}
 	raw, e = io.ReadAll(io.LimitReader(resp.Body, 65536))
 	if e != nil {
-		return nil, "", "", e
+		return nil, "", "", false, e
 	}
 	m := new(dns.Msg)
 	if e = m.Unpack(raw); e != nil {
-		return nil, "", "", e
+		return nil, "", "", false, e
 	}
 	if m.Id != q.Id || !m.Response {
-		return nil, "", "", errors.New("后端 DNS 响应无效")
+		return nil, "", "", false, errors.New("后端 DNS 响应无效")
 	}
 	if m.Rcode == dns.RcodeServerFailure {
-		return nil, "", "", fmt.Errorf("后端返回 %s", dns.RcodeToString[m.Rcode])
+		return nil, "", "", false, fmt.Errorf("后端返回 %s", dns.RcodeToString[m.Rcode])
 	}
-	return m, resp.Header.Get("X-DNS-Version"), resp.Header.Get("X-DNS-Cluster"), nil
+	return m, resp.Header.Get("X-DNS-Version"), resp.Header.Get("X-DNS-Cluster"), resp.Header.Get("Content-Type") == "application/dns-message; blocked=1", nil
 }
 func (g *Gateway) ServeDNS(w dns.ResponseWriter, q *dns.Msg) {
 	start := time.Now()

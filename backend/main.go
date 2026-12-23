@@ -273,14 +273,18 @@ func (b *Backend) Handler() http.Handler {
 		if !healthy {
 			status = 503
 		}
-		state, version := b.Engine.StateWithVersion()
+		state, version, blockVersion, _ := b.Engine.BlockSnapshot()
 		platform.JSON(w, status, map[string]any{
 			"healthy": healthy, "name": b.Config.Name, "cluster_id": b.Config.ClusterID,
-			"version": version, "program_version": Version,
+			"version": version, "program_version": Version, "block_version": blockVersion,
 			"query_acl": map[string]any{
 				"revision": state.DNSRevision, "allowed_cidrs": append([]string{}, state.AllowedCIDRs...),
 			},
 		})
+	}))
+	mux.HandleFunc("GET /api/blocks", wrap(func(w http.ResponseWriter, r *http.Request) {
+		state, _, token, policy := b.Engine.BlockSnapshot()
+		platform.JSON(w, 200, map[string]any{"cluster_id": b.Config.ClusterID, "revision": state.DNSRevision, "block_version": token, "policy": policy})
 	}))
 	mux.HandleFunc("GET /api/status", wrap(func(w http.ResponseWriter, r *http.Request) {
 		id, api := b.leader()
@@ -414,6 +418,10 @@ func (b *Backend) putState(w http.ResponseWriter, r *http.Request) {
 	var c store.Command
 	if e := platform.Decode(w, r, &c); e != nil {
 		platform.Error(w, 400, e)
+		return
+	}
+	if c.State.Blocks == nil && !c.BlocksIncluded && len(b.Store.State.Load().Blocks) > 0 {
+		platform.Error(w, 409, errors.New("提交缺少域名屏蔽列表，请更新控制器并刷新页面"))
 		return
 	}
 	c.Restore = false
@@ -581,13 +589,21 @@ func (b *Backend) resolveHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	m, view, version, _ := b.Engine.ResolveVersion(r.Context(), q, source)
+	m, view, version, hit, _ := b.Engine.ResolveDetailed(r.Context(), q, source)
 	data, e := m.Pack()
 	if e != nil {
 		platform.Error(w, 500, e)
 		return
 	}
-	w.Header().Set("Content-Type", "application/dns-message")
+	if r.URL.Path == "/api/diagnose" && r.URL.Query().Get("details") == "1" {
+		platform.JSON(w, 200, map[string]any{"wire": data, "view": view, "block": hit})
+		return
+	}
+	contentType := "application/dns-message"
+	if hit != nil && r.URL.Query().Get("details") == "1" {
+		contentType += "; blocked=1"
+	}
+	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("X-DNS-View", view)
 	w.Header().Set("X-DNS-Version", version)
 	w.Header().Set("X-DNS-Cluster", b.Config.ClusterID)

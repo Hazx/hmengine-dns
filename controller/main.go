@@ -267,6 +267,7 @@ func (c *Controller) Handler() http.Handler {
 	mux.HandleFunc("GET /api/trend", c.auth("read", c.trendResponse))
 	mux.HandleFunc("GET /api/sync-status", c.auth("read", c.synchronization))
 	mux.HandleFunc("/api/node", c.auth("read", c.proxy))
+	mux.HandleFunc("POST /api/blocks/import/preview", c.auth("write", c.previewRecordImport))
 	mux.HandleFunc("POST /api/records/import/preview", c.auth("write", c.previewRecordImport))
 	mux.HandleFunc("POST /api/diagnose", c.auth("read", c.diagnose))
 	web, _ := fs.Sub(assets, "web")
@@ -477,6 +478,7 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 			return
 		}
 		cmd.Actor = s.User
+		cmd.BlocksIncluded = cmd.State.Blocks != nil && len(cmd.State.Blocks) == 0
 		if cmd.Time == 0 {
 			cmd.Time = time.Now().Unix()
 		}
@@ -578,7 +580,11 @@ func (c *Controller) diagnose(w http.ResponseWriter, r *http.Request, s session)
 		return
 	}
 	q := new(dns.Msg)
-	q.SetQuestion(model.Name(v.Name), typ)
+	name := model.Name(v.Name)
+	if ascii, err := model.BlockName(v.Name); err == nil {
+		name = ascii
+	}
+	q.SetQuestion(name, typ)
 	q.SetEdns0(1232, true)
 	raw, _ := q.Pack()
 	headers := map[string]string{"Content-Type": "application/dns-message"}
@@ -586,7 +592,7 @@ func (c *Controller) diagnose(w http.ResponseWriter, r *http.Request, s session)
 		headers["X-DNS-Client-IP"] = v.Source
 	}
 	start := time.Now()
-	code, raw, e := c.call(r.Context(), node, "POST", "/api/diagnose", raw, headers)
+	code, raw, e := c.call(r.Context(), node, "POST", "/api/diagnose?details=1", raw, headers)
 	if e != nil || code != 200 {
 		if e == nil {
 			e = fmt.Errorf("后端 HTTP %d", code)
@@ -594,12 +600,24 @@ func (c *Controller) diagnose(w http.ResponseWriter, r *http.Request, s session)
 		platform.Error(w, 502, e)
 		return
 	}
+	var detail struct {
+		Wire  []byte
+		View  string
+		Block *struct {
+			Name string `json:"name"`
+			View string `json:"view,omitempty"`
+		}
+	}
+	// 旧后端直接返回 DNS 报文。
+	if json.Unmarshal(raw, &detail) == nil && len(detail.Wire) > 0 {
+		raw = detail.Wire
+	}
 	m := new(dns.Msg)
 	if e = m.Unpack(raw); e != nil {
 		platform.Error(w, 502, e)
 		return
 	}
-	platform.JSON(w, 200, map[string]any{"elapsed_ms": float64(time.Since(start).Microseconds()) / 1000, "response": m.String(), "rcode": dns.RcodeToString[m.Rcode], "authoritative": m.Authoritative})
+	platform.JSON(w, 200, map[string]any{"elapsed_ms": float64(time.Since(start).Microseconds()) / 1000, "response": m.String(), "rcode": dns.RcodeToString[m.Rcode], "authoritative": m.Authoritative, "block": detail.Block, "view": detail.View, "block_supported": len(detail.Wire) > 0})
 }
 func (c *Controller) CollectOnce(ctx context.Context) {
 	var wg sync.WaitGroup

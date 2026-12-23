@@ -315,7 +315,7 @@ header {
 }
 .cards {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 16px;
   margin-bottom: 20px;
 }
@@ -686,6 +686,40 @@ pre {
 }
 .record-force-switch:checked::before {
   transform: translateX(14px);
+}
+.block-name-field {
+  display: grid;
+  gap: 5px;
+}
+.block-name-heading {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+#block-name-hint {
+  left: calc(100% + 12px);
+  bottom: -5px;
+  right: auto;
+  max-width: min(274px, 94vw - 132px);
+  white-space: pre-line;
+}
+#block-name-hint::before {
+  right: 100%;
+  bottom: 0;
+  width: 12px;
+  height: 100%;
+}
+#block-name-hint::after {
+  left: -4px;
+  bottom: 11px;
+}
+.form-grid .management-warning {
+  color: #865312;
+  background: #fff7e8;
+  padding: 10px 12px;
+  border-radius: 7px;
+  overflow-wrap: anywhere;
+  font-size: 12px;
 }
 .record-help {
   position: relative;

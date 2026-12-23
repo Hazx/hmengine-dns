@@ -37,8 +37,15 @@
 `expected` / `reporting` | 应采集网关数、提供有效窗口的网关数
 `covered_seconds` | 有效结果中最短的实际覆盖时长
 `cache_hits` / `stale` | 有效网关窗口次数之和，十进制字符串；无有效结果时为空字符串
+`blocked` / `blocked_reporting` | 最近 24 小时屏蔽请求总数及提供该指标的网关数。无有效样本时省略 `blocked`
 `nodes` | 各网关的 `name`、`available`、`complete`、`covered_seconds` 及可选的 `reason`
 
 窗口使用网关原始累计计数的差值计算，原累计指标保持不变。节点采集异常、结果过期、身份不符、缺少窗口、没有有效基线或格式无效时不参与求和，页面显示缺失或不可用；有效的零次仍显示为零。超过三倍采集间隔加 10 秒的旧样本失效，此阈值至少 30 秒、最多 2 分钟。网关窗口时间与本次采样时间差不得超过 1 分钟。
 
 网关重启后覆盖不足时返回部分窗口并标明覆盖秒数。控制器重启不清除网关窗口；网关也不持久化这些统计。多个独立控制器读取同一网关时使用相同口径，具体数值随各自采集时间刷新。完整指标历史继续遵循 `history_retention`。
+
+## 域名屏蔽
+
+管理员通过公共配置的 `blocks` 字段管理屏蔽规则。`POST /api/blocks/import/preview` 接收 `node`、可选的 `group` 和 `data`。文件对象 `data` 包含 `format`（`hmengine-dns-blocks/1`）和 `blocks` 数组。预览返回合并后的 `state`、`added`、`overwritten`、`changed`。确认时按预览版本提交完整公共状态。
+
+`POST /api/diagnose` 的 `block_supported` 表示所选后端是否提供规则详情。支持时，`view` 为查询匹配的视图，`block` 为命中的规则名和规则视图，未命中时为 null。

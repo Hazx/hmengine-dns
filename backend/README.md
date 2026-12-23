@@ -8,8 +8,8 @@
 
 # 组件版本
 
-- 本组件版本：`1.1-r0`
-- 默认镜像：`hazx/hmengine-dns:backend-1.1-r0`
+- 本组件版本：`1.2-r0`
+- 默认镜像：`hazx/hmengine-dns:backend-1.2-r0`
 
 - Go 语言基线：1.24；镜像编译阶段使用基础发行版提供的 `golang-go`
 - DNS 协议库：`github.com/miekg/dns v1.1.68`
@@ -30,7 +30,7 @@
 ---|---
 `/etc/hmengine-dns/config.yaml` | 节点专属配置，只读挂载
 `/var/lib/hmengine-dns/` | 持久化数据目录，每个节点使用独立目录
-`business.db` | 公共配置、域名、备注和待转存审计事件
+`business.db` | 公共配置、域名记录、屏蔽规则、备注和待转存审计事件
 `audit.db` | 审计历史
 `raft.db`、Raft 快照目录 | 集群日志、稳定状态与快照
 `5353/TCP`、`5353/UDP` | 后端直接 DNS 入口
@@ -46,7 +46,7 @@ docker run -d \
     -v /path/to/hmengine-dns/data-backend:/var/lib/hmengine-dns \
     --network host \
     --restart unless-stopped \
-    hazx/hmengine-dns:backend-1.1-r0
+    hazx/hmengine-dns:backend-1.2-r0
 ```
 
 示例使用宿主机网络。跨主机部署时，使用可访问的后端 API 地址。启用高可用集群时，各后端的 Raft 端口也需互通。
@@ -133,6 +133,8 @@ Raft 使用 TLS 1.3 双向证书认证并加密传输，集群信任根由 `inte
 
 支持 A、AAAA、CNAME、TXT、MX、SRV、PTR、SOA 和 NS 记录。内网区域由本地解析，解析视图可按客户端来源返回不同结果。条件转发按域名后缀选择上游组，上游支持 UDP、TCP、DoT 和 DoH。
 
+域名屏蔽在来源检查后优先于访问策略、内网记录和上游解析生效。命中查询名称或应答中的 CNAME 目标时，返回 `NXDOMAIN`，负缓存 TTL 为 30 秒。规则参与集群同步、操作审计和配置备份。启用前，所有后端、网关和控制器都应支持域名屏蔽。
+
 每个上游组可设置首选与备用列表，两级分别轮询。首选全部失败或达到阶段超时后查询备用，下一次查询重新优先首选。上游组参数通过控制器或管理 API 配置，随公共业务数据同步。
 
 参数 | 用途 | 默认值
@@ -153,14 +155,14 @@ Raft 使用 TLS 1.3 双向证书认证并加密传输，集群信任根由 `inte
 
 ```shell
 bash build.sh
-bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:backend-1.1-r0
+bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:backend-1.2-r0
 ```
 
 参数 | 功能 | 默认值
 ---|---|---
 `--base-image` / `BASE_IMAGE` | 编译和运行基础镜像 | `ubuntu:resolute-20261123`
 `--image-path` / `IMAGE_PATH` | 镜像路径 | `hazx/hmengine-dns`
-`--image-tag` / `IMAGE_TAG` | 组件与版本 tag | `backend-1.1-r0`
+`--image-tag` / `IMAGE_TAG` | 组件与版本 tag | `backend-1.2-r0`
 `--image` / `IMAGE_REF` | 完整镜像引用，拆分为路径与 tag | 按上述两项组合
 `--output` / `OUTPUT_DIR` | 镜像归档导出目录 | 本组件 `build.sh` 同级的 `output/`
 
@@ -173,14 +175,14 @@ bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengi
 
 ```shell
 IMAGE_PATH=${IMAGE_PATH:-hazx/hmengine-dns}
-IMAGE_TAG=${IMAGE_TAG:-backend-1.1-r0}
+IMAGE_TAG=${IMAGE_TAG:-backend-1.2-r0}
 ```
 
 支持 `--image-path`、`--image-tag`，以及对应环境变量；也可使用 `--image` 或 `IMAGE_REF` 指定包含 tag 的完整镜像引用。命令行按出现顺序覆盖环境中的对应配置。
 
-tag 必须符合 `backend-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-backend-1.1-r0-<架构>.tar.gz`。
+tag 必须符合 `backend-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-backend-1.2-r0-<架构>.tar.gz`。
 
-默认版本保持 `1.1-r0`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-backend -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.1-r0"` 显式指定版本。
+默认版本保持 `1.2-r0`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-backend -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.2-r0"` 显式指定版本。
 
 ## 构建依赖镜像
 

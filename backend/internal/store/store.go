@@ -21,6 +21,7 @@ import (
 var ErrConflict = errors.New("配置版本冲突，请刷新后重新提交")
 
 type Command struct {
+	BlocksIncluded     bool        `json:"blocks_included,omitempty"`
 	ID                 string      `json:"id"`
 	Actor              string      `json:"actor"`
 	Time               int64       `json:"time"`
@@ -83,7 +84,12 @@ func Open(dir string) (*Store, error) {
 		return nil, e
 	}
 	s := &Store{DB: db, Audi: a, MaxPending: 10000, MaxEvents: 100000}
-	for _, q := range []string{"CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK(id=1), data BLOB NOT NULL)", "CREATE TABLE IF NOT EXISTS operations (id TEXT PRIMARY KEY, hash TEXT NOT NULL, revision INTEGER NOT NULL)", "CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, data BLOB NOT NULL)"} {
+	for _, q := range []string{
+		"CREATE TABLE IF NOT EXISTS domain_blocks (position INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, data BLOB NOT NULL)",
+		"CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK(id=1), data BLOB NOT NULL)",
+		"CREATE TABLE IF NOT EXISTS operations (id TEXT PRIMARY KEY, hash TEXT NOT NULL, revision INTEGER NOT NULL)",
+		"CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, data BLOB NOT NULL)",
+	} {
 		if _, e = db.Exec(q); e != nil {
 			s.Close()
 			return nil, e
@@ -109,13 +115,19 @@ func Open(dir string) (*Store, error) {
 		s.Close()
 		return nil, e
 	}
+	if e = loadBlocks(db, &st); e != nil {
+		s.Close()
+		return nil, e
+	}
 	migrated := model.MigrateLegacyRemarks(&st)
 	if e = model.Normalize(&st); e != nil {
 		s.Close()
 		return nil, e
 	}
 	if migrated {
-		raw, _ = json.Marshal(st)
+		plain := st
+		plain.Blocks = nil
+		raw, _ = json.Marshal(plain)
 		if _, e = db.Exec("UPDATE state SET data=? WHERE id=1", raw); e != nil {
 			s.Close()
 			return nil, e
@@ -165,6 +177,7 @@ func (s *Store) ApplyCommand(c Command) Result {
 	model.MigrateLegacyRemarks(&c.State)
 	if c.TrackRecordHistory && !c.Restore {
 		applyRecordHistory(&c.State, old.Records, c.Actor, c.Time)
+		applyBlockHistory(&c.State, old.Blocks, c.Actor, c.Time)
 	}
 	if e = model.Normalize(&c.State); e != nil {
 		return Result{Error: e.Error()}
@@ -174,7 +187,6 @@ func (s *Store) ApplyCommand(c Command) Result {
 	if model.DNSHash(c.State) != model.DNSHash(*old) {
 		c.State.DNSRevision++
 	}
-	raw, _ := json.Marshal(c.State)
 	action := "state.replace"
 	if c.Restore {
 		action = "backup.restore"
@@ -186,7 +198,7 @@ func (s *Store) ApplyCommand(c Command) Result {
 		return s.failure(e)
 	}
 	defer tx.Rollback()
-	if _, e = tx.Exec("UPDATE state SET data=? WHERE id=1", raw); e == nil {
+	if e = persistState(tx, c.State, old.Blocks); e == nil {
 		_, e = tx.Exec("INSERT INTO operations(id,hash,revision) VALUES(?,?,?)", c.ID, finger, c.State.Revision)
 	}
 	if e == nil {
@@ -295,6 +307,9 @@ func (s *Store) Reload() error {
 	}
 	var st model.State
 	if e := json.Unmarshal(raw, &st); e != nil {
+		return e
+	}
+	if e := loadBlocks(s.DB, &st); e != nil {
 		return e
 	}
 	if e := model.Normalize(&st); e != nil {
@@ -507,8 +522,7 @@ func (s *Store) Restore(r io.ReadCloser) error {
 			return e
 		}
 	}
-	raw, _ := json.Marshal(d.State)
-	if _, e = tx.Exec("INSERT INTO state(id,data) VALUES(1,?)", raw); e != nil {
+	if e = persistState(tx, d.State, s.State.Load().Blocks); e != nil {
 		return e
 	}
 	for _, op := range d.Operations {

@@ -28,11 +28,14 @@ type entry struct {
 	forceResolve bool
 }
 type Index struct {
-	State     model.State
-	Version   string
-	records   map[string][]entry
-	names     map[string]bool
-	upstreams map[string]*upstreamGroup
+	Blocks       *model.BlockIndex
+	Policy       model.BlockPolicy
+	BlockVersion string
+	State        model.State
+	Version      string
+	records      map[string][]entry
+	names        map[string]bool
+	upstreams    map[string]*upstreamGroup
 }
 type Engine struct {
 	index         atomic.Pointer[Index]
@@ -48,6 +51,16 @@ func New() *Engine {
 }
 func (e *Engine) Set(s model.State) {
 	idx := &Index{State: s, Version: model.ExpiryVersion(s, time.Now()), records: map[string][]entry{}, names: map[string]bool{}}
+	for _, rule := range s.Blocks {
+		if !rule.Disabled {
+			idx.Policy.Rules = append(idx.Policy.Rules, model.BlockRule{Name: rule.Name, View: rule.View})
+		}
+	}
+	if len(idx.Policy.Rules) > 0 {
+		idx.Policy.Views = s.Views
+	}
+	idx.BlockVersion = idx.Policy.Version()
+	idx.Blocks, _ = idx.Policy.Compile() // State 的视图网段已通过 Normalize 校验。
 	idx.upstreams = make(map[string]*upstreamGroup, len(s.Groups))
 	previous := e.index.Load()
 	for _, group := range s.Groups {
@@ -99,6 +112,10 @@ func (e *Engine) StateWithVersion() (model.State, string) {
 	i := e.index.Load()
 	return i.State, i.Version
 }
+func (e *Engine) BlockSnapshot() (model.State, string, string, model.BlockPolicy) {
+	i := e.index.Load()
+	return i.State, i.Version, i.BlockVersion, i.Policy
+}
 func Key(q *dns.Msg, view string) string {
 	m := q.Copy()
 	m.Id = 0
@@ -112,44 +129,47 @@ func Failure(q *dns.Msg, code int) *dns.Msg {
 	return m
 }
 func (e *Engine) Resolve(ctx context.Context, q *dns.Msg, source netip.Addr) (*dns.Msg, string, error) {
-	return e.resolveAt(ctx, q, source, e.index.Load())
+	m, view, _, _, err := e.ResolveDetailed(ctx, q, source)
+	return m, view, err
 }
 func (e *Engine) ResolveVersion(ctx context.Context, q *dns.Msg, source netip.Addr) (*dns.Msg, string, string, error) {
-	i := e.index.Load()
-	m, view, err := e.resolveAt(ctx, q, source, i)
-	version := ""
-	if i != nil {
-		version = i.Version
-	}
+	m, view, version, _, err := e.ResolveDetailed(ctx, q, source)
 	return m, view, version, err
 }
-func (e *Engine) resolveAt(ctx context.Context, q *dns.Msg, source netip.Addr, i *Index) (*dns.Msg, string, error) {
+func (e *Engine) ResolveDetailed(ctx context.Context, q *dns.Msg, source netip.Addr) (*dns.Msg, string, string, *model.BlockRule, error) {
+	i := e.index.Load()
 	start := time.Now()
 	e.Metrics.Requests.Add(1)
 	e.Metrics.Inflight.Add(1)
 	defer e.Metrics.Inflight.Add(-1)
 	defer e.Metrics.Observe(start)
 	if i == nil {
-		return Failure(q, dns.RcodeServerFailure), "", errors.New("解析数据未加载")
+		return Failure(q, dns.RcodeServerFailure), "", "", nil, errors.New("解析数据未加载")
 	}
 	view := model.SelectView(i.State, source)
 	if !model.Allowed(i.State.AllowedCIDRs, source) {
-		return Failure(q, dns.RcodeRefused), view, nil
+		return Failure(q, dns.RcodeRefused), view, i.Version, nil, nil
 	}
 	if q.Response || len(q.Question) != 1 || q.Opcode != dns.OpcodeQuery {
-		return Failure(q, dns.RcodeFormatError), view, nil
+		return Failure(q, dns.RcodeFormatError), view, i.Version, nil, nil
 	}
 	if q.Question[0].Qclass != dns.ClassINET {
-		return Failure(q, dns.RcodeRefused), view, nil
+		return Failure(q, dns.RcodeRefused), view, i.Version, nil, nil
+	}
+	if hit := i.Blocks.Match(q.Question[0].Name, view); hit != nil {
+		return model.BlockedReply(q), view, i.Version, hit, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, e.Timeout)
 	defer cancel()
 	m, err := e.resolve(ctx, i, q.Copy(), view)
 	if err != nil {
 		e.Metrics.Errors.Add(1)
-		return Failure(q, dns.RcodeServerFailure), view, err
+		return Failure(q, dns.RcodeServerFailure), view, i.Version, nil, err
 	}
-	return m, view, nil
+	if hit := i.Blocks.MatchAliases(m, view); hit != nil {
+		return model.BlockedReply(q), view, i.Version, hit, nil
+	}
+	return m, view, i.Version, nil, nil
 }
 func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string) (*dns.Msg, error) {
 	name := model.Name(q.Question[0].Name)
@@ -220,6 +240,10 @@ answer:
 			return m, nil
 		}
 		if next != "" {
+			// 保留 CNAME 供外层统一判定，禁止继续查询被屏蔽的目标。
+			if i.Blocks.Match(next, view) != nil {
+				return m, nil
+			}
 			name = model.Name(next)
 			continue
 		}

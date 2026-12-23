@@ -155,7 +155,9 @@ window.DNSForms = {
     };
     openEditor();
   },
-  recordsTools(actions) {
+  recordsTools(actions, list) {
+    const {key, selected} = list;
+    const blocking = key === "blocks";
     if (!editable()) return;
     const input = el("input");
     input.id = "record-import-file";
@@ -174,38 +176,36 @@ window.DNSForms = {
         } catch {
           throw Error("记录文件格式无效，请选择导出的 JSON 文件。");
         }
-        const preview = await api("/api/records/import/preview", {
+        const preview = await api(blocking ? "/api/blocks/import/preview" : "/api/records/import/preview", {
           method: "POST",
           body: JSON.stringify({ node: target, group: managementKey, data }),
         });
-        if (current !== target || page !== "records") return;
+        if (current !== target || page !== key) return;
         if (!preview.changed) notice("导入文件与现有记录一致。", true);
         else if ($("dialog[open]")) notice("请关闭当前窗口后重新导入记录。");
-        else DNSForms.showRecordImport(preview, target);
+        else DNSForms.showRecordImport(preview, target, blocking);
       } catch (err) {
         notice(err.message);
       }
     };
-    const batch = button("批量操作", () => DNSForms.batchRecords());
+    const batch = button("批量操作", () => DNSForms.batchRecords(list));
     const importButton = button("导入记录", () => input.click());
     batch.disabled = importButton.disabled = !businessEditable();
     actions.append(
       batch,
       button("导出记录", () => {
-        const selected = selectedRecordIDs.size > 0;
-        const records = selected
-          ? (state.records || []).filter((record) => selectedRecordIDs.has(record.id))
-          : state.records || [];
-        DNSForms.download("hmengine-dns-records.json", {
-          format: "hmengine-dns-records/2",
-          records,
+        const records = state[key] || [];
+        DNSForms.download("hmengine-dns-" + key + ".json", {
+          format: blocking ? "hmengine-dns-blocks/1" : "hmengine-dns-records/2",
+          [key]: selected.size ? records.filter(record => selected.has(record.id)) : records,
         });
       }),
       importButton,
       input,
     );
   },
-  showRecordImport(preview, target) {
+  showRecordImport(preview, target, blocking) {
+    $("#record-import-title").textContent = blocking ? "导入屏蔽规则预览" : "导入记录预览";
     const dialog = $("#record-import");
     const apply = $("#record-import-apply");
     const cancel = $("#record-import-cancel");
@@ -213,7 +213,7 @@ window.DNSForms = {
     for (const [label, count] of [
       ["新增", preview.added],
       ["覆盖", preview.overwritten],
-      ["停用冲突记录", preview.disabled],
+      ...(blocking ? [] : [["停用冲突记录", preview.disabled]]),
     ]) {
       const item = el("div");
       item.append(el("dt", label), el("dd", String(count)));
@@ -270,11 +270,11 @@ window.DNSForms = {
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   },
-  batchRecords() {
+  batchRecords({key, selected}) {
     const baseline = state;
     const target = current;
-    const ids = new Set((baseline.records || [])
-      .filter((record) => selectedRecordIDs.has(record.id))
+    const ids = new Set((baseline[key] || [])
+      .filter((record) => selected.has(record.id))
       .map((record) => record.id));
     if (!ids.size) {
       notice("请先勾选记录");
@@ -297,13 +297,13 @@ window.DNSForms = {
       try {
         const next = structuredClone(baseline);
         if (action === "delete")
-          next.records = next.records.filter((r) => !ids.has(r.id));
+          next[key] = next[key].filter((r) => !ids.has(r.id));
         else
-          for (const record of next.records)
+          for (const record of next[key])
             if (ids.has(record.id)) record.disabled = action === "disable";
         await writeState(next, baseline.revision, target);
         if (action === "delete") {
-          for (const id of ids) selectedRecordIDs.delete(id);
+          for (const id of ids) selected.delete(id);
         }
         notice(`已${label} ${ids.size} 条记录。`, true);
         if (current === target) {

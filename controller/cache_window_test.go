@@ -127,3 +127,22 @@ func TestSummaryUsesGatewayWindowImmediatelyAfterControllerStartup(t *testing.T)
 		t.Fatal("unexpected history dependency")
 	}
 }
+
+func TestBlockedWindowCompatibility(t *testing.T) {
+	now := time.Now()
+	c := windowController()
+	a := windowSample(now, "gateway-a", "12", "0", 86400, true)
+	b := windowSample(now, "gateway-b", "11", "0", 86400, true)
+	latest := map[string]Sample{"gateway-a": a, "gateway-b": b}
+	if got := c.cacheWindowSummary(latest, now); got.Blocked != "" || got.BlockedReporting != 0 {
+		t.Fatal(got)
+	}
+	a.Metrics["cache_window"].(map[string]any)["blocked"] = "10"
+	if got := c.cacheWindowSummary(latest, now); got.Blocked != "10" || got.BlockedReporting != 1 || got.Reporting != 2 {
+		t.Fatal(got)
+	}
+	b.Metrics["cache_window"].(map[string]any)["blocked"] = "20"
+	if got := c.cacheWindowSummary(latest, now); got.Blocked != "30" || got.BlockedReporting != 2 {
+		t.Fatal(got)
+	}
+}

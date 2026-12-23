@@ -142,12 +142,13 @@ func TestThreeNodeRaftFailoverAndQuorum(t *testing.T) {
 	}
 	s := *backends[leader].Store.State.Load()
 	s.Domains = []model.Domain{{Name: "a.example.", Remark: "已同步"}}
+	s.Blocks = []model.Block{{ID: "deny", Name: "**.deny.test."}}
 	if e := apply(backends[leader], store.Command{ID: "first", Actor: "test", Time: 1, State: s}); e != nil {
 		t.Fatal(e)
 	}
 	eventually(t, 5*time.Second, func() bool {
 		for _, b := range backends {
-			if b.Store.State.Load().Revision != 1 {
+			if state := b.Store.State.Load(); state.Revision != 1 || len(state.Blocks) != 1 || state.Blocks[0].Name != "**.deny.test." {
 				return false
 			}
 		}
@@ -166,6 +167,9 @@ func TestThreeNodeRaftFailoverAndQuorum(t *testing.T) {
 		return false
 	})
 	s = *backends[leader].Store.State.Load()
+	if len(s.Blocks) != 1 {
+		t.Fatal("切主后屏蔽规则丢失")
+	}
 	s.Domains[0].Remark = "切主后"
 	if e := apply(backends[leader], store.Command{ID: "second", Actor: "test", Time: 2, Expected: 1, State: s}); e != nil {
 		t.Fatal(e)

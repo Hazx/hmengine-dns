@@ -8,8 +8,8 @@
 
 # 组件版本
 
-- 本组件版本：`1.8-r0`
-- 默认镜像：`hazx/hmengine-dns:controller-1.8-r0`
+- 本组件版本：`1.9-r0`
+- 默认镜像：`hazx/hmengine-dns:controller-1.9-r0`
 
 - Go 语言基线：1.24
 - DNS 协议库：`github.com/miekg/dns v1.1.68`，用于解析诊断
@@ -29,7 +29,7 @@ docker run -d \
     -v /path/to/hmengine-dns/config-controller.yaml:/etc/hmengine-dns/config.yaml:ro \
     --network host \
     --restart unless-stopped \
-    hazx/hmengine-dns:controller-1.8-r0
+    hazx/hmengine-dns:controller-1.9-r0
 ```
 
 默认通过 `http://服务器地址:8080` 登录。需要 HTTPS 时配置 `http.cert`、`http.key` 并挂载相应文件。
@@ -86,7 +86,7 @@ users: []
 ```shell
 docker run --rm \
     -e HM_DNS_PASSWORD=替换为至少12字符的密码 \
-    hazx/hmengine-dns:controller-1.8-r0 -hash-password
+    hazx/hmengine-dns:controller-1.9-r0 -hash-password
 ```
 
 将结果填入用户的 `password_hash`，不同时设置 `password_env`。登录使用 HttpOnly、SameSite=Strict 会话 Cookie，HTTPS 下增加 Secure。服务端检查角色，修改请求执行来源和内容类型检查。
@@ -100,7 +100,9 @@ docker run --rm \
 - 管理域名记录、解析区域、视图、上游和转发规则。域名记录支持维护负责人、项目和备注，以及批量操作和导入导出。
 - 查看节点状态和指标，按需刷新或暂停后端、清理网关缓存，并使用解析诊断和操作审计排查问题。
 - 导入记录前可预览变更。域名、视图、记录类型和解析值均匹配时覆盖原记录。导出时可指定所选记录。
-- 备份包含公共配置和域名记录。恢复前先校验备份并预览变更范围，再确认恢复。
+- 备份包含公共配置、域名记录和域名屏蔽规则。恢复会替换这些数据，请先核对变更预览。
+
+在「域名屏蔽」中，`example.com` 仅匹配该域名，`*.example.com` 匹配所有层级的子域名，`**.example.com` 同时匹配该域名及其全部子域名。默认规则对所有视图生效，选择具体视图可限定适用范围。命中后返回 `NXDOMAIN`。导入时仅覆盖同一视图下的相同规则。
 
 主备部署时，将两个后端全部加入纳管列表。在「节点管理」查看双方角色、只读原因和同步状态，管理员可预览并执行主备切换。数据不一致时，明确选择保留业务数据的节点，再确认覆盖方向。
 
@@ -114,7 +116,7 @@ docker run --rm \
 
 管理页面按需读取最新节点摘要和单节点趋势，不随栏目切换下载全部历史。控制器接口及趋势参数见 [API 说明](API.md)。
 
-运行总览的「缓存命中」「过期缓存响应」汇总网关提供的滚动最近 24 小时次数，跨零点不重置，控制器重启后可重新读取网关已有统计。网关重启或数据缺失时标注覆盖情况；网关未提供窗口统计时不使用进程累计值代替。
+运行总览的「缓存命中」「过期缓存响应」「屏蔽请求」汇总网关提供的滚动最近 24 小时次数，跨零点不重置，控制器重启后可重新读取网关已有统计。网关重启或数据缺失时标注覆盖情况；网关未提供窗口统计时不使用进程累计值代替。
 
 全部控制器离线时，网关和后端继续提供 DNS 解析。
 
@@ -122,10 +124,10 @@ docker run --rm \
 
 ```shell
 bash build.sh
-bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:controller-1.8-r0
+bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:controller-1.9-r0
 ```
 
-支持 `--base-image`、`--image-path`、`--image-tag`、`--image`、`--output`，以及对应的 `BASE_IMAGE`、`IMAGE_PATH`、`IMAGE_TAG`、`IMAGE_REF`、`OUTPUT_DIR` 环境变量。默认镜像为 `hazx/hmengine-dns:controller-1.8-r0`，归档默认导出至本组件 `build.sh` 同级的 `output/`。Docker 上下文只使用本目录，其中排除 `output/`。
+支持 `--base-image`、`--image-path`、`--image-tag`、`--image`、`--output`，以及对应的 `BASE_IMAGE`、`IMAGE_PATH`、`IMAGE_TAG`、`IMAGE_REF`、`OUTPUT_DIR` 环境变量。默认镜像为 `hazx/hmengine-dns:controller-1.9-r0`，归档默认导出至本组件 `build.sh` 同级的 `output/`。Docker 上下文只使用本目录，其中排除 `output/`。
 
 构建阶段继承打包节点的大小写 HTTP 代理环境变量；基础镜像拉取由 Docker daemon/BuildKit 配置控制，构建代理不自动进入运行容器。
 
@@ -136,14 +138,14 @@ bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengi
 
 ```shell
 IMAGE_PATH=${IMAGE_PATH:-hazx/hmengine-dns}
-IMAGE_TAG=${IMAGE_TAG:-controller-1.8-r0}
+IMAGE_TAG=${IMAGE_TAG:-controller-1.9-r0}
 ```
 
 支持 `--image-path`、`--image-tag`，以及对应环境变量；也可使用 `--image` 或 `IMAGE_REF` 指定包含 tag 的完整镜像引用。命令行按出现顺序覆盖环境中的对应配置。
 
-tag 必须符合 `controller-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-controller-1.8-r0-<架构>.tar.gz`。
+tag 必须符合 `controller-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-controller-1.9-r0-<架构>.tar.gz`。
 
-默认版本保持 `1.8-r0`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-controller -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.8-r0"` 显式指定版本。
+默认版本保持 `1.9-r0`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-controller -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.9-r0"` 显式指定版本。
 
 ## 构建依赖镜像
 

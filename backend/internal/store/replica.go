@@ -87,8 +87,7 @@ func (s *Store) ApplyReplica(entry ReplicaEntry) error {
 		return err
 	}
 	defer tx.Rollback()
-	raw, _ := json.Marshal(entry.State)
-	if _, err = tx.Exec("UPDATE state SET data=? WHERE id=1", raw); err != nil {
+	if err = persistState(tx, entry.State, s.State.Load().Blocks); err != nil {
 		return err
 	}
 	if _, err = tx.Exec("INSERT INTO operations(id,hash,revision) VALUES(?,?,?)", entry.Operation.ID, entry.Operation.Hash, entry.Operation.Revision); err != nil {
@@ -208,8 +207,7 @@ func (s *Store) InstallReplica(data SnapshotData, meta any) error {
 		return err
 	}
 	defer tx.Rollback()
-	raw, _ := json.Marshal(data.State)
-	if _, err = tx.Exec("UPDATE state SET data=? WHERE id=1", raw); err != nil {
+	if err = persistState(tx, data.State, s.State.Load().Blocks); err != nil {
 		return err
 	}
 	for _, q := range []string{"DELETE FROM operations", "DELETE FROM replica_log"} {
@@ -238,7 +236,7 @@ func (s *Store) InstallReplica(data SnapshotData, meta any) error {
 		}
 	}
 	if meta != nil {
-		raw, err = json.Marshal(meta)
+		raw, err := json.Marshal(meta)
 		if err != nil {
 			return err
 		}

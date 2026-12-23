@@ -16,6 +16,7 @@ type gatewayCacheWindow struct {
 	From              time.Time `json:"from"`
 	AsOf              time.Time `json:"as_of"`
 	CacheHits         *uint64   `json:"cache_hits,string"`
+	Blocked           *uint64   `json:"blocked,string"`
 	Stale             *uint64   `json:"stale,string"`
 }
 
@@ -28,20 +29,22 @@ type cacheWindowNode struct {
 }
 
 type cacheWindowTotals struct {
-	WindowSeconds  uint64            `json:"window_seconds"`
-	Available      bool              `json:"available"`
-	Complete       bool              `json:"complete"`
-	Expected       int               `json:"expected"`
-	Reporting      int               `json:"reporting"`
-	CoveredSeconds uint64            `json:"covered_seconds"`
-	CacheHits      string            `json:"cache_hits"`
-	Stale          string            `json:"stale"`
-	Nodes          []cacheWindowNode `json:"nodes"`
+	WindowSeconds    uint64            `json:"window_seconds"`
+	Available        bool              `json:"available"`
+	Complete         bool              `json:"complete"`
+	Expected         int               `json:"expected"`
+	Reporting        int               `json:"reporting"`
+	CoveredSeconds   uint64            `json:"covered_seconds"`
+	CacheHits        string            `json:"cache_hits"`
+	Blocked          string            `json:"blocked,omitempty"`
+	BlockedReporting int               `json:"blocked_reporting"`
+	Stale            string            `json:"stale"`
+	Nodes            []cacheWindowNode `json:"nodes"`
 }
 
 func (c *Controller) cacheWindowSummary(latest map[string]Sample, now time.Time) cacheWindowTotals {
 	result := cacheWindowTotals{WindowSeconds: 86400, Expected: len(c.Config.Gateways), Nodes: []cacheWindowNode{}}
-	var hits, stale big.Int
+	var hits, stale, blocked big.Int
 	allComplete := true
 	interval := min(c.Config.Interval, 2*time.Minute)
 	freshness := max(30*time.Second, min(3*interval+10*time.Second, 2*time.Minute))
@@ -81,6 +84,10 @@ func (c *Controller) cacheWindowSummary(latest map[string]Sample, now time.Time)
 			if !entry.Complete {
 				entry.Reason = "统计覆盖不足24小时"
 			}
+			if window.Blocked != nil {
+				blocked.Add(&blocked, new(big.Int).SetUint64(*window.Blocked))
+				result.BlockedReporting++
+			}
 			hits.Add(&hits, new(big.Int).SetUint64(*window.CacheHits))
 			stale.Add(&stale, new(big.Int).SetUint64(*window.Stale))
 			if result.Reporting == 0 || entry.CoveredSeconds < result.CoveredSeconds {
@@ -90,6 +97,9 @@ func (c *Controller) cacheWindowSummary(latest map[string]Sample, now time.Time)
 		}
 		allComplete = allComplete && entry.Available && entry.Complete
 		result.Nodes = append(result.Nodes, entry)
+	}
+	if result.BlockedReporting > 0 {
+		result.Blocked = blocked.String()
 	}
 	result.Available = result.Reporting > 0
 	result.Complete = result.Available && allComplete

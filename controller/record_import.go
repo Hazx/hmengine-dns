@@ -10,13 +10,24 @@ import (
 )
 
 func (c *Controller) previewRecordImport(w http.ResponseWriter, r *http.Request, _ session) {
+	type importer interface {
+		Preview(model.State) (model.RecordImportPreview, error)
+	}
 	var request struct {
-		Node  string             `json:"node"`
-		Group string             `json:"group,omitempty"`
-		Data  model.RecordImport `json:"data"`
+		Node  string   `json:"node"`
+		Group string   `json:"group,omitempty"`
+		Data  importer `json:"data"`
+	}
+	request.Data = &model.RecordImport{}
+	if r.URL.Path == "/api/blocks/import/preview" {
+		request.Data = &model.BlockImport{}
 	}
 	if err := platform.Decode(w, r, &request); err != nil {
 		platform.Error(w, http.StatusBadRequest, err)
+		return
+	}
+	if request.Data == nil {
+		platform.Error(w, http.StatusBadRequest, errors.New("导入内容不能为空"))
 		return
 	}
 	node, ok := c.node(request.Node)

@@ -17,8 +17,8 @@ import (
 func TestCacheWindowCrossesMidnightWithoutReset(t *testing.T) {
 	start := time.Date(2027, 1, 1, 23, 59, 55, 0, time.FixedZone("local", 8*3600))
 	w := newCacheWindow(start)
-	w.record(start.Add(10*time.Second), 100, 5)
-	view := w.view(start.Add(15*time.Second), 120, 6)
+	w.record(start.Add(10*time.Second), 100, 5, 0)
+	view := w.view(start.Add(15*time.Second), 120, 6, 0)
 	if view.CacheHits != 120 || view.Stale != 6 || view.CoveredSeconds != 15 || view.Complete || view.AsOf.Day() != 2 {
 		t.Fatal(view)
 	}
@@ -28,9 +28,9 @@ func TestCacheWindowRollingAndBoundedOverManyDays(t *testing.T) {
 	start := time.Now()
 	w := newCacheWindow(start)
 	for tick := 1; tick <= 7*8640; tick++ {
-		w.record(start.Add(time.Duration(tick)*cacheWindowStep), uint64(tick+999), uint64(tick))
+		w.record(start.Add(time.Duration(tick)*cacheWindowStep), uint64(tick+999), uint64(tick), 0)
 		if tick >= 8641 {
-			view := w.view(start.Add(time.Duration(tick)*cacheWindowStep), uint64(tick+999), uint64(tick))
+			view := w.view(start.Add(time.Duration(tick)*cacheWindowStep), uint64(tick+999), uint64(tick), 0)
 			if !view.Complete || view.CacheHits != 8640 || view.Stale != 8640 || view.CoveredSeconds != 86400 {
 				t.Fatalf("tick=%d %+v", tick, view)
 			}
@@ -44,27 +44,27 @@ func TestCacheWindowRollingAndBoundedOverManyDays(t *testing.T) {
 func TestCacheWindowGapsRestartAndPrecision(t *testing.T) {
 	start := time.Now()
 	w := newCacheWindow(start)
-	w.record(start.Add(time.Hour), 100, 10)
-	view := w.view(start.Add(49*time.Hour), 1000, 100)
+	w.record(start.Add(time.Hour), 100, 10, 0)
+	view := w.view(start.Add(49*time.Hour), 1000, 100, 0)
 	if view.Available || view.CacheHits != 0 || view.CoveredSeconds != 0 || view.Complete {
 		t.Fatal("unknown period counted", view)
 	}
-	w.record(start.Add(49*time.Hour), 1000, 100)
-	view = w.view(start.Add(49*time.Hour+time.Minute), 1020, 102)
+	w.record(start.Add(49*time.Hour), 1000, 100, 0)
+	view = w.view(start.Add(49*time.Hour+time.Minute), 1020, 102, 0)
 	if view.CacheHits != 20 || view.Stale != 2 || view.CoveredSeconds != 60 || view.Complete {
 		t.Fatal(view)
 	}
 	fresh := newCacheWindow(start.Add(50 * time.Hour))
-	view = fresh.view(start.Add(50*time.Hour+time.Second), 7, 1)
+	view = fresh.view(start.Add(50*time.Hour+time.Second), 7, 1, 0)
 	if view.CacheHits != 7 || view.CoveredSeconds != 1 || view.Complete {
 		t.Fatal("restart retained old process", view)
 	}
 	full := newCacheWindow(start)
 	for i := 1; i <= 8640; i++ {
-		full.record(start.Add(time.Duration(i)*cacheWindowStep), uint64(i), 0)
+		full.record(start.Add(time.Duration(i)*cacheWindowStep), uint64(i), 0, uint64(i)*2)
 	}
-	view = full.view(start.Add(24*time.Hour+5*time.Second), 8645, 0)
-	if !view.Complete || view.CoveredSeconds != 86395 || view.From.Before(view.AsOf.Add(-24*time.Hour)) || view.CacheHits != 8644 {
+	view = full.view(start.Add(24*time.Hour+5*time.Second), 8645, 0, 17290)
+	if !view.Complete || view.CoveredSeconds != 86395 || view.From.Before(view.AsOf.Add(-24*time.Hour)) || view.Blocked != 17288 || view.CacheHits != 8644 {
 		t.Fatal("window boundary", view)
 	}
 }
@@ -72,13 +72,13 @@ func TestCacheWindowGapsRestartAndPrecision(t *testing.T) {
 func TestCacheWindowUint64AndDecimalJSON(t *testing.T) {
 	start := time.Now()
 	w := newCacheWindow(start)
-	view := w.view(start.Add(time.Second), 9007199254740993, 0)
+	view := w.view(start.Add(time.Second), 9007199254740993, 0, 0)
 	raw, err := json.Marshal(view)
 	if err != nil || !strings.Contains(string(raw), `"cache_hits":"9007199254740993"`) {
 		t.Fatal(string(raw), err)
 	}
 	w.samples[0].hits = math.MaxUint64 - 4
-	if got := w.view(start.Add(time.Second), 3, 0).CacheHits; got != 8 {
+	if got := w.view(start.Add(time.Second), 3, 0, 0).CacheHits; got != 8 {
 		t.Fatal("counter wrap", got)
 	}
 }

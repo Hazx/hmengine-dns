@@ -6,6 +6,7 @@
 
 方法 | 路径 | 接口类型 | 用途
 ---|---|---|---
+GET | `/api/blocks` | 解析 | 已启用的域名屏蔽规则和视图快照
 GET | `/heartbeat` | 解析 | 网关健康、数据归属及解析版本
 POST | `/api/resolve` | 解析 | DNS wire 请求与响应
 POST | `/api/diagnose` | 读取 | DNS wire 诊断
@@ -24,6 +25,14 @@ POST | `/api/ha/preview` | 主备管理 | 指定 `target`，预览角色切换�
 POST | `/api/ha/switch` | 主备管理 | 提交预览参数、唯一 `id` 及 `actor`，执行并恢复主备交接
 
 所有内部组件使用相同的连接密码认证，控制器服务端再按登录用户的角色检查页面操作权限。密码只保存在节点配置文件中，修改后重启生效，不进入公共业务配置或浏览器页面。
+
+# 域名屏蔽
+
+公共状态的 `blocks` 列表包含 `id`、`name`、`view`、`remark`、`disabled`、`created_by`、`created_at`、`updated_at`。普通写入由后端维护创建者和时间。使用 `PUT /api/state` 提交完整状态，清空规则时显式提交 `"blocks":[]`。后端拒绝意外遗漏已有规则的写入。
+
+心跳 `block_version` 为启用规则及视图的摘要，`none` 表示没有启用的规则。网关通过 `GET /api/blocks` 读取 `cluster_id`、`revision`、`block_version` 与 `policy`。其中 `policy.rules` 只包含规则名和视图，`policy.views` 按配置顺序给出来源网段。
+
+`POST /api/resolve?details=1` 仍返回 DNS 报文，命中屏蔽时响应类型为 `application/dns-message; blocked=1`。`POST /api/diagnose?details=1` 返回 JSON，包含 Base64 编码的报文 `wire`、查询视图 `view` 和命中规则 `block`，未命中时 `block` 为 null。省略参数时保留原 DNS 报文格式。
 
 # 内部 API 认证
 
