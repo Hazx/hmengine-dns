@@ -174,8 +174,33 @@ small {
   overflow-wrap: anywhere;
 }
 #login-version {
-  margin: 14px 0 0;
+  width: fit-content;
+  margin: 14px auto 0;
   text-align: center;
+  user-select: none;
+  touch-action: manipulation;
+}
+#remember-login[hidden] {
+  display: none;
+}
+#remember-login {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: fit-content;
+  margin: 14px 0 10px;
+  cursor: pointer;
+}
+#remember-login input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: inherit;
+}
+#remember-login:has(:disabled) {
+  color: var(--muted);
+  cursor: not-allowed;
 }
 aside {
   position: fixed;

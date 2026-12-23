@@ -346,8 +346,10 @@ function showLogin(message = "") {
   activityTimer = undefined;
   document.querySelectorAll("dialog[open]").forEach((dialog) => dialog.close());
   resetRecordView();
+  if (!$("#app").hidden) loginMemory.reset();
   $("#login").hidden = false;
   $("#app").hidden = true;
+  loginMemory.restore();
   clearInterval(timer);
   if (message) notice(message);
 }
@@ -1666,16 +1668,26 @@ function backupChanges(changes, target) {
 }
 $("#login-form").onsubmit = async (e) => {
   e.preventDefault();
+  const form = e.currentTarget;
+  const submit = form.querySelector('button[type="submit"]');
+  if (submit.disabled) return;
+  submit.disabled = true;
+  const credentials = Object.fromEntries(new FormData(form));
+  const remember = loginMemory.begin();
   try {
     user = await api("/api/login", {
       method: "POST",
-      body: JSON.stringify(Object.fromEntries(new FormData(e.target))),
+      body: JSON.stringify(credentials),
     });
     closeMessage();
-    e.target.reset();
+    await loginMemory.save(credentials, remember);
+    loginMemory.reset();
     await start();
   } catch (err) {
     notice(err.message);
+  } finally {
+    submit.disabled = false;
+    loginMemory.end();
   }
 };
 $("#logout").onclick = async () => {

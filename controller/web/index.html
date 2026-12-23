@@ -6,6 +6,7 @@
     <title>HMengine-DNS</title>
     <link rel="stylesheet" href="/style.css" />
     <script defer src="/forms.js"></script>
+    <script defer src="/login.js"></script>
     <script defer src="/app.js"></script>
   </head>
   <body>
@@ -23,6 +24,10 @@
           <label>
             密码
             <input name="password" type="password" required autocomplete="current-password" />
+          </label>
+          <label id="remember-login" hidden>
+            <input type="checkbox" autocomplete="off" />
+            记住用户名与密码
           </label>
           <button class="primary" type="submit">登录管理平台</button>
         </form>
