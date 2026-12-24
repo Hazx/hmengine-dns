@@ -541,10 +541,7 @@ function showPageLoading(message = "") {
   } else if (page === "routing") {
     loading.append(placeholder(), placeholder(), placeholder());
   } else if (page === "backup") {
-    const grid = el("div", undefined, "backup-grid");
-    grid.append(placeholder());
-    if (editable() && !managementReadOnly) grid.append(placeholder());
-    loading.append(grid);
+    loading.append(placeholder(editable() && !managementReadOnly ? "backup" : "export"));
   } else {
     const kinds = {records: "records", blocks: "records", diagnose: "form"};
     loading.append(placeholder(kinds[page] || ""));
@@ -1538,45 +1535,46 @@ async function audit() {
   }
   await load();
 }
-function backup() {
-  const grid = el("div", undefined, "backup-grid");
-  const download = el("section", undefined, "panel backup-card");
-  download.append(
-    el("h2", "导出备份"),
-    el("p", "下载公共配置、域名记录、域名屏蔽及记录管理字段。节点专属配置需另行备份。", "backup-help"),
-    button(
-      "下载 JSON 备份",
-      async () => {
-        const data = await nodeAPI("/api/backup");
-        const blob = new Blob([JSON.stringify(data, null, 2)], {
-            type: "application/json",
-          }),
-          a = el("a");
-        a.href = URL.createObjectURL(blob);
-        a.download = "hmengine-dns-backup.json";
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-      },
-      "primary",
-    ),
-  );
-  grid.append(download);
-  if (businessEditable()) {
-    grid.append(backupRestoreCard(current));
-  }
-  $("#content").append(grid);
+function backupRow(title, help, actions) {
+  const row = el("section", undefined, "backup-row");
+  const description = el("div");
+  description.append(el("h2", title), el("p", help, "backup-help"));
+  row.append(description, actions);
+  return row;
 }
-function backupRestoreCard(target) {
-  const card = el("section", undefined, "panel backup-card");
+function backup() {
+  const container = el("div", undefined, "panel backup-panel");
+  const download = button("下载 JSON 备份", async () => {
+    const data = await nodeAPI("/api/backup");
+    const blob = new Blob([JSON.stringify(data, null, 2)], {type: "application/json"});
+    const a = el("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "hmengine-dns-backup.json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }, "primary");
+  container.append(backupRow("导出备份", "备份公共配置、域名记录、域名屏蔽及记录管理信息。节点专属配置需单独备份。", download));
+  if (businessEditable()) container.append(backupRestoreRow(current));
+  $("#content").append(container);
+}
+function backupRestoreRow(target) {
   const input = el("input");
   input.type = "file";
   input.accept = ".json,application/json";
   input.hidden = true;
   const picker = button("选择 JSON 文件", () => input.click());
-  const filename = el("p", "未选择文件", "backup-filename");
-  filename.setAttribute("aria-live", "polite");
-  const fileRow = el("div", undefined, "backup-file");
-  fileRow.append(input, picker, filename);
+  const filename = el("span", "", "backup-filename");
+  const clear = button("×", () => {
+    input.value = "";
+    fileChanged();
+    picker.focus({preventScroll: true});
+  }, "backup-clear");
+  clear.title = "清除所选文件";
+  clear.setAttribute("aria-label", clear.title);
+  const selection = el("div", undefined, "backup-selection");
+  selection.hidden = true;
+  selection.setAttribute("aria-live", "polite");
+  selection.append(filename, clear);
 
   const summary = el("div", undefined, "backup-summary");
   const apply = button("确认恢复", restore, "danger");
@@ -1585,28 +1583,29 @@ function backupRestoreCard(target) {
   result.append(summary, apply);
   const check = button("校验并预览", preview, "primary");
   check.disabled = true;
-  card.append(
-    el("h2", "恢复备份"),
-    el("p", "选择备份文件，校验通过后查看变更，再确认恢复。", "backup-help"),
-    fileRow, check, result,
-  );
+  const fileRow = el("div", undefined, "backup-file");
+  fileRow.append(input, selection, picker, check);
+  const row = backupRow("恢复备份", "选择备份文件，校验并预览变更后再确认恢复。", fileRow);
+  row.append(result);
 
   let draft = null;
-  const active = () => card.isConnected && current === target;
+  const active = () => row.isConnected && current === target;
   function clearPreview() {
     draft = null;
     result.hidden = true;
   }
   function setBusy(busy) {
-    input.disabled = picker.disabled = busy;
+    input.disabled = picker.disabled = clear.disabled = busy;
     check.disabled = busy || !input.files.length;
     apply.disabled = busy || !draft || !businessEditable();
   }
-  input.onchange = () => {
+  function fileChanged() {
     clearPreview();
-    filename.textContent = input.files[0]?.name || "未选择文件";
+    filename.textContent = filename.title = input.files[0]?.name || "";
+    selection.hidden = !input.files.length;
     setBusy(false);
-  };
+  }
+  input.onchange = fileChanged;
 
   async function preview() {
     const file = input.files[0];
@@ -1670,7 +1669,7 @@ function backupRestoreCard(target) {
       notice("备份已恢复，页面刷新失败：" + err.message);
     }
   }
-  return card;
+  return row;
 }
 function backupChanges(changes, target) {
   const contents = el("div");
@@ -1693,7 +1692,7 @@ function backupChanges(changes, target) {
   contents.append(
     el("strong", `变更预览 · ${changes.length} 项`),
     list,
-    el("p", `确认后将用备份恢复管理对象 ${managementGroups.find(group => group.members.includes(target))?.label || target} 的公共配置。`, "backup-help"),
+    el("p", `确认后将用备份覆盖「${managementGroups.find(group => group.members.includes(target))?.label || target}」的公共配置、域名记录和屏蔽规则。`, "backup-help"),
   );
   return contents;
 }
