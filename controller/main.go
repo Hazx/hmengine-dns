@@ -4,14 +4,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"io/fs"
 	"log"
 	"net/http"
 	"net/url"
@@ -28,9 +26,6 @@ import (
 	"hmengine-dns/controller/internal/model"
 	"hmengine-dns/controller/internal/platform"
 )
-
-//go:embed web/*
-var assets embed.FS
 
 type User struct {
 	Name         string `yaml:"name"`
@@ -270,8 +265,7 @@ func (c *Controller) Handler() http.Handler {
 	mux.HandleFunc("POST /api/blocks/import/preview", c.auth("write", c.previewRecordImport))
 	mux.HandleFunc("POST /api/records/import/preview", c.auth("write", c.previewRecordImport))
 	mux.HandleFunc("POST /api/diagnose", c.auth("read", c.diagnose))
-	web, _ := fs.Sub(assets, "web")
-	mux.Handle("/", http.FileServer(http.FS(web)))
+	registerWeb(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'")
@@ -280,9 +274,7 @@ func (c *Controller) Handler() http.Handler {
 			http.Error(w, "来源不允许", 403)
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, "/api/") {
-			w.Header().Set("Cache-Control", "no-store")
-		}
+		w.Header().Set("Cache-Control", "no-store")
 		if r.Method != "GET" && r.Method != "HEAD" {
 			origin := r.Header.Get("Origin")
 			if origin != "" {

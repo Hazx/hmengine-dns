@@ -342,7 +342,8 @@ function showLogin(message = "") {
   clearTimeout(sessionTimer);
   clearTimeout(activityTimer);
   activityTimer = undefined;
-  document.querySelectorAll("dialog[open]").forEach((dialog) => dialog.close());
+  webUpdate.signedOut();
+  document.querySelectorAll("dialog[open]:not(#web-update)").forEach((dialog) => dialog.close());
   resetRecordView();
   if (!$("#app").hidden) loginMemory.reset();
   $("#login").hidden = false;
@@ -411,6 +412,7 @@ async function boot() {
 }
 async function start() {
   updateSessionDeadline(user);
+  if (webUpdate.signedIn(user.name)) return;
   nodes = await api("/api/nodes");
   nodes.gateways ||= [];
   await updateSynchronization();
@@ -1132,6 +1134,7 @@ function field(label, name, value = "", type = "text", full = false) {
 }
 function openEditor(recordLayout = false) {
   const editor = $("#editor");
+  webUpdate.beginEdit();
   editor.querySelector("[type=submit]").disabled = !businessEditable();
   editor.classList.toggle("record-dialog", recordLayout);
   editor.showModal();
