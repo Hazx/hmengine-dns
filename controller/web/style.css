@@ -711,7 +711,7 @@ pre {
 .record-force-label {
   cursor: pointer;
 }
-.form-grid input.record-force-switch {
+:is(.form-grid, .backup-switch) input.record-force-switch {
   appearance: none;
   width: 34px;
   height: 20px;
@@ -731,7 +731,7 @@ pre {
   box-shadow: 0 1px 3px #25304440;
   content: "";
 }
-.form-grid input.record-force-switch:checked {
+:is(.form-grid, .backup-switch) input.record-force-switch:checked {
   border-color: var(--accent);
   background: var(--accent);
 }

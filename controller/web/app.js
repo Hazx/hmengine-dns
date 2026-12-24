@@ -68,12 +68,13 @@ const pages = [
   ["audit", "↺", "操作审计"],
   ["backup", "↓", "备份与恢复"],
 ];
-async function api(path, options = {}) {
+async function api(path, options = {}, asFile = false) {
   const requestingUser = user;
   const r = await fetch(path, {
     ...options,
     headers: { "Content-Type": "application/json", ...options.headers },
   });
+  if (asFile && r.ok) return r.blob();
   const text = await r.text();
   let value;
   try {
@@ -240,7 +241,10 @@ function updateManagement(groups) {
   select.replaceChildren(...groups.map(group => { const option = new Option(group.label, group.key); return option; }));
   select.value = managementKey;
   updateManagementHeader();
-  if (previous !== managementReadOnly && managementPages.has(page) && state && !refreshPending && !$("dialog[open]")) render();
+  if (previous !== managementReadOnly && managementPages.has(page) && state && !refreshPending && !$("dialog[open]")) {
+    if (page === "backup" && $(".backup-panel")) updateBackupAccess();
+    else render();
+  }
   const submit = $("#editor [type=submit]");
   if (submit && managementPages.has(page) && (managementReadOnly || previous !== managementReadOnly)) submit.disabled = !businessEditable();
 }
@@ -542,6 +546,7 @@ function showPageLoading(message = "") {
     loading.append(placeholder(), placeholder(), placeholder());
   } else if (page === "backup") {
     loading.append(placeholder(editable() && !managementReadOnly ? "backup" : "export"));
+    if (editable()) loading.append(placeholder("schedule"), placeholder());
   } else {
     const kinds = {records: "records", blocks: "records", diagnose: "form"};
     loading.append(placeholder(kinds[page] || ""));
@@ -857,7 +862,7 @@ function resetRecordView() {
 function recordPager(draw, list) {
   const pager = el("div", undefined, "record-pager");
   pager.setAttribute("role", "navigation");
-  pager.setAttribute("aria-label", list.key === "blocks" ? "域名屏蔽分页" : "域名记录分页");
+  pager.setAttribute("aria-label", list.key === "backups" ? "备份文件分页" : list.key === "blocks" ? "域名屏蔽分页" : "域名记录分页");
 
   const selectAll = el("input", undefined, "record-selection");
   selectAll.type = "checkbox";
@@ -916,7 +921,8 @@ function recordPager(draw, list) {
   const pageButtons = el("div", undefined, "record-page-buttons");
   pageButtons.append(previous, next);
   controls.append(size, jump, pageStatus, pageButtons);
-  pager.append(selectLabel, controls);
+  if (list.key !== "backups") pager.append(selectLabel);
+  pager.append(controls);
   return {
     element: pager,
     selectAll,
@@ -1544,18 +1550,22 @@ function backupRow(title, help, actions) {
 }
 function backup() {
   const container = el("div", undefined, "panel backup-panel");
-  const download = button("下载 JSON 备份", async () => {
-    const data = await nodeAPI("/api/backup");
-    const blob = new Blob([JSON.stringify(data, null, 2)], {type: "application/json"});
-    const a = el("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "hmengine-dns-backup.json";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  }, "primary");
-  container.append(backupRow("导出备份", "备份公共配置、域名记录、域名屏蔽及记录管理信息。节点专属配置需单独备份。", download));
-  if (businessEditable()) container.append(backupRestoreRow(current));
+  const run = el("button", "立即备份", "primary backup-run");
+  run.type = "button";
+  run.disabled = true;
+  if (!editable()) run.title = "仅管理员可执行备份";
+  container.append(backupRow("全局备份", "将当前管理对象的公共配置、域名记录、域名屏蔽及记录管理信息保存到控制器。节点专属配置需单独备份。", run));
   $("#content").append(container);
+  updateBackupAccess();
+  if (editable()) scheduledBackups(current, managementKey, run);
+}
+function updateBackupAccess() {
+  const container = $(".backup-panel");
+  container.querySelector(".backup-row + .backup-row")?.remove();
+  const restore = businessEditable() ? backupRestoreRow(current) : null;
+  if (restore) container.append(restore.row);
+  container.previewSaved = restore?.previewSaved;
+  $(".backup-manager")?.dispatchEvent(new Event("accesschange"));
 }
 function backupRestoreRow(target) {
   const input = el("input");
@@ -1588,27 +1598,29 @@ function backupRestoreRow(target) {
   const row = backupRow("恢复备份", "选择备份文件，校验并预览变更后再确认恢复。", fileRow);
   row.append(result);
 
-  let draft = null;
-  const active = () => row.isConnected && current === target;
+  let draft = null, selectedFile = null;
+  const group = managementKey;
+  const active = () => row.isConnected && current === target && managementKey === group && businessEditable();
   function clearPreview() {
     draft = null;
     result.hidden = true;
   }
   function setBusy(busy) {
     input.disabled = picker.disabled = clear.disabled = busy;
-    check.disabled = busy || !input.files.length;
+    check.disabled = busy || !selectedFile;
     apply.disabled = busy || !draft || !businessEditable();
   }
-  function fileChanged() {
+  function fileChanged(file = input.files[0]) {
     clearPreview();
-    filename.textContent = filename.title = input.files[0]?.name || "";
-    selection.hidden = !input.files.length;
+    selectedFile = file;
+    filename.textContent = filename.title = file?.name || "";
+    selection.hidden = !file;
     setBusy(false);
   }
-  input.onchange = fileChanged;
+  input.onchange = () => fileChanged();
 
   async function preview() {
-    const file = input.files[0];
+    const file = selectedFile;
     if (!file || !active() || check.disabled) return;
     clearPreview();
     setBusy(true);
@@ -1623,7 +1635,9 @@ function backupRestoreRow(target) {
       if (data?.format !== "hmengine-dns/1" || !data.state || !data.sha256)
         throw Error("备份格式无效。请选择从 HMengine-DNS 导出的备份。");
 
+      if (!active()) return;
       const baseline = await nodeAPI("/api/state", {}, target);
+      if (!active()) return;
       const verified = await nodeAPI("/api/backup/preview", {
         method: "POST",
         body: JSON.stringify(data),
@@ -1669,7 +1683,24 @@ function backupRestoreRow(target) {
       notice("备份已恢复，页面刷新失败：" + err.message);
     }
   }
-  return row;
+  return {
+    row,
+    async previewSaved(name, load) {
+      if (!active() || picker.disabled) return;
+      clearPreview();
+      setBusy(true);
+      try {
+        const data = await load();
+        if (!active()) return;
+        input.value = "";
+        fileChanged(new File([data], name, {type: "application/json"}));
+      } finally {
+        setBusy(false);
+      }
+      await preview();
+      if (active()) row.scrollIntoView({block: "nearest"});
+    },
+  };
 }
 function backupChanges(changes, target) {
   const contents = el("div");

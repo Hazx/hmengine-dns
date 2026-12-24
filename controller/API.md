@@ -12,6 +12,38 @@
 `GET /api/trend` | 指定节点的请求速率趋势，不包含每个历史样本的完整指标和节点状态
 `GET /api/history` | 完整保留窗口内的样本及事件；兼容完整历史读取，管理页面使用上述轻量接口
 
+## 控制器备份
+
+以下接口仅供管理员使用。查询参数 `node` 和 `group` 分别取自 `GET /api/sync-status` 的管理对象 `anchor` 和 `key`。控制器按组校验归属。文件操作还需提供清单中的 `name`，不接受自定义路径。
+
+接口 | 用途
+---|---
+`GET /api/backups` | 读取定时设置、设置版本、目录、控制器时区、任务状态及按最新保存顺序排列的文件清单
+`PUT /api/backups/settings` | 提交 `revision` 和完整的 `settings`。版本冲突时重新读取再修改
+`POST /api/backups/run` | 提交 `{}`，在控制器保存当前管理对象的全局手动备份，返回更新后的状态和文件清单
+`GET /api/backups/file` | 下载已登记且通过完整性校验的 JSON 文件
+`DELETE /api/backups/file` | 删除所选文件。修改请求使用 `Content-Type: application/json`
+
+保存设置示例
+
+```json
+{
+  "revision": 0,
+  "settings": {
+    "enabled": true,
+    "every": 1,
+    "unit": "day",
+    "at": "02:00",
+    "keep": 30,
+    "retry_count": 3,
+    "retry_minutes": 10,
+    "catch_up": true
+  }
+}
+```
+
+`unit` 支持 `hour` 和 `day`。时间字段 `last`、`next`、`retry_at` 和文件的 `created` 使用 Unix 秒，0 表示未设置。重试时以 `retry_at` 为准。恢复仍通过管理对象的备份预览及恢复接口校验内容和业务版本。控制器日志记录设置修改、执行、读取、删除与恢复操作。
+
 ## 趋势参数
 
 参数 | 用途 | 默认值与限制

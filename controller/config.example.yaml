@@ -2,6 +2,9 @@
 internal_password: "replace-with-one-shared-internal-password"
 # 可选平台备注，空值使用默认标题
 platform_remark: ""
+# 每个控制器实例独立读写挂载整个数据根目录 /var/lib/hmengine-dns。
+# backup_dir 仅指定该目录下的备份子目录，使用容器内的绝对路径。
+backup_dir: /var/lib/hmengine-dns/backup
 # 指标历史保留时间
 history_retention: 6h
 # 指标采样间隔。间隔至少 1s，每节点最多 10000 个样本

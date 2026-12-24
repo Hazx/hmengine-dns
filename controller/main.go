@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -34,6 +35,7 @@ type User struct {
 	PasswordEnv  string `yaml:"password_env" json:"-"`
 }
 type Config struct {
+	BackupDir          string              `yaml:"backup_dir"`
 	AdminPassword      string              `yaml:"admin_password" json:"-"`
 	InternalPassword   string              `yaml:"internal_password" json:"-"`
 	Remark             string              `yaml:"platform_remark"`
@@ -74,6 +76,7 @@ type attempt struct {
 	Start time.Time
 }
 type Controller struct {
+	backups            backupManager
 	managementMu       sync.Mutex
 	managementKnown    map[string]managementGroup
 	syncVersion        atomic.Uint64
@@ -94,6 +97,11 @@ type Controller struct {
 }
 
 func New(c Config) (*Controller, error) {
+	if c.BackupDir == "" {
+		c.BackupDir = "/var/lib/hmengine-dns/backup"
+	} else if !filepath.IsAbs(c.BackupDir) && c.BackupDir != "/var/lib/hmengine-dns/backup" {
+		return nil, errors.New("backup_dir 必须是绝对路径")
+	}
 	if c.SessionIdleTimeout == "" {
 		c.SessionIdleTimeout = "72h"
 	}
@@ -261,6 +269,7 @@ func (c *Controller) Handler() http.Handler {
 	mux.HandleFunc("GET /api/summary", c.auth("read", c.summaryResponse))
 	mux.HandleFunc("GET /api/trend", c.auth("read", c.trendResponse))
 	mux.HandleFunc("GET /api/sync-status", c.auth("read", c.synchronization))
+	c.registerBackups(mux)
 	mux.HandleFunc("/api/node", c.auth("read", c.proxy))
 	mux.HandleFunc("POST /api/blocks/import/preview", c.auth("write", c.previewRecordImport))
 	mux.HandleFunc("POST /api/records/import/preview", c.auth("write", c.previewRecordImport))
@@ -538,6 +547,9 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 			code, raw, e = c.call(r.Context(), node, r.Method, path, body, nil)
 		}
 	}
+	if path == "/api/backup/restore" {
+		log.Printf("备份审计 操作=恢复 用户=%q 节点=%q HTTP=%d 错误=%v", s.User, node.Name, code, e)
+	}
 	if e != nil {
 		platform.Error(w, 502, e)
 		return
@@ -790,6 +802,11 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go c.Collect(ctx)
+	backupDone := make(chan struct{})
+	go func() {
+		defer close(backupDone)
+		c.runBackups(ctx)
+	}()
 	srv, e := platform.Serve(cfg.HTTP, c.Handler())
 	if e != nil {
 		log.Fatal(e)
@@ -799,4 +816,8 @@ func main() {
 	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	srv.Shutdown(shutdown)
+	select {
+	case <-backupDone:
+	case <-shutdown.Done():
+	}
 }

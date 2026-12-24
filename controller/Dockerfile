@@ -1,5 +1,5 @@
 ARG BASE_IMAGE=ubuntu:resolute-20261123
-ARG VERSION=1.13-r0
+ARG VERSION=1.14-r0
 FROM ${BASE_IMAGE} AS build
 RUN --mount=type=bind,source=apt-mirror.sh,target=/tmp/apt-mirror.sh \
     sh /tmp/apt-mirror.sh \

@@ -360,14 +360,13 @@ window.DNSForms = {
   },
 };
 
-function recordHoldButton(label, execute, signal) {
+function recordHoldButton(label, execute, signal, hint = "需要长按3秒执行批量命令") {
   const control = el("button", label, "record-hold");
   control.type = "button";
   const ring = el("span", undefined, "record-hold-progress");
   ring.hidden = true;
   ring.setAttribute("aria-hidden", "true");
   control.append(ring);
-  const hint = "需要长按3秒执行批量命令";
   const duration = 3000;
   let hold = null;
   let completed = false;
