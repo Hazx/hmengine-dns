@@ -933,12 +933,25 @@ function recordPager(draw, list) {
     },
   };
 }
+function searchBox(placeholder, value, onSearch) {
+  const box = el("div", undefined, "search-box");
+  const input = el("input");
+  input.placeholder = placeholder;
+  input.setAttribute("aria-label", placeholder);
+  input.value = value;
+  input.oninput = () => onSearch(input.value);
+  const clear = button("×", () => {
+    input.value = "";
+    input.focus({preventScroll: true});
+    onSearch("");
+  }, "search-clear");
+  clear.setAttribute("aria-label", "清空搜索");
+  box.append(input, clear);
+  return box;
+}
 function records(list = recordList) {
   const blocking = list.key === "blocks";
   const editor = blocking ? blockEditor : recordEditor;
-  const input = el("input");
-  input.placeholder = blocking ? "搜索域名、视图、备注或操作员" : "搜索域名、记录、负责人、项目或备注";
-  input.value = list.search;
   const allRecords = state[list.key] || [];
   const currentIDs = new Set(allRecords.map((r) => r.id));
   for (const id of list.selected) {
@@ -967,7 +980,16 @@ function records(list = recordList) {
     showSelection();
   };
   const p = panel(blocking ? "域名屏蔽" : "域名记录", [
-    input,
+    searchBox(
+      blocking ? "搜索域名、视图、备注或操作员" : "搜索域名、记录、负责人、项目或备注",
+      list.search,
+      (value) => {
+        list.search = value;
+        list.page = 1;
+        filterRecords();
+        draw();
+      },
+    ),
     ...(businessEditable()
       ? [button(blocking ? "添加屏蔽" : "添加记录", () => editor(), "primary")]
       : []),
@@ -1038,12 +1060,6 @@ function records(list = recordList) {
     showSelection();
   }
   DNSForms.recordsTools(p.querySelector(".actions"), list);
-  input.oninput = () => {
-    list.search = input.value;
-    list.page = 1;
-    filterRecords();
-    draw();
-  };
   filterRecords();
   draw();
   $("#content").append(p);

@@ -439,8 +439,35 @@ header {
   align-items: center;
   flex-wrap: wrap;
 }
-.toolbar input {
+.search-box {
+  position: relative;
   width: 260px;
+  max-width: 100%;
+}
+.search-box input:not(:placeholder-shown) {
+  padding-right: 38px;
+}
+.search-box input:placeholder-shown + .search-clear {
+  display: none;
+}
+.search-clear {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #edf0f5;
+  color: #546177;
+  font: 18px/1 Arial, sans-serif;
+}
+.search-clear:hover,
+.search-clear:focus-visible {
+  background: #dce1ec;
+  color: #253044;
 }
 .table-wrap {
   overflow: auto;
@@ -1142,7 +1169,7 @@ canvas {
   .form-grid {
     grid-template-columns: 1fr;
   }
-  .toolbar input {
+  .search-box {
     width: 100%;
   }
   .toolbar .actions {
