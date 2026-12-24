@@ -698,15 +698,25 @@ pre {
   min-height: 0;
 }
 .record-status,
-.record-force-row,
-.record-force-label {
+.record-force-row {
   display: flex;
   align-items: center;
   gap: 7px;
 }
+.record-dialog input[name="expires"],
 .record-force-row {
-  align-self: center;
-  justify-content: center;
+  height: 40px;
+}
+.record-force-row {
+  align-self: end;
+  padding: 0 11px;
+  background: white;
+  border: 1px solid #dce1ec;
+  border-radius: 7px;
+}
+.record-force-row:has(.record-force-switch:checked) {
+  background: #f3f5ff;
+  border-color: #bdc6f8;
 }
 .record-force-label {
   cursor: pointer;
@@ -737,6 +747,19 @@ pre {
 }
 .record-force-switch:checked::before {
   transform: translateX(14px);
+}
+.form-grid .record-force-row input.record-force-switch {
+  margin-left: auto;
+  flex: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .record-force-row,
+  .record-force-row .record-force-switch {
+    transition: background-color 150ms, border-color 150ms;
+  }
+  .record-force-row .record-force-switch::before {
+    transition: transform 150ms;
+  }
 }
 .block-name-field {
   display: grid;
@@ -819,6 +842,17 @@ pre {
   height: 8px;
   transform: rotate(45deg);
   background: inherit;
+}
+#record-force-hint {
+  --hint-offset: 55px;
+  right: auto;
+  left: calc(-1 * var(--hint-offset));
+}
+#record-force-hint::before {
+  left: var(--hint-offset);
+}
+#record-force-hint::after {
+  left: calc(var(--hint-offset) + 6px);
 }
 #message {
   position: fixed;

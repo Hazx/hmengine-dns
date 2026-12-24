@@ -272,6 +272,7 @@ func (c *Controller) Handler() http.Handler {
 	c.registerBackups(mux)
 	mux.HandleFunc("/api/node", c.auth("read", c.proxy))
 	mux.HandleFunc("POST /api/blocks/import/preview", c.auth("write", c.previewRecordImport))
+	mux.HandleFunc("POST /api/common_records/import/preview", c.auth("write", c.previewRecordImport))
 	mux.HandleFunc("POST /api/records/import/preview", c.auth("write", c.previewRecordImport))
 	mux.HandleFunc("POST /api/diagnose", c.auth("read", c.diagnose))
 	registerWeb(mux)
@@ -480,6 +481,7 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		}
 		cmd.Actor = s.User
 		cmd.BlocksIncluded = cmd.State.Blocks != nil && len(cmd.State.Blocks) == 0
+		cmd.CommonIncluded = cmd.State.CommonRecords != nil && len(cmd.State.CommonRecords) == 0
 		if cmd.Time == 0 {
 			cmd.Time = time.Now().Unix()
 		}

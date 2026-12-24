@@ -157,7 +157,7 @@ window.DNSForms = {
   },
   recordsTools(actions, list) {
     const {key, selected} = list;
-    const blocking = key === "blocks";
+    const format = {blocks:"hmengine-dns-blocks/1", records:"hmengine-dns-records/2", common_records:"hmengine-dns-common-records/1"}[key];
     if (!editable()) return;
     const input = el("input");
     input.id = "record-import-file";
@@ -176,14 +176,14 @@ window.DNSForms = {
         } catch {
           throw Error("记录文件格式无效，请选择导出的 JSON 文件。");
         }
-        const preview = await api(blocking ? "/api/blocks/import/preview" : "/api/records/import/preview", {
+        const preview = await api("/api/" + key + "/import/preview", {
           method: "POST",
           body: JSON.stringify({ node: target, group: managementKey, data }),
         });
         if (current !== target || page !== key) return;
         if (!preview.changed) notice("导入文件与现有记录一致。", true);
         else if ($("dialog[open]")) notice("请关闭当前窗口后重新导入记录。");
-        else DNSForms.showRecordImport(preview, target, blocking);
+        else DNSForms.showRecordImport(preview, target, key);
       } catch (err) {
         notice(err.message);
       }
@@ -195,17 +195,18 @@ window.DNSForms = {
       batch,
       button("导出记录", () => {
         const records = state[key] || [];
+        let rows = selected.size ? records.filter(record => selected.has(record.id)) : records;
+        if (key === "records") rows = rows.map(({common_record_id, ...record}) => record);
         DNSForms.download("hmengine-dns-" + key + ".json", {
-          format: blocking ? "hmengine-dns-blocks/1" : "hmengine-dns-records/2",
-          [key]: selected.size ? records.filter(record => selected.has(record.id)) : records,
+          format, [key]: rows,
         });
       }),
       importButton,
       input,
     );
   },
-  showRecordImport(preview, target, blocking) {
-    $("#record-import-title").textContent = blocking ? "导入屏蔽规则预览" : "导入记录预览";
+  showRecordImport(preview, target, key) {
+    $("#record-import-title").textContent = {blocks:"导入屏蔽规则预览", common_records:"导入常用记录预览", records:"导入记录预览"}[key];
     const dialog = $("#record-import");
     const apply = $("#record-import-apply");
     const cancel = $("#record-import-cancel");
@@ -213,7 +214,7 @@ window.DNSForms = {
     for (const [label, count] of [
       ["新增", preview.added],
       ["覆盖", preview.overwritten],
-      ...(blocking ? [] : [["停用冲突记录", preview.disabled]]),
+      ...(key === "records" ? [["停用冲突记录", preview.disabled]] : []),
     ]) {
       const item = el("div");
       item.append(el("dt", label), el("dd", String(count)));
@@ -222,6 +223,10 @@ window.DNSForms = {
     const contents = $("#record-import-preview");
     const group = managementGroups.find(group => group.members.includes(target));
     contents.replaceChildren(el("p", `管理对象：${group?.label || target}`, "muted"), stats);
+    if (key === "common_records") {
+      const changes = commonImpacts(state, preview.state);
+      if (changes.length) contents.append(el("h3", "将同步更新 " + changes.length + " 条关联域名记录"), commonTable(changes, null, true));
+    }
     if (preview.ttl_changes.length > 0) {
       contents.append(
         el("h3", "记录集 TTL 调整"),
@@ -296,6 +301,10 @@ window.DNSForms = {
       for (const button of controls) button.disabled = true;
       try {
         const next = structuredClone(baseline);
+        if (key === "common_records" && action === "delete") {
+          const used = (next.records || []).filter(r => ids.has(r.common_record_id)).length;
+          if (used) throw Error(`选中项已关联 ${used} 条域名记录，请先解除关联。`);
+        }
         if (action === "delete")
           next[key] = next[key].filter((r) => !ids.has(r.id));
         else

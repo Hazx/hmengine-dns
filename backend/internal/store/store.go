@@ -21,6 +21,7 @@ import (
 var ErrConflict = errors.New("配置版本冲突，请刷新后重新提交")
 
 type Command struct {
+	CommonIncluded     bool        `json:"common_records_included,omitempty"`
 	BlocksIncluded     bool        `json:"blocks_included,omitempty"`
 	ID                 string      `json:"id"`
 	Actor              string      `json:"actor"`
@@ -31,13 +32,14 @@ type Command struct {
 	TrackRecordHistory bool        `json:"track_record_history,omitempty"`
 }
 type Event struct {
-	ID       string         `json:"id"`
-	Actor    string         `json:"actor"`
-	Time     int64          `json:"time"`
-	Revision uint64         `json:"revision"`
-	Action   string         `json:"action"`
-	Changes  []model.Change `json:"changes,omitempty"`
-	Result   string         `json:"result,omitempty"`
+	AffectedRecords int            `json:"affected_records,omitempty"`
+	ID              string         `json:"id"`
+	Actor           string         `json:"actor"`
+	Time            int64          `json:"time"`
+	Revision        uint64         `json:"revision"`
+	Action          string         `json:"action"`
+	Changes         []model.Change `json:"changes,omitempty"`
+	Result          string         `json:"result,omitempty"`
 }
 type Result struct {
 	Revision uint64 `json:"revision"`
@@ -86,6 +88,7 @@ func Open(dir string) (*Store, error) {
 	s := &Store{DB: db, Audi: a, MaxPending: 10000, MaxEvents: 100000}
 	for _, q := range []string{
 		"CREATE TABLE IF NOT EXISTS domain_blocks (position INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, data BLOB NOT NULL)",
+		"CREATE TABLE IF NOT EXISTS common_records (position INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, data BLOB NOT NULL)",
 		"CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK(id=1), data BLOB NOT NULL)",
 		"CREATE TABLE IF NOT EXISTS operations (id TEXT PRIMARY KEY, hash TEXT NOT NULL, revision INTEGER NOT NULL)",
 		"CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, data BLOB NOT NULL)",
@@ -115,7 +118,7 @@ func Open(dir string) (*Store, error) {
 		s.Close()
 		return nil, e
 	}
-	if e = loadBlocks(db, &st); e != nil {
+	if e = loadLists(db, &st); e != nil {
 		s.Close()
 		return nil, e
 	}
@@ -127,6 +130,7 @@ func Open(dir string) (*Store, error) {
 	if migrated {
 		plain := st
 		plain.Blocks = nil
+		plain.CommonRecords = nil
 		raw, _ = json.Marshal(plain)
 		if _, e = db.Exec("UPDATE state SET data=? WHERE id=1", raw); e != nil {
 			s.Close()
@@ -174,10 +178,16 @@ func (s *Store) ApplyCommand(c Command) Result {
 	if c.Expected != old.Revision {
 		return Result{Error: ErrConflict.Error()}
 	}
+	if !c.Restore {
+		if err := model.ValidateCommonChange(*old, c.State); err != nil {
+			return Result{Error: err.Error()}
+		}
+	}
 	model.MigrateLegacyRemarks(&c.State)
 	if c.TrackRecordHistory && !c.Restore {
 		applyRecordHistory(&c.State, old.Records, c.Actor, c.Time)
 		applyBlockHistory(&c.State, old.Blocks, c.Actor, c.Time)
+		applyCommonHistory(&c.State, old.CommonRecords, c.Actor, c.Time)
 	}
 	if e = model.Normalize(&c.State); e != nil {
 		return Result{Error: e.Error()}
@@ -192,13 +202,21 @@ func (s *Store) ApplyCommand(c Command) Result {
 		action = "backup.restore"
 	}
 	ev := Event{ID: c.ID, Actor: c.Actor, Time: c.Time, Revision: c.State.Revision, Action: action, Changes: model.Diff(*old, c.State), Result: "success"}
+	ev.AffectedRecords = model.CommonImpact(*old, c.State)
+	if ev.AffectedRecords > 0 {
+		// 批量展开后的状态仍需能通过现有的备份恢复接口提交。
+		raw, err := json.Marshal(model.Backup{Format: "hmengine-dns/1", State: c.State, SHA256: model.Hash(c.State)})
+		if err != nil || len(raw)+1 > (8<<20)-1024 {
+			return Result{Error: "关联变更后的配置超过备份恢复接口容量限制"}
+		}
+	}
 	event, _ := json.Marshal(ev)
 	tx, e := s.DB.Begin()
 	if e != nil {
 		return s.failure(e)
 	}
 	defer tx.Rollback()
-	if e = persistState(tx, c.State, old.Blocks); e == nil {
+	if e = persistState(tx, c.State, old); e == nil {
 		_, e = tx.Exec("INSERT INTO operations(id,hash,revision) VALUES(?,?,?)", c.ID, finger, c.State.Revision)
 	}
 	if e == nil {
@@ -208,6 +226,9 @@ func (s *Store) ApplyCommand(c Command) Result {
 		entry := ReplicaEntry{Before: model.Hash(*old), After: model.Hash(c.State), State: c.State,
 			Operation: Operation{ID: c.ID, Hash: finger, Revision: c.State.Revision}, Event: event}
 		e = putReplicaEntry(tx, entry)
+		if errors.Is(e, errReplicaTooLarge) {
+			return Result{Error: e.Error()}
+		}
 		if e == nil {
 			e = trimReplicaTx(tx, s.ReplicaLogLimit)
 		}
@@ -228,6 +249,24 @@ func commandHash(c Command) string {
 		State    model.State
 		Restore  bool `json:",omitempty"`
 	}{c.Actor, c.Expected, c.State, c.Restore})
+}
+func applyCommonHistory(state *model.State, previous []model.CommonRecord, actor string, at int64) {
+	oldByID := make(map[string]model.CommonRecord, len(previous))
+	for _, c := range previous {
+		oldByID[c.ID] = c
+	}
+	for i := range state.CommonRecords {
+		c := &state.CommonRecords[i]
+		old, ok := oldByID[c.ID]
+		if !ok {
+			c.CreatedBy, c.CreatedAt, c.UpdatedAt = actor, at, at
+			continue
+		}
+		c.CreatedBy, c.CreatedAt, c.UpdatedAt = old.CreatedBy, old.CreatedAt, old.UpdatedAt
+		if *c != old && at > c.UpdatedAt {
+			c.UpdatedAt = at
+		}
+	}
 }
 func applyRecordHistory(state *model.State, previous []model.Record, actor string, at int64) {
 	oldByID := make(map[string]model.Record, len(previous))
@@ -309,7 +348,7 @@ func (s *Store) Reload() error {
 	if e := json.Unmarshal(raw, &st); e != nil {
 		return e
 	}
-	if e := loadBlocks(s.DB, &st); e != nil {
+	if e := loadLists(s.DB, &st); e != nil {
 		return e
 	}
 	if e := model.Normalize(&st); e != nil {
@@ -522,7 +561,7 @@ func (s *Store) Restore(r io.ReadCloser) error {
 			return e
 		}
 	}
-	if e = persistState(tx, d.State, s.State.Load().Blocks); e != nil {
+	if e = persistState(tx, d.State, s.State.Load()); e != nil {
 		return e
 	}
 	for _, op := range d.Operations {

@@ -17,21 +17,22 @@ import (
 )
 
 type Record struct {
-	ID           string `json:"id"`
-	Name         string `json:"name"`
-	Type         string `json:"type"`
-	Value        string `json:"value"`
-	TTL          uint32 `json:"ttl"`
-	View         string `json:"view,omitempty"`
-	Disabled     bool   `json:"disabled,omitempty"`
-	ExpiresAt    int64  `json:"expires_at,omitempty"`
-	ForceResolve bool   `json:"force_resolve,omitempty"`
-	Owner        string `json:"owner,omitempty"`
-	Project      string `json:"project,omitempty"`
-	Remark       string `json:"remark,omitempty"`
-	CreatedBy    string `json:"created_by,omitempty"`
-	CreatedAt    int64  `json:"created_at,omitempty"`
-	UpdatedAt    int64  `json:"updated_at,omitempty"`
+	CommonRecordID string `json:"common_record_id,omitempty"`
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	Type           string `json:"type"`
+	Value          string `json:"value"`
+	TTL            uint32 `json:"ttl"`
+	View           string `json:"view,omitempty"`
+	Disabled       bool   `json:"disabled,omitempty"`
+	ExpiresAt      int64  `json:"expires_at,omitempty"`
+	ForceResolve   bool   `json:"force_resolve,omitempty"`
+	Owner          string `json:"owner,omitempty"`
+	Project        string `json:"project,omitempty"`
+	Remark         string `json:"remark,omitempty"`
+	CreatedBy      string `json:"created_by,omitempty"`
+	CreatedAt      int64  `json:"created_at,omitempty"`
+	UpdatedAt      int64  `json:"updated_at,omitempty"`
 }
 type Domain struct {
 	Name   string            `json:"name"`
@@ -66,18 +67,19 @@ type Policy struct {
 	Value  string `json:"value,omitempty"`
 }
 type State struct {
-	Blocks       []Block   `json:"blocks,omitempty"`
-	Revision     uint64    `json:"revision"`
-	DNSRevision  uint64    `json:"dns_revision"`
-	Records      []Record  `json:"records"`
-	Domains      []Domain  `json:"domains"`
-	TagTypes     []string  `json:"tag_types"`
-	Zones        []Zone    `json:"zones"`
-	Views        []View    `json:"views"`
-	Groups       []Group   `json:"groups"`
-	Forwards     []Forward `json:"forwards"`
-	Policies     []Policy  `json:"policies"`
-	AllowedCIDRs []string  `json:"allowed_cidrs"`
+	CommonRecords []CommonRecord `json:"common_records,omitempty"`
+	Blocks        []Block        `json:"blocks,omitempty"`
+	Revision      uint64         `json:"revision"`
+	DNSRevision   uint64         `json:"dns_revision"`
+	Records       []Record       `json:"records"`
+	Domains       []Domain       `json:"domains"`
+	TagTypes      []string       `json:"tag_types"`
+	Zones         []Zone         `json:"zones"`
+	Views         []View         `json:"views"`
+	Groups        []Group        `json:"groups"`
+	Forwards      []Forward      `json:"forwards"`
+	Policies      []Policy       `json:"policies"`
+	AllowedCIDRs  []string       `json:"allowed_cidrs"`
 }
 
 type Backup struct {
@@ -87,6 +89,7 @@ type Backup struct {
 }
 
 type Command struct {
+	CommonIncluded bool   `json:"common_records_included,omitempty"`
 	BlocksIncluded bool   `json:"blocks_included,omitempty"`
 	ID             string `json:"id"`
 	Actor          string `json:"actor"`
@@ -120,6 +123,7 @@ func Hash(v any) string {
 	return hex.EncodeToString(s[:])
 }
 func DNSHash(s State) string {
+	s.CommonRecords = nil
 	s.Revision = 0
 	s.DNSRevision = 0
 	s.Domains = nil
@@ -133,6 +137,7 @@ func DNSHash(s State) string {
 	s.Records = slices.Clone(s.Records)
 	for i := range s.Records {
 		r := &s.Records[i]
+		r.CommonRecordID = ""
 		r.Owner, r.Project, r.Remark, r.CreatedBy = "", "", "", ""
 		r.CreatedAt, r.UpdatedAt = 0, 0
 	}
@@ -261,10 +266,19 @@ func Normalize(s *State) error {
 		}
 		zoneKeys[k] = true
 	}
+	if err := expandCommon(s); err != nil {
+		return err
+	}
 	cnames := map[string]bool{}
 	others := map[string]bool{}
 	rrsets := map[string]uint32{}
 	records := map[string]bool{}
+	linkedSets := map[string]bool{}
+	for _, r := range s.Records {
+		if !r.Disabled && r.CommonRecordID != "" {
+			linkedSets[r.View+"/"+Name(r.Name)+"/"+strings.ToUpper(r.Type)] = true
+		}
+	}
 	for i := range s.Records {
 		r := &s.Records[i]
 		r.Name = Name(r.Name)
@@ -279,13 +293,15 @@ func Normalize(s *State) error {
 		if r.CreatedAt < 0 || r.UpdatedAt < 0 {
 			return fmt.Errorf("记录 %s 的时间无效", r.Name)
 		}
-		switch r.Type {
-		case "A", "AAAA", "CNAME", "TXT", "MX", "SRV", "PTR", "SOA", "NS":
-		default:
+		if !supportedType(r.Type) {
 			return fmt.Errorf("不支持的记录类型 %s", r.Type)
 		}
-		if _, e := RR(*r); e != nil {
+		rr, e := RR(*r)
+		if e != nil {
 			return fmt.Errorf("记录 %s: %w", r.ID, e)
+		}
+		if rr == nil {
+			return fmt.Errorf("记录 %s 的值无效", r.Name)
 		}
 		if r.Disabled {
 			continue
@@ -293,7 +309,7 @@ func Normalize(s *State) error {
 		key := r.View + "/" + r.Name
 		if r.Type == "CNAME" {
 			if cnames[key] {
-				return errors.New("同一名称只能有一条 CNAME")
+				return fmt.Errorf("同一名称只能有一条 CNAME：%s", r.Name)
 			}
 			cnames[key] = true
 		} else {
@@ -304,15 +320,19 @@ func Normalize(s *State) error {
 			return errors.New("同一记录集必须使用相同 TTL")
 		}
 		rrsets[set] = r.TTL
-		rk := set + "/" + r.Value
+		value := r.Value
+		if linkedSets[set] {
+			value = canonicalRRValue(rr)
+		}
+		rk := set + "/" + value
 		if records[rk] {
-			return errors.New("重复 DNS 记录")
+			return fmt.Errorf("重复 DNS 记录：%s %s %s（视图 %q）", r.Name, r.Type, r.Value, r.View)
 		}
 		records[rk] = true
 	}
 	for k := range cnames {
 		if others[k] {
-			return errors.New("CNAME 不能与同名其他记录共存")
+			return fmt.Errorf("CNAME 不能与同名其他记录共存：%s", k)
 		}
 	}
 	domains := map[string]bool{}
@@ -429,6 +449,7 @@ func Diff(a, b State) []Change {
 		}
 	}
 	entity("record", a.Records, b.Records)
+	entity("common_record", a.CommonRecords, b.CommonRecords)
 	entity("block", a.Blocks, b.Blocks)
 	entity("domain", a.Domains, b.Domains)
 	entity("zone", a.Zones, b.Zones)

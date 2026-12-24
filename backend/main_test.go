@@ -143,12 +143,15 @@ func TestThreeNodeRaftFailoverAndQuorum(t *testing.T) {
 	s := *backends[leader].Store.State.Load()
 	s.Domains = []model.Domain{{Name: "a.example.", Remark: "已同步"}}
 	s.Blocks = []model.Block{{ID: "deny", Name: "**.deny.test."}}
+	s.CommonRecords = []model.CommonRecord{{ID: "pool", Type: "A", Value: "192.0.2.15"}}
+	s.Records = []model.Record{{ID: "linked", Name: "app.test.", Type: "A", CommonRecordID: "pool", TTL: 300}}
 	if e := apply(backends[leader], store.Command{ID: "first", Actor: "test", Time: 1, State: s}); e != nil {
 		t.Fatal(e)
 	}
 	eventually(t, 5*time.Second, func() bool {
 		for _, b := range backends {
-			if state := b.Store.State.Load(); state.Revision != 1 || len(state.Blocks) != 1 || state.Blocks[0].Name != "**.deny.test." {
+			if state := b.Store.State.Load(); state.Revision != 1 || len(state.Blocks) != 1 || state.Blocks[0].Name != "**.deny.test." ||
+				len(state.CommonRecords) != 1 || len(state.Records) != 1 || state.Records[0].CommonRecordID != "pool" || state.Records[0].Value != "192.0.2.15" {
 				return false
 			}
 		}
@@ -171,9 +174,18 @@ func TestThreeNodeRaftFailoverAndQuorum(t *testing.T) {
 		t.Fatal("切主后屏蔽规则丢失")
 	}
 	s.Domains[0].Remark = "切主后"
+	s.CommonRecords = []model.CommonRecord{{ID: "pool", Type: "A", Value: "192.0.2.16"}}
 	if e := apply(backends[leader], store.Command{ID: "second", Actor: "test", Time: 2, Expected: 1, State: s}); e != nil {
 		t.Fatal(e)
 	}
+	eventually(t, 5*time.Second, func() bool {
+		for n, b := range backends {
+			if n != old && b.Store.State.Load().Records[0].Value != "192.0.2.16" {
+				return false
+			}
+		}
+		return true
+	})
 	for n, b := range backends {
 		if n != old && n != leader {
 			b.Close()

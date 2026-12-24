@@ -50,6 +50,8 @@ func New() *Engine {
 	return &Engine{Timeout: 3 * time.Second, UpstreamSlots: make(chan struct{}, 4096), HTTP: &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{MaxIdleConns: 128, MaxIdleConnsPerHost: 32, IdleConnTimeout: 60 * time.Second, TLSHandshakeTimeout: 3 * time.Second}, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return errors.New("DoH 不跟随重定向") }}}
 }
 func (e *Engine) Set(s model.State) {
+	// 关联值已在管理写入时展开，解析索引无需持有常用记录目录。
+	s.CommonRecords = nil
 	idx := &Index{State: s, Version: model.ExpiryVersion(s, time.Now()), records: map[string][]entry{}, names: map[string]bool{}}
 	for _, rule := range s.Blocks {
 		if !rule.Disabled {

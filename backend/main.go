@@ -336,7 +336,12 @@ func (b *Backend) Handler() http.Handler {
 			platform.Error(w, 400, e)
 			return
 		}
-		platform.JSON(w, 200, map[string]any{"valid": true, "changes": model.Diff(*b.Store.State.Load(), s)})
+		old := b.Store.State.Load()
+		if err := model.ValidateCommonChange(*old, s); err != nil {
+			platform.Error(w, 400, err)
+			return
+		}
+		platform.JSON(w, 200, map[string]any{"valid": true, "changes": model.Diff(*old, s), "affected_records": model.CommonImpact(*old, s)})
 	}))
 	mux.HandleFunc("GET /api/backup", wrap(func(w http.ResponseWriter, r *http.Request) {
 		s := *b.Store.State.Load()
@@ -422,6 +427,10 @@ func (b *Backend) putState(w http.ResponseWriter, r *http.Request) {
 	}
 	if c.State.Blocks == nil && !c.BlocksIncluded && len(b.Store.State.Load().Blocks) > 0 {
 		platform.Error(w, 409, errors.New("提交缺少域名屏蔽列表，请更新控制器并刷新页面"))
+		return
+	}
+	if c.State.CommonRecords == nil && !c.CommonIncluded && len(b.Store.State.Load().CommonRecords) > 0 {
+		platform.Error(w, 409, errors.New("提交缺少常用记录列表，请更新控制器并刷新页面"))
 		return
 	}
 	c.Restore = false

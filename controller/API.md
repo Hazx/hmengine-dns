@@ -12,6 +12,14 @@
 `GET /api/trend` | 指定节点的请求速率趋势，不包含每个历史样本的完整指标和节点状态
 `GET /api/history` | 完整保留窗口内的样本及事件；兼容完整历史读取，管理页面使用上述轻量接口
 
+## 常用记录
+
+通过 `/api/node` 使用 `scope=management` 和所选管理对象的 `node`、`group`，将 `path` 指向 `/api/state`。读取时，`common_records` 为常用记录列表，`records[].common_record_id` 指向对应的 `id`，`value` 为实际记录值。空列表或未关联时可省略对应字段。
+
+管理员修改时使用 `POST /api/preview` 对应的管理路径预览变更，返回的 `affected_records` 为同步更新的关联记录数量。确认后通过 `PUT /api/state` 对应的管理路径提交完整状态及 `id`、`expected`。删除最后一项时明确发送 `common_records: []`。解除关联时移除 `common_record_id` 并保留原值。
+
+控制器接口 `POST /api/common_records/import/preview` 接收 `node`、`group` 和 `data`。文件对象 `data` 包含 `format`（`hmengine-dns-common-records/1`）和 `common_records` 数组。相同 ID 更新，缺少 ID 时新增；重复 ID 会被拒绝。预览不会写入数据。
+
 ## 控制器备份
 
 以下接口仅供管理员使用。查询参数 `node` 和 `group` 分别取自 `GET /api/sync-status` 的管理对象 `anchor` 和 `key`。控制器按组校验归属。文件操作还需提供清单中的 `name`，不接受自定义路径。

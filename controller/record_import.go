@@ -22,6 +22,9 @@ func (c *Controller) previewRecordImport(w http.ResponseWriter, r *http.Request,
 	if r.URL.Path == "/api/blocks/import/preview" {
 		request.Data = &model.BlockImport{}
 	}
+	if r.URL.Path == "/api/common_records/import/preview" {
+		request.Data = &model.CommonImport{}
+	}
 	if err := platform.Decode(w, r, &request); err != nil {
 		platform.Error(w, http.StatusBadRequest, err)
 		return

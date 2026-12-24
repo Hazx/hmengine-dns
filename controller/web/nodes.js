@@ -85,6 +85,12 @@ function nodeInfo(name, backend) {
 
 function nodeActions(name, backend) {
   const actions = el("div", undefined, "node-buttons");
+  if (editable() && backend) {
+    const change = button("设为主节点", () => previewHASwitch(name));
+    change.dataset.haSwitch = name;
+    change.hidden = true;
+    actions.append(change);
+  }
   if (control() && backend) {
     const run = async (action, title) => {
       if (!confirm(`${title}节点 ${name}？`)) return;
@@ -116,24 +122,6 @@ function nodeActions(name, backend) {
     );
   }
   actions.append(button("详情", () => openNodeDetails(name, backend)));
-  if (editable() && backend) {
-    const menu = el("details", undefined, "node-more");
-    const trigger = el("summary", "更多");
-    trigger.setAttribute("aria-label", name + " 更多操作");
-    const change = button("设为主节点", () => {
-      menu.open = false;
-      return previewHASwitch(name);
-    });
-    change.dataset.haSwitch = name;
-    menu.append(trigger, change);
-    menu.onkeydown = event => {
-      if (event.key === "Escape") { menu.open = false; trigger.focus(); }
-    };
-    menu.onfocusout = event => {
-      if (!menu.contains(event.relatedTarget)) menu.open = false;
-    };
-    actions.append(menu);
-  }
   return actions;
 }
 
@@ -166,7 +154,7 @@ function nodePage() {
   updateNodeStatuses();
 }
 
-// 保留操作控件和展开状态，仅在采集值发生变化时更新对应字段。
+// 保留操作控件和焦点，仅在采集值发生变化时更新对应字段。
 function updateNodeRow(row, info) {
   const {status, backend} = info;
   const set = (key, value, tone, tooltip = "") => {
@@ -200,11 +188,9 @@ function updateNodeRow(row, info) {
       const label = status?.paused ? "恢复" : "暂停";
       if (toggle.textContent !== label) toggle.textContent = label;
     }
-    const menu = $(".node-more", row);
-    if (menu) {
-      const available = status?.mode === "pair" && (status.master !== info.name || status.ha?.read_only);
-      menu.hidden = !available;
-      if (!available) menu.open = false;
+    const change = $("[data-ha-switch]", row);
+    if (change) {
+      change.hidden = !(status?.mode === "pair" && (status.master !== info.name || status.ha?.read_only));
     }
   } else {
     set("links", info.links, !info.peers.length ? "" : info.healthy === info.peers.length ? "good" : info.healthy ? "warn" : "bad");

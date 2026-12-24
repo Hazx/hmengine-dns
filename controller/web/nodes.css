@@ -2,10 +2,6 @@
   container-type: inline-size;
   overflow: visible;
 }
-.node-panel:has(.node-more[open]) {
-  position: relative;
-  z-index: 2;
-}
 .node-table {
   overflow: visible;
   font-variant-numeric: tabular-nums;
@@ -47,6 +43,11 @@
 }
 .node-table th.node-actions {
   width: 215px;
+}
+@container (max-width: 1230px) {
+  #backend-status-table th.node-actions {
+    width: 232px;
+  }
 }
 .node-table th.node-memory {
   width: 19%;
@@ -118,50 +119,11 @@
   gap: 5px;
 }
 .node-buttons button,
-.node-more summary,
 .node-facts button {
   margin: 0;
   padding: 4px 8px;
   font-size: 11px;
   white-space: nowrap;
-}
-.node-more {
-  position: relative;
-}
-.node-more summary {
-  display: block;
-  cursor: pointer;
-  list-style: none;
-  border: 1px solid #dce1ec;
-  border-radius: 7px;
-  color: #35425a;
-}
-.node-more summary::-webkit-details-marker {
-  display: none;
-}
-.node-more summary::after {
-  content: "";
-  display: inline-block;
-  width: 5px;
-  height: 5px;
-  margin: 0 1px 3px 6px;
-  transform: rotate(45deg);
-  border: solid currentColor;
-  border-width: 0 1px 1px 0;
-}
-.node-more[open] summary,
-.node-more summary:hover {
-  color: var(--accent);
-  background: #edf0fa;
-}
-.node-more button {
-  position: absolute;
-  z-index: 3;
-  right: 0;
-  top: calc(100% + 5px);
-  padding: 9px 17px;
-  font-size: 12px;
-  box-shadow: 0 5px 16px #2230531a;
 }
 #node-details {
   width: min(590px, 94vw);
@@ -276,7 +238,7 @@
   .node-table .node-actions {
     grid-column: 1 / -1;
   }
-  .node-buttons button, .node-more summary {
+  .node-buttons button {
     font-size: 12px;
     padding: 5px 9px;
   }

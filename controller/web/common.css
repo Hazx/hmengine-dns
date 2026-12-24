@@ -1,0 +1,70 @@
+.common-value-field { display: grid; gap: 5px; min-width: 0; }
+.common-input { position: relative; }
+.common-input input { padding-right: 62px; font-size: 12px; }
+.common-input.linked input { padding-right: 132px; background: #f8f9fc; }
+.common-input-actions {
+  display: flex;
+  gap: 5px;
+  position: absolute;
+  right: 7px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.common-input-actions button, .common-use {
+  font-size: 12px;
+  padding: 3px 9px;
+  border-radius: 5px;
+}
+.common-input-actions .common-pick, .common-use, .common-value .common-tag {
+  background: #eaf0ff;
+  border-color: transparent;
+  color: #3b58c6;
+}
+.common-input-actions .common-pick:hover, .common-use:hover, .common-value .common-tag:hover {
+  background: #dce5ff;
+}
+.common-value { display: flex; align-items: center; gap: 7px; max-width: 390px; }
+.common-value > span { overflow: hidden; text-overflow: ellipsis; }
+.common-value .common-tag { flex: none; margin: 0; padding: 1px 7px; }
+.common-count { color: var(--accent); border: none; margin: 0 0 0 -6px; padding: 2px 6px; font: inherit; }
+#common-window { color: #253044; max-height: 94dvh; max-width: 94vw; }
+#common-window[open] { display: flex; flex-direction: column; }
+#common-window::backdrop { background: #1824434d; }
+#common-window .dialog-heading { align-items: center; flex: none; }
+#common-window h2 .badge { margin-left: 10px; vertical-align: middle; }
+#common-window.common-details { width: min(430px, 92vw); }
+.common-facts {
+  display: grid;
+  grid-template-columns: 5em minmax(0,1fr);
+  gap: 11px 16px;
+  margin: 0;
+  font-size: 13px;
+}
+.common-facts dt, .common-description { color: var(--muted); }
+.common-facts dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.common-description { overflow-wrap: anywhere; }
+.common-table { display: flex; flex-direction: column; min-height: 0; }
+.common-picker .common-table { flex: 1; }
+.common-picker .search-box { width: 100%; margin-bottom: 16px; }
+.common-rows { min-height: 0; overflow: auto; flex: 1 1 auto; }
+.common-rows .table-wrap { overflow: visible; }
+.common-rows th { position: sticky; top: 0; }
+.common-rows td { white-space: pre-wrap; overflow-wrap: anywhere; }
+.common-picker .common-rows :is(td,th):last-child { width: 1%; white-space: nowrap; }
+.common-rows th { white-space: nowrap; }
+.common-rows table { table-layout: fixed; }
+.common-picker .common-rows table { table-layout: auto; }
+.common-references .common-rows :is(td,th):first-child { width: 40%; }
+.common-picker .common-rows :is(td,th):first-child { width: 34%; }
+.common-picker .common-rows :is(td,th):nth-child(2) { width: 23%; }
+.common-table .record-pager { justify-content: flex-end; }
+#record-import .common-rows { max-height: 40vh; }
+@media (max-width: 600px) {
+  #common-window { padding: 16px; }
+  .common-rows :is(td,th) { padding: 9px 5px; }
+  .common-rows .common-use { margin: 0; padding-inline: 6px; }
+  .common-table .record-page-controls { gap: 8px 12px; }
+  .common-rows th { white-space: normal; }
+  .common-picker .common-rows th:last-child { white-space: nowrap; }
+  .common-rows td .badge { white-space: normal; }
+}

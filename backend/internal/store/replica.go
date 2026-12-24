@@ -23,6 +23,8 @@ CREATE TABLE IF NOT EXISTS replica_meta(id INTEGER PRIMARY KEY CHECK(id=1), data
 	return err
 }
 
+var errReplicaTooLarge = errors.New("变更及审计内容超过单次复制容量限制，请减少本次变更量")
+
 func putReplicaEntry(tx *sql.Tx, entry ReplicaEntry) error {
 	raw, err := json.Marshal(entry)
 	if err != nil {
@@ -30,7 +32,7 @@ func putReplicaEntry(tx *sql.Tx, entry ReplicaEntry) error {
 	}
 	// 单次内部请求为 8MB，预留协议封装空间。
 	if len(raw) > (8<<20)-4096 {
-		return errors.New("复制日志单条超过内部请求容量限制")
+		return errReplicaTooLarge
 	}
 	_, err = tx.Exec("INSERT INTO replica_log(revision,before_hash,after_hash,data) VALUES(?,?,?,?)", entry.State.Revision, entry.Before, entry.After, raw)
 	return err
@@ -87,7 +89,7 @@ func (s *Store) ApplyReplica(entry ReplicaEntry) error {
 		return err
 	}
 	defer tx.Rollback()
-	if err = persistState(tx, entry.State, s.State.Load().Blocks); err != nil {
+	if err = persistState(tx, entry.State, old); err != nil {
 		return err
 	}
 	if _, err = tx.Exec("INSERT INTO operations(id,hash,revision) VALUES(?,?,?)", entry.Operation.ID, entry.Operation.Hash, entry.Operation.Revision); err != nil {
@@ -207,7 +209,7 @@ func (s *Store) InstallReplica(data SnapshotData, meta any) error {
 		return err
 	}
 	defer tx.Rollback()
-	if err = persistState(tx, data.State, s.State.Load().Blocks); err != nil {
+	if err = persistState(tx, data.State, s.State.Load()); err != nil {
 		return err
 	}
 	for _, q := range []string{"DELETE FROM operations", "DELETE FROM replica_log"} {

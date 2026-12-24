@@ -150,6 +150,7 @@ func (f RecordImport) Preview(existing State) (RecordImportPreview, error) {
 	seenActive := make(map[importRecordKey]bool)
 	for i := range incoming {
 		r := &incoming[i]
+		r.CommonRecordID = ""
 		r.Name, r.Type = Name(r.Name), strings.ToUpper(r.Type)
 		r.CreatedBy, r.CreatedAt, r.UpdatedAt = "", 0, 0
 		if remark := remarks[r.Name]; remark != nil && r.Remark == "" {
@@ -224,6 +225,7 @@ func (f RecordImport) Preview(existing State) (RecordImportPreview, error) {
 			if index >= 0 {
 				old := result.State.Records[index]
 				r.ID, r.Name, r.Value = old.ID, old.Name, old.Value
+				r.CommonRecordID = old.CommonRecordID
 				r.CreatedBy, r.CreatedAt, r.UpdatedAt = old.CreatedBy, old.CreatedAt, old.UpdatedAt
 				if legacy {
 					if r.Owner == "" {

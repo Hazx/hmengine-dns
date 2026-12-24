@@ -31,15 +31,16 @@ let managementGroups = [], managementKey = "", managementReadOnly = true, manage
 let refreshSerial = 0, trendNode = "", auditNode = "";
 let pageController, refreshPending = false, trendRequest;
 let pageReveal;
-const managementPages = new Set(["records", "blocks", "zones", "routing", "views", "policies", "backup"]);
+const managementPages = new Set(["records", "common_records", "blocks", "zones", "routing", "views", "policies", "backup"]);
 const managementPaths = new Set(["/api/state", "/api/preview", "/api/backup", "/api/backup/preview", "/api/backup/restore"]);
 const recordPageSizes = [25, 50, 100, 200];
 const recordTextOrder = new Intl.Collator("zh-CN", {numeric: true, sensitivity: "base"});
+const recordTypes = ["A", "AAAA", "CNAME", "TXT", "MX", "SRV", "PTR", "SOA", "NS"];
 const recordColumns = [
   { key: "name", label: "域名", required: true, value: (r) => r.name },
   { key: "view", label: "视图", initial: true, value: (r) => r.view || "默认" },
   { key: "type", label: "类型", required: true, value: (r) => badge(r.type) },
-  { key: "value", label: "记录", required: true, value: (r) => r.value },
+  { key: "value", label: "记录", required: true, value: (r, links) => r.common_record_id ? linkedRecordValue(r, links) : r.value },
   { key: "ttl", label: "TTL", initial: true, value: (r) => r.ttl },
   { key: "owner", label: "负责人", value: (r) => r.owner || "—" },
   { key: "project", label: "项目", value: (r) => r.project || "—" },
@@ -54,10 +55,15 @@ const blockColumns = ["name", "view", "remark", "created_by", "status", "created
   initial: ["view", "remark", "created_by"].includes(key),
 }));
 const recordList = createList("records", recordColumns);
+const commonList = createList("common_records", ["value", "type", "owner", "project", "remark", "created_by", "references", "status", "created_at", "updated_at"].map(key =>
+  key === "references"
+    ? {key, label: "关联数量", initial: true, value: (r, links) => commonCountButton(r, links)}
+    : {...recordColumns.find(column => column.key === key), initial: ["owner","project","remark"].includes(key)}));
 const blockList = createList("blocks", blockColumns);
 const pages = [
   ["overview", "◫", "运行总览"],
   ["records", "≡", "域名与记录"],
+  ["common_records", "☆", "常用记录"],
   ["blocks", "⊗", "域名屏蔽"],
   ["routing", "⇄", "上游与转发"],
   ["zones", "◇", "解析区域"],
@@ -201,7 +207,7 @@ function pauseMessage() {
   messagePopup.classList.remove("leaving");
 }
 function syncMessageSurface() {
-  const parent = $("dialog[open]") || document.body;
+  const parent = $("#common-window[open]") || $("dialog[open]") || document.body;
   if (messagePopup.parentElement !== parent) parent.append(messagePopup);
 }
 function notice(text, success = false) {
@@ -548,7 +554,7 @@ function showPageLoading(message = "") {
     loading.append(placeholder(editable() && !managementReadOnly ? "backup" : "export"));
     if (editable()) loading.append(placeholder("schedule"), placeholder());
   } else {
-    const kinds = {records: "records", blocks: "records", diagnose: "form"};
+    const kinds = {records: "records", common_records: "records", blocks: "records", diagnose: "form"};
     loading.append(placeholder(kinds[page] || ""));
   }
   $("#content").replaceChildren(loading);
@@ -606,6 +612,9 @@ function render() {
       break;
     case "records":
       records();
+      break;
+    case "common_records":
+      records(commonList);
       break;
     case "zones":
       jsonSection(
@@ -816,6 +825,7 @@ function recordStatusOrder(record, now = Date.now() / 1000) {
   return record.disabled ? 1 : record.expires_at && record.expires_at < now ? 2 : 0;
 }
 function recordSortValue(record, key, now) {
+  if (key === "references") return record.references;
   if (key === "status") return recordStatusOrder(record, now);
   if (key === "view") return record.view || "默认";
   const raw = record[key];
@@ -853,7 +863,7 @@ function recordSortHeader(column, change, recordSort) {
   return header;
 }
 function resetRecordView() {
-  for (const list of [recordList, blockList]) {
+  for (const list of [recordList, commonList, blockList]) {
     list.selected.clear();
     list.page = 1;
     list.search = "";
@@ -862,7 +872,8 @@ function resetRecordView() {
 function recordPager(draw, list) {
   const pager = el("div", undefined, "record-pager");
   pager.setAttribute("role", "navigation");
-  pager.setAttribute("aria-label", list.key === "backups" ? "备份文件分页" : list.key === "blocks" ? "域名屏蔽分页" : "域名记录分页");
+  const labels = {backups:"备份文件", blocks:"域名屏蔽", common_records:"常用记录", picker:"常用记录选择", references:"关联域名"};
+  pager.setAttribute("aria-label", (labels[list.key] || "域名记录") + "分页");
 
   const selectAll = el("input", undefined, "record-selection");
   selectAll.type = "checkbox";
@@ -921,7 +932,7 @@ function recordPager(draw, list) {
   const pageButtons = el("div", undefined, "record-page-buttons");
   pageButtons.append(previous, next);
   controls.append(size, jump, pageStatus, pageButtons);
-  if (list.key !== "backups") pager.append(selectLabel);
+  if (["records","blocks","common_records"].includes(list.key)) pager.append(selectLabel);
   pager.append(controls);
   return {
     element: pager,
@@ -954,8 +965,11 @@ function searchBox(placeholder, value, onSearch) {
 }
 function records(list = recordList) {
   const blocking = list.key === "blocks";
-  const editor = blocking ? blockEditor : recordEditor;
-  const allRecords = state[list.key] || [];
+  const common = list.key === "common_records";
+  const editor = blocking ? blockEditor : common ? commonEditor : recordEditor;
+  const links = !blocking && state.common_records?.length ? commonIndex(state) : null;
+  const source = state[list.key] || [];
+  const allRecords = common ? source.map(r => ({...r, references: links.get(r.id).records.length})) : source;
   const currentIDs = new Set(allRecords.map((r) => r.id));
   for (const id of list.selected) {
     if (!currentIDs.has(id)) list.selected.delete(id);
@@ -982,9 +996,9 @@ function records(list = recordList) {
     }
     showSelection();
   };
-  const p = panel(blocking ? "域名屏蔽" : "域名记录", [
+  const p = panel(blocking ? "域名屏蔽" : common ? "常用记录" : "域名记录", [
     searchBox(
-      blocking ? "搜索域名、视图、备注或操作员" : "搜索域名、记录、负责人、项目或备注",
+      blocking ? "搜索域名、视图、备注或操作员" : common ? "记录、负责人、项目、备注或操作员" : "搜索域名、记录、负责人、项目或备注",
       list.search,
       (value) => {
         list.search = value;
@@ -994,7 +1008,7 @@ function records(list = recordList) {
       },
     ),
     ...(businessEditable()
-      ? [button(blocking ? "添加屏蔽" : "添加记录", () => editor(), "primary")]
+      ? [button(blocking ? "添加屏蔽" : common ? "添加常用记录" : "添加记录", () => editor(), "primary")]
       : []),
     button("选择列", () => chooseRecordColumns(draw, list)),
     ...(businessEditable() ? [selectionCount] : []),
@@ -1039,13 +1053,13 @@ function records(list = recordList) {
         checkbox.type = "checkbox";
         checkbox.value = r.id;
         checkbox.disabled = !businessEditable();
-        checkbox.setAttribute("aria-label", blocking ? "选择 " + r.name + " " + (r.view || "默认") : `选择 ${r.name} ${r.type} ${r.value}`);
+        checkbox.setAttribute("aria-label", blocking ? "选择 " + r.name + " " + (r.view || "默认") : common ? `选择 ${r.type} ${r.value}` : `选择 ${r.name} ${r.type} ${r.value}`);
         checkbox.onchange = () => {
           if (checkbox.checked) list.selected.add(r.id);
           else list.selected.delete(r.id);
           showSelection();
         };
-        return [checkbox, ...columns.map((column) => column.value(r)), recordActionsCell(r, list.key, editor)];
+        return [checkbox, ...columns.map((column) => column.value(r, links)), recordActionsCell(r, list.key, editor)];
       }),
     );
     const headers = grid.querySelectorAll("th");
@@ -1120,7 +1134,8 @@ function recordActionsCell(record, key, editor) {
       await save(next);
     }),
     button("删除", async () => {
-      if (!confirm("删除记录 " + record.name + "？")) return;
+      if (key === "common_records" && record.references) throw Error(`已关联 ${record.references} 条域名记录，请先解除关联。`);
+      if (!confirm("删除记录 " + (record.name || record.value) + "？")) return;
       const next = structuredClone(state);
       next[key] = next[key].filter((item) => item.id !== record.id);
       await save(next);
@@ -1296,6 +1311,14 @@ function blockEditor(rule) {
   };
   openEditor(true);
 }
+function appendRecordMetadata(grid, record) {
+  for (const [name, title] of [["owner", "负责人"], ["project", "项目"], ["remark", "备注"]]) {
+    const label = field(title, name, record[name] || "", "textarea", true);
+    label.classList.add("record-metadata-field");
+    $("textarea", label).rows = 1;
+    grid.append(label);
+  }
+}
 function recordEditor(record) {
   editing = record;
   const r = record || { name: "", type: "A", value: "", ttl: 300, view: "" };
@@ -1304,25 +1327,27 @@ function recordEditor(record) {
   const recordType = el("select");
   recordType.name = "type";
   recordType.required = true;
-  const recordTypes = ["A", "AAAA", "CNAME", "TXT", "MX", "SRV", "PTR", "SOA", "NS"];
   for (const type of recordTypes) recordType.add(new Option(type + "记录", type));
   recordType.value = r.type;
   typeLabel.append(recordType);
 
   const forceResolve = el("input", undefined, "record-force-switch");
   forceResolve.type = "checkbox";
+  forceResolve.id = "record-force-resolve";
   forceResolve.name = "force_resolve";
   forceResolve.checked = !!r.force_resolve;
   forceResolve.setAttribute("role", "switch");
-  const forceLabel = el("label", undefined, "record-force-label");
-  forceLabel.append(forceResolve, el("span", "强制解析"));
+  const forceLabel = el("label", "强制解析", "record-force-label");
+  forceLabel.htmlFor = forceResolve.id;
   const helpAnchor = fieldHelp(grid, forceResolve, "record-force-hint", "强制解析说明", "忽略当前域名在上游的其他类型解析");
   const forceRow = el("div", undefined, "record-force-row");
-  forceRow.append(forceLabel, helpAnchor);
+  forceRow.append(forceLabel, helpAnchor, forceResolve);
+  const valueField = field("记录值", "value", r.value, "text", true);
+  const binding = state.common_records?.length ? commonBinding(valueField, recordType, r) : null;
   grid.append(
     field("域名", "name", r.name),
     typeLabel,
-    field("记录值", "value", r.value, "text", true),
+    binding?.field || valueField,
     field("TTL / 秒", "ttl", r.ttl, "number"),
     field("视图名称 / 留空为默认", "view", r.view),
     field(
@@ -1340,12 +1365,7 @@ function recordEditor(record) {
     ),
     forceRow,
   );
-  for (const [name, title] of [["owner", "负责人"], ["project", "项目"], ["remark", "备注"]]) {
-    const label = field(title, name, r[name] || "", "textarea", true);
-    label.classList.add("record-metadata-field");
-    $("textarea", label).rows = 1;
-    grid.append(label);
-  }
+  appendRecordMetadata(grid, r);
   $("#edit-title").textContent = record ? "编辑记录" : "添加记录";
   $("#edit-fields").replaceChildren(grid);
   let saving = false;
@@ -1361,7 +1381,8 @@ function recordEditor(record) {
         ...r,
         id: r.id || newID(),
         name,
-        type: data.type.toUpperCase(),
+        type: recordType.value,
+        common_record_id: binding?.id || undefined,
         value: data.value,
         ttl: Number(data.ttl),
         view: data.view,
@@ -1723,7 +1744,7 @@ function backupChanges(changes, target) {
   contents.append(
     el("strong", `变更预览 · ${changes.length} 项`),
     list,
-    el("p", `确认后将用备份覆盖「${managementGroups.find(group => group.members.includes(target))?.label || target}」的公共配置、域名记录和屏蔽规则。`, "backup-help"),
+    el("p", `确认后将用备份覆盖「${managementGroups.find(group => group.members.includes(target))?.label || target}」的公共配置、域名记录、常用记录及其关联、屏蔽规则。`, "backup-help"),
   );
   return contents;
 }
