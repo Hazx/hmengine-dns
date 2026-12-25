@@ -65,15 +65,15 @@
               <span>管理对象</span>
               <select id="backend"></select>
             </label>
-            <span id="management-status"></span>
-            <button id="reload">刷新</button>
+            <div class="header-refresh">
+              <span id="management-status"></span>
+              <span id="updated">等待采集</span>
+              <button id="reload">刷新</button>
+            </div>
           </div>
         </header>
         <p id="management-warning" class="help" hidden></p>
         <section id="content"></section>
-        <footer>
-          <span id="updated">等待采集</span>
-        </footer>
       </main>
     </div>
     <dialog id="editor">
