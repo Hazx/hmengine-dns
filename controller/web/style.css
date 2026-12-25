@@ -458,6 +458,10 @@ header {
   width: 260px;
   max-width: 100%;
 }
+.search-box input::placeholder {
+  color: #C4CCDA;
+  opacity: 1;
+}
 .search-box input:not(:placeholder-shown) {
   padding-right: 38px;
 }
