@@ -50,12 +50,32 @@ func (s backupSettings) first(now time.Time) int64 {
 	if s.Unit == "hour" {
 		return now.Add(time.Duration(s.Every) * time.Hour).Unix()
 	}
-	at, _ := time.Parse("15:04", s.At)
-	next := time.Date(now.Year(), now.Month(), now.Day(), at.Hour(), at.Minute(), 0, 0, now.Location())
+	next := s.onDate(now.In(time.Local))
 	if !next.After(now) {
 		next = next.AddDate(0, 0, 1)
 	}
 	return next.Unix()
+}
+
+// 保留传入的日历日期，按设置的北京时间生成执行时刻。
+func (s backupSettings) onDate(day time.Time) time.Time {
+	at, _ := time.Parse("15:04", s.At)
+	return time.Date(day.Year(), day.Month(), day.Day(), at.Hour(), at.Minute(), 0, 0, time.Local)
+}
+
+// 旧索引只保存了 Unix 秒。UTC 计划要沿用原来的执行日期，避免晚间任务跨日。
+func (s *backupState) alignDailySchedule() {
+	if !s.Settings.Enabled || s.Settings.Unit != "day" {
+		return
+	}
+	day := time.Unix(s.Next, 0).In(time.Local)
+	if day.Format("15:04") == s.Settings.At {
+		return
+	}
+	if day.UTC().Format("15:04") == s.Settings.At {
+		day = day.UTC()
+	}
+	s.Next = s.Settings.onDate(day).Unix()
 }
 
 func (s backupState) due() int64 {
@@ -80,17 +100,12 @@ func (s *backupState) advance(now time.Time) {
 	if s.Next > now.Unix() {
 		return
 	}
-	if s.Settings.Unit == "hour" {
-		step := int64(s.Settings.Every) * 3600
-		s.Next += ((now.Unix()-s.Next)/step + 1) * step
-		return
+	step := int64(s.Settings.Every) * 3600
+	if s.Settings.Unit == "day" {
+		// 北京时间固定为 UTC+8，每个自然日均为 24 小时。
+		step *= 24
 	}
-	next := time.Unix(s.Next, 0).In(now.Location())
-	at, _ := time.Parse("15:04", s.Settings.At)
-	for !next.After(now) {
-		next = time.Date(next.Year(), next.Month(), next.Day()+s.Settings.Every, at.Hour(), at.Minute(), 0, 0, now.Location())
-	}
-	s.Next = next.Unix()
+	s.Next += ((now.Unix()-s.Next)/step + 1) * step
 }
 
 type backupManager struct {

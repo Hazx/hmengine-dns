@@ -772,6 +772,12 @@ func (c *Controller) Collect(ctx context.Context) {
 		}
 	}
 }
+
+// 统一日志和本地日历时间，不依赖宿主机时区或系统时区数据库。
+func init() {
+	time.Local = time.FixedZone("Asia/Shanghai", 8*60*60)
+}
+
 func main() {
 	path := flag.String("config", "config.yaml", "控制器配置文件")
 	hash := flag.Bool("hash-password", false, "从 HM_DNS_PASSWORD 生成 bcrypt 密码哈希")

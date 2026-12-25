@@ -13,9 +13,9 @@ function nodeTime(value, short = false) {
   if (!value) return "—";
   const date = new Date(typeof value === "number" ? value * 1000 : value);
   if (!Number.isFinite(date.getTime()) || date.getTime() <= 0) return "—";
-  return short && date.toDateString() === new Date().toDateString()
-    ? date.toLocaleTimeString("zh-CN", {hour12: false})
-    : date.toLocaleString("zh-CN", {hour12: false});
+  return short && beijingDate.format(date) === beijingDate.format(new Date())
+    ? beijingClock.format(date)
+    : beijingTime(date);
 }
 
 function nodeCapacity(bytes) {

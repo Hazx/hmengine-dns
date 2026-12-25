@@ -1,4 +1,21 @@
 "use strict";
+const beijingDate = new Intl.DateTimeFormat("zh-CN", {timeZone: "Asia/Shanghai"});
+const beijingClock = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: "Asia/Shanghai", hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit",
+});
+function beijingTime(date) {
+  return Number.isFinite(date.getTime()) ? beijingDate.format(date) + " " + beijingClock.format(date) : "—";
+}
+// datetime-local 只保存日历字段，输入和提交都显式使用 UTC+8。
+function expiryInput(timestamp) {
+  return timestamp ? new Date((timestamp + 8 * 3600) * 1000).toISOString().slice(0, 16) : "";
+}
+function expirySeconds(value, previous) {
+  if (!value) return 0;
+  if (value === expiryInput(previous)) return previous;
+  return Math.floor(Date.parse(value + "+08:00") / 1000);
+}
+
 function newID() {
   const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);
@@ -510,7 +527,7 @@ async function loadTrend(signal) {
   }
 }
 function markUpdated() {
-  $("#updated").textContent = "更新于 " + new Date().toLocaleTimeString();
+  $("#updated").textContent = "更新于 " + beijingClock.format(new Date());
 }
 function navigate(id) {
   page = id;
@@ -734,7 +751,7 @@ function overview() {
         .slice(-10)
         .reverse()
         .map((e) => [
-          new Date(e.time).toLocaleString(),
+          beijingTime(new Date(e.time)),
           e.node,
           e.kind,
           String(e.value),
@@ -787,7 +804,7 @@ function chart(canvas, node) {
   ctx.fillText(
     node +
       " · " +
-      (list.length ? new Date(list[0].time).toLocaleTimeString() : "等待采集"),
+      (list.length ? beijingClock.format(new Date(list[0].time)) : "等待采集"),
     40,
     h - 5,
   );
@@ -1153,8 +1170,7 @@ function recordStatusCell(record) {
   return cell;
 }
 function recordTime(timestamp) {
-  const date = new Date(timestamp * 1000);
-  return timestamp && Number.isFinite(date.getTime()) ? date.toLocaleString() : "—";
+  return timestamp ? beijingTime(new Date(timestamp * 1000)) : "—";
 }
 function field(label, name, value = "", type = "text", full = false) {
   const l = el("label", label);
@@ -1353,14 +1369,7 @@ function recordEditor(record) {
     field(
       "到期时间 / 留空为永久",
       "expires",
-      r.expires_at
-        ? new Date(
-            r.expires_at * 1000 -
-              new Date(r.expires_at * 1000).getTimezoneOffset() * 60000,
-          )
-            .toISOString()
-            .slice(0, 16)
-        : "",
+      expiryInput(r.expires_at),
       "datetime-local",
     ),
     forceRow,
@@ -1390,9 +1399,7 @@ function recordEditor(record) {
         project: data.project,
         remark: data.remark,
         force_resolve: forceResolve.checked,
-        expires_at: data.expires
-          ? Math.floor(new Date(data.expires).getTime() / 1000)
-          : 0,
+        expires_at: expirySeconds(data.expires, r.expires_at),
       };
       next.records = next.records || [];
       const i = next.records.findIndex((x) => x.id === item.id);
@@ -1544,7 +1551,7 @@ async function audit() {
         table(
           ["时间", "操作人", "动作", "配置版本", "结果"],
           events.map((e) => [
-            new Date(e.time * 1000).toLocaleString(),
+            recordTime(e.time),
             e.actor, e.action, e.revision, e.result,
           ]),
         ),

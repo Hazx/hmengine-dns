@@ -8,8 +8,8 @@
 
 # 组件版本
 
-- 本组件版本：`1.3-r0`
-- 默认镜像：`hazx/hmengine-dns:backend-1.3-r0`
+- 本组件版本：`1.3-r1`
+- 默认镜像：`hazx/hmengine-dns:backend-1.3-r1`
 
 - Go 语言基线：1.24；镜像编译阶段使用基础发行版提供的 `golang-go`
 - DNS 协议库：`github.com/miekg/dns v1.1.68`
@@ -21,6 +21,8 @@
 完整依赖版本和校验值见本目录 `go.mod`、`go.sum`。
 
 # 使用镜像
+
+程序和运行镜像统一使用北京时间（UTC+8），无需挂载宿主机时区文件。
 
 复制 `config.example.yaml` 为部署配置，修改节点名称、数据目录、访问网段及 `internal_password`。关联网关、后端及控制器使用相同的内部连接密码，长度为 24 至 1024 字节；示例值应替换为随机密码。
 
@@ -46,7 +48,7 @@ docker run -d \
     -v /path/to/hmengine-dns/data-backend:/var/lib/hmengine-dns \
     --network host \
     --restart unless-stopped \
-    hazx/hmengine-dns:backend-1.3-r0
+    hazx/hmengine-dns:backend-1.3-r1
 ```
 
 示例使用宿主机网络。跨主机部署时，使用可访问的后端 API 地址。启用高可用集群时，各后端的 Raft 端口也需互通。
@@ -155,14 +157,14 @@ Raft 使用 TLS 1.3 双向证书认证并加密传输，集群信任根由 `inte
 
 ```shell
 bash build.sh
-bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:backend-1.3-r0
+bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:backend-1.3-r1
 ```
 
 参数 | 功能 | 默认值
 ---|---|---
 `--base-image` / `BASE_IMAGE` | 编译和运行基础镜像 | `ubuntu:resolute-20261123`
 `--image-path` / `IMAGE_PATH` | 镜像路径 | `hazx/hmengine-dns`
-`--image-tag` / `IMAGE_TAG` | 组件与版本 tag | `backend-1.3-r0`
+`--image-tag` / `IMAGE_TAG` | 组件与版本 tag | `backend-1.3-r1`
 `--image` / `IMAGE_REF` | 完整镜像引用，拆分为路径与 tag | 按上述两项组合
 `--output` / `OUTPUT_DIR` | 镜像归档导出目录 | 本组件 `build.sh` 同级的 `output/`
 
@@ -175,14 +177,14 @@ bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengi
 
 ```shell
 IMAGE_PATH=${IMAGE_PATH:-hazx/hmengine-dns}
-IMAGE_TAG=${IMAGE_TAG:-backend-1.3-r0}
+IMAGE_TAG=${IMAGE_TAG:-backend-1.3-r1}
 ```
 
 支持 `--image-path`、`--image-tag`，以及对应环境变量；也可使用 `--image` 或 `IMAGE_REF` 指定包含 tag 的完整镜像引用。命令行按出现顺序覆盖环境中的对应配置。
 
-tag 必须符合 `backend-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-backend-1.3-r0-<架构>.tar.gz`。
+tag 必须符合 `backend-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-backend-1.3-r1-<架构>.tar.gz`。
 
-默认版本保持 `1.3-r0`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-backend -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.3-r0"` 显式指定版本。
+默认版本保持 `1.3-r1`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-backend -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.3-r1"` 显式指定版本。
 
 ## 构建依赖镜像
 

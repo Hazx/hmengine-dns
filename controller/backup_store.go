@@ -111,9 +111,12 @@ func loadBackupJob(base, key string, now time.Time) (*backupJob, error) {
 		seen[f.Name] = true
 	}
 	j.state = s
+	s.alignDailySchedule()
 	// 未启用补备份时仅在启动时跳过逾期任务，正常运行中的调度延迟不算漏执行。
 	if s.Settings.Enabled && !s.Settings.CatchUp && s.due() <= now.Unix() {
 		s.advance(now)
+	}
+	if s.Next != j.state.Next || s.RetryAt != j.state.RetryAt {
 		if err := j.commit(s); err != nil {
 			return nil, err
 		}
@@ -242,7 +245,7 @@ func (j *backupJob) storeFileWithRandom(raw []byte, auto bool, now time.Time, ra
 		if _, err := io.ReadFull(random, suffix[:]); err != nil {
 			return f, err
 		}
-		f.Name = fmt.Sprintf("dns-bk-all-%s-%s-%x.json", kind, now.Format("20060102-150405"), suffix)
+		f.Name = fmt.Sprintf("dns-bk-all-%s-%s-%x.json", kind, now.In(time.Local).Format("20060102-150405"), suffix)
 		err := writeBackupAtomic(j.dir, f.Name, raw)
 		if errors.Is(err, os.ErrExist) {
 			continue

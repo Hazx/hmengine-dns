@@ -504,6 +504,12 @@ func (g *Gateway) Handler() http.Handler {
 	}))
 	return mux
 }
+
+// 统一日志和本地日历时间，不依赖宿主机时区或系统时区数据库。
+func init() {
+	time.Local = time.FixedZone("Asia/Shanghai", 8*60*60)
+}
+
 func main() {
 	path := flag.String("config", "config.yaml", "网关配置文件")
 	versionOnly := flag.Bool("version", false, "显示程序版本并退出")

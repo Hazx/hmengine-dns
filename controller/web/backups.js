@@ -37,7 +37,7 @@ function scheduledBackups(node, group, run) {
             <div><input id="backup-every" name="every" type="number" required min="1" max="365">
             <select name="unit" aria-label="周期单位"><option value="hour">小时</option><option value="day">天</option></select></div>
           </div>
-          <label>执行时间<input type="time" name="at" required></label>
+          <label>执行时间（北京时间）<input type="time" name="at" required></label>
           <label>自动备份保留份数<input name="keep" type="number" min="1" max="10000" required></label>
           <label>失败重试次数<input name="retry_count" type="number" min="0" max="10" required></label>
           <label>重试间隔（分钟）<input name="retry_minutes" type="number" min="1" max="1440" required></label>
@@ -61,14 +61,13 @@ function scheduledBackups(node, group, run) {
   const feedback = $(".backup-feedback", schedule), save = $(".primary", form);
   const enabled = fields.namedItem("enabled");
   enabled.disabled = true;
-  let zone = "", running = false;
+  let running = false;
   function updateControls() {
     const hourly = fields.unit.value === "hour";
     fields.namedItem("at").disabled = hourly;
     fields.retry_minutes.disabled = fields.retry_count.value === "0";
-    $(".schedule-hint", form).textContent = (hourly
-      ? "从启用或调整周期时开始计时。"
-      : "执行时间采用控制器时区 " + zone + "。") + "仅自动备份按份数清理，手动备份需自行删除。";
+    $(".schedule-hint", form).textContent = (hourly ? "从启用或调整周期时开始计时。" : "") +
+      "仅自动备份按份数清理，手动备份需自行删除。";
     const busy = pending || running || revision === undefined;
     $("fieldset", form).disabled = busy;
     enabled.disabled = busy;
@@ -88,7 +87,6 @@ function scheduledBackups(node, group, run) {
   form.onchange = edit;
 
   function display(data, saved = false) {
-    zone = data.zone;
     running = data.running;
     if (saved || (!dirty && revision !== data.revision)) {
       for (const [key, value] of Object.entries(data.settings)) {

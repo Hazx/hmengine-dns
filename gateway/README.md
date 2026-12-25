@@ -8,8 +8,8 @@
 
 # 组件版本
 
-- 本组件版本：`1.2-r0`
-- 默认镜像：`hazx/hmengine-dns:gateway-1.2-r0`
+- 本组件版本：`1.2-r1`
+- 默认镜像：`hazx/hmengine-dns:gateway-1.2-r1`
 
 - Go 语言基线：1.24
 - DNS 协议库：`github.com/miekg/dns v1.1.68`
@@ -20,6 +20,8 @@
 
 # 使用镜像
 
+程序和运行镜像统一使用北京时间（UTC+8），无需挂载宿主机时区文件。
+
 复制 `config.example.yaml` 为部署配置，填写后端地址，并将 `internal_password` 配置为与关联后端、控制器相同的随机密码。内部连接密码为 24 至 1024 字节，配置修改后重启生效。
 
 ```shell
@@ -28,7 +30,7 @@ docker run -d \
     -v /path/to/hmengine-dns/config-gateway.yaml:/etc/hmengine-dns/config.yaml:ro \
     --network host \
     --restart unless-stopped \
-    hazx/hmengine-dns:gateway-1.2-r0
+    hazx/hmengine-dns:gateway-1.2-r1
 ```
 
 路径或端口 | 用途
@@ -92,7 +94,7 @@ POST | `/api/cache/clear` | 清理缓存，JSON 字段为 `backend`、`name`、`
 
 ```shell
 bash build.sh
-bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:gateway-1.2-r0
+bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:gateway-1.2-r1
 ```
 
 `BASE_IMAGE`、`IMAGE_PATH`、`IMAGE_TAG`、`IMAGE_REF`、`OUTPUT_DIR` 也可通过环境变量设置，命令行参数优先。归档默认导出至本组件 `build.sh` 同级的 `output/`。构建上下文仅为本目录，其中排除 `output/`。构建支持 amd64、arm64，继承打包节点的大小写 HTTP 代理变量。基础镜像拉取由 Docker 引擎网络配置负责。
@@ -104,14 +106,14 @@ bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengi
 
 ```shell
 IMAGE_PATH=${IMAGE_PATH:-hazx/hmengine-dns}
-IMAGE_TAG=${IMAGE_TAG:-gateway-1.2-r0}
+IMAGE_TAG=${IMAGE_TAG:-gateway-1.2-r1}
 ```
 
 支持 `--image-path`、`--image-tag`，以及对应环境变量；也可使用 `--image` 或 `IMAGE_REF` 指定包含 tag 的完整镜像引用。命令行按出现顺序覆盖环境中的对应配置。
 
-tag 必须符合 `gateway-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-gateway-1.2-r0-<架构>.tar.gz`。
+tag 必须符合 `gateway-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-gateway-1.2-r1-<架构>.tar.gz`。
 
-默认版本保持 `1.2-r0`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-gateway -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.2-r0"` 显式指定版本。
+默认版本保持 `1.2-r1`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-gateway -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.2-r1"` 显式指定版本。
 
 ## 构建依赖镜像
 

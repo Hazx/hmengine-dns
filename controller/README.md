@@ -8,8 +8,8 @@
 
 # 组件版本
 
-- 本组件版本：`1.15-r0`
-- 默认镜像：`hazx/hmengine-dns:controller-1.15-r0`
+- 本组件版本：`1.15-r1`
+- 默认镜像：`hazx/hmengine-dns:controller-1.15-r1`
 
 - Go 语言基线：1.24
 - DNS 协议库：`github.com/miekg/dns v1.1.68`，用于解析诊断
@@ -21,6 +21,8 @@
 
 # 使用镜像
 
+程序和运行镜像统一使用北京时间（UTC+8），无需挂载宿主机时区文件。
+
 复制 `config.example.yaml` 为部署配置，填写所有后端和网关的名称、API 地址，设置与这些节点一致的 `internal_password`，并通过 `admin_password` 配置内置管理员的登录密码。后端名称需与后端自身 `name` 一致，便于 master 发现和连接。
 
 ```shell
@@ -28,10 +30,9 @@ docker run -d \
     --name dns-controller-1 \
     -v /path/to/hmengine-dns/config-controller.yaml:/etc/hmengine-dns/config.yaml:ro \
     -v /path/to/hmengine-dns/data-controller:/var/lib/hmengine-dns \
-    -e TZ=Asia/Shanghai \
     --network host \
     --restart unless-stopped \
-    hazx/hmengine-dns:controller-1.15-r0
+    hazx/hmengine-dns:controller-1.15-r1
 ```
 
 默认通过 `http://服务器地址:8080` 登录。需要 HTTPS 时配置 `http.cert`、`http.key` 并挂载相应文件。
@@ -107,7 +108,7 @@ users: []
 ```shell
 docker run --rm \
     -e HM_DNS_PASSWORD=替换为至少12字符的密码 \
-    hazx/hmengine-dns:controller-1.15-r0 -hash-password
+    hazx/hmengine-dns:controller-1.15-r1 -hash-password
 ```
 
 将结果填入用户的 `password_hash`，不同时设置 `password_env`。登录使用 HttpOnly、SameSite=Strict 会话 Cookie，HTTPS 下增加 Secure。服务端检查角色，修改请求执行来源和内容类型检查。
@@ -116,13 +117,13 @@ docker run --rm \
 
 # 全局备份与定时备份
 
-管理员在「备份与恢复」中选择管理对象，启用定时备份并保存设置。按小时从启用或修改周期的时刻起算。按天首次在下一个指定时刻执行，之后每隔指定天数执行一次。执行时间使用控制器时区，示例设置为上海时间。页面中的历史时间和下次执行时间按浏览器时区显示。
+管理员在「备份与恢复」中选择管理对象，启用定时备份并保存设置。按小时从启用或修改周期的时刻起算。按天首次在下一个指定时刻执行，之后每隔指定天数执行一次。备份调度、文件名、管理页面的时间显示和记录到期时间输入均使用北京时间（UTC+8）。
 
 参数 | 默认值 | 可选范围
 ---|---|---
 启用定时备份 | 关闭 | 关闭后保留设置和已有文件
 备份周期 | 每 1 天 | 每 1 至 365 小时或天
-执行时间 | `02:00` | 按天执行时使用，24 小时制
+执行时间（北京时间） | `02:00` | 按天执行时使用，24 小时制
 自动备份保留份数 | 30 | 1 至 10000
 失败重试次数 | 3 | 0 至 10，0 表示不重试
 重试间隔 | 10 分钟 | 1 至 1440 分钟
@@ -168,10 +169,10 @@ docker run --rm \
 
 ```shell
 bash build.sh
-bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:controller-1.15-r0
+bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:controller-1.15-r1
 ```
 
-支持 `--base-image`、`--image-path`、`--image-tag`、`--image`、`--output`，以及对应的 `BASE_IMAGE`、`IMAGE_PATH`、`IMAGE_TAG`、`IMAGE_REF`、`OUTPUT_DIR` 环境变量。默认镜像为 `hazx/hmengine-dns:controller-1.15-r0`，归档默认导出至本组件 `build.sh` 同级的 `output/`。Docker 上下文只使用本目录，其中排除 `output/`。
+支持 `--base-image`、`--image-path`、`--image-tag`、`--image`、`--output`，以及对应的 `BASE_IMAGE`、`IMAGE_PATH`、`IMAGE_TAG`、`IMAGE_REF`、`OUTPUT_DIR` 环境变量。默认镜像为 `hazx/hmengine-dns:controller-1.15-r1`，归档默认导出至本组件 `build.sh` 同级的 `output/`。Docker 上下文只使用本目录，其中排除 `output/`。
 
 构建阶段继承打包节点的大小写 HTTP 代理环境变量；基础镜像拉取由 Docker daemon/BuildKit 配置控制，构建代理不自动进入运行容器。
 
@@ -182,14 +183,14 @@ bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengi
 
 ```shell
 IMAGE_PATH=${IMAGE_PATH:-hazx/hmengine-dns}
-IMAGE_TAG=${IMAGE_TAG:-controller-1.15-r0}
+IMAGE_TAG=${IMAGE_TAG:-controller-1.15-r1}
 ```
 
 支持 `--image-path`、`--image-tag`，以及对应环境变量；也可使用 `--image` 或 `IMAGE_REF` 指定包含 tag 的完整镜像引用。命令行按出现顺序覆盖环境中的对应配置。
 
-tag 必须符合 `controller-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-controller-1.15-r0-<架构>.tar.gz`。
+tag 必须符合 `controller-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-controller-1.15-r1-<架构>.tar.gz`。
 
-默认版本保持 `1.15-r0`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-controller -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.15-r0"` 显式指定版本。
+默认版本保持 `1.15-r1`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-controller -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.15-r1"` 显式指定版本。
 
 ## 构建依赖镜像
 

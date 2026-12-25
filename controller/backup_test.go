@@ -32,7 +32,7 @@ func backupPayload(t *testing.T) []byte {
 func TestGlobalBackupNamesAndCollisions(t *testing.T) {
 	dir := t.TempDir()
 	key := model.Hash("names")
-	now := time.Date(2026, 12, 24, 2, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 12, 23, 18, 0, 0, 0, time.UTC)
 	j, err := loadBackupJob(dir, key, now)
 	if err != nil {
 		t.Fatal(err)
@@ -80,6 +80,74 @@ func TestGlobalBackupNamesAndCollisions(t *testing.T) {
 		if got, err := reloaded.file(f.Name, "test", false); err != nil || !bytes.Equal(got, raw) {
 			t.Fatal("新旧备份读取失败", f.Name, err)
 		}
+	}
+}
+
+func TestBeijingSchedule(t *testing.T) {
+	s := defaultBackupSettings()
+	s.Enabled = true
+	// 同一瞬间从不同时区传入，均在北京时间元旦 02:00 执行。
+	due := time.Date(2026, 12, 31, 18, 0, 0, 0, time.UTC)
+	for _, zone := range []*time.Location{time.UTC, time.FixedZone("west", -8*3600), time.FixedZone("east", 9*3600)} {
+		now := due.In(zone)
+		if s.first(now.Add(-time.Second)) != due.Unix() || s.first(now) != due.Add(24*time.Hour).Unix() {
+			t.Fatal("北京时间跨年调度错误", zone)
+		}
+	}
+}
+
+func TestBackupScheduleMigration(t *testing.T) {
+	utc := time.Date(2027, 1, 1, 2, 0, 0, 0, time.UTC)
+	local := utc.Add(-8 * time.Hour)
+	late := local.Add(2 * time.Hour)
+	for _, tc := range []struct {
+		name, unit, at  string
+		every           int
+		next, now, want time.Time
+		catchUp, retry  bool
+	}{
+		{"utc", "day", "02:00", 1, utc, local.Add(-time.Hour), local, false, false},
+		{"skip", "day", "02:00", 1, utc, late, local.Add(24 * time.Hour), false, false},
+		{"catchUp", "day", "02:00", 1, utc, late, local, true, false},
+		{"retry", "day", "02:00", 1, utc, utc.Add(time.Minute), local, false, true},
+		{"hour", "hour", "02:00", 6, utc, late, utc, false, false},
+		{"aligned", "day", "02:00", 2, local, local.Add(-time.Hour), local, false, false},
+		{"multiDay", "day", "02:00", 3, utc, late, local.Add(72 * time.Hour), false, false},
+		{"evening", "day", "23:00", 3, utc.Add(21 * time.Hour), late, local.Add(21 * time.Hour), false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base, key := t.TempDir(), model.Hash(tc.name)
+			j, err := loadBackupJob(base, key, tc.now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := j.state
+			s.Settings.Enabled, s.Settings.CatchUp = true, tc.catchUp
+			s.Settings.Unit, s.Settings.At, s.Settings.Every = tc.unit, tc.at, tc.every
+			s.Next, s.Last, s.Revision = tc.next.Unix(), local.Add(-time.Hour).Unix(), 4
+			if tc.retry {
+				s.RetryAt, s.Retries = tc.now.Add(time.Minute).Unix(), 1
+			}
+			if err := j.commit(s); err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < 2; i++ {
+				got, err := loadBackupJob(base, key, tc.now)
+				if err != nil {
+					t.Fatal(err)
+				}
+				b := got.state
+				if b.Next != tc.want.Unix() || b.Settings != s.Settings || b.Last != s.Last || b.Revision != s.Revision ||
+					b.RetryAt != s.RetryAt || b.Retries != s.Retries || got.start(true, tc.now) != tc.catchUp {
+					t.Fatal("调度或历史不符", b)
+				}
+			}
+			var disk backupState
+			raw, err := os.ReadFile(filepath.Join(j.dir, backupIndex))
+			if err != nil || json.Unmarshal(raw, &disk) != nil || disk.Next != tc.want.Unix() {
+				t.Fatal("执行时间未持久化", err, disk.Next)
+			}
+		})
 	}
 }
 

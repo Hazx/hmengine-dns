@@ -1,5 +1,5 @@
 ARG BASE_IMAGE=ubuntu:resolute-20261123
-ARG VERSION=1.2-r0
+ARG VERSION=1.2-r1
 FROM ${BASE_IMAGE} AS build
 RUN --mount=type=bind,source=apt-mirror.sh,target=/tmp/apt-mirror.sh \
     sh /tmp/apt-mirror.sh \
@@ -16,10 +16,13 @@ COPY . .
 ARG VERSION
 RUN go build -trimpath -ldflags="-s -w -X main.Version=${VERSION}" -o /out/hmengine-dns-gateway  .
 FROM ${BASE_IMAGE}
+ENV TZ=Asia/Shanghai
 RUN --mount=type=bind,source=apt-mirror.sh,target=/tmp/apt-mirror.sh \
     sh /tmp/apt-mirror.sh \
     && apt-get update -o APT::Update::Error-Mode=any \
-    && apt-get install -y --no-install-recommends ca-certificates tzdata \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates tzdata \
+    && ln -snf /usr/share/zoneinfo/Asia/Shanghai /etc/localtime \
+    && echo Asia/Shanghai > /etc/timezone \
     && rm -rf /var/lib/apt/lists/*
 ARG VERSION
 LABEL org.opencontainers.image.title="HMengine-DNS gateway" org.opencontainers.image.version="${VERSION}"
