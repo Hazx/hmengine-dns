@@ -52,12 +52,19 @@ type Config struct {
 	LatencyThreshold   float64             `yaml:"latency_alert_ms"`
 }
 type Sample struct {
-	Time      time.Time      `json:"time"`
-	Metrics   map[string]any `json:"metrics,omitempty"`
-	Status    map[string]any `json:"status,omitempty"`
-	Error     string         `json:"error,omitempty"`
-	QPS       float64        `json:"qps"`
-	ErrorRate float64        `json:"error_rate"`
+	Time             time.Time      `json:"time"`
+	Metrics          map[string]any `json:"metrics,omitempty"`
+	Status           map[string]any `json:"status,omitempty"`
+	Error            string         `json:"error,omitempty"`
+	RateMissing      bool           `json:"rate_missing,omitempty"`
+	ErrorRateMissing bool           `json:"error_rate_missing,omitempty"`
+	HitPercent       *float64       `json:"hit_percent,omitempty"`
+	P95              *float64       `json:"p95_ms,omitempty"`
+	Overflow         *float64       `json:"p95_over_ms,omitempty"`
+	elapsed          float64
+	requests         float64
+	QPS              float64 `json:"qps"`
+	ErrorRate        float64 `json:"error_rate"`
 }
 type session struct {
 	User    string
@@ -93,7 +100,9 @@ type Controller struct {
 	attempts           map[string]attempt
 	history            map[string][]Sample
 	events             []map[string]any
-	alerts             map[string]bool
+	alerts             map[alertKey]any
+	histograms         map[string]latencyHistogram
+	observedClusters   map[string]string
 }
 
 func New(c Config) (*Controller, error) {
@@ -643,6 +652,9 @@ func (c *Controller) CollectOnce(ctx context.Context) {
 				code, raw, e := c.call(ctx, n, "GET", "/api/metrics", nil, nil)
 				if e == nil && code == 200 {
 					e = json.Unmarshal(raw, &sample.Metrics)
+					if _, ok := sample.Metrics["requests"].(float64); e == nil && !ok {
+						e = errors.New("指标缺少请求数")
+					}
 				} else if e == nil {
 					e = fmt.Errorf("指标 HTTP %d", code)
 				}
@@ -650,52 +662,20 @@ func (c *Controller) CollectOnce(ctx context.Context) {
 					sample.Error = e.Error()
 				}
 				code, raw, e = c.call(ctx, n, "GET", "/api/status", nil, nil)
-				if e == nil && code == 200 {
-					_ = json.Unmarshal(raw, &sample.Status)
-				} else if sample.Error == "" {
-					sample.Error = "节点状态采集失败"
+				if e != nil || code != 200 || json.Unmarshal(raw, &sample.Status) != nil || sample.Status == nil {
+					if sample.Error == "" {
+						sample.Error = "节点状态采集失败"
+					}
+					sample.Status = nil
+				} else if name, ok := sample.Status["name"]; ok && name != n.Name {
+					sample.Error = "节点身份与纳管配置不一致"
+					sample.Status = nil
 				}
+				histogram := readHistogram(sample.Metrics)
 				c.metricsMu.Lock()
 				defer c.metricsMu.Unlock()
 				hist := c.history[n.Name]
-				if len(hist) > 0 {
-					prev := hist[len(hist)-1]
-					if sample.Error == "" && prev.Error == "" {
-						count, _ := sample.Metrics["requests"].(float64)
-						old, _ := prev.Metrics["requests"].(float64)
-						failed, _ := sample.Metrics["errors"].(float64)
-						oldFailed, _ := prev.Metrics["errors"].(float64)
-						delta := count - old
-						elapsed := sample.Time.Sub(prev.Time).Seconds()
-						if delta >= 0 && elapsed > 0 {
-							sample.QPS = delta / elapsed
-							if delta > 0 && failed >= oldFailed {
-								sample.ErrorRate = (failed - oldFailed) / delta
-							}
-						}
-					}
-					if fmt.Sprint(prev.Status["master"]) != fmt.Sprint(sample.Status["master"]) && sample.Status["master"] != nil {
-						c.event(n.Name, "master_change", sample.Status["master"])
-					}
-				}
-				c.alert(n.Name, "collect_error", sample.Error != "", sample.Error)
-				c.alert(n.Name, "dns_error_rate", sample.Error == "" && sample.ErrorRate > c.Config.ErrorThreshold, sample.ErrorRate)
-				latencyValue, latencyAvailable := sample.Metrics["p95_ms_upper_bound"]
-				latency, finite := latencyValue.(float64)
-				requests, _ := sample.Metrics["requests"].(float64)
-				c.alert(n.Name, "dns_latency", sample.Error == "" && latencyAvailable && ((finite && latency > c.Config.LatencyThreshold) || (!finite && requests > 0)), sample.Metrics["p95_ms_upper_bound"])
-				if backs, ok := sample.Status["backends"].([]any); ok {
-					healthy := false
-					for _, raw := range backs {
-						h, _ := raw.(map[string]any)
-						name, _ := h["name"].(string)
-						good, _ := h["healthy"].(bool)
-						healthy = healthy || good
-						c.alert(n.Name, "backend_unhealthy/"+name, !good, h["error"])
-					}
-					c.alert(n.Name, "stale_cache_mode", len(backs) > 0 && !healthy, "所有后端心跳不健康")
-				}
-				c.alert(n.Name, "audit_transfer", sample.Status["audit_error"] != nil, sample.Status["audit_error"])
+				c.measure(n.Name, &sample, hist, histogram)
 				cut := sample.Time.Add(-c.Config.Retention)
 				start := 0
 				for start < len(hist) && hist[start].Time.Before(cut) {
@@ -713,46 +693,7 @@ func (c *Controller) CollectOnce(ctx context.Context) {
 	wg.Wait()
 	c.metricsMu.Lock()
 	defer c.metricsMu.Unlock()
-	maxRevision := map[string]float64{}
-	for _, node := range c.Config.Backends {
-		hist := c.history[node.Name]
-		if len(hist) == 0 {
-			continue
-		}
-		s := hist[len(hist)-1]
-		cluster, _ := s.Status["cluster_id"].(string)
-		revision, _ := s.Status["revision"].(float64)
-		if cluster != "" && revision > maxRevision[cluster] {
-			maxRevision[cluster] = revision
-		}
-	}
-	for _, node := range c.Config.Backends {
-		hist := c.history[node.Name]
-		if len(hist) == 0 {
-			continue
-		}
-		s := hist[len(hist)-1]
-		cluster, _ := s.Status["cluster_id"].(string)
-		revision, _ := s.Status["revision"].(float64)
-		c.alert(node.Name, "replication_lag", cluster != "" && s.Error == "" && revision < maxRevision[cluster], map[string]any{"revision": revision, "observed_max": maxRevision[cluster]})
-	}
-}
-func (c *Controller) alert(node, kind string, on bool, value any) {
-	if c.alerts == nil {
-		c.alerts = map[string]bool{}
-	}
-	key := node + "/" + kind
-	if on && !c.alerts[key] {
-		c.event(node, kind, value)
-	}
-	if !on && c.alerts[key] {
-		c.event(node, kind+"_recovered", nil)
-	}
-	if on {
-		c.alerts[key] = true
-	} else {
-		delete(c.alerts, key)
-	}
+	c.clusterAlerts()
 }
 func (c *Controller) event(node, kind string, value any) {
 	c.events = append(c.events, map[string]any{"time": time.Now(), "node": node, "kind": kind, "value": value})

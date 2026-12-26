@@ -4,7 +4,7 @@ set -euo pipefail
 # 镜像路径和 tag 配置；版本仅在用户明确要求时更新。
 component=controller
 IMAGE_PATH=${IMAGE_PATH:-hazx/hmengine-dns}
-IMAGE_TAG=${IMAGE_TAG:-controller-1.16-r0}
+IMAGE_TAG=${IMAGE_TAG:-controller-1.17-r0}
 BASE_IMAGE=${BASE_IMAGE:-ubuntu:resolute-20261123}
 project_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 OUTPUT_DIR=${OUTPUT_DIR:-${project_dir}/output}
@@ -36,7 +36,7 @@ while (($#)); do
 done
 [[ -n "$BASE_IMAGE" && -n "$IMAGE_PATH" && -n "$OUTPUT_DIR" ]] || die "构建参数不能为空"
 [[ ! $IMAGE_PATH =~ [[:space:]@] ]] || die "镜像路径包含无效字符"
-[[ $IMAGE_TAG =~ ^${component}-[0-9]+\.[0-9]+-r[0-9]+$ ]] || die "tag 必须为 ${component}-大版本号.小版本号-r修订版本号，例如 ${component}-1.16-r0"
+[[ $IMAGE_TAG =~ ^${component}-[0-9]+\.[0-9]+-r[0-9]+$ ]] || die "tag 必须为 ${component}-大版本号.小版本号-r修订版本号，例如 ${component}-1.17-r0"
 version=${IMAGE_TAG#${component}-}
 IMAGE_REF="${IMAGE_PATH}:${IMAGE_TAG}"
 for tool in docker gzip mktemp; do command -v "$tool" >/dev/null || die "缺少工具：$tool"; done

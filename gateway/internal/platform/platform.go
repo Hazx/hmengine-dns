@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"sort"
 	"sync/atomic"
 	"time"
 
@@ -130,6 +131,15 @@ func Serve(c HTTPConfig, h http.Handler) (*http.Server, error) {
 	return s, nil
 }
 
+var processStart = time.Now()
+
+// 每个请求只更新一个细分桶。读取时合并为原有八桶，兼容已有监控。
+var latencyMicros = [...]int64{
+	50, 100, 250, 500, 750, 1000, 2000, 3000, 5000, 7500, 10000, 15000, 20000, 25000, 35000, 50000, 75000, 100000,
+	125000, 150000, 175000, 200000, 225000, 250000, 275000, 300000, 350000, 400000, 450000, 500000,
+	600000, 750000, 1000000, 1500000, 2000000, 3000000, 5000000, 10000000,
+}
+
 type Metrics struct {
 	Requests  atomic.Uint64
 	Errors    atomic.Uint64
@@ -137,42 +147,55 @@ type Metrics struct {
 	Hits      atomic.Uint64
 	Stale     atomic.Uint64
 	Inflight  atomic.Int64
-	buckets   [8]atomic.Uint64
+	buckets   [len(latencyMicros) + 1]atomic.Uint64
 	micros    atomic.Uint64
 }
 
 func (m *Metrics) Observe(start time.Time) {
-	elapsed := time.Since(start).Microseconds()
+	m.observeMicros(time.Since(start).Microseconds())
+}
+func (m *Metrics) observeMicros(elapsed int64) {
 	m.micros.Add(uint64(elapsed))
-	i := 0
-	for i < 7 && elapsed > int64([]int{1, 5, 10, 25, 50, 100, 500}[i])*1000 {
-		i++
-	}
+	i := sort.Search(len(latencyMicros), func(i int) bool { return latencyMicros[i] >= elapsed })
 	m.buckets[i].Add(1)
 }
 func (m *Metrics) Snapshot() map[string]any {
-	b := make([]uint64, 8)
+	bounds := []int64{1000, 5000, 10000, 25000, 50000, 100000, 500000}
+	b := make([]uint64, len(bounds)+1)
+	detail := make([]uint64, len(m.buckets))
 	var n uint64
-	for i := range b {
-		b[i] = m.buckets[i].Load()
-		n += b[i]
+	j := 0
+	for i := range detail {
+		detail[i] = m.buckets[i].Load()
+		n += detail[i]
+		b[j] += detail[i]
+		if j < len(bounds) && latencyMicros[i] == bounds[j] {
+			j++
+		}
 	}
 	q := func(p float64) any {
-		var s uint64
-		for i, v := range b {
-			s += v
-			if n > 0 && float64(s) >= float64(n)*p {
-				if i == 7 {
+		var sum uint64
+		for i, v := range detail {
+			sum += v
+			if n > 0 && float64(sum) >= float64(n)*p {
+				if i == len(latencyMicros) {
 					return nil
 				}
-				return []int{1, 5, 10, 25, 50, 100, 500}[i]
+				return float64(latencyMicros[i]) / 1000
 			}
 		}
-		return 0
+		return nil
 	}
 	var average float64
 	if n > 0 {
 		average = float64(m.micros.Load()) / float64(n) / 1000
 	}
-	return map[string]any{"requests": m.Requests.Load(), "errors": m.Errors.Load(), "forwarded": m.Forwarded.Load(), "cache_hits": m.Hits.Load(), "stale": m.Stale.Load(), "inflight": m.Inflight.Load(), "latency_buckets": b, "latency_upper_bounds_ms": []any{1, 5, 10, 25, 50, 100, 500, nil}, "average_ms": average, "p95_ms_upper_bound": q(.95), "p99_ms_upper_bound": q(.99)}
+	return map[string]any{
+		"requests": m.Requests.Load(), "errors": m.Errors.Load(), "forwarded": m.Forwarded.Load(),
+		"cache_hits": m.Hits.Load(), "stale": m.Stale.Load(), "inflight": m.Inflight.Load(),
+		"latency_buckets": b, "latency_upper_bounds_ms": []any{1, 5, 10, 25, 50, 100, 500, nil},
+		"latency_counts": detail, "latency_bounds_us": latencyMicros,
+		"average_ms": average, "p95_ms_upper_bound": q(.95), "p99_ms_upper_bound": q(.99),
+		"started_at": processStart, "uptime_seconds": int64(time.Since(processStart) / time.Second),
+	}
 }

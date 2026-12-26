@@ -128,6 +128,9 @@ func (c *Controller) backupJob(key string, now time.Time) (*backupJob, error) {
 		return nil, err
 	}
 	m.jobs[key] = j
+	if j.state.Settings.Enabled && j.state.LastAuto && j.state.LastError != "" {
+		c.backupAlert(key, true, false)
+	}
 	return j, nil
 }
 
@@ -208,7 +211,23 @@ func (c *Controller) executeBackup(ctx context.Context, j *backupJob, auto bool,
 	if err == nil {
 		f, err = j.storeFile(raw, auto, time.Now())
 	}
-	return j.finish(f, err, auto, actor, time.Now())
+	err = j.finish(f, err, auto, actor, time.Now())
+	if auto {
+		c.backupAlert(key, err != nil, err == nil)
+	}
+	return err
+}
+
+// 只对外提供失败状态，不暴露存储路径或原始错误。
+func (c *Controller) backupAlert(key string, failed, success bool) {
+	c.metricsMu.Lock()
+	defer c.metricsMu.Unlock()
+	node := "控制器 · " + key
+	_, wasFailed := c.alerts[alertKey{node, "backup_failed"}]
+	c.alert(node, "backup_failed", failed, nil)
+	if success && !wasFailed {
+		c.event(node, "backup_ok", nil)
+	}
 }
 
 func (j *backupJob) finish(f backupFile, err error, auto bool, actor string, now time.Time) error {
@@ -279,7 +298,11 @@ func (c *Controller) runBackups(ctx context.Context) {
 	for {
 		now := time.Now()
 		if !reload.IsZero() && !now.Before(reload) {
-			if err := c.loadSchedules(now); err != nil {
+			err := c.loadSchedules(now)
+			c.metricsMu.Lock()
+			c.alert("控制器", "schedule_error", err != nil, nil)
+			c.metricsMu.Unlock()
+			if err != nil {
 				log.Printf("加载定时备份失败：%v", err)
 				reload = now.Add(time.Minute)
 			} else {

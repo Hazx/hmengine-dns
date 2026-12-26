@@ -219,7 +219,7 @@ func TestMetricSnapshotsDuringCollection(t *testing.T) {
 			c.CollectOnce(context.Background())
 		}
 	}()
-	for _, path := range []string{"/api/history", "/api/summary", "/api/trend?node=backend-1", "/api/trend?all=1", "/api/nodes"} {
+	for _, path := range []string{"/api/history", "/api/summary", "/api/trend?node=backend-1", "/api/trend?all=1", "/api/trend?all=1&window=1h", "/api/nodes"} {
 		workers.Add(1)
 		go func(path string) {
 			defer workers.Done()

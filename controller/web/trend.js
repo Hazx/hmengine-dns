@@ -36,21 +36,25 @@ function trendSample(points, time, tolerance, interval) {
   let lo = 0, hi = points.length;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    if (points[mid].time < time) lo = mid + 1;
+    if (points[mid].t < time) lo = mid + 1;
     else hi = mid;
   }
   const left = points[lo - 1], right = points[lo];
   if (right?.break_before && left) tolerance = Math.min(tolerance, interval / 2);
-  const point = !right || (left && time - left.time < right.time - time) ? left : right;
-  if (!point || point.error || Math.abs(point.time - time) > tolerance) return;
+  const point = !right || (left && time - left.t < right.t - time) ? left : right;
+  if (!point || point.missing || Math.abs(point.t - time) > tolerance) return;
   return point;
 }
 
-function createTrendChart(nodes) {
+function createTrendChart(nodes, kind, title, unit, selector) {
+  const preference = trendPreference + (kind === "qps" ? "" : "." + kind);
+  const percent = kind === "hit";
+  const format = value => !Number.isFinite(value) ? "—" :
+    (value > 0 && value < 0.001 ? "<0.001" : trendRate.format(value)) + (percent ? "%" : "");
   const range = el("span", "", "trend-range");
-  const root = panel("请求速率趋势", [range]);
+  const root = panel(title, selector ? [range, selector] : []);
   root.classList.add("trend-panel");
-  $("h2", root).append(el("small", "次/秒"));
+  $("h2", root).append(el("small", unit));
   const plot = el("div", undefined, "trend-plot");
   const canvas = el("canvas", undefined, "chart");
   canvas.setAttribute("role", "img");
@@ -62,20 +66,44 @@ function createTrendChart(nodes) {
   const legend = el("div", undefined, "trend-legend");
   legend.setAttribute("role", "group");
   legend.setAttribute("aria-label", "显示或隐藏节点曲线");
-  root.append(plot, legend);
+  const stats = el("div", undefined, "trend-tip trend-stats");
+  stats.hidden = true;
+  root.append(plot, legend, stats);
+  let highlighted;
+  function highlight(line) {
+    highlighted = line;
+    stats.hidden = !line;
+    draw();
+  }
+  function showStats(line) {
+    const data = line.stats;
+    stats.replaceChildren(el("strong", line.name + " · " + unit));
+    for (const [label, value] of [
+      ["当前", format(data.current)], ["平均", format(data.average)], ["峰值", format(data.peak)],
+      ["峰值时间", data.peak_time ? beijingTime(new Date(data.peak_time)) : "—"],
+    ]) {
+      const row = el("div");
+      row.append(el("span", label), el("b", value));
+      stats.append(row);
+    }
+    stats.hidden = false;
+    const rect = line.item.getBoundingClientRect(), box = root.getBoundingClientRect();
+    stats.style.left = Math.max(6, Math.min(root.clientWidth - stats.offsetWidth - 6, rect.left - box.left + (rect.width - stats.offsetWidth) / 2)) + "px";
+    stats.style.top = Math.max(5, rect.top - box.top - stats.offsetHeight - 6) + "px";
+  }
 
   let hidden = new Set();
   try {
-    const saved = JSON.parse(localStorage.getItem(trendPreference));
+    const saved = JSON.parse(localStorage.getItem(preference));
     if (Array.isArray(saved)) hidden = new Set(saved);
   } catch {}
-  const lines = nodes.map(({name}, index) => {
+  const lines = nodes.map(({name, colorIndex: index}) => {
     const color = trendColors[index] || `hsl(${(index * 137.508) % 360} 57% 46%)`;
     const item = button(name, () => {
       if (hidden.has(name)) hidden.delete(name);
       else hidden.add(name);
       item.setAttribute("aria-pressed", String(!hidden.has(name)));
-      try { localStorage.setItem(trendPreference, JSON.stringify([...hidden])); } catch {}
+      try { localStorage.setItem(preference, JSON.stringify([...hidden])); } catch {}
       draw();
     }, "plain");
     item.style.setProperty("--line", color);
@@ -85,20 +113,22 @@ function createTrendChart(nodes) {
     row.style.setProperty("--line", color);
     const value = el("b");
     row.append(el("span", name), value);
-    return {name, color, points: [], row, value};
+    const line = {name, color, points: [], row, value, item, stats: {}};
+    item.onpointerenter = item.onfocus = () => highlight(line);
+    item.onpointerleave = item.onblur = () => highlight(undefined);
+    return line;
   });
 
   let start, end, interval, bounds, pointer, frame;
   function update(data) {
-    start = Infinity;
-    end = -Infinity;
-    interval = data.interval_ms || 10000;
+    start = data.start;
+    end = data.end;
+    interval = data.interval_ms;
     for (const line of lines) {
-      line.points = (data.series[line.name] || []).map(p => ({...p, time: Date.parse(p.time)}));
+      line.stats = data.charts[kind][line.name] || {};
+      line.points = line.stats.points || [];
       if (!line.points.length) continue;
-      const first = line.points[0].time, last = line.points.at(-1).time;
-      start = Math.min(start, first);
-      end = Math.max(end, last);
+      const first = line.points[0].t, last = line.points.at(-1).t;
       // 降采样保留各桶的实际峰值时间，允许相邻节点的代表点略有偏移。
       line.tolerance = Math.max(interval, (last - first) / Math.max(1, line.points.length - 1)) * 0.95;
     }
@@ -115,6 +145,7 @@ function createTrendChart(nodes) {
   function draw() {
     const w = canvas.clientWidth, h = canvas.clientHeight;
     if (!w || !h) return;
+    if (highlighted) showStats(highlighted);
     const dpr = window.devicePixelRatio || 1;
     canvas.width = Math.round(w * dpr);
     canvas.height = Math.round(h * dpr);
@@ -126,7 +157,7 @@ function createTrendChart(nodes) {
     const visible = lines.filter(line => !hidden.has(line.name));
     let peak = -1;
     for (const line of visible) {
-      for (const p of line.points) if (!p.error) peak = Math.max(peak, p.qps);
+      for (const p of line.points) if (!p.missing) peak = Math.max(peak, p.v ?? 0);
     }
     if (peak < 0) {
       bounds = undefined;
@@ -137,8 +168,8 @@ function createTrendChart(nodes) {
       canvas.setAttribute("aria-label", message);
       return;
     }
-    canvas.setAttribute("aria-label", "请求速率（次/秒） " + visible.map(l => l.name).join("、"));
-    const {labels, max} = trendScale(peak);
+    canvas.setAttribute("aria-label", title + "（" + unit + "） " + visible.map(l => l.name).join("、"));
+    const {labels, max} = percent ? {labels: ["0", "25", "50", "75", "100"], max: 100} : trendScale(peak);
     const left = Math.ceil(Math.max(...labels.map(label => ctx.measureText(label).width))) + 16;
     const right = w - 7, top = 10, bottom = h - 30;
     const x = t => left + (right - left) * (t - start) / (end - start);
@@ -176,17 +207,18 @@ function createTrendChart(nodes) {
     ctx.lineWidth = 1.2;
     ctx.lineJoin = ctx.lineCap = "round";
     for (const line of visible) {
+      ctx.globalAlpha = highlighted && !hidden.has(highlighted.name) && highlighted !== line ? 0.16 : 1;
       ctx.strokeStyle = ctx.fillStyle = line.color;
       ctx.beginPath();
       let connected = false;
       for (const [i, p] of line.points.entries()) {
-        if (p.error) { connected = false; continue; }
-        const px = x(p.time), py = y(p.qps);
+        if (p.missing) { connected = false; continue; }
+        const px = x(p.t), py = y(p.v ?? 0);
         if (connected && !p.break_before) ctx.lineTo(px, py);
         else {
           ctx.moveTo(px, py);
           const next = line.points[i + 1];
-          if (!next || next.error || next.break_before) ctx.arc(px, py, 1.4, 0, 2 * Math.PI);
+          if (!next || next.missing || next.break_before) ctx.arc(px, py, 1.4, 0, 2 * Math.PI);
         }
         connected = true;
       }
@@ -205,10 +237,10 @@ function createTrendChart(nodes) {
     const time = start + (pointer.x - left) / (right - left) * (end - start);
     guide.style.left = pointer.x + "px";
     guide.hidden = tip.hidden = false;
-    tipTitle.textContent = beijingTime(new Date(time)) + " · 次/秒";
+    tipTitle.textContent = beijingTime(new Date(time)) + " · " + unit;
     for (const line of visible) {
       const p = trendSample(line.points, time, line.tolerance, interval);
-      const value = p ? (p.qps > 0 && p.qps < 0.001 ? "<0.001" : trendRate.format(p.qps)) : "—";
+      const value = p ? format(p.v ?? 0) : "—";
       if (line.value.textContent !== value) line.value.textContent = value;
     }
     const width = tip.offsetWidth;

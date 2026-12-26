@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"sort"
 	"strconv"
 	"time"
 
@@ -30,8 +31,18 @@ func (c *Controller) summaryResponse(w http.ResponseWriter, r *http.Request, _ s
 	}
 	start := max(0, len(c.events)-10)
 	events := append([]map[string]any{}, c.events[start:]...)
+	alerts := make([]activeAlert, 0, len(c.alerts))
+	for key, value := range c.alerts {
+		alerts = append(alerts, activeAlert{key, value})
+	}
 	c.metricsMu.RUnlock()
-	platform.JSON(w, http.StatusOK, map[string]any{"latest": latest, "events": events, "cache_window": c.cacheWindowSummary(latest, time.Now())})
+	sort.Slice(alerts, func(i, j int) bool {
+		if alerts[i].Node == alerts[j].Node {
+			return alerts[i].Kind < alerts[j].Kind
+		}
+		return alerts[i].Node < alerts[j].Node
+	})
+	platform.JSON(w, http.StatusOK, map[string]any{"latest": latest, "events": events, "alerts": alerts, "cache_window": c.cacheWindowSummary(latest, time.Now())})
 }
 
 type trendPoint struct {
@@ -82,6 +93,19 @@ func (c *Controller) trendResponse(w http.ResponseWriter, r *http.Request, _ ses
 	}
 	if from.After(to) {
 		http.Error(w, "from 不能晚于 to", http.StatusBadRequest)
+		return
+	}
+	if query.Has("window") {
+		if !all || query.Has("from") || query.Has("to") {
+			http.Error(w, "window 仅支持全部节点的实时趋势", 400)
+			return
+		}
+		duration, err := time.ParseDuration(query.Get("window"))
+		if err != nil || duration <= 0 {
+			http.Error(w, "无效的时间范围", 400)
+			return
+		}
+		c.dashboardResponse(w, r, to, min(duration, c.Config.Retention), limit)
 		return
 	}
 	if all {

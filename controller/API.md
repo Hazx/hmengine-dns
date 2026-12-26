@@ -8,7 +8,7 @@
 
 接口 | 用途
 ---|---
-`GET /api/summary` | 最新样本 `latest`、最多 10 条最近事件 `events`，以及缓存滚动窗口汇总 `cache_window`
+`GET /api/summary` | 最新样本 `latest`、当前告警 `alerts`、最多 10 条最近事件 `events`，以及缓存滚动窗口汇总 `cache_window`
 `GET /api/trend` | 单个或全部节点的请求速率趋势，不包含每个历史样本的完整指标和节点状态
 `GET /api/history` | 完整保留窗口内的样本及事件；兼容完整历史读取，管理页面使用上述轻量接口
 
@@ -58,6 +58,7 @@
 ---|---|---
 `node` | 纳管节点名称 | 与 `all=1` 二选一，例如 `backend-1`，不存在返回 404
 `all` | 同时读取全部网关和后端 | 仅支持 `1`，不可同时指定 `node`
+`window` | 总览三项趋势的最近时长 | 与 `all=1` 同用，不能同时指定 `from` 或 `to`，正时长（例如 `15m`、`6h`），以历史保留时长为限
 `points` | 每个节点的返回点数上限 | `600`，可选 2 至 1200 的整数
 `from` | 起始时间，包含边界 | 结束时间减去 `history_retention`，可填写 RFC3339 时间
 `to` | 结束时间，包含边界 | 当前时间，可填写 RFC3339 时间，不得早于 `from`
@@ -70,6 +71,14 @@
 
 超过点数上限时按连续采样桶取代表点：桶内存在采集错误时保留错误点，否则选择 QPS 最大的样本。异常桶使趋势折线中断；降采样不改变内存中的完整历史。参数格式或范围不合法返回 400，未登录返回 401。
 
+### 运行总览
+
+`GET /api/trend?all=1&points=600&window=6h` 一次读取三张图。响应包含 `from`、`to`、`interval_ms`、`retention_ms`、`window_ms` 和 `charts`。其中 `qps`（次/秒）、`hit`（网关命中率，百分数）、`latency`（各采集间隔的 P95 毫秒上界）均以节点名为索引。
+
+- 每个序列提供 `points`、`current`、`average`、`peak` 和 `peak_time`。统计使用降采样前的有效样本。速率按时长加权，命中率按请求数加权，延迟平均值为各有效采集间隔 P95 上界的算术平均值。
+- 点的 `t` 和峰值时间均为 Unix 毫秒。点值 `v` 为零时可省略，`missing` 表示无有效值，`break_before` 表示该点前有采集空档。降采样时速率和延迟取峰值，命中率按请求量加权。
+- `/api/summary` 最新样本中的 `rate_missing` 和 `error_rate_missing` 表示对应速率不可用。`p95_ms` 是当前采集间隔的延迟上界，超过最高有限桶时返回 `p95_over_ms` 表示下界。进程重启、首次采集或连续采集失败后需重新建立基线。告警和事件均含 `node`、`kind` 及可选的 `value`，事件另含 `time`。
+
 ## 缓存滚动窗口汇总
 
 `/api/summary` 的 `cache_window` 只汇总已纳管网关提供的有效统计，不包含后端，也不依赖控制器是否已保留 24 小时历史。窗口固定为滚动 86400 秒，采样精度 10 秒。
@@ -81,6 +90,7 @@
 `complete` | 所有纳管网关均提供有效的完整窗口时为 true
 `expected` / `reporting` | 应采集网关数、提供有效窗口的网关数
 `covered_seconds` | 有效结果中最短的实际覆盖时长
+`requests` / `matched_hits` / `request_reporting` | 同时提供请求总量和命中数的网关窗口请求总量、命中数（十进制字符串）及网关数。分母为零时命中率不可用
 `cache_hits` / `stale` | 有效网关窗口次数之和，十进制字符串；无有效结果时为空字符串
 `blocked` / `blocked_reporting` | 最近 24 小时屏蔽请求总数及提供该指标的网关数。无有效样本时省略 `blocked`
 `nodes` | 各网关的 `name`、`available`、`complete`、`covered_seconds` 及可选的 `reason`

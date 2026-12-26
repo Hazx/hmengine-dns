@@ -15,7 +15,7 @@ sync_interval: 2s
 sync_timeout: 2s
 # 错误率告警阈值，范围大于 0 至 1。0 使用默认值 0.05
 error_rate_threshold: 0.05
-# 累计 P95 延迟区间告警阈值，单位毫秒
+# 相邻采集间隔内 P95 延迟区间上界告警阈值，单位毫秒
 latency_alert_ms: 250
 http:
   # 管理页面及 API 监听地址

@@ -14,10 +14,11 @@ const (
 )
 
 type cacheCountSample struct {
-	elapsed time.Duration
-	hits    uint64
-	stale   uint64
-	blocked uint64
+	elapsed  time.Duration
+	hits     uint64
+	stale    uint64
+	blocked  uint64
+	requests uint64
 }
 
 type cacheWindow struct {
@@ -37,6 +38,7 @@ type cacheWindowView struct {
 	Complete          bool      `json:"complete"`
 	From              time.Time `json:"from"`
 	AsOf              time.Time `json:"as_of"`
+	Requests          uint64    `json:"requests,string"`
 	CacheHits         uint64    `json:"cache_hits,string"`
 	Blocked           uint64    `json:"blocked,string"`
 	Stale             uint64    `json:"stale,string"`
@@ -47,7 +49,7 @@ func newCacheWindow(now time.Time) *cacheWindow {
 }
 
 // record 和 view 由调用者持锁；运行时使用带单调时钟的 time.Time 计算经过时长。
-func (w *cacheWindow) record(now time.Time, hits, stale, blocked uint64) {
+func (w *cacheWindow) record(now time.Time, hits, stale, blocked, requests uint64) {
 	elapsed := now.Sub(w.started)
 	last := w.samples[(w.head+w.count-1)%len(w.samples)]
 	if elapsed/cacheWindowStep <= last.elapsed/cacheWindowStep {
@@ -59,17 +61,17 @@ func (w *cacheWindow) record(now time.Time, hits, stale, blocked uint64) {
 	} else {
 		w.count++
 	}
-	w.samples[index] = cacheCountSample{elapsed: elapsed, hits: hits, stale: stale, blocked: blocked}
+	w.samples[index] = cacheCountSample{elapsed: elapsed, hits: hits, stale: stale, blocked: blocked, requests: requests}
 }
 
-func (w *cacheWindow) view(now time.Time, hits, stale, blocked uint64) cacheWindowView {
+func (w *cacheWindow) view(now time.Time, hits, stale, blocked, requests uint64) cacheWindowView {
 	elapsed := max(time.Duration(0), now.Sub(w.started))
 	cut := max(time.Duration(0), elapsed-cacheWindowDuration)
 	index := sort.Search(w.count, func(index int) bool {
 		return w.samples[(w.head+index)%len(w.samples)].elapsed >= cut
 	})
 	// 边界处只采用窗口内已知的基线，不把无法归属到当前窗口的累计值算进去。
-	baseline := cacheCountSample{elapsed: elapsed, hits: hits, stale: stale, blocked: blocked}
+	baseline := cacheCountSample{elapsed: elapsed, hits: hits, stale: stale, blocked: blocked, requests: requests}
 	if index < w.count {
 		baseline = w.samples[(w.head+index)%len(w.samples)]
 	}
@@ -80,7 +82,7 @@ func (w *cacheWindow) view(now time.Time, hits, stale, blocked uint64) cacheWind
 		CoveredSeconds:    uint64(covered / time.Second),
 		Complete:          elapsed >= cacheWindowDuration && covered+cacheWindowStep >= cacheWindowDuration,
 		From:              now.Add(-covered), AsOf: now,
-		Blocked: blocked - baseline.blocked, CacheHits: hits - baseline.hits, Stale: stale - baseline.stale,
+		Requests: requests - baseline.requests, Blocked: blocked - baseline.blocked, CacheHits: hits - baseline.hits, Stale: stale - baseline.stale,
 	}
 }
 
@@ -88,14 +90,14 @@ func (g *Gateway) sampleCacheWindow() {
 	w := g.cacheWindow
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.record(time.Now(), g.Metrics.Hits.Load(), g.Metrics.Stale.Load(), g.blocked.Load())
+	w.record(time.Now(), g.Metrics.Hits.Load(), g.Metrics.Stale.Load(), g.blocked.Load(), g.Metrics.Requests.Load())
 }
 
 func (g *Gateway) cacheWindowSnapshot() cacheWindowView {
 	w := g.cacheWindow
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.view(time.Now(), g.Metrics.Hits.Load(), g.Metrics.Stale.Load(), g.blocked.Load())
+	return w.view(time.Now(), g.Metrics.Hits.Load(), g.Metrics.Stale.Load(), g.blocked.Load(), g.Metrics.Requests.Load())
 }
 
 func (g *Gateway) collectCacheWindow(ctx context.Context) {

@@ -48,6 +48,9 @@ func (c *Controller) backupAPI(w http.ResponseWriter, r *http.Request, s session
 			platform.Error(w, 409, err)
 			return
 		}
+		if !req.Settings.Enabled {
+			c.backupAlert(key, false, false)
+		}
 	case "/api/backups/run":
 		if !j.start(false, time.Now()) {
 			platform.Error(w, 409, errors.New("该管理对象正在备份"))

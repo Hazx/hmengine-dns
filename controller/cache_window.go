@@ -15,6 +15,7 @@ type gatewayCacheWindow struct {
 	Complete          bool      `json:"complete"`
 	From              time.Time `json:"from"`
 	AsOf              time.Time `json:"as_of"`
+	Requests          *uint64   `json:"requests,string"`
 	CacheHits         *uint64   `json:"cache_hits,string"`
 	Blocked           *uint64   `json:"blocked,string"`
 	Stale             *uint64   `json:"stale,string"`
@@ -35,6 +36,9 @@ type cacheWindowTotals struct {
 	Expected         int               `json:"expected"`
 	Reporting        int               `json:"reporting"`
 	CoveredSeconds   uint64            `json:"covered_seconds"`
+	Requests         string            `json:"requests"`
+	MatchedHits      string            `json:"matched_hits"`
+	RequestReporting int               `json:"request_reporting"`
 	CacheHits        string            `json:"cache_hits"`
 	Blocked          string            `json:"blocked,omitempty"`
 	BlockedReporting int               `json:"blocked_reporting"`
@@ -44,7 +48,7 @@ type cacheWindowTotals struct {
 
 func (c *Controller) cacheWindowSummary(latest map[string]Sample, now time.Time) cacheWindowTotals {
 	result := cacheWindowTotals{WindowSeconds: 86400, Expected: len(c.Config.Gateways), Nodes: []cacheWindowNode{}}
-	var hits, stale, blocked big.Int
+	var hits, stale, blocked, requests, matchedHits big.Int
 	allComplete := true
 	interval := min(c.Config.Interval, 2*time.Minute)
 	freshness := max(30*time.Second, min(3*interval+10*time.Second, 2*time.Minute))
@@ -84,6 +88,12 @@ func (c *Controller) cacheWindowSummary(latest map[string]Sample, now time.Time)
 			if !entry.Complete {
 				entry.Reason = "统计覆盖不足24小时"
 			}
+			// 只用同一批同时提供分子和分母的网关计算命中率，允许滚动升级。
+			if window.Requests != nil {
+				requests.Add(&requests, new(big.Int).SetUint64(*window.Requests))
+				matchedHits.Add(&matchedHits, new(big.Int).SetUint64(*window.CacheHits))
+				result.RequestReporting++
+			}
 			if window.Blocked != nil {
 				blocked.Add(&blocked, new(big.Int).SetUint64(*window.Blocked))
 				result.BlockedReporting++
@@ -97,6 +107,12 @@ func (c *Controller) cacheWindowSummary(latest map[string]Sample, now time.Time)
 		}
 		allComplete = allComplete && entry.Available && entry.Complete
 		result.Nodes = append(result.Nodes, entry)
+	}
+	if result.RequestReporting > 0 {
+		result.Requests = requests.String()
+		if matchedHits.Cmp(&requests) <= 0 {
+			result.MatchedHits = matchedHits.String()
+		}
 	}
 	if result.BlockedReporting > 0 {
 		result.Blocked = blocked.String()

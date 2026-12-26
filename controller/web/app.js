@@ -458,14 +458,14 @@ async function start() {
   clearInterval(timer);
   timer = setInterval(async () => {
     try {
-      if (["overview", "nodes"].includes(page)) await refresh({background: true});
+      if (page === "nodes" || (page === "overview" && !document.hidden)) await refresh({background: true});
     } catch (e) {
       notice(e.message);
     }
   }, 10000);
 }
-async function refresh({background = false} = {}) {
-  if (background && refreshPending) return;
+async function refresh({background = false, force = false} = {}) {
+  if (background && refreshPending && !force) return;
   pageController?.abort();
   const controller = new AbortController();
   pageController = controller;
@@ -487,7 +487,7 @@ async function refresh({background = false} = {}) {
     } else if (["overview", "nodes"].includes(activePage)) {
       const [next, history] = await Promise.all([
         api("/api/summary", {signal: controller.signal}),
-        activePage === "overview" ? api("/api/trend?all=1&points=600", {signal: controller.signal}) : undefined,
+        activePage === "overview" ? api("/api/trend?all=1&points=600&window=" + overviewWindow + "ms", {signal: controller.signal}) : undefined,
       ]);
       if (!valid()) return;
       summary = next;
@@ -549,8 +549,10 @@ function showPageLoading(message = "") {
   };
   if (page === "overview") {
     const cards = el("div", undefined, "cards");
-    for (let index = 0; index < 5; index++) cards.append(placeholder("stat"));
-    loading.append(cards, placeholder("chart"), placeholder(), placeholder());
+    for (let index = 0; index < 6; index++) cards.append(placeholder("stat"));
+    const charts = el("div", undefined, "overview-charts");
+    charts.append(placeholder("chart"), placeholder("chart"));
+    loading.append(cards, placeholder("chart"), charts, placeholder(), placeholder());
   } else if (page === "nodes") {
     loading.append(placeholder("nodes"), placeholder("nodes"));
   } else if (page === "routing") {
@@ -675,75 +677,7 @@ function cacheWindowPresentation(window = summary.cache_window) {
   return {blocked: value("blocked"), hits: value("cache_hits"), stale: value("stale"), subtitle, details};
 }
 function overview() {
-  const latest = Object.entries(summary.latest).map(([name, sample]) => ({
-      name,
-      ...sample,
-    })),
-    healthy = latest.filter((x) => !x.error);
-  const cacheWindow = cacheWindowPresentation();
-  const cards = el("div", undefined, "cards");
-  const windowData = summary.cache_window;
-  const reporting = windowData?.blocked_reporting || 0;
-  const blockSubtitle = !reporting ? "最近24小时 · 数据不可用"
-    : reporting < windowData.expected ? "最近24小时 · 部分网关缺失" : cacheWindow.subtitle;
-  [
-    ["纳管节点", nodes.backends.length + nodes.gateways.length, "网关与后端"],
-    [
-      "请求速率",
-      healthy.reduce((a, x) => a + (x.qps || 0), 0).toFixed(1),
-      "各节点处理速率之和 · 次/秒",
-    ],
-    ["缓存命中", cacheWindow.hits, cacheWindow.subtitle, cacheWindow.details],
-    ["过期缓存响应", cacheWindow.stale, cacheWindow.subtitle, cacheWindow.details],
-    ["屏蔽请求", cacheWindow.blocked, blockSubtitle],
-  ].forEach(([name, value, sub, details]) => {
-    const c = el("div", undefined, "card");
-    if (details) c.title = details;
-    c.append(el("p", name), el("strong", value), el("small", sub));
-    cards.append(c);
-  });
-  const status = panel("节点状态");
-  status.append(
-    table(
-      ["节点", "程序版本", "采集状态", "master", "配置版本", "P95 延迟", "错误率"],
-      latest.map((x) => [
-        x.name,
-        x.status?.version || "—",
-        badge(x.error ? "采集异常" : "正常", !x.error),
-        x.status?.master,
-        x.status?.revision,
-        x.metrics?.p95_ms_upper_bound === undefined
-          ? "—"
-          : x.metrics.p95_ms_upper_bound + " ms",
-        (x.error_rate * 100 || 0).toFixed(2) + "%",
-      ]),
-    ),
-  );
-  const events = panel("最近事件");
-  events.append(
-    table(
-      ["时间", "节点", "类型", "内容"],
-      (summary.events || [])
-        .slice(-10)
-        .reverse()
-        .map((e) => [
-          beijingTime(new Date(e.time)),
-          e.node,
-          e.kind,
-          String(e.value),
-        ]),
-    ),
-  );
-  if (!trendChart) {
-    trendChart = createTrendChart([...nodes.backends, ...nodes.gateways]);
-    $("#content").append(cards, trendChart.panel, status, events);
-  } else {
-    // 自动刷新保留画布、图例焦点及鼠标位置。
-    trendChart.cards.replaceWith(cards);
-    trendChart.status.replaceWith(status);
-    trendChart.events.replaceWith(events);
-  }
-  Object.assign(trendChart, {cards, status, events});
+  if (!trendChart) trendChart = createOverview();
   trendChart.update(trend);
 }
 function createList(key, columns) {
@@ -1763,6 +1697,9 @@ for (const event of ["pointerdown", "keydown", "input", "wheel"]) {
   document.addEventListener(event, reportActivity, { capture: true, passive: true });
 }
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && user && Date.now() >= sessionDeadline) scheduleSessionCheck(0);
+  if (!document.hidden && user) {
+    if (Date.now() >= sessionDeadline) scheduleSessionCheck(0);
+    else if (page === "overview") refresh({background: true}).catch(err => notice(err.message));
+  }
 });
 boot().catch((e) => notice(e.message));
