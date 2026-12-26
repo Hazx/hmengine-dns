@@ -98,17 +98,43 @@ func TestSummaryAndBoundedTrend(t *testing.T) {
 	}
 }
 
+func TestAllNodeTrends(t *testing.T) {
+	c := historyFixture()
+	c.Config.Interval = 10 * time.Second
+	c.Config.Gateways = []platform.Node{{Name: "gateway"}, {Name: "empty"}}
+	start := time.Now().Add(-2 * time.Minute)
+	for i, second := range []int{0, 10, 20, 50, 60, 70} {
+		c.history["gateway"] = append(c.history["gateway"], Sample{Time: start.Add(time.Duration(second) * time.Second), QPS: float64(i)})
+	}
+	w := httptest.NewRecorder()
+	c.Handler().ServeHTTP(w, historyRequest("/api/trend?all=1&points=2"))
+	var data struct {
+		Series   map[string][]trendPoint `json:"series"`
+		Interval int                     `json:"interval_ms"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &data); err != nil || data.Interval != 10000 || len(data.Series) != 3 ||
+		data.Series["empty"] == nil || len(data.Series["empty"]) != 0 || strings.Contains(w.Body.String(), "metrics") {
+		t.Fatal(err, w.Body)
+	}
+	if p := data.Series["gateway"]; len(p) != 2 || p[0].QPS != 2 || p[1].QPS != 5 || !p[1].Break {
+		t.Fatal("missing gap after downsampling", p)
+	}
+	if p := data.Series["node-a"]; len(p) != 2 || p[0].Error == "" || p[1].Break {
+		t.Fatal("incorrect error or gap", p)
+	}
+}
+
 func TestTrendValidationAndAuth(t *testing.T) {
 	c := historyFixture()
 	h := c.Handler()
-	for _, path := range []string{"/api/summary", "/api/trend?node=node-a", "/api/history"} {
+	for _, path := range []string{"/api/summary", "/api/trend?node=node-a", "/api/trend?all=1", "/api/history"} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		if w.Code != 401 {
 			t.Fatal(path, w.Code)
 		}
 	}
-	for _, query := range []string{"node=node-a&points=1", "node=node-a&points=1201", "node=node-a&points=bad", "node=node-a&from=bad", "node=node-a&to=bad", "node=node-a&from=2030-01-01T00:00:00Z&to=2020-01-01T00:00:00Z"} {
+	for _, query := range []string{"all=1&node=node-a", "all=2", "all=1&points=1", "node=node-a&points=1", "node=node-a&points=1201", "node=node-a&points=bad", "node=node-a&from=bad", "node=node-a&to=bad", "node=node-a&from=2030-01-01T00:00:00Z&to=2020-01-01T00:00:00Z"} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, historyRequest("/api/trend?"+query))
 		if w.Code != 400 {
@@ -143,7 +169,7 @@ func (w *slowHistoryWriter) Write(p []byte) (int, error) {
 }
 
 func TestSlowMetricResponsesDoNotBlockSessionsOrCollection(t *testing.T) {
-	for _, path := range []string{"/api/history", "/api/summary", "/api/trend?node=node-a"} {
+	for _, path := range []string{"/api/history", "/api/summary", "/api/trend?node=node-a", "/api/trend?all=1"} {
 		t.Run(path, func(t *testing.T) {
 			c := historyFixture()
 			h := c.Handler()
@@ -193,7 +219,7 @@ func TestMetricSnapshotsDuringCollection(t *testing.T) {
 			c.CollectOnce(context.Background())
 		}
 	}()
-	for _, path := range []string{"/api/history", "/api/summary", "/api/trend?node=backend-1", "/api/nodes"} {
+	for _, path := range []string{"/api/history", "/api/summary", "/api/trend?node=backend-1", "/api/trend?all=1", "/api/nodes"} {
 		workers.Add(1)
 		go func(path string) {
 			defer workers.Done()

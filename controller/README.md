@@ -8,8 +8,8 @@
 
 # 组件版本
 
-- 本组件版本：`1.15-r3`
-- 默认镜像：`hazx/hmengine-dns:controller-1.15-r3`
+- 本组件版本：`1.16-r0`
+- 默认镜像：`hazx/hmengine-dns:controller-1.16-r0`
 
 - Go 语言基线：1.24
 - DNS 协议库：`github.com/miekg/dns v1.1.68`，用于解析诊断
@@ -32,7 +32,7 @@ docker run -d \
     -v /path/to/hmengine-dns/data-controller:/var/lib/hmengine-dns \
     --network host \
     --restart unless-stopped \
-    hazx/hmengine-dns:controller-1.15-r3
+    hazx/hmengine-dns:controller-1.16-r0
 ```
 
 默认通过 `http://服务器地址:8080` 登录。需要 HTTPS 时配置 `http.cert`、`http.key` 并挂载相应文件。
@@ -108,7 +108,7 @@ users: []
 ```shell
 docker run --rm \
     -e HM_DNS_PASSWORD=替换为至少12字符的密码 \
-    hazx/hmengine-dns:controller-1.15-r3 -hash-password
+    hazx/hmengine-dns:controller-1.16-r0 -hash-password
 ```
 
 将结果填入用户的 `password_hash`，不同时设置 `password_env`。登录使用 HttpOnly、SameSite=Strict 会话 Cookie，HTTPS 下增加 Secure。服务端检查角色，修改请求执行来源和内容类型检查。
@@ -159,7 +159,7 @@ docker run --rm \
 
 各控制器独立采集指标并在内存保留历史，默认保留 `6h`，重启后重新采集。每个控制器最多纳管 256 个节点，每节点最多保留 10000 个采样点。可调整 `history_retention` 和 `collect_interval` 控制历史数据量。
 
-管理页面按需读取最新节点摘要和单节点趋势，不随栏目切换下载全部历史。控制器接口及趋势参数见 [API 说明](API.md)。
+运行总览按需读取节点摘要和全部网关、后端的请求速率趋势。控制器接口及趋势参数见 [API 说明](API.md)。
 
 运行总览的「缓存命中」「过期缓存响应」「屏蔽请求」汇总网关提供的滚动最近 24 小时次数，跨零点不重置，控制器重启后可重新读取网关已有统计。网关重启或数据缺失时标注覆盖情况；网关未提供窗口统计时不使用进程累计值代替。
 
@@ -169,10 +169,10 @@ docker run --rm \
 
 ```shell
 bash build.sh
-bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:controller-1.15-r3
+bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:controller-1.16-r0
 ```
 
-支持 `--base-image`、`--image-path`、`--image-tag`、`--image`、`--output`，以及对应的 `BASE_IMAGE`、`IMAGE_PATH`、`IMAGE_TAG`、`IMAGE_REF`、`OUTPUT_DIR` 环境变量。默认镜像为 `hazx/hmengine-dns:controller-1.15-r3`，归档默认导出至本组件 `build.sh` 同级的 `output/`。Docker 上下文只使用本目录，其中排除 `output/`。
+支持 `--base-image`、`--image-path`、`--image-tag`、`--image`、`--output`，以及对应的 `BASE_IMAGE`、`IMAGE_PATH`、`IMAGE_TAG`、`IMAGE_REF`、`OUTPUT_DIR` 环境变量。默认镜像为 `hazx/hmengine-dns:controller-1.16-r0`，归档默认导出至本组件 `build.sh` 同级的 `output/`。Docker 上下文只使用本目录，其中排除 `output/`。
 
 构建阶段继承打包节点的大小写 HTTP 代理环境变量；基础镜像拉取由 Docker daemon/BuildKit 配置控制，构建代理不自动进入运行容器。
 
@@ -183,14 +183,14 @@ bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengi
 
 ```shell
 IMAGE_PATH=${IMAGE_PATH:-hazx/hmengine-dns}
-IMAGE_TAG=${IMAGE_TAG:-controller-1.15-r3}
+IMAGE_TAG=${IMAGE_TAG:-controller-1.16-r0}
 ```
 
 支持 `--image-path`、`--image-tag`，以及对应环境变量；也可使用 `--image` 或 `IMAGE_REF` 指定包含 tag 的完整镜像引用。命令行按出现顺序覆盖环境中的对应配置。
 
-tag 必须符合 `controller-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-controller-1.15-r3-<架构>.tar.gz`。
+tag 必须符合 `controller-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-controller-1.16-r0-<架构>.tar.gz`。
 
-默认版本保持 `1.15-r3`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-controller -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.15-r3"` 显式指定版本。
+默认版本保持 `1.16-r0`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-controller -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.16-r0"` 显式指定版本。
 
 ## 构建依赖镜像
 

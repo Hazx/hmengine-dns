@@ -33,7 +33,7 @@ let user,
   state,
   page = "overview",
   summary = { latest: {}, events: [] },
-  trend = { node: "", points: [] },
+  trend, trendChart,
   current = "",
   timer,
   editing;
@@ -45,8 +45,8 @@ const sessionTimeoutMessage = "长时间未操作，请重新登录";
 let syncTimer, syncRequest, synchronization = { nodes: [], groups: [] };
 const syncTargets = new Map();
 let managementGroups = [], managementKey = "", managementReadOnly = true, managementReason = "正在确认主节点";
-let refreshSerial = 0, trendNode = "", auditNode = "";
-let pageController, refreshPending = false, trendRequest;
+let refreshSerial = 0, auditNode = "";
+let pageController, refreshPending = false;
 let pageReveal;
 const managementPages = new Set(["records", "common_records", "blocks", "zones", "routing", "views", "policies", "backup"]);
 const managementPaths = new Set(["/api/state", "/api/preview", "/api/backup", "/api/backup/preview", "/api/backup/restore"]);
@@ -354,9 +354,9 @@ function badge(text, good) {
 function showLogin(message = "") {
   ++refreshSerial;
   pageController?.abort();
-  trendRequest?.abort();
+  disposeTrend();
   cancelPageReveal();
-  summary = { latest: {}, events: [] }; trend = { node: "", points: [] };
+  summary = { latest: {}, events: [] }; trend = undefined;
   managementGroups = []; managementKey = ""; current = ""; state = null;
   managementReadOnly = true; managementReason = "正在确认主节点";
   clearTimeout(syncTimer);
@@ -485,16 +485,18 @@ async function refresh({background = false} = {}) {
         state ||= {records: []};
       }
     } else if (["overview", "nodes"].includes(activePage)) {
-      const [next] = await Promise.all([
+      const [next, history] = await Promise.all([
         api("/api/summary", {signal: controller.signal}),
-        activePage === "overview" ? loadTrend(controller.signal) : Promise.resolve(),
+        activePage === "overview" ? api("/api/trend?all=1&points=600", {signal: controller.signal}) : undefined,
       ]);
       if (!valid()) return;
       summary = next;
+      trend = history;
     }
     if (!valid()) return;
     markUpdated();
     if (background && activePage === "nodes") updateNodeStatuses();
+    else if (background && activePage === "overview" && !$("dialog[open]") && trendChart) overview();
     else if (!background || !$("dialog[open]")) await render();
   } catch (err) {
     if (!valid() || err.name === "AbortError") return;
@@ -507,24 +509,9 @@ async function refresh({background = false} = {}) {
     }
   }
 }
-async function loadTrend(signal) {
-  trendRequest?.abort();
-  const controller = new AbortController(), account = user;
-  trendRequest = controller;
-  const cancel = () => controller.abort();
-  signal?.addEventListener("abort", cancel, {once: true});
-  if (signal?.aborted) controller.abort();
-  const candidates = [...nodes.backends, ...nodes.gateways];
-  const node = candidates.find(node => node.name === trendNode)?.name || candidates[0]?.name || "";
-  trendNode = node;
-  try {
-    if (!node) { trend = {node: "", points: []}; return; }
-    const next = await api("/api/trend?" + new URLSearchParams({node, points: "600"}), {signal: controller.signal});
-    if (!controller.signal.aborted && trendNode === node && page === "overview" && user === account) trend = next;
-  } finally {
-    signal?.removeEventListener("abort", cancel);
-    if (trendRequest === controller) trendRequest = undefined;
-  }
+function disposeTrend() {
+  trendChart?.destroy();
+  trendChart = undefined;
 }
 function markUpdated() {
   $("#updated").textContent = "更新于 " + beijingClock.format(new Date());
@@ -542,6 +529,7 @@ function renderHeader() {
     .forEach((n) => n.classList.toggle("active", n.dataset.page === page));
 }
 function showPageLoading(message = "") {
+  disposeTrend();
   cancelPageReveal();
   renderHeader();
   if (message) {
@@ -588,6 +576,7 @@ function cancelPageReveal() {
   previous.content.classList.remove("page-revealing");
 }
 function replacePageContent(...children) {
+  disposeTrend();
   const content = $("#content");
   const skeleton = Array.from(content.children).find(item => item.classList.contains("page-skeleton") && !item.classList.contains("page-skeleton-outgoing"));
   cancelPageReveal();
@@ -713,18 +702,6 @@ function overview() {
     c.append(el("p", name), el("strong", value), el("small", sub));
     cards.append(c);
   });
-  $("#content").append(cards);
-  const picker = nodeSelect(trendNode, async value => {
-    trendNode = value; trend = {node: value, points: []}; chart(canvas, value);
-    try { await loadTrend(pageController?.signal); if (canvas.isConnected) chart(canvas, trendNode); }
-    catch (err) { if (err.name !== "AbortError" && canvas.isConnected) notice(err.message); }
-  }, [...nodes.backends, ...nodes.gateways]);
-  trendNode = picker.querySelector("select").value;
-  const p = panel("请求速率趋势", [picker]);
-  const canvas = el("canvas", undefined, "chart");
-  p.append(canvas);
-  $("#content").append(p);
-  requestAnimationFrame(() => chart(canvas, trendNode));
   const status = panel("节点状态");
   status.append(
     table(
@@ -742,7 +719,6 @@ function overview() {
       ]),
     ),
   );
-  $("#content").append(status);
   const events = panel("最近事件");
   events.append(
     table(
@@ -758,56 +734,17 @@ function overview() {
         ]),
     ),
   );
-  $("#content").append(events);
-}
-function chart(canvas, node) {
-  const rect = canvas.getBoundingClientRect(),
-    dpr = window.devicePixelRatio || 1;
-  canvas.width = Math.max(1, rect.width * dpr);
-  canvas.height = rect.height * dpr;
-  const ctx = canvas.getContext("2d");
-  ctx.scale(dpr, dpr);
-  const w = rect.width,
-    h = rect.height;
-  const list = trend.node === node ? trend.points : [];
-  const first = list.length ? new Date(list[0].time).getTime() : 0;
-  const last = list.length ? new Date(list.at(-1).time).getTime() : first;
-  const max = Math.max(1, ...list.map((s) => s.qps || 0));
-  ctx.font = "10px system-ui";
-  for (let i = 0; i < 5; i++) {
-    const y = 12 + ((h - 40) * i) / 4;
-    ctx.strokeStyle = "#edf0f5";
-    ctx.beginPath();
-    ctx.moveTo(40, y);
-    ctx.lineTo(w - 10, y);
-    ctx.stroke();
-    ctx.fillStyle = "#98a1b4";
-    ctx.fillText((max * (1 - i / 4)).toFixed(0), 0, y + 4);
+  if (!trendChart) {
+    trendChart = createTrendChart([...nodes.backends, ...nodes.gateways]);
+    $("#content").append(cards, trendChart.panel, status, events);
+  } else {
+    // 自动刷新保留画布、图例焦点及鼠标位置。
+    trendChart.cards.replaceWith(cards);
+    trendChart.status.replaceWith(status);
+    trendChart.events.replaceWith(events);
   }
-  ctx.strokeStyle = "#5c6bde";
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  let connected = false;
-  list.forEach((s, i) => {
-    if (s.error) {
-      connected = false;
-      return;
-    }
-    const x = 40 + ((w - 50) * (new Date(s.time).getTime() - first)) / Math.max(1, last - first),
-      y = 12 + (h - 40) * (1 - s.qps / max);
-    if (connected) ctx.lineTo(x, y);
-    else ctx.moveTo(x, y);
-    connected = true;
-  });
-  ctx.stroke();
-  ctx.fillStyle = "#98a1b4";
-  ctx.fillText(
-    node +
-      " · " +
-      (list.length ? beijingClock.format(new Date(list[0].time)) : "等待采集"),
-    40,
-    h - 5,
-  );
+  Object.assign(trendChart, {cards, status, events});
+  trendChart.update(trend);
 }
 function createList(key, columns) {
   const prefix = "hmengine-dns." + key + ".";

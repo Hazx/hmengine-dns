@@ -38,12 +38,18 @@ type trendPoint struct {
 	Time  time.Time `json:"time"`
 	QPS   float64   `json:"qps"`
 	Error string    `json:"error,omitempty"`
+	Break bool      `json:"break_before,omitempty"`
 }
 
 func (c *Controller) trendResponse(w http.ResponseWriter, r *http.Request, _ session) {
 	query := r.URL.Query()
 	node := query.Get("node")
-	if _, exists := c.node(node); !exists {
+	all := query.Get("all") == "1"
+	if query.Has("all") && (!all || query.Has("node")) {
+		http.Error(w, "请指定 node 或 all=1", http.StatusBadRequest)
+		return
+	}
+	if _, exists := c.node(node); !all && !exists {
 		http.Error(w, "节点不存在", http.StatusNotFound)
 		return
 	}
@@ -78,18 +84,39 @@ func (c *Controller) trendResponse(w http.ResponseWriter, r *http.Request, _ ses
 		http.Error(w, "from 不能晚于 to", http.StatusBadRequest)
 		return
 	}
+	if all {
+		series := make(map[string][]trendPoint)
+		for _, group := range [][]platform.Node{c.Config.Backends, c.Config.Gateways} {
+			for _, n := range group {
+				if r.Context().Err() != nil {
+					return
+				}
+				series[n.Name], _ = c.nodeTrend(n.Name, from, to, limit)
+			}
+		}
+		platform.JSON(w, http.StatusOK, map[string]any{"series": series, "interval_ms": c.Config.Interval.Milliseconds(), "from": from, "to": to})
+		return
+	}
+	points, total := c.nodeTrend(node, from, to, limit)
+	platform.JSON(w, http.StatusOK, map[string]any{"node": node, "points": points, "total": total, "downsampled": total > limit, "from": from, "to": to})
+}
+
+func (c *Controller) nodeTrend(node string, from, to time.Time, limit int) ([]trendPoint, int) {
+	// CollectOnce 每轮发布新切片，已发布的历史只读，过滤和降采样均在锁外完成。
 	c.metricsMu.RLock()
-	snapshot := append([]Sample(nil), c.history[node]...)
+	snapshot := c.history[node]
 	c.metricsMu.RUnlock()
 	filtered := make([]trendPoint, 0, len(snapshot))
 	for _, sample := range snapshot {
 		if !sample.Time.Before(from) && !sample.Time.After(to) {
-			filtered = append(filtered, trendPoint{Time: sample.Time, QPS: sample.QPS, Error: sample.Error})
+			point := trendPoint{Time: sample.Time, QPS: sample.QPS, Error: sample.Error}
+			if n := len(filtered); n > 0 && c.Config.Interval > 0 {
+				point.Break = sample.Time.Sub(filtered[n-1].Time) >= 2*c.Config.Interval
+			}
+			filtered = append(filtered, point)
 		}
 	}
-	total := len(filtered)
-	points := sampleTrend(filtered, limit)
-	platform.JSON(w, http.StatusOK, map[string]any{"node": node, "points": points, "total": total, "downsampled": total > limit, "from": from, "to": to})
+	return sampleTrend(filtered, limit), len(filtered)
 }
 
 // 等宽采样桶优先保留异常，否则选择桶内 QPS 峰值。异常桶使折线中断。
@@ -98,15 +125,22 @@ func sampleTrend(points []trendPoint, limit int) []trendPoint {
 		return points
 	}
 	result := make([]trendPoint, 0, limit)
+	previous := -1
 	for index := 0; index < limit; index++ {
 		start, end := index*len(points)/limit, (index+1)*len(points)/limit
-		selected := points[start]
-		for _, point := range points[start+1 : end] {
-			if selected.Error == "" && (point.Error != "" || point.QPS > selected.QPS) {
-				selected = point
+		selected := start
+		for i := start + 1; i < end; i++ {
+			if points[selected].Error == "" && (points[i].Error != "" || points[i].QPS > points[selected].QPS) {
+				selected = i
 			}
 		}
-		result = append(result, selected)
+		// 只传播两代表点之间的真实空档，不能把降采样后的时间间隔当成漏采。
+		point := points[selected]
+		for _, skipped := range points[previous+1 : selected] {
+			point.Break = point.Break || skipped.Break
+		}
+		result = append(result, point)
+		previous = selected
 	}
 	return result
 }

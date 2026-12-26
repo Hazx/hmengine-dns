@@ -419,7 +419,7 @@ header {
   }
 }
 .skeleton-chart {
-  height: 320px;
+  height: 390px;
 }
 .skeleton-records {
   height: 440px;
@@ -687,9 +687,104 @@ td button {
   grid-template-columns: 1fr 1fr;
   gap: 20px;
 }
+.trend-panel .toolbar {
+  margin-bottom: 17px;
+  gap: 6px 14px;
+}
+.trend-panel h2 small, .trend-range {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.trend-panel h2 small {
+  margin-left: 10px;
+}
+.trend-plot {
+  position: relative;
+}
 .chart {
+  display: block;
   width: 100%;
-  height: 220px;
+  height: 264px;
+  cursor: crosshair;
+}
+.trend-legend {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin-top: 12px;
+}
+.trend-legend button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #48566f;
+  font-size: 12px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.trend-legend button::before, .trend-value::before {
+  content: "";
+  flex: none;
+  width: 22px;
+  height: 2px;
+  background: var(--line);
+  border-radius: 2px;
+}
+.trend-legend button[aria-pressed="false"] {
+  color: #99a3b5;
+}
+.trend-legend button[aria-pressed="false"]::before {
+  background: #c9d0dc;
+}
+.trend-guide, .trend-tip {
+  position: absolute;
+  pointer-events: none;
+}
+.trend-guide {
+  inset-block: 10px 30px;
+  border-left: 1px dashed #99a7bf;
+}
+.trend-tip {
+  width: max-content;
+  max-width: 100%;
+  max-height: 100%;
+  overflow: auto;
+  border-radius: 8px;
+  padding: 10px 14px;
+  background: #fffffffa;
+  border: 1px solid var(--border);
+  box-shadow: 0 4px 18px #25304418;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.trend-tip strong {
+  display: block;
+  position: sticky;
+  top: -10px;
+  background: white;
+  font-weight: 500;
+  color: #66738b;
+}
+.trend-value {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 5px;
+}
+.trend-value::before {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.trend-value span {
+  overflow-wrap: anywhere;
+}
+.trend-value b {
+  margin-left: auto;
+  font-weight: 600;
 }
 pre {
   white-space: pre-wrap;
@@ -1295,7 +1390,14 @@ canvas {
     width: 100%;
   }
   .chart {
-    height: 180px;
+    height: 220px;
+  }
+  .trend-legend {
+    column-gap: 6px;
+  }
+  .trend-legend button {
+    justify-content: center;
+    flex-basis: 44%;
   }
   .form-grid .full {
     grid-column: auto;
