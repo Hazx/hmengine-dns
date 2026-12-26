@@ -28,21 +28,26 @@ type upstreamMinute struct {
 	upstreamTotals
 }
 type upstreamCounter struct {
-	mu    sync.Mutex
-	slots map[int64]*upstreamMinute
+	mu      sync.Mutex
+	slots   map[int64]*upstreamMinute
+	details upstreamDetails
 }
 
-func (c *upstreamCounter) record(now time.Time, duration time.Duration, err error, fallback bool) {
+func (c *upstreamCounter) record(now time.Time, duration time.Duration, err error, fallback bool, peer upstreamPeer) {
 	timedOut := false
+	var reason string
+	var certificate bool
 	if err != nil {
 		var netErr net.Error
 		timedOut = errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout())
+		reason, certificate = failureReason(err, timedOut)
 	}
 	bucket := sort.Search(len(upstreamBounds), func(i int) bool { return duration <= time.Duration(upstreamBounds[i])*time.Millisecond })
 	minute := now.Unix() / 60
 	slot := minute % windowMinutes
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.details.observe(now.Unix(), duration, peer, reason, certificate)
 	if c.slots == nil {
 		c.slots = make(map[int64]*upstreamMinute)
 	}
@@ -68,7 +73,7 @@ func (c *upstreamCounter) record(now time.Time, duration time.Duration, err erro
 	}
 }
 
-func (c *upstreamCounter) snapshot(now time.Time) upstreamTotals {
+func (c *upstreamCounter) snapshot(now time.Time) upstreamSnapshot {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	end := now.Unix() / 60
@@ -87,7 +92,7 @@ func (c *upstreamCounter) snapshot(now time.Time) upstreamTotals {
 			out.Buckets[i] += v
 		}
 	}
-	return out
+	return upstreamSnapshot{out, c.details.snapshot((end - windowMinutes + 1) * 60)}
 }
 
 type endpoint struct {
@@ -97,7 +102,11 @@ type endpoint struct {
 }
 type upstreamRow struct {
 	endpoint
+	upstreamSnapshot
+}
+type upstreamSnapshot struct {
 	upstreamTotals
+	Details upstreamDetails `json:"details"`
 }
 type upstreamReport struct {
 	Bounds []int64       `json:"bounds_ms"`

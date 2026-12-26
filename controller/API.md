@@ -16,7 +16,7 @@
 
 通过 `/api/node` 选择 `scope=management` 和管理对象，沿用 `/api/state`、`/api/preview` 读取、预览并提交公共配置中的 `bootstrap_dns`。格式及限制见[后端 API](../backend/API.md)。
 
-使用 `GET /api/node?node=backend-1&path=/api/upstream-stats` 读取指定后端统计，无需管理写权限。该请求发往指定节点，不重定向到主节点。跨节点汇总合并请求计数、耗时和各延迟桶后计算成功率、平均值及 P95 上界。
+使用 `GET /api/node?node=backend-1&path=/api/upstream-stats` 读取指定后端统计，无需管理写权限。该请求发往指定节点，不重定向到主节点。跨节点汇总合并请求计数、耗时和各延迟桶后计算成功率、平均值及 P95 上界。每行的 `details` 由对应后端提供，连接地址、HTTP 协议和失败记录按节点分别查看。
 
 总览普通和严重延迟事件的 `kind` 分别为 `dns_latency` 和 `dns_latency_critical`，解除时追加 `_recovered`。告警值是 P95 毫秒上界，超过最大有限桶时返回 `over_ms` 下界。
 

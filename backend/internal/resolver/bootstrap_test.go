@@ -184,15 +184,15 @@ func TestStatsWindowAndFallback(t *testing.T) {
 	var c upstreamCounter
 	now := time.Now().Truncate(time.Minute)
 	for i := 0; i < 3000; i++ {
-		c.record(now.Add(-time.Duration(i)*time.Minute), time.Millisecond, nil, false)
+		c.record(now.Add(-time.Duration(i)*time.Minute), time.Millisecond, nil, false, upstreamPeer{})
 	}
 	if len(c.slots) != 1440 {
 		t.Fatal(len(c.slots))
 	}
 	c = upstreamCounter{}
-	c.record(now.Add(-24*time.Hour), time.Second, nil, false)
-	c.record(now, 100*time.Millisecond, context.DeadlineExceeded, true)
-	c.record(now, 20*time.Millisecond, errors.New("offline"), false)
+	c.record(now.Add(-24*time.Hour), time.Second, nil, false, upstreamPeer{})
+	c.record(now, 100*time.Millisecond, context.DeadlineExceeded, true, upstreamPeer{})
+	c.record(now, 20*time.Millisecond, errors.New("offline"), false, upstreamPeer{})
 	s := c.snapshot(now)
 	if s.Requests != 2 || s.Timeouts != 1 || s.Failures != 2 || s.LastFailure != now.Unix() || s.FallbackUses != 1 || s.DurationUS != 120000 {
 		t.Fatal(s)
@@ -220,7 +220,7 @@ func BenchmarkUpstreamCounter(b *testing.B) {
 	b.ReportAllocs()
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
-			c.record(time.Now(), 10*time.Millisecond, nil, false)
+			c.record(time.Now(), 10*time.Millisecond, nil, false, upstreamPeer{})
 		}
 	})
 }

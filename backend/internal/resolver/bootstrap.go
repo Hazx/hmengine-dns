@@ -81,6 +81,8 @@ func (e *Engine) newBootstrap(idx, old *Index) *bootstrapResolver {
 	transport.DialTLSContext = nil
 	transport.DialTLS = nil
 	transport.DialContext = b.dial
+	// Clone 可继承 TLS 的 h2 声明。自定义拨号后也必须注册相应的 HTTP/2 处理器。
+	transport.ForceAttemptHTTP2 = true
 	if transport.TLSClientConfig != nil {
 		b.roots = transport.TLSClientConfig.RootCAs
 	}
@@ -95,7 +97,7 @@ func (b *bootstrapResolver) dial(ctx context.Context, network, address string) (
 	}
 	ips, err := b.lookup(ctx, host)
 	if err != nil {
-		return nil, err
+		return nil, bootstrapError{err}
 	}
 	dialer := net.Dialer{Timeout: time.Second}
 	for _, ip := range ips {
@@ -319,12 +321,13 @@ func (b *bootstrapResolver) query(ctx context.Context, index int, network, addr 
 			err = validateReply(r, q)
 		}
 		if err == nil && r.Rcode != dns.RcodeSuccess {
-			err = fmt.Errorf("引导 DNS 响应码 %d", r.Rcode)
+			err = protocolError(fmt.Sprintf("引导 DNS 响应码 %d", r.Rcode))
 		}
 		if err == nil && r.Truncated && network == "tcp" {
-			err = errors.New("引导 DNS TCP 应答被截断")
+			err = protocolError("引导 DNS TCP 应答被截断")
 		}
-		b.stats[index].record(time.Now(), time.Since(start), err, false)
+		host, _, _ := net.SplitHostPort(addr)
+		b.stats[index].record(time.Now(), time.Since(start), err, false, upstreamPeer{IP: host})
 		if err != nil || !r.Truncated {
 			return r, err
 		}

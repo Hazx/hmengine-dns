@@ -33,7 +33,7 @@ controller | 提供 Web 管理台，配置解析规则并监控节点 | [控制�
 组件 | 默认镜像
 ---|---
 gateway | `hazx/hmengine-dns:gateway-1.3-r0`
-backend | `hazx/hmengine-dns:backend-1.6-r0`
-controller | `hazx/hmengine-dns:controller-1.19-r0`
+backend | `hazx/hmengine-dns:backend-1.7-r0`
+controller | `hazx/hmengine-dns:controller-1.20-r0`
 
 镜像路径和 tag 在各组件的 `build.sh` 前部配置。程序启动时记录实际版本。

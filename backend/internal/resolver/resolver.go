@@ -51,7 +51,18 @@ type Engine struct {
 }
 
 func New() *Engine {
-	return &Engine{Timeout: 3 * time.Second, UpstreamSlots: make(chan struct{}, 4096), HTTP: &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{MaxIdleConns: 128, MaxIdleConnsPerHost: 32, IdleConnTimeout: 60 * time.Second, TLSHandshakeTimeout: 3 * time.Second}, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return errors.New("DoH 不跟随重定向") }}}
+	return &Engine{
+		Timeout: 3 * time.Second, UpstreamSlots: make(chan struct{}, 4096),
+		HTTP: &http.Client{
+			Timeout: 3 * time.Second,
+			Transport: &http.Transport{
+				ForceAttemptHTTP2: true,
+				MaxIdleConns:      128, MaxIdleConnsPerHost: 32,
+				IdleConnTimeout: 60 * time.Second, TLSHandshakeTimeout: 3 * time.Second,
+			},
+			CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return errors.New("DoH 不跟随重定向") },
+		},
+	}
 }
 func (e *Engine) Set(s model.State) {
 	// 关联值已在管理写入时展开，解析索引无需持有常用记录目录。
@@ -431,12 +442,13 @@ func (e *Engine) queryTier(ctx context.Context, group *upstreamGroup, fallback b
 		attempt, cancel := context.WithTimeout(ctx, timeout)
 		index := (start + n) % len(servers)
 		began := time.Now()
-		r, err := e.exchange(attempt, servers[index], q, group.bootstrap)
+		var peer upstreamPeer
+		r, err := e.exchange(attempt, servers[index], q, group.bootstrap, &peer)
 		cancel()
 		if err == nil && (r.Rcode == dns.RcodeServerFailure || r.Rcode == dns.RcodeRefused) {
-			err = fmt.Errorf("上游返回 %s", dns.RcodeToString[r.Rcode])
+			err = protocolError("上游返回 " + dns.RcodeToString[r.Rcode])
 		}
-		stats[index].record(time.Now(), time.Since(began), err, fallback && n == 0)
+		stats[index].record(time.Now(), time.Since(began), err, fallback && n == 0, peer)
 		if err == nil {
 			return r, nil
 		}
@@ -449,9 +461,9 @@ func (e *Engine) Exchange(ctx context.Context, raw string, q *dns.Msg) (*dns.Msg
 	if idx := e.index.Load(); idx != nil {
 		b = idx.bootstrap
 	}
-	return e.exchange(ctx, raw, q, b)
+	return e.exchange(ctx, raw, q, b, &upstreamPeer{})
 }
-func (e *Engine) exchange(ctx context.Context, raw string, q *dns.Msg, boot *bootstrapResolver) (*dns.Msg, error) {
+func (e *Engine) exchange(ctx context.Context, raw string, q *dns.Msg, boot *bootstrapResolver, peer *upstreamPeer) (*dns.Msg, error) {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return nil, err
@@ -476,16 +488,16 @@ func (e *Engine) exchange(ctx context.Context, raw string, q *dns.Msg, boot *boo
 		if ipErr != nil {
 			client = boot.http
 		}
-		resp, err := client.Do(req)
+		resp, err := doHRequest(client, req, peer)
 		if err != nil {
 			return nil, err
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode != 200 {
-			return nil, fmt.Errorf("DoH HTTP %d", resp.StatusCode)
+			return nil, protocolError(fmt.Sprintf("DoH 返回 HTTP %d", resp.StatusCode))
 		}
 		if strings.Split(resp.Header.Get("Content-Type"), ";")[0] != "application/dns-message" {
-			return nil, errors.New("DoH 响应类型无效")
+			return nil, protocolError("DoH 响应类型不是 application/dns-message")
 		}
 		b, err = io.ReadAll(io.LimitReader(resp.Body, 65536))
 		if err != nil {
@@ -494,7 +506,7 @@ func (e *Engine) exchange(ctx context.Context, raw string, q *dns.Msg, boot *boo
 		r = new(dns.Msg)
 		err = r.Unpack(b)
 		if err != nil {
-			return nil, err
+			return nil, protocolError("DoH 响应无法解码为 DNS 报文")
 		}
 	} else {
 		network := u.Scheme
@@ -516,15 +528,17 @@ func (e *Engine) exchange(ctx context.Context, raw string, q *dns.Msg, boot *boo
 		if network == "tcp-tls" && ipErr != nil {
 			ips, lookupErr := boot.lookup(ctx, u.Hostname())
 			if lookupErr != nil {
-				return nil, lookupErr
+				return nil, bootstrapError{lookupErr}
 			}
 			for _, ip := range ips {
+				peer.IP = ip.String()
 				r, _, err = client.ExchangeContext(ctx, q, net.JoinHostPort(ip.String(), u.Port()))
 				if err == nil || ctx.Err() != nil {
 					break
 				}
 			}
 		} else {
+			peer.IP = u.Hostname()
 			r, _, err = client.ExchangeContext(ctx, q, u.Host)
 		}
 		if err != nil {
@@ -542,11 +556,11 @@ func (e *Engine) exchange(ctx context.Context, raw string, q *dns.Msg, boot *boo
 }
 func validateReply(r, q *dns.Msg) error {
 	if !r.Response || r.Id != q.Id || len(r.Question) != len(q.Question) {
-		return errors.New("上游响应与请求不匹配")
+		return protocolError("上游响应与请求不匹配")
 	}
 	for n := range q.Question {
 		if !strings.EqualFold(r.Question[n].Name, q.Question[n].Name) || r.Question[n].Qtype != q.Question[n].Qtype || r.Question[n].Qclass != q.Question[n].Qclass {
-			return errors.New("上游问题字段不匹配")
+			return protocolError("上游问题字段不匹配")
 		}
 	}
 	return nil
