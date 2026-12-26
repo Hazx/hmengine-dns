@@ -692,6 +692,51 @@ td button {
   grid-template-columns: 1fr 1fr;
   gap: 20px;
 }
+.bootstrap-panel .toolbar { margin-bottom: 10px; }
+.bootstrap-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+.bootstrap-list code {
+  background: #f4f6fc;
+  color: #41517b;
+  font: 13px/1.6 Consolas, monospace;
+  padding: 6px 11px;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.upstream-panel select { width: auto; max-width: 100%; }
+.upstream-note { font-size: 12px; color: var(--muted); margin-right: 6px; }
+.upstream-warning { color: #9e661a; overflow-wrap: anywhere; }
+.upstream-panel :is(th,td) { padding: 11px 9px; font-variant-numeric: tabular-nums; }
+.upstream-panel td:first-child { white-space: normal; min-width: 145px; }
+.upstream-address { overflow-wrap: anywhere; }
+.upstream-address small { display: block; color: var(--muted); font-size: 11px; }
+.upstream-panel .fallback { background: #fff5e5; color: #985c11; }
+.upstream-panel .bootstrap { background: #e9f7f0; color: #25836a; }
+@media (max-width: 1190px) {
+  .upstream-panel thead { display: none; }
+  .upstream-panel :is(table, tbody) { display: block; }
+  .upstream-panel tr {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0,1fr));
+    border-top: 1px solid var(--border);
+    padding: 8px 0;
+  }
+  .upstream-panel td { white-space: normal; padding: 6px; border: 0; overflow-wrap: anywhere; }
+  .upstream-panel td:first-child { grid-column: 1 / -1; font-weight: 600; }
+  .upstream-panel td:not(:first-child)::before {
+    content: attr(data-label);
+    color: var(--muted);
+    display: block;
+    font-size: 11px;
+  }
+}
+@media (max-width: 600px) {
+  .upstream-panel tr { grid-template-columns: repeat(2, minmax(0,1fr)); }
+}
 .overview-alerts {
   margin-bottom: 18px;
   max-height: 174px;

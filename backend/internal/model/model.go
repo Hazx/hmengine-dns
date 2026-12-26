@@ -80,6 +80,7 @@ type State struct {
 	Forwards      []Forward      `json:"forwards"`
 	Policies      []Policy       `json:"policies"`
 	AllowedCIDRs  []string       `json:"allowed_cidrs"`
+	BootstrapDNS  BootstrapList  `json:"bootstrap_dns,omitzero"`
 }
 
 type Backup struct {
@@ -97,7 +98,7 @@ func (b *Backup) Validate() error {
 }
 
 func Default() State {
-	return State{Groups: []Group{{Name: "default", Servers: []string{"udp://223.5.5.5:53", "tcp://223.5.5.5:53"}}}}
+	return State{BootstrapDNS: DefaultBootstrap(), Groups: []Group{{Name: "default", Servers: []string{"udp://223.5.5.5:53", "tcp://223.5.5.5:53"}}}}
 }
 func Name(s string) string { return strings.ToLower(dns.Fqdn(strings.TrimSpace(s))) }
 func Under(name, zone string) bool {
@@ -113,6 +114,7 @@ func Hash(v any) string {
 	return hex.EncodeToString(s[:])
 }
 func DNSHash(s State) string {
+	s.BootstrapDNS = s.EffectiveBootstrap()
 	s.CommonRecords = nil
 	s.Revision = 0
 	s.DNSRevision = 0
@@ -182,6 +184,9 @@ func RR(r Record) (dns.RR, error) {
 }
 
 func Normalize(s *State) error {
+	if err := s.normalizeBootstrap(); err != nil {
+		return err
+	}
 	if len(s.Records) > 100000 || len(s.Domains) > 100000 {
 		return errors.New("记录或域名数量超过 100000")
 	}
@@ -224,8 +229,8 @@ func Normalize(s *State) error {
 			}
 			switch u.Scheme {
 			case "udp", "tcp", "tls":
-				if _, e := netip.ParseAddr(u.Hostname()); e != nil {
-					return errors.New("UDP/TCP/DoT 上游必须使用 IP 地址，避免引导解析循环")
+				if _, e := netip.ParseAddr(u.Hostname()); e != nil && (u.Scheme != "tls" || !ValidName(u.Hostname())) {
+					return errors.New("UDP/TCP 上游必须使用 IP 地址，DoT 可使用域名")
 				}
 				if u.Port() == "" {
 					return errors.New("上游地址必须包含端口")
@@ -449,6 +454,9 @@ func Diff(a, b State) []Change {
 	entity("policy", a.Policies, b.Policies)
 	if Hash(a.TagTypes) != Hash(b.TagTypes) {
 		out = append(out, Change{"tag_types", "", a.TagTypes, b.TagTypes})
+	}
+	if !slices.Equal(a.EffectiveBootstrap(), b.EffectiveBootstrap()) {
+		out = append(out, Change{"bootstrap_dns", "", a.EffectiveBootstrap(), b.EffectiveBootstrap()})
 	}
 	if Hash(a.AllowedCIDRs) != Hash(b.AllowedCIDRs) {
 		out = append(out, Change{"allowed_cidrs", "", a.AllowedCIDRs, b.AllowedCIDRs})

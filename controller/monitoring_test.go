@@ -13,6 +13,9 @@ func TestIntervalMetrics(t *testing.T) {
 	c := historyFixture()
 	c.Config.Interval = time.Second * 10
 	c.Config.LatencyThreshold = 250
+	c.Config.LatencyCritical = 1500
+	c.Config.LatencyConsecutive = 2
+	c.Config.LatencyRecovery = 2
 	c.Config.ErrorThreshold = .05
 	start := time.Now()
 	var samples []Sample
@@ -30,7 +33,7 @@ func TestIntervalMetrics(t *testing.T) {
 		t.Fatal(s)
 	}
 	s = add(1110, 179, 100, 1010, "first")
-	if *s.P95 != 300 || len(c.alerts) != 1 {
+	if *s.P95 != 300 || len(c.alerts) != 0 {
 		t.Fatal(s, c.alerts)
 	}
 	if a := chartSamples(samples, "hit", 1, c.Config.Interval); *a.Average != 8000.0/110 || *a.Peak != 80 || *a.Current != 0 {

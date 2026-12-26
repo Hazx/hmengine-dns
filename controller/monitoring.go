@@ -109,9 +109,8 @@ func (c *Controller) measure(name string, s *Sample, hist []Sample, h latencyHis
 	}
 	if !s.RateMissing {
 		c.alert(name, "dns_error_rate", s.ErrorRate > c.Config.ErrorThreshold, s.ErrorRate)
-		high := s.P95 != nil && *s.P95 > c.Config.LatencyThreshold || s.Overflow != nil && *s.Overflow >= c.Config.LatencyThreshold
-		c.alert(name, "dns_latency", high, s.P95)
 	}
+	c.updateLatency(name, s.P95, s.Overflow)
 	if backs, ok := s.Status["backends"].([]any); ok {
 		healthy := false
 		for _, raw := range backs {
@@ -127,6 +126,55 @@ func (c *Controller) measure(name string, s *Sample, hist []Sample, h latencyHis
 	c.alert(name, "storage_error", s.Status["storage_healthy"] == false, nil)
 	c.alert(name, "paused", s.Status["paused"] == true, nil)
 }
+
+type latencyState struct {
+	high, normal int
+	active       string
+}
+
+// 普通和严重告警共用一个状态。无有效样本时不推进触发或恢复计数。
+func (c *Controller) updateLatency(node string, p95, overflow *float64) {
+	if p95 == nil && overflow == nil {
+		return
+	}
+	if c.latencyStates == nil {
+		c.latencyStates = make(map[string]latencyState)
+	}
+	s := c.latencyStates[node]
+	exceeds := func(threshold float64) bool {
+		return p95 != nil && *p95 > threshold || overflow != nil && *overflow >= threshold
+	}
+	var value any = p95
+	if overflow != nil {
+		value = map[string]float64{"over_ms": *overflow}
+	}
+	if exceeds(c.Config.LatencyThreshold) {
+		s.normal = 0
+		s.high = min(s.high+1, c.Config.LatencyConsecutive)
+		if exceeds(c.Config.LatencyCritical) {
+			if s.active == "dns_latency" {
+				delete(c.alerts, alertKey{node, s.active})
+			}
+			s.active = "dns_latency_critical"
+		} else if s.active == "" && s.high >= c.Config.LatencyConsecutive {
+			s.active = "dns_latency"
+		}
+		if s.active != "" && (s.active == "dns_latency" || exceeds(c.Config.LatencyCritical)) {
+			c.alert(node, s.active, true, value)
+		}
+	} else {
+		s.high = 0
+		if s.active != "" {
+			s.normal++
+			if s.normal >= c.Config.LatencyRecovery {
+				c.alert(node, s.active, false, nil)
+				s = latencyState{}
+			}
+		}
+	}
+	c.latencyStates[node] = s
+}
+
 func (c *Controller) clusterAlerts() {
 	var view synchronizationView
 	if c.observedClusters == nil {

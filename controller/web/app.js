@@ -556,7 +556,7 @@ function showPageLoading(message = "") {
   } else if (page === "nodes") {
     loading.append(placeholder("nodes"), placeholder("nodes"));
   } else if (page === "routing") {
-    loading.append(placeholder(), placeholder(), placeholder());
+    loading.append(placeholder(), placeholder(), placeholder(), placeholder(), placeholder());
   } else if (page === "backup") {
     loading.append(placeholder(editable() && !managementReadOnly ? "backup" : "export"));
     if (editable()) loading.append(placeholder("schedule"), placeholder());
@@ -1329,6 +1329,8 @@ function routing() {
     "groups",
     "支持 UDP、TCP、DoT 和 DoH。首选与备用分别轮询，首选失败或阶段超时后使用备用。default 为默认上游组。",
   );
+  bootstrapSection();
+  upstreamStatsPanel(pageController.signal);
   jsonSection(
     "条件转发",
     "forwards",

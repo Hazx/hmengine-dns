@@ -141,6 +141,7 @@ func TestThreeNodeRaftFailoverAndQuorum(t *testing.T) {
 		return nil
 	}
 	s := *backends[leader].Store.State.Load()
+	s.BootstrapDNS = model.BootstrapList{"tcp://127.0.0.1:5354"}
 	s.Domains = []model.Domain{{Name: "a.example.", Remark: "已同步"}}
 	s.Blocks = []model.Block{{ID: "deny", Name: "**.deny.test."}}
 	s.CommonRecords = []model.CommonRecord{{ID: "pool", Type: "A", Value: "192.0.2.15"}}
@@ -150,7 +151,7 @@ func TestThreeNodeRaftFailoverAndQuorum(t *testing.T) {
 	}
 	eventually(t, 5*time.Second, func() bool {
 		for _, b := range backends {
-			if state := b.Store.State.Load(); state.Revision != 1 || len(state.Blocks) != 1 || state.Blocks[0].Name != "**.deny.test." ||
+			if state := b.Store.State.Load(); state.Revision != 1 || len(state.BootstrapDNS) != 1 || state.BootstrapDNS[0] != "tcp://127.0.0.1:5354" || len(state.Blocks) != 1 || state.Blocks[0].Name != "**.deny.test." ||
 				len(state.CommonRecords) != 1 || len(state.Records) != 1 || state.Records[0].CommonRecordID != "pool" || state.Records[0].Value != "192.0.2.15" {
 				return false
 			}

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -36,6 +37,9 @@ type Index struct {
 	records      map[string][]entry
 	names        map[string]bool
 	upstreams    map[string]*upstreamGroup
+	bootstrap    *bootstrapResolver
+	endpoints    []endpoint
+	counters     map[endpoint]*upstreamCounter
 }
 type Engine struct {
 	index         atomic.Pointer[Index]
@@ -65,14 +69,24 @@ func (e *Engine) Set(s model.State) {
 	idx.Blocks, _ = idx.Policy.Compile() // State 的视图网段已通过 Normalize 校验。
 	idx.upstreams = make(map[string]*upstreamGroup, len(s.Groups))
 	previous := e.index.Load()
+	idx.counters = make(map[endpoint]*upstreamCounter)
+	idx.bootstrap = e.newBootstrap(idx, previous)
 	for _, group := range s.Groups {
-		if previous != nil {
+		primary := make([]*upstreamCounter, len(group.Servers))
+		fallback := make([]*upstreamCounter, len(group.FallbackServers))
+		for j, addr := range group.Servers {
+			primary[j] = idx.counter(previous, group.Name, "primary", addr)
+		}
+		for j, addr := range group.FallbackServers {
+			fallback[j] = idx.counter(previous, group.Name, "fallback", addr)
+		}
+		if previous != nil && previous.bootstrap == idx.bootstrap {
 			if existing := previous.upstreams[group.Name]; existing != nil && model.Hash(existing.config) == model.Hash(group) {
 				idx.upstreams[group.Name] = existing
 				continue
 			}
 		}
-		idx.upstreams[group.Name] = &upstreamGroup{config: group}
+		idx.upstreams[group.Name] = &upstreamGroup{config: group, bootstrap: idx.bootstrap, primaryStats: primary, fallbackStats: fallback}
 	}
 	now := time.Now().Unix()
 	for _, r := range s.Records {
@@ -102,6 +116,9 @@ func (e *Engine) Set(s model.State) {
 		idx.names[z.View+"/"+z.Name] = true
 	}
 	e.index.Store(idx)
+	if previous != nil && previous.bootstrap != idx.bootstrap {
+		previous.bootstrap.http.CloseIdleConnections()
+	}
 }
 func (e *Engine) Version() string {
 	if i := e.index.Load(); i != nil {
@@ -364,9 +381,11 @@ func (e *Engine) forwardOnce(ctx context.Context, i *Index, q *dns.Msg, view str
 }
 
 type upstreamGroup struct {
-	config   model.Group
-	primary  atomic.Uint64
-	fallback atomic.Uint64
+	bootstrap                   *bootstrapResolver
+	primaryStats, fallbackStats []*upstreamCounter
+	config                      model.Group
+	primary                     atomic.Uint64
+	fallback                    atomic.Uint64
 }
 
 func (e *Engine) queryGroup(ctx context.Context, group *upstreamGroup, q *dns.Msg) (*dns.Msg, error) {
@@ -378,7 +397,7 @@ func (e *Engine) queryGroup(ctx context.Context, group *upstreamGroup, q *dns.Ms
 		if group.config.ServerTimeout == "" {
 			attemptTimeout = e.Timeout
 		}
-		return e.queryTier(ctx, group.config.Servers, &group.primary, attemptTimeout, q)
+		return e.queryTier(ctx, group, false, attemptTimeout, q)
 	}
 	// 首选阶段最多使用剩余时间的三分之二，保障备用查询的时间预算。
 	if deadline, ok := ctx.Deadline(); ok {
@@ -386,7 +405,7 @@ func (e *Engine) queryGroup(ctx context.Context, group *upstreamGroup, q *dns.Ms
 		primaryTimeout = min(primaryTimeout, remaining-remaining/3)
 	}
 	primaryContext, cancel := context.WithTimeout(ctx, primaryTimeout)
-	response, err := e.queryTier(primaryContext, group.config.Servers, &group.primary, attemptTimeout, q)
+	response, err := e.queryTier(primaryContext, group, false, attemptTimeout, q)
 	cancel()
 	if err == nil {
 		return response, nil
@@ -394,10 +413,14 @@ func (e *Engine) queryGroup(ctx context.Context, group *upstreamGroup, q *dns.Ms
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	return e.queryTier(ctx, group.config.FallbackServers, &group.fallback, fallbackTimeout, q)
+	return e.queryTier(ctx, group, true, fallbackTimeout, q)
 }
 
-func (e *Engine) queryTier(ctx context.Context, servers []string, counter *atomic.Uint64, timeout time.Duration, q *dns.Msg) (*dns.Msg, error) {
+func (e *Engine) queryTier(ctx context.Context, group *upstreamGroup, fallback bool, timeout time.Duration, q *dns.Msg) (*dns.Msg, error) {
+	servers, counter, stats := group.config.Servers, &group.primary, group.primaryStats
+	if fallback {
+		servers, counter, stats = group.config.FallbackServers, &group.fallback, group.fallbackStats
+	}
 	start := int((counter.Add(1) - 1) % uint64(len(servers)))
 	var last error
 	for n := range servers {
@@ -406,22 +429,36 @@ func (e *Engine) queryTier(ctx context.Context, servers []string, counter *atomi
 		}
 		e.Metrics.Forwarded.Add(1)
 		attempt, cancel := context.WithTimeout(ctx, timeout)
-		r, err := e.Exchange(attempt, servers[(start+n)%len(servers)], q)
+		index := (start + n) % len(servers)
+		began := time.Now()
+		r, err := e.exchange(attempt, servers[index], q, group.bootstrap)
 		cancel()
-		if err == nil && r.Rcode != dns.RcodeServerFailure && r.Rcode != dns.RcodeRefused {
-			return r, nil
-		}
-		if err == nil {
+		if err == nil && (r.Rcode == dns.RcodeServerFailure || r.Rcode == dns.RcodeRefused) {
 			err = fmt.Errorf("上游返回 %s", dns.RcodeToString[r.Rcode])
+		}
+		stats[index].record(time.Now(), time.Since(began), err, fallback && n == 0)
+		if err == nil {
+			return r, nil
 		}
 		last = err
 	}
 	return nil, last
 }
 func (e *Engine) Exchange(ctx context.Context, raw string, q *dns.Msg) (*dns.Msg, error) {
+	var b *bootstrapResolver
+	if idx := e.index.Load(); idx != nil {
+		b = idx.bootstrap
+	}
+	return e.exchange(ctx, raw, q, b)
+}
+func (e *Engine) exchange(ctx context.Context, raw string, q *dns.Msg, boot *bootstrapResolver) (*dns.Msg, error) {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return nil, err
+	}
+	_, ipErr := netip.ParseAddr(u.Hostname())
+	if ipErr != nil && (boot == nil || u.Scheme != "https" && u.Scheme != "tls") {
+		return nil, errors.New("上游域名缺少引导 DNS")
 	}
 	var r *dns.Msg
 	if u.Scheme == "https" {
@@ -435,7 +472,11 @@ func (e *Engine) Exchange(ctx context.Context, raw string, q *dns.Msg) (*dns.Msg
 		}
 		req.Header.Set("Content-Type", "application/dns-message")
 		req.Header.Set("Accept", "application/dns-message")
-		resp, err := e.HTTP.Do(req)
+		client := e.HTTP
+		if ipErr != nil {
+			client = boot.http
+		}
+		resp, err := client.Do(req)
 		if err != nil {
 			return nil, err
 		}
@@ -467,8 +508,25 @@ func (e *Engine) Exchange(ctx context.Context, raw string, q *dns.Msg) (*dns.Msg
 				serverName = u.Hostname()
 			}
 			client.TLSConfig = &tls.Config{ServerName: serverName, MinVersion: tls.VersionTLS12}
+			// 两种加密上游沿用同一信任根，DoT 仍独立校验证书的名称。
+			if boot != nil {
+				client.TLSConfig.RootCAs = boot.roots
+			}
 		}
-		r, _, err = client.ExchangeContext(ctx, q, u.Host)
+		if network == "tcp-tls" && ipErr != nil {
+			ips, lookupErr := boot.lookup(ctx, u.Hostname())
+			if lookupErr != nil {
+				return nil, lookupErr
+			}
+			for _, ip := range ips {
+				r, _, err = client.ExchangeContext(ctx, q, net.JoinHostPort(ip.String(), u.Port()))
+				if err == nil || ctx.Err() != nil {
+					break
+				}
+			}
+		} else {
+			r, _, err = client.ExchangeContext(ctx, q, u.Host)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -480,15 +538,18 @@ func (e *Engine) Exchange(ctx context.Context, raw string, q *dns.Msg) (*dns.Msg
 			}
 		}
 	}
+	return r, validateReply(r, q)
+}
+func validateReply(r, q *dns.Msg) error {
 	if !r.Response || r.Id != q.Id || len(r.Question) != len(q.Question) {
-		return nil, errors.New("上游响应与请求不匹配")
+		return errors.New("上游响应与请求不匹配")
 	}
 	for n := range q.Question {
 		if !strings.EqualFold(r.Question[n].Name, q.Question[n].Name) || r.Question[n].Qtype != q.Question[n].Qtype || r.Question[n].Qclass != q.Question[n].Qclass {
-			return nil, errors.New("上游问题字段不匹配")
+			return errors.New("上游问题字段不匹配")
 		}
 	}
-	return r, nil
+	return nil
 }
 
 func TTL(m *dns.Msg) uint32 {

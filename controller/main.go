@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -50,6 +51,9 @@ type Config struct {
 	SyncTimeout        time.Duration       `yaml:"sync_timeout"`
 	ErrorThreshold     float64             `yaml:"error_rate_threshold"`
 	LatencyThreshold   float64             `yaml:"latency_alert_ms"`
+	LatencyCritical    float64             `yaml:"latency_critical_ms"`
+	LatencyConsecutive int                 `yaml:"latency_alert_consecutive"`
+	LatencyRecovery    int                 `yaml:"latency_recovery_consecutive"`
 }
 type Sample struct {
 	Time             time.Time      `json:"time"`
@@ -103,6 +107,7 @@ type Controller struct {
 	alerts             map[alertKey]any
 	histograms         map[string]latencyHistogram
 	observedClusters   map[string]string
+	latencyStates      map[string]latencyState
 }
 
 func New(c Config) (*Controller, error) {
@@ -126,6 +131,18 @@ func New(c Config) (*Controller, error) {
 	}
 	if c.LatencyThreshold <= 0 {
 		c.LatencyThreshold = 250
+	}
+	if c.LatencyCritical == 0 {
+		c.LatencyCritical = max(1500, c.LatencyThreshold)
+	}
+	if c.LatencyConsecutive == 0 {
+		c.LatencyConsecutive = 2
+	}
+	if c.LatencyRecovery == 0 {
+		c.LatencyRecovery = 2
+	}
+	if math.IsNaN(c.LatencyThreshold) || math.IsInf(c.LatencyThreshold, 0) || math.IsNaN(c.LatencyCritical) || math.IsInf(c.LatencyCritical, 0) || c.LatencyCritical < c.LatencyThreshold || c.LatencyConsecutive < 1 || c.LatencyRecovery < 1 {
+		return nil, errors.New("严重延迟阈值不能低于普通阈值，连续周期数必须为正数")
 	}
 	if len(c.Backends) == 0 || len(c.Backends)+len(c.Gateways) > 256 {
 		return nil, errors.New("必须配置后端，总节点数不能超过 256")
@@ -430,6 +447,8 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 	allowed := false
 	if r.Method == "GET" {
 		switch path {
+		case "/api/upstream-stats":
+			allowed = c.isBackend(node.Name)
 		case "/api/state", "/api/status", "/api/metrics", "/api/audit", "/api/backup", "/api/cache":
 			allowed = true
 		}

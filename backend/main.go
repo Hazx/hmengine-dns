@@ -321,15 +321,23 @@ func (b *Backend) Handler() http.Handler {
 		platform.JSON(w, 200, out)
 	}))
 	mux.HandleFunc("GET /api/metrics", wrap(func(w http.ResponseWriter, r *http.Request) { platform.JSON(w, 200, b.Engine.Metrics.Snapshot()) }))
+	mux.HandleFunc("GET /api/upstream-stats", wrap(func(w http.ResponseWriter, r *http.Request) { platform.JSON(w, 200, b.Engine.UpstreamStats()) }))
 	mux.HandleFunc("POST /api/resolve", wrap(b.resolveHTTP))
 	mux.HandleFunc("POST /api/diagnose", wrap(b.resolveHTTP))
-	mux.HandleFunc("GET /api/state", wrap(func(w http.ResponseWriter, r *http.Request) { platform.JSON(w, 200, b.Store.State.Load()) }))
+	mux.HandleFunc("GET /api/state", wrap(func(w http.ResponseWriter, r *http.Request) {
+		state := *b.Store.State.Load()
+		state.BootstrapDNS = state.EffectiveBootstrap()
+		platform.JSON(w, 200, state)
+	}))
 	mux.HandleFunc("PUT /api/state", wrap(b.putState))
 	mux.HandleFunc("POST /api/preview", wrap(func(w http.ResponseWriter, r *http.Request) {
 		var s model.State
 		if e := platform.Decode(w, r, &s); e != nil {
 			platform.Error(w, 400, e)
 			return
+		}
+		if s.BootstrapDNS == nil {
+			s.BootstrapDNS = b.Store.State.Load().BootstrapDNS
 		}
 		model.MigrateLegacyRemarks(&s)
 		if e := model.Normalize(&s); e != nil {
@@ -345,6 +353,7 @@ func (b *Backend) Handler() http.Handler {
 	}))
 	mux.HandleFunc("GET /api/backup", wrap(func(w http.ResponseWriter, r *http.Request) {
 		s := *b.Store.State.Load()
+		s.BootstrapDNS = s.EffectiveBootstrap()
 		platform.JSON(w, 200, map[string]any{"format": "hmengine-dns/1", "state": s, "sha256": model.Hash(s)})
 	}))
 	mux.HandleFunc("POST /api/backup/preview", wrap(func(w http.ResponseWriter, r *http.Request) {
@@ -432,6 +441,9 @@ func (b *Backend) putState(w http.ResponseWriter, r *http.Request) {
 	if c.State.CommonRecords == nil && !c.CommonIncluded && len(b.Store.State.Load().CommonRecords) > 0 {
 		platform.Error(w, 409, errors.New("提交缺少常用记录列表，请更新控制器并刷新页面"))
 		return
+	}
+	if c.State.BootstrapDNS == nil {
+		c.State.BootstrapDNS = b.Store.State.Load().BootstrapDNS
 	}
 	c.Restore = false
 	b.commitState(w, r, c)
@@ -674,6 +686,7 @@ func main() {
 	log.Printf("后端 %s 已启动，版本 %s", c.Name, Version)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	go b.Engine.RefreshBootstrap(ctx)
 	select {
 	case <-ctx.Done():
 	case <-errs:

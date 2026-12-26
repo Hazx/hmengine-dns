@@ -17,6 +17,12 @@ sync_timeout: 2s
 error_rate_threshold: 0.05
 # 相邻采集间隔内 P95 延迟区间上界告警阈值，单位毫秒
 latency_alert_ms: 250
+# 严重延迟阈值，单位毫秒，不低于普通阈值。超过时立即告警
+latency_critical_ms: 1500
+# 连续超限的有效采集周期数，正整数
+latency_alert_consecutive: 2
+# 连续正常的有效采集周期数，正整数
+latency_recovery_consecutive: 2
 http:
   # 管理页面及 API 监听地址
   listen: 0.0.0.0:8080

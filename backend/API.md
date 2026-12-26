@@ -12,6 +12,7 @@ POST | `/api/resolve` | 解析 | DNS wire 请求与响应
 POST | `/api/diagnose` | 读取 | DNS wire 诊断
 GET | `/api/status` | 读取 | 节点、master、暂停、数据和 Raft 状态
 GET | `/api/metrics` | 读取 | 请求、上游、错误和延迟指标
+GET | `/api/upstream-stats` | 读取 | 本节点最近 24 小时的首选、备用和引导 DNS 统计
 GET | `/api/state` | 读取 | 公共配置快照及版本
 POST | `/api/preview` | 管理写入 | 校验配置并返回变更差异
 PUT | `/api/state` | 管理写入 | 提交完整公共配置
@@ -92,6 +93,7 @@ POST | `/api/ha/switch` | 主备管理 | 提交预览参数、唯一 `id` 及 `a
     "groups": [{"name":"default","servers":["udp://223.5.5.5:53","tcp://223.5.5.5:53","udp://223.6.6.6:53","tcp://223.6.6.6:53"]}],
     "forwards": [],
     "policies": [],
+    "bootstrap_dns": ["udp://223.5.5.5:53", "tcp://223.6.6.6:53"],
     "allowed_cidrs": ["10.0.0.0/8", "127.0.0.0/8"]
   }
 }
@@ -117,7 +119,24 @@ DoH 上游 | `https://dns.alidns.com/dns-query`
 
 上游 DNS 示例统一使用[阿里云公共 DNS](https://www.alidns.com/)。条件转发示例将 `example.net.` 及其子域的查询交给 `aliyun` 上游组。
 
-UDP、TCP 和 DoT 上游使用明确 IP 与端口，避免引导解析依赖循环；DoT 可通过 `server_name` 指定证书名称。DoH 域名的引导解析由运行环境的系统解析负责，应与服务自身的转发路径分别配置。
+UDP、TCP 上游使用 IP 和端口。DoT 支持域名或 IP，须指定端口，可以通过 `server_name` 指定证书名称。DoH 和 DoT 的目标域名由后端独立解析，直接使用 IP 的连接跳过引导查询。
+
+公共配置 `bootstrap_dns` 为 1 至 32 个不重复的 UDP 或 TCP 地址。仅支持数字 IP，IPv6 加方括号，省略端口时补 53。空数组或 `null` 会被拒绝。读取配置和导出备份均返回生效列表。普通写入省略此字段时保留当前配置，恢复不含该字段的旧备份时使用默认列表。
+
+## 上游运行统计
+
+`GET /api/upstream-stats` 返回 `bounds_ms` 和 `rows`。每行由 `group`、`tier`（`primary`、`fallback` 或 `bootstrap`）和 `address` 标识，引导地址不属于任何上游组。
+
+字段 | 说明
+---|---
+`requests` | 上游尝试次数。引导解析的 A、AAAA 查询分别计数
+`failures` / `timeouts` | 失败次数及其中的超时次数。普通查询按现有故障切换规则判定失败
+`duration_us` | 全部尝试耗时总和，微秒
+`buckets` | 各延迟区间的独立次数，最后一个桶表示超过最高上界
+`last_failure` | 窗口内最近失败的 Unix 秒数，0 表示无失败
+`fallback_uses` | 该地址作为一次备用阶段首个尝试的次数。汇总各备用地址可得备用阶段启用次数
+
+按分钟保留最近 1440 个时间槽，仅使用内存。配置重载保留同组、同类型、同地址的统计，节点重启后重新累计。
 
 # 节点控制
 

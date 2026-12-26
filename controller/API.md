@@ -12,6 +12,14 @@
 `GET /api/trend` | 单个或全部节点的请求速率趋势，不包含每个历史样本的完整指标和节点状态
 `GET /api/history` | 完整保留窗口内的样本及事件；兼容完整历史读取，管理页面使用上述轻量接口
 
+## 引导 DNS 和上游统计
+
+通过 `/api/node` 选择 `scope=management` 和管理对象，沿用 `/api/state`、`/api/preview` 读取、预览并提交公共配置中的 `bootstrap_dns`。格式及限制见[后端 API](../backend/API.md)。
+
+使用 `GET /api/node?node=backend-1&path=/api/upstream-stats` 读取指定后端统计，无需管理写权限。该请求发往指定节点，不重定向到主节点。跨节点汇总合并请求计数、耗时和各延迟桶后计算成功率、平均值及 P95 上界。
+
+总览普通和严重延迟事件的 `kind` 分别为 `dns_latency` 和 `dns_latency_critical`，解除时追加 `_recovered`。告警值是 P95 毫秒上界，超过最大有限桶时返回 `over_ms` 下界。
+
 ## 常用记录
 
 通过 `/api/node` 使用 `scope=management` 和所选管理对象的 `node`、`group`，将 `path` 指向 `/api/state`。读取时，`common_records` 为常用记录列表，`records[].common_record_id` 指向对应的 `id`，`value` 为实际记录值。空列表或未关联时可省略对应字段。

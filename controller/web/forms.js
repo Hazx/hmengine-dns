@@ -84,13 +84,13 @@ window.DNSForms = {
     $("#content").append(p);
   },
   dialog(title, key, index) {
-    const strings = key === "allowed_cidrs";
+    const strings = key === "allowed_cidrs" || key === "bootstrap_dns";
     const row = index === undefined ? {} : (state[key] || [])[index];
     const grid = el("div", undefined, "form-grid");
     if (strings)
       grid.append(
         field(
-          "每行一项",
+          key === "bootstrap_dns" ? "每行一个 UDP 或 TCP 地址，仅支持 IP，端口默认 53，IPv6 地址请加方括号" : "每行一项",
           "items",
           (state[key] || []).join("\n"),
           "textarea",
@@ -138,7 +138,10 @@ window.DNSForms = {
             .split("\n")
             .map((v) => v.trim())
             .filter(Boolean);
-        if (strings) next[key] = [...new Set(lines(data.items))];
+        if (strings) {
+          next[key] = [...new Set(lines(data.items))];
+          if (key === "bootstrap_dns" && !next[key].length) throw Error("引导 DNS 不能为空");
+        }
         else {
           const item = { ...row };
           for (const [name, , kind] of DNSFormSchemas[key])

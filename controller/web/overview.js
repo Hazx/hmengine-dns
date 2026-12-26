@@ -10,6 +10,7 @@ try {
 const overviewMessages = {
   collect_error: ["节点状态或指标采集失败", "采集恢复正常"],
   dns_error_rate: ["解析错误率超过阈值", "解析错误率恢复正常"],
+  dns_latency_critical: ["P95 延迟严重超限", "严重延迟告警解除"],
   dns_latency: ["P95 延迟超过阈值", "延迟告警解除"],
   backend_unhealthy: ["后端心跳异常", "后端心跳恢复"],
   stale_cache_mode: ["所有后端失联，已进入故障缓存模式", "已退出故障缓存模式"],
@@ -33,14 +34,17 @@ function overviewEvent(event) {
   const [kind, peer] = event.kind.replace(/_recovered$/, "").split("/");
   const info = ["master_change", "backup_ok"].includes(kind);
   const warn = ["paused", "replication_lag", "cluster_sync", "backend_unhealthy", "dns_latency", "dns_error_rate"].includes(kind);
-  const level = recovered ? ["恢复", "good"] : info ? ["信息", ""] : warn ? ["提醒", "warn"] : ["异常", "bad"];
+  const level = recovered ? ["恢复", "good"] : info ? ["信息", ""] : kind === "dns_latency_critical" ? ["严重", "bad"] : warn ? ["提醒", "warn"] : ["异常", "bad"];
   let message = overviewMessages[kind]?.[recovered ? 1 : 0] || (recovered ? "异常已解除" : "节点状态发生变化");
   if (peer) message += " · " + peer;
   if (!recovered) {
     const value = event.value;
     if (kind === "master_change" && value) message += " · " + value;
     if (kind === "replication_lag" && value > 0) message += " · 待同步 " + value + " 条";
-    if (kind === "dns_latency" && Number.isFinite(value)) message += " · 区间上界 " + value + " ms";
+    if (kind === "dns_latency" || kind === "dns_latency_critical") {
+      if (Number.isFinite(value)) message += " · 区间上界 " + value + " ms";
+      else if (Number.isFinite(value?.over_ms)) message += " · 超过 " + value.over_ms + " ms";
+    }
     if (kind === "dns_error_rate" && Number.isFinite(value)) message += " · " + (value * 100).toFixed(2) + "%";
   }
   return {message, level};
