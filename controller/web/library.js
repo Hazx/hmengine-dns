@@ -22,7 +22,8 @@ function requestLibraryPage(signal) {
 function libraryCell(column, item) {
   const key = column.key;
   if (key === "name" || key === "value") {
-    const text = item[key] || item.value;
+    if (key === "name" && !item.name?.trim()) return el("span", "—", "library-name-empty");
+    const text = item[key];
     const link = button(text, () => libraryDetails(item.id), "plain library-link");
     link.title = text;
     if (key === "name") return link;
@@ -37,6 +38,7 @@ function libraryCell(column, item) {
   if (key === "type") return badge(item.type);
   if (key === "references") {
     const count = button(item.references.toLocaleString(), () => libraryDetails(item.id, "links"), "common-count");
+    count.classList.toggle("zero", item.references === 0);
     count.title = "查看关联域名记录";
     return count;
   }

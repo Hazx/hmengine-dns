@@ -332,7 +332,10 @@ function table(head, rows) {
     row.forEach((v) => {
       const td = el("td");
       if (v instanceof Node) td.append(v);
-      else td.textContent = v ?? "—";
+      else {
+        td.textContent = v ?? "—";
+        if (typeof v === "string" && v.length > 12) td.title = v;
+      }
       tr.append(td);
     });
     body.append(tr);
@@ -905,8 +908,8 @@ function records(list) {
       ? [button("添加屏蔽", () => editor(), "primary")]
       : []),
     button("选择列", () => chooseRecordColumns(draw, list)),
-    ...(businessEditable() ? [selectionCount] : []),
   ]);
+  if (businessEditable()) $(".toolbar h2", p).append(selectionCount);
   p.classList.add("records-panel");
   const rows = el("div", undefined, "record-table");
   p.append(rows, pager.element);

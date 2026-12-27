@@ -35,7 +35,7 @@ window.DNSForms = {
     const p = panel(
       title,
       businessEditable()
-        ? [button("添加", () => DNSForms.dialog(title, key), "primary")]
+        ? [button(key === "allowed_cidrs" ? "修改列表" : "添加", () => DNSForms.dialog(title, key), "primary")]
         : [],
     );
     p.append(el("p", help, "help"));
@@ -46,40 +46,39 @@ window.DNSForms = {
           (state[key] || []).map((v) => [v]),
         ),
       );
-      if (businessEditable())
-        p.append(button("修改列表", () => DNSForms.dialog(title, key)));
     } else {
       const schema = DNSFormSchemas[key];
-      p.append(
-        table(
-          [...schema.map((f) => f[1].split(" / ")[0]), "操作"],
-          (state[key] || []).map((row, index) => {
-            const actions = el("div");
-            if (businessEditable())
-              actions.append(
-                button("编辑", () => DNSForms.dialog(title, key, index)),
-                button(
-                  "删除",
-                  async () => {
-                    if (!confirm("删除此配置项？")) return;
-                    const next = structuredClone(state);
-                    next[key].splice(index, 1);
-                    await save(next);
-                  },
-                  "danger",
-                ),
-              );
-            return [
-              ...schema.map((f) =>
-                Array.isArray(row[f[0]])
-                  ? row[f[0]].join("；")
-                  : row[f[0]] || (f[0] === "server_timeout" && !row.fallback_servers?.length ? "跟随总超时" : f[3]) || "默认",
-              ),
-              actions,
-            ];
-          }),
-        ),
-      );
+      const columns = schema.map(([, label]) => label.split(" / ")[0]);
+      const canEdit = businessEditable();
+      if (canEdit) columns.push("操作");
+      const grid = table(columns, (state[key] || []).map((row, index) => {
+        const cells = schema.map(([name, , , fallback]) => {
+          const value = row[name];
+          if (Array.isArray(value)) return value.join("\n") || "—";
+          return value || (name === "server_timeout" && !row.fallback_servers?.length ? "跟随总超时" : fallback) || "默认";
+        });
+        if (canEdit) {
+          const actions = el("div", undefined, "record-row-actions");
+          actions.append(
+            button("编辑", () => DNSForms.dialog(title, key, index)),
+            button("删除", async () => {
+              if (!confirm("删除此配置项？")) return;
+              const next = structuredClone(state);
+              next[key].splice(index, 1);
+              await save(next);
+            }, "danger"),
+          );
+          cells.push(actions);
+        }
+        return cells;
+      }));
+      p.classList.add("settings-panel");
+      for (const row of grid.querySelectorAll("tbody tr")) {
+        [...row.cells].forEach((cell, i) => cell.dataset.label = columns[i]);
+        if (canEdit) row.lastElementChild.classList.add("settings-actions");
+      }
+      if (canEdit) $("thead tr", grid).lastElementChild.classList.add("settings-actions");
+      p.append(grid);
     }
     $("#content").append(p);
   },

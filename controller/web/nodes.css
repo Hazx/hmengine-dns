@@ -178,6 +178,10 @@
     width: 19%;
   }
 }
+@container (min-width: 996px) and (max-width: 1100px) {
+  #backend-status-table :is(th,td) { padding-inline: 7px; }
+  #backend-status-table :is(th.node-version,th.node-mode,th.node-role) { width: 7%; }
+}
 @container (max-width: 995px) {
   .node-table :is(.node-last, .node-evictions, .node-mode) {
     display: none;

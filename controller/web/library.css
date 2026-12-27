@@ -1,17 +1,19 @@
-.library-panel .toolbar .actions {
-  width: max-content;
-  max-width: 100%;
-  flex: none;
-}
-.library-panel .search-box { width: min(100%, 270px); }
-@media (min-width: 1100px) and (max-width: 1540px) {
-  .library-panel .toolbar .actions { gap: 8px; }
-  .library-panel .toolbar .actions > button { padding-inline: 11px; }
-  .library-panel .search-box { width: 252px; }
+.library-panel .library-name-empty { color: #9ba6b8; }
+.library-panel .common-count { font-variant-numeric: tabular-nums; }
+.library-panel .common-count.zero { color: #96a2b6; }
+.library-panel .common-count:is(:hover,:focus-visible) {
+  color: #4153bc;
+  text-decoration: underline;
+  background: #edf0ff;
 }
 .library-panel .domain-counts button { font-variant-numeric: tabular-nums; }
-.library-panel .record-table td { max-width: 320px; }
-.library-panel .record-table td:first-child { max-width: 36px; }
+/* 为长名称、项目和备注分配随面板伸缩的列宽，操作列保留完整宽度。 */
+.library-panel .record-table td:has(> .library-link, > .quick-value) {
+  max-width: clamp(144px, 16cqi, 320px);
+}
+.library-panel .record-table td:has(> span[title]:not(.badge)) {
+  max-width: clamp(106px, 12cqi, 260px);
+}
 .library-link {
   max-width: 100%;
   padding: 0;
@@ -51,7 +53,6 @@
 .library-preview-table input.library-target { width: 15px; height: 15px; accent-color: var(--accent); margin: 0; vertical-align: middle; }
 .library-preview-table tr:has(.library-target:checked) { background: #f4f7ff; }
 @media(max-width: 740px) {
-  .library-panel .search-box { width: 100%; }
   .library-impact { grid-template-columns: repeat(3,minmax(0,1fr)); }
   .library-preview-table .change-preview td { min-width: 72px; }
   .library-preview-table .change-preview td:has(.library-target) { min-width: 42px; }

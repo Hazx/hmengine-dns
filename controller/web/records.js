@@ -92,7 +92,11 @@ function domainCell(column, r, links) {
     node.title = r.value;
     return copyable(node,r.value,"记录值");
   }
-  return column.value(r,links);
+  const result=column.value(r,links);
+  if (typeof result !== "string" || result === "—") return result;
+  const text=el("span",result);
+  text.title=result;
+  return text;
 }
 function domainActions(r) {
   if (!businessEditable()) return "";
