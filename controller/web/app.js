@@ -1359,7 +1359,7 @@ async function previewHASwitch(node) {
     el("p", preview.force ? "双方数据不一致。确认后将以此节点的业务数据完整覆盖另一节点，覆盖前保存恢复快照。" : "双方数据一致，确认后交接主备角色。"),
     table(["节点", "业务版本", "摘要"], previewNodes.map(value => [value.name, value.revision, value.hash])),
     el("h3", "覆盖变更"),
-    el("pre", JSON.stringify(changes, null, 2)),
+    changes?.length ? el("pre", JSON.stringify(changes, null, 2)) : el("p", "无覆盖变更", "help"),
   );
   const apply = $("#ha-switch-apply"), cancel = $("#ha-switch-cancel");
   const operationID = newID();

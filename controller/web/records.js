@@ -336,6 +336,53 @@ function changedFields(before,after) {
   const fields=domainFields.filter(([k])=>domainText(before,k)!==domainText(after,k));
   return table(["字段","原内容","变更后"],fields.map(([key,label])=>[label,domainText(before,key),domainText(after,key)]));
 }
+// 详情按用途分组，长值和可复制内容独占整行。
+function detailFacts(...groups) {
+  const facts = el("div", undefined, "common-facts");
+  for (const fields of groups) {
+    const group = el("dl");
+    for (const [label, value, wide] of fields) {
+      const field = el("div", undefined, wide ? "fact-wide" : "");
+      const data = el("dd");
+      if (value == null || value === "" || value === "—") {
+        data.textContent = "—";
+        data.classList.add("fact-empty");
+      } else data.append(value);
+      field.append(el("dt", label), data);
+      group.append(field);
+    }
+    facts.append(group);
+  }
+  return facts;
+}
+
+function ownershipFields(record) {
+  return [["负责人", record.owner], ["项目", record.project], ["备注", record.remark, true]];
+}
+
+function auditFields(record) {
+  return [
+    ["操作员", record.created_by, true],
+    ["创建时间", recordTime(record.created_at)],
+    ["修改时间", recordTime(record.updated_at)],
+  ];
+}
+
+function domainFacts(record, common) {
+  const association = common ? [common.name, common.value, common.project, common.disabled ? "已停用" : ""]
+    .filter(Boolean).join(" · ") : "未关联";
+  const value = (key, label) => copyable(el("span", record[key]),
+    key === "name" ? record.name.replace(/\.$/, "") : record.value, label);
+  return detailFacts([
+    ["域名", value("name", "域名"), true],
+    ["记录类型", badge(record.type)], ["状态", recordStatusCell(record)],
+    ["记录值", value("value", "记录值"), true],
+    ["TTL / 秒", record.ttl], ["解析视图", domainText(record, "view")],
+    ["强制解析", domainText(record, "force_resolve")], ["到期时间", domainText(record, "expires_at")],
+    ["常用记录", association, true],
+  ], ownershipFields(record), auditFields(record));
+}
+
 async function domainDetails(id){
   const data=await recordQuery("detail",{id});
   if(page!=="records"||state.revision!==data.revision)return;
@@ -347,23 +394,15 @@ async function domainDetails(id){
   const showInfo=()=>{
     request++;
     info.classList.add("primary");history.classList.remove("primary");
-    const facts=el("dl",undefined,"common-facts");
-    for (const [key,label] of [...domainFields,["created_by","操作员"],["created_at","创建时间"],["updated_at","修改时间"]]){
-      let value=domainText(r,key);
-      if (key==="common_record_id")value=data.common?[data.common.name,data.common.value,data.common.project,data.common.disabled?"已停用":""].filter(Boolean).join(" · "):"未关联";
-      if (key==="created_at"||key==="updated_at")value=recordTime(r[key]);
-      if (key==="value"||key==="name")value=copyable(el("span",value),key==="name"?value.replace(/\.$/,""):value,label);
-      if (key==="disabled")value=recordStatusCell(r);
-      const cell=el("dd");cell.append(value===""?"—":value);
-      facts.append(el("dt",label),cell);
-    }
-    body.replaceChildren(facts);
+    body.replaceChildren(domainFacts(r, data.common));
+    body.scrollTop = 0;
   };
   async function loadHistory(){
     const serial=++request;
     const {history:versions}=await recordQuery("history",{id,page:pageNumber});
     if(!dialog.open||!tabs.isConnected||request!==serial)return;
     history.classList.add("primary");info.classList.remove("primary");
+    body.scrollTop = 0;
     const rows=versions.slice(0,25).map(v=>{
       const details=el("details");
       const keys=domainFields.filter(([k])=>domainText(v.before,k)!==domainText(v.after,k)).map(([,label])=>label);

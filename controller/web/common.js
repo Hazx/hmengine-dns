@@ -7,6 +7,7 @@ function commonIndex(snapshot) {
 function commonWindow(title, kind) {
   const dialog = $("#common-window");
   dialog.className = "common-" + kind;
+  delete dialog.dataset.tab;
   dialog.style.removeProperty("width");
   dialog.style.removeProperty("height");
   const heading = el("div", undefined, "dialog-heading");

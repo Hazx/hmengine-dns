@@ -247,6 +247,7 @@ async function libraryDetails(id, initial = "info") {
   const tabs = el("div", undefined, "record-tabs");
   const header = el("div", undefined, "library-context");
   const body = el("div", undefined, "library-pane");
+  const footer = el("div", undefined, "dialog-actions");
   const title = item.name ? item.name + " · " + item.value : item.value;
   const caption = el("span", title);
   caption.title = title;
@@ -258,6 +259,9 @@ async function libraryDetails(id, initial = "info") {
     body.replaceChildren();
     body.className = "library-pane";
     dialog.dataset.tab = key;
+    dialog.scrollTop = 0;
+    body.scrollTop = 0;
+    footer.hidden = key !== "info" || !businessEditable();
     for (const tab of tabs.children) {
       const currentTab = tab.dataset.key === key;
       tab.classList.toggle("primary", currentTab);
@@ -266,34 +270,25 @@ async function libraryDetails(id, initial = "info") {
     header.hidden = key === "info";
     if (key === "links") return libraryReferences(body, dialog, item, data.stats, revision, section.signal);
     if (key === "history") return libraryHistory(body, dialog, item, revision, section.signal);
-    const facts = el("dl", undefined, "common-facts");
-    const fields = [...libraryFacts, ["created_by","操作员"], ["created_at","创建时间"], ["updated_at","修改时间"]];
-    for (const [field, label] of fields) {
-      const cell = el("dd");
-      const value = libraryFact(item,field);
-      if (field === "disabled") cell.append(libraryCell({key:"status"}, item));
-      else if (field === "value") cell.append(copyable(el("span", value), value, label));
-      else if (field.endsWith("_at")) cell.textContent = recordTime(item[field]);
-      else cell.textContent = value;
-      facts.append(el("dt",label), cell);
-    }
-    body.append(facts);
+    const links = button(item.references.toLocaleString() + " 条", () => switchTab("links"), "plain fact-links");
+    links.setAttribute("aria-label", "查看关联域名 " + item.references + " 条");
+    body.append(detailFacts([
+      ["名称", item.name], ["记录类型", badge(item.type)],
+      ["记录值", copyable(el("span", item.value), item.value, "记录值"), true],
+      ["状态", libraryCell({key:"status"}, item)], ["关联数量", links],
+    ], ownershipFields(item), auditFields(item)));
     if (item.disabled) body.append(el("p",libraryDisabledHint,"help library-disabled"));
-    if (businessEditable()) {
-      const actions = el("div", undefined, "dialog-actions");
-      actions.append(button("编辑", () => { dialog.close(); return editLibrary(id); }, "primary"));
-      body.append(actions);
-    }
   }
+  footer.append(button("编辑", () => { dialog.close(); return editLibrary(id); }, "primary"));
   for (const [key, label] of [["info","基本信息"],["links","关联域名 " + item.references],["history","变更历史"]]) {
     const tab = button(label, () => switchTab(key));
     tab.dataset.key = key;
     tabs.append(tab);
   }
   lifetime.addEventListener("abort", () => section?.abort(), {once:true});
-  dialog.append(tabs, header, body);
-  showCommon(dialog);
+  dialog.append(tabs, header, body, footer);
   switchTab(initial);
+  showCommon(dialog);
 }
 
 function libraryJump(record, dialog) {
@@ -305,20 +300,9 @@ function libraryJump(record, dialog) {
   navigate("records");
 }
 
-function linkedDomainDetails(row, parent) {
+function linkedDomainDetails(row, parent, item) {
   const dialog = recordModal("关联域名详情");
-  const facts = el("dl", undefined, "common-facts");
-  const fields = [...domainFields, ["created_by","操作员"], ["created_at","创建时间"], ["updated_at","修改时间"]];
-  for (const [key,label] of fields) {
-    if (key === "common_record_id") continue;
-    const cell = el("dd");
-    const text = domainText(row, key);
-    if (key === "name" || key === "value") cell.append(copyable(el("span",text), key === "name" ? text.replace(/\.$/,"") : text, label));
-    else if (key === "disabled") cell.append(recordStatusCell(row));
-    else if (key.endsWith("_at")) cell.textContent = recordTime(row[key]);
-    else cell.textContent = text;
-    facts.append(el("dt",label),cell);
-  }
+  const facts = domainFacts(row, item);
   const actions = el("div", undefined, "dialog-actions");
   actions.append(button("前往域名与记录", () => {dialog.close(); libraryJump(row, parent);}, "primary"));
   dialog.append(facts, actions);
@@ -427,7 +411,7 @@ function libraryReferences(host, dialog, item, stats, revision, signal) {
     if (canWrite) header.unshift(el("span","选择","visually-hidden"));
     const rows = (data.records || []).map(r => {
       const tools = el("div",undefined,"record-row-actions");
-      tools.append(button("详情", () => linkedDomainDetails(r,dialog)));
+      tools.append(button("详情", () => linkedDomainDetails(r,dialog,item)));
       if (canWrite) tools.append(button("解除关联",()=>unlink([r.id])));
       const jump = button(r.name, () => libraryJump(r, dialog), "plain library-link");
       jump.title = "前往域名与记录 · " + r.name;

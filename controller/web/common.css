@@ -32,39 +32,49 @@
 #common-window::backdrop { background: #1824434d; }
 #common-window .dialog-heading { align-items: center; flex: none; }
 #common-window h2 .badge { margin-left: 10px; vertical-align: middle; }
-#common-window.common-details { width: min(430px, 92vw); }
+/* 记录详情共用字段组。窄屏改为单列，内容始终可以换行。 */
 .common-facts {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.common-facts dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 28px;
+  margin: 0;
+  padding: 4px 0;
+}
+.common-facts dl + dl {
+  border-top: 1px solid var(--border);
+  margin-top: 14px;
+  padding-top: 18px;
+}
+.common-facts dl > div {
   display: grid;
   grid-template-columns: 5em minmax(0,1fr);
-  gap: 11px 16px;
-  margin: 0;
-  font-size: 13px;
+  align-items: baseline;
+  column-gap: 14px;
 }
-.common-facts dt, .common-description { color: var(--muted); }
+.common-facts .fact-wide { grid-column: 1 / -1; }
+.common-facts dt { color: var(--muted); }
 .common-facts dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
-.common-description { overflow-wrap: anywhere; }
-.common-table { display: flex; flex-direction: column; min-height: 0; }
-.common-picker .common-table { flex: 1; }
-.common-picker .search-box { width: 100%; margin-bottom: 16px; }
-.common-rows { min-height: 0; overflow: auto; flex: 1 1 auto; }
-.common-rows .table-wrap { overflow: visible; }
-.common-rows th { position: sticky; top: 0; }
-.common-rows td { white-space: pre-wrap; overflow-wrap: anywhere; }
-.common-picker .common-rows :is(td,th):last-child { width: 1%; white-space: nowrap; }
-.common-rows th { white-space: nowrap; }
-.common-rows table { table-layout: fixed; }
-.common-picker .common-rows table { table-layout: auto; }
-.common-references .common-rows :is(td,th):first-child { width: 40%; }
-.common-picker .common-rows :is(td,th):first-child { width: 34%; }
-.common-picker .common-rows :is(td,th):nth-child(2) { width: 23%; }
-.common-table .record-pager { justify-content: flex-end; }
-#record-import .common-rows { max-height: 40vh; }
-@media (max-width: 600px) {
-  #common-window { padding: 16px; }
-  .common-rows :is(td,th) { padding: 9px 5px; }
-  .common-rows .common-use { margin: 0; padding-inline: 6px; }
-  .common-table .record-page-controls { gap: 8px 12px; }
-  .common-rows th { white-space: normal; }
-  .common-picker .common-rows th:last-child { white-space: nowrap; }
-  .common-rows td .badge { white-space: normal; }
+.common-facts .fact-empty { color: #9ba6b8; }
+.common-facts .quick-value { align-items: flex-start; vertical-align: top; }
+.common-facts .quick-value > span {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+}
+.common-facts .quick-copy { opacity: 1; flex: none; }
+.common-facts .fact-links {
+  padding: 0;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.common-facts .fact-links:hover { background: none; text-decoration: underline; }
+@media (max-width: 640px) {
+  .common-facts dl { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .common-facts dl + dl { margin-top: 10px; padding-top: 14px; }
+  .common-facts dl > div { column-gap: 10px; }
+  .common-facts .record-status { flex-wrap: wrap; }
 }

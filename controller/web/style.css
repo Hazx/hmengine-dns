@@ -1005,9 +1005,10 @@ pre {
 }
 .form-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
 }
+.form-grid > label { min-width: 0; overflow-wrap: anywhere; }
 .form-grid .full {
   grid-column: 1/-1;
 }
@@ -1258,7 +1259,16 @@ dialog,
   box-shadow: 0 25px 80px #121e3930;
 }
 dialog {
+  height: fit-content;
   max-height: 90vh;
+  max-height: 90dvh;
+  overscroll-behavior: contain;
+}
+dialog :is(h2,h3,p) { overflow-wrap: anywhere; }
+#ha-switch-preview td { white-space: normal; overflow-wrap: anywhere; }
+#ha-switch-preview pre { max-height: none; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  dialog:not(.record-dialog) { padding: 16px; }
 }
 :root:has(.record-dialog[open]) {
   overflow: hidden;
@@ -1293,15 +1303,16 @@ dialog::backdrop {
 }
 .dialog-heading {
   display: flex;
+  gap: 12px;
   justify-content: space-between;
   align-items: center;
   margin-bottom: 17px;
 }
-.dialog-heading h2 {
-  margin: 0;
-}
+.dialog-heading h2 { min-width: 0; margin: 0; }
+.dialog-heading > :is(button,form) { flex: none; }
 .dialog-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 10px;
   margin-top: 24px;
@@ -1680,8 +1691,8 @@ canvas {
   display: flex;
   flex-direction: column;
   width: min(1280px, 96vw);
-  max-width: 96vw;
-  height: min(850px, 90dvh);
+  max-width: calc(100% - 24px);
+  max-height: min(850px, 90dvh);
   padding: 24px;
   color: #253044;
 }
@@ -1701,8 +1712,15 @@ canvas {
 .event-filters label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .event-filters input[type="checkbox"] { width: 14px; height: 14px; margin: 0; }
 .event-filters > button { margin-left: auto; }
-.event-results { flex: 1; min-height: 140px; margin-top: 5px; }
-.event-results .table-wrap { height: 100%; overscroll-behavior: contain; }
+#event-history > :not(.event-results) { flex: none; }
+.event-results {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-height: 0;
+  margin-top: 5px;
+}
+.event-results .table-wrap { min-height: 0; overscroll-behavior: contain; }
 .event-results th { position: sticky; top: 0; z-index: 1; }
 .event-results th button { padding: 0; color: inherit; font-size: inherit; }
 .event-results td:nth-child(4) { max-width: 175px; white-space: normal; overflow-wrap: anywhere; }
@@ -1714,12 +1732,17 @@ canvas {
 @media (max-width: 850px) {
   #event-history[open] { padding: 16px; }
   #event-history .event-filters { gap: 6px; }
-  .event-filters select { min-width: 0; flex: 1; }
+  .event-filters select { min-width: 0; flex: 1 1 112px; max-width: none; }
   .event-filters .search-box { flex-basis: 100%; }
   .event-results table { min-width: 860px; }
   .event-results .table-wrap:has(.empty) table { display: none; }
   .event-filters input[type="datetime-local"] { width: calc(50% - 16px); padding: 6px; }
   .event-filters span:first-child { flex-basis: 100%; }
+}
+/* 矮屏上让整个事件浮窗纵向滚动，表格仅在必要时横向滚动。 */
+@media (max-height: 580px), (max-width: 600px) and (max-height: 760px) {
+  #event-history .event-results { flex: none; }
+  #event-history .table-wrap { overscroll-behavior-y: auto; }
 }
 @media (max-width: 460px) {
   #overview-window { min-width: 0; padding-inline: 6px; }

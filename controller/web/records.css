@@ -96,16 +96,30 @@
 .quick-value .quick-copy { opacity:0; font-size:16px; color:#8996b4; width:18px; flex:none; line-height:1.2; }
 .quick-value:hover .quick-copy,.quick-copy:focus-visible,.domain-details .quick-copy { opacity:1; }
 @media (hover:none) { .quick-value .quick-copy {opacity:1;} }
-.domain-details .quick-value > span { white-space:pre-wrap; overflow-wrap:anywhere; }
-#record-tools,#record-review { width:min(800px,94vw); color:#253044; }
+#record-tools,#record-review { width:min(800px,94vw); max-width:calc(100% - 24px); color:#253044; }
 #record-tools .form-grid label { min-width:0; }
 #record-tools .record-types label { display:flex; gap:5px; align-items:center; }
 .record-types input { width:14px; height:14px; margin:0; accent-color:var(--accent); }
 .record-types { color:var(--muted); font-size:12px; }
 .expiry-presets { gap:6px; margin-top:-6px; }
 .expiry-presets button,.record-history-actions button,.record-tabs button { font-size:12px; padding:4px 10px; }
-.record-tabs { margin-bottom:16px; gap:6px; }
-.domain-details .common-facts { grid-template-columns:120px minmax(0,1fr); }
+.record-tabs { align-items:center; margin-bottom:16px; gap:6px; }
+#record-tools:has(.domain-details, > .common-facts) {
+  width: min(760px, 94vw);
+}
+#record-tools:has(.domain-details > .table-wrap) { width: min(1000px, 94vw); }
+#record-tools[open]:has(.domain-details, > .common-facts) {
+  display: flex;
+  flex-direction: column;
+}
+#record-tools > :is(.domain-details, .common-facts) { min-width: 0; overflow: auto; }
+#record-tools > :is(.dialog-heading, .record-tabs, .dialog-actions) { flex: none; }
+.record-tabs button { white-space: nowrap; }
+@media(max-width: 400px) {
+  .record-tabs { gap: 4px; }
+  .record-tabs button { padding-inline: 7px; }
+}
+
 .domain-details summary { color:var(--accent); cursor:pointer; }
 .domain-details .table-wrap .table-wrap { margin-top:8px; }
 .domain-details .table-wrap table td,#record-review td { white-space:pre-wrap; word-break:break-word; }
@@ -123,8 +137,11 @@
 #record-review .record-hold { padding-right:36px; }
 @media(max-width:740px) {
   #record-tools,#record-review {padding:16px;}
-  .domain-details .common-facts {grid-template-columns:80px minmax(0,1fr);}
   .domain-details table,.change-preview table {min-width:560px;}
   .domain-counts {gap:4px 10px;}
   .domain-counts .plain,.domain-selection .plain {padding:4px 0;}
+}
+@media(max-height: 640px) {
+  #record-review .domain-warnings,
+  #record-review .change-preview { max-height: none; }
 }
