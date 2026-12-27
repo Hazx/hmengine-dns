@@ -57,6 +57,19 @@ func TestHeartbeatAloneControlsStaleAndRecovery(t *testing.T) {
 	if e != nil || len(r.Answer) != 1 {
 		t.Fatalf("%v %s", e, r)
 	}
+	if _, err := g.Query(context.Background(), q, "10.0.0.1"); err != nil || queries.Load() != 1 {
+		t.Fatal("正常缓存未命中", err)
+	}
+	count := func(h *platform.Latency) uint64 {
+		var n uint64
+		for _, v := range h.Counts() {
+			n += v
+		}
+		return n
+	}
+	if count(&g.cacheLatency) != 1 || count(&g.forwardLatency) != 1 {
+		t.Fatal("缓存和转发计数混淆")
+	}
 	for n := range g.Cache.Shards {
 		s := &g.Cache.Shards[n]
 		s.Lock()
@@ -78,6 +91,9 @@ func TestHeartbeatAloneControlsStaleAndRecovery(t *testing.T) {
 	r, e = g.Query(context.Background(), q, "10.0.0.1")
 	if e != nil || r.Answer[0].Header().Ttl != 30 || queries.Load() != before {
 		t.Fatalf("故障缓存异常 %v %s", e, r)
+	}
+	if count(&g.cacheLatency) != 2 || count(&g.forwardLatency) != 2 {
+		t.Fatal("过期缓存或失败转发计数错误")
 	}
 	health.Store(true)
 	g.check(context.Background(), 0)

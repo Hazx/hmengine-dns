@@ -21,7 +21,7 @@ func TestIntervalMetrics(t *testing.T) {
 	var samples []Sample
 	add := func(n, hits, fast, slow float64, boot string) Sample {
 		s := Sample{Time: start.Add(time.Duration(len(samples)) * 10 * time.Second), Metrics: map[string]any{"requests": n, "cache_hits": hits, "started_at": boot, "latency_counts": []any{fast, slow, float64(0)}, "latency_bounds_us": []any{float64(500), float64(300000)}}}
-		c.measure("gw", &s, samples, readHistogram(s.Metrics))
+		c.measure("gw", &s, samples, readHistogram(s.Metrics), nil)
 		samples = append(samples, s)
 		return s
 	}
@@ -105,7 +105,7 @@ func TestAlertTransitions(t *testing.T) {
 	}
 	c.history["node-a"] = []Sample{{Error: "offline"}}
 	c.clusterAlerts()
-	if _, ok := c.alerts[alertKey{"test", "no_master"}]; !ok {
+	if _, ok := c.alerts[alertKey{Node: "test", Kind: "no_master"}]; !ok {
 		t.Fatal("offline cluster lost")
 	}
 	c.history["node-a"] = []Sample{s}

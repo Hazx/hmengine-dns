@@ -320,7 +320,7 @@ func (b *Backend) Handler() http.Handler {
 		}
 		platform.JSON(w, 200, out)
 	}))
-	mux.HandleFunc("GET /api/metrics", wrap(func(w http.ResponseWriter, r *http.Request) { platform.JSON(w, 200, b.Engine.Metrics.Snapshot()) }))
+	mux.HandleFunc("GET /api/metrics", wrap(func(w http.ResponseWriter, r *http.Request) { platform.JSON(w, 200, b.Engine.MetricsSnapshot()) }))
 	mux.HandleFunc("GET /api/upstream-stats", wrap(func(w http.ResponseWriter, r *http.Request) { platform.JSON(w, 200, b.Engine.UpstreamStats()) }))
 	mux.HandleFunc("POST /api/resolve", wrap(b.resolveHTTP))
 	mux.HandleFunc("POST /api/diagnose", wrap(b.resolveHTTP))

@@ -37,6 +37,9 @@ func (c *Controller) summaryResponse(w http.ResponseWriter, r *http.Request, _ s
 	}
 	c.metricsMu.RUnlock()
 	sort.Slice(alerts, func(i, j int) bool {
+		if alerts[i].Node == alerts[j].Node && alerts[i].Kind == alerts[j].Kind {
+			return alerts[i].Source.ID < alerts[j].Source.ID
+		}
 		if alerts[i].Node == alerts[j].Node {
 			return alerts[i].Kind < alerts[j].Kind
 		}

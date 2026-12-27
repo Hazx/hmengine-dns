@@ -18,7 +18,20 @@
 
 使用 `GET /api/node?node=backend-1&path=/api/upstream-stats` 读取指定后端统计，无需管理写权限。该请求发往指定节点，不重定向到主节点。跨节点汇总合并请求计数、耗时和各延迟桶后计算成功率、平均值及 P95 上界。每行的 `details` 由对应后端提供，连接地址、HTTP 协议和失败记录按节点分别查看。
 
-总览普通和严重延迟事件的 `kind` 分别为 `dns_latency` 和 `dns_latency_critical`，解除时追加 `_recovered`。告警值是 P95 毫秒上界，超过最大有限桶时返回 `over_ms` 下界。
+## 分类告警
+
+`/api/summary` 的 `alerts`、`events` 与 `/api/history` 的事件均按节点和来源区分。分类事件的 `source.path` 指示处理路径。上游来源还提供 `id`、`group`、`tier`、`protocol`、`address`，其中地址仅展示主机和可选端口。
+
+事件类型 | 含义
+---|---
+`cache_latency` | 网关直接命中缓存的响应延迟
+`local_latency` | 后端无需转发的本地解析延迟
+`upstream_latency` | 后端某条上游成功请求的延迟，按 UDP、TCP 或 DoH、DoT 选择阈值
+`forward_latency_critical` | 网关转发端到端严重延迟，包含等待和重试
+`upstream_failure` | 同一上游的请求失败率持续超限，`value` 含该周期 `requests`、`failures`、`timeouts`
+`dns_latency` | 未提供分类指标的节点整体延迟
+
+延迟类事件在严重超限时带 `_critical` 后缀。解除事件在原类型末尾追加 `_recovered` 并保留来源。延迟值为 P95 毫秒上界，超过最大有限桶时使用 `over_ms` 表示下界。分类计数仅用于相邻采集差分，完整历史不保留每个上游的原始直方图。
 
 ## 常用记录
 

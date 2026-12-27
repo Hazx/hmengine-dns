@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -50,6 +49,15 @@ type Config struct {
 	SyncInterval       time.Duration       `yaml:"sync_interval"`
 	SyncTimeout        time.Duration       `yaml:"sync_timeout"`
 	ErrorThreshold     float64             `yaml:"error_rate_threshold"`
+	CacheLatency       float64             `yaml:"cache_latency_alert_ms"`
+	CacheCritical      float64             `yaml:"cache_latency_critical_ms"`
+	LocalLatency       float64             `yaml:"local_latency_alert_ms"`
+	LocalCritical      float64             `yaml:"local_latency_critical_ms"`
+	UpstreamLatency    float64             `yaml:"upstream_latency_alert_ms"`
+	UpstreamCritical   float64             `yaml:"upstream_latency_critical_ms"`
+	EncryptedLatency   float64             `yaml:"encrypted_upstream_latency_alert_ms"`
+	EncryptedCritical  float64             `yaml:"encrypted_upstream_latency_critical_ms"`
+	UpstreamErrorRate  float64             `yaml:"upstream_error_rate_threshold"`
 	LatencyThreshold   float64             `yaml:"latency_alert_ms"`
 	LatencyCritical    float64             `yaml:"latency_critical_ms"`
 	LatencyConsecutive int                 `yaml:"latency_alert_consecutive"`
@@ -107,7 +115,7 @@ type Controller struct {
 	alerts             map[alertKey]any
 	histograms         map[string]latencyHistogram
 	observedClusters   map[string]string
-	latencyStates      map[string]latencyState
+	pathStates         map[string]map[pathSource]*pathState
 }
 
 func New(c Config) (*Controller, error) {
@@ -129,20 +137,8 @@ func New(c Config) (*Controller, error) {
 	if c.ErrorThreshold < 0 || c.ErrorThreshold > 1 {
 		return nil, errors.New("错误率告警阈值必须在 0 到 1 之间")
 	}
-	if c.LatencyThreshold <= 0 {
-		c.LatencyThreshold = 250
-	}
-	if c.LatencyCritical == 0 {
-		c.LatencyCritical = max(1500, c.LatencyThreshold)
-	}
-	if c.LatencyConsecutive == 0 {
-		c.LatencyConsecutive = 2
-	}
-	if c.LatencyRecovery == 0 {
-		c.LatencyRecovery = 2
-	}
-	if math.IsNaN(c.LatencyThreshold) || math.IsInf(c.LatencyThreshold, 0) || math.IsNaN(c.LatencyCritical) || math.IsInf(c.LatencyCritical, 0) || c.LatencyCritical < c.LatencyThreshold || c.LatencyConsecutive < 1 || c.LatencyRecovery < 1 {
-		return nil, errors.New("严重延迟阈值不能低于普通阈值，连续周期数必须为正数")
+	if err := c.latencyDefaults(); err != nil {
+		return nil, err
 	}
 	if len(c.Backends) == 0 || len(c.Backends)+len(c.Gateways) > 256 {
 		return nil, errors.New("必须配置后端，总节点数不能超过 256")
@@ -690,11 +686,12 @@ func (c *Controller) CollectOnce(ctx context.Context) {
 					sample.Error = "节点身份与纳管配置不一致"
 					sample.Status = nil
 				}
+				paths := readPaths(sample.Metrics)
 				histogram := readHistogram(sample.Metrics)
 				c.metricsMu.Lock()
 				defer c.metricsMu.Unlock()
 				hist := c.history[n.Name]
-				c.measure(n.Name, &sample, hist, histogram)
+				c.measure(n.Name, &sample, hist, histogram, paths)
 				cut := sample.Time.Add(-c.Config.Retention)
 				start := 0
 				for start < len(hist) && hist[start].Time.Before(cut) {
@@ -715,7 +712,14 @@ func (c *Controller) CollectOnce(ctx context.Context) {
 	c.clusterAlerts()
 }
 func (c *Controller) event(node, kind string, value any) {
-	c.events = append(c.events, map[string]any{"time": time.Now(), "node": node, "kind": kind, "value": value})
+	c.signalEvent(alertKey{Node: node, Kind: kind}, value)
+}
+func (c *Controller) signalEvent(key alertKey, value any) {
+	event := map[string]any{"time": time.Now(), "node": key.Node, "kind": key.Kind, "value": value}
+	if key.Source.Path != "" {
+		event["source"] = key.Source
+	}
+	c.events = append(c.events, event)
 	if len(c.events) > 1000 {
 		c.events = c.events[len(c.events)-1000:]
 	}

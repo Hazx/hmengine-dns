@@ -53,19 +53,21 @@ type health struct {
 	BlockPending         bool `json:"block_pending,omitempty"`
 }
 type Gateway struct {
-	Config      Config
-	Client      *http.Client
-	Cache       *Cache
-	Metrics     platform.Metrics
-	cacheWindow *cacheWindow
-	mu          sync.RWMutex
-	health      []health
-	next        atomic.Uint64
-	flights     singleflight.Group
-	blockLoads  singleflight.Group
-	blocked     atomic.Uint64
-	slots       chan struct{}
-	prefetching sync.Map
+	Config         Config
+	Client         *http.Client
+	Cache          *Cache
+	Metrics        platform.Metrics
+	cacheLatency   platform.Latency
+	forwardLatency platform.Latency
+	cacheWindow    *cacheWindow
+	mu             sync.RWMutex
+	health         []health
+	next           atomic.Uint64
+	flights        singleflight.Group
+	blockLoads     singleflight.Group
+	blocked        atomic.Uint64
+	slots          chan struct{}
+	prefetching    sync.Map
 }
 
 func New(c Config) (*Gateway, error) {
@@ -220,6 +222,10 @@ type forwardedReply struct {
 var errSourceRefused = errors.New("DNS 查询来源不在允许网段内")
 
 func (g *Gateway) Query(ctx context.Context, q *dns.Msg, source string) (*dns.Msg, error) {
+	return g.query(ctx, q, source, time.Now())
+}
+
+func (g *Gateway) query(ctx context.Context, q *dns.Msg, source string, began time.Time) (*dns.Msg, error) {
 	if len(q.Question) != 1 || q.Response || q.Opcode != dns.OpcodeQuery {
 		return resolver.Failure(q, dns.RcodeFormatError), nil
 	}
@@ -253,6 +259,7 @@ func (g *Gateway) Query(ctx context.Context, q *dns.Msg, source string) (*dns.Ms
 				return g.deny(q), nil
 			} else if m != nil {
 				g.Metrics.Hits.Add(1)
+				g.cacheLatency.Observe(began)
 				if stale {
 					g.Metrics.Stale.Add(1)
 				}
@@ -276,6 +283,7 @@ func (g *Gateway) Query(ctx context.Context, q *dns.Msg, source string) (*dns.Ms
 			return g.deny(q), nil
 		} else if m != nil {
 			g.Metrics.Hits.Add(1)
+			g.cacheLatency.Observe(began)
 			if g.Config.Prefetch > 0 && resolver.TTL(m) <= uint32(g.Config.Prefetch/time.Second) {
 				g.prefetch(n, q, source, key)
 			}
@@ -289,6 +297,8 @@ func (g *Gateway) Query(ctx context.Context, q *dns.Msg, source string) (*dns.Ms
 	default:
 		return resolver.Failure(q, dns.RcodeServerFailure), errors.New("并发请求已达上限")
 	}
+	// 计入同一查询合并等待、重试及超时，后台预刷新不计入客户端延迟。
+	defer g.forwardLatency.Observe(began)
 	ctx, cancel := context.WithTimeout(ctx, g.Config.QueryTimeout)
 	defer cancel()
 	flight := g.flights.DoChan(prefix, func() (any, error) {
@@ -462,7 +472,7 @@ func (g *Gateway) ServeDNS(w dns.ResponseWriter, q *dns.Msg) {
 	defer g.Metrics.Inflight.Add(-1)
 	defer g.Metrics.Observe(start)
 	source := platform.IP(w.RemoteAddr().String())
-	m, e := g.Query(context.Background(), q, source.String())
+	m, e := g.query(context.Background(), q, source.String(), start)
 	if e != nil {
 		g.Metrics.Errors.Add(1)
 	}
@@ -481,6 +491,10 @@ func (g *Gateway) Handler() http.Handler {
 	mux.HandleFunc("GET /api/metrics", wrap(func(w http.ResponseWriter, r *http.Request) {
 		metrics := g.Metrics.Snapshot()
 		metrics["cache_window"] = g.cacheWindowSnapshot()
+		metrics["latency_paths"] = []map[string]any{
+			{"path": "cache", "counts": g.cacheLatency.Counts()},
+			{"path": "forward", "counts": g.forwardLatency.Counts()},
+		}
 		for key, value := range g.Cache.stats() {
 			metrics[key] = value
 		}

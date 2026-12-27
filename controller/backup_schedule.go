@@ -223,7 +223,7 @@ func (c *Controller) backupAlert(key string, failed, success bool) {
 	c.metricsMu.Lock()
 	defer c.metricsMu.Unlock()
 	node := "控制器 · " + key
-	_, wasFailed := c.alerts[alertKey{node, "backup_failed"}]
+	_, wasFailed := c.alerts[alertKey{Node: node, Kind: "backup_failed"}]
 	c.alert(node, "backup_failed", failed, nil)
 	if success && !wasFailed {
 		c.event(node, "backup_ok", nil)

@@ -45,6 +45,7 @@ type Engine struct {
 	index         atomic.Pointer[Index]
 	flights       singleflight.Group
 	Metrics       platform.Metrics
+	localLatency  platform.Latency
 	Timeout       time.Duration
 	HTTP          *http.Client
 	UpstreamSlots chan struct{}
@@ -186,12 +187,18 @@ func (e *Engine) ResolveDetailed(ctx context.Context, q *dns.Msg, source netip.A
 	if q.Question[0].Qclass != dns.ClassINET {
 		return Failure(q, dns.RcodeRefused), view, i.Version, nil, nil
 	}
+	forwarded := false
+	defer func() {
+		if !forwarded {
+			e.localLatency.Observe(start)
+		}
+	}()
 	if hit := i.Blocks.Match(q.Question[0].Name, view); hit != nil {
 		return model.BlockedReply(q), view, i.Version, hit, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, e.Timeout)
 	defer cancel()
-	m, err := e.resolve(ctx, i, q.Copy(), view)
+	m, err := e.resolve(ctx, i, q.Copy(), view, &forwarded)
 	if err != nil {
 		e.Metrics.Errors.Add(1)
 		return Failure(q, dns.RcodeServerFailure), view, i.Version, nil, err
@@ -201,7 +208,7 @@ func (e *Engine) ResolveDetailed(ctx context.Context, q *dns.Msg, source netip.A
 	}
 	return m, view, i.Version, nil, nil
 }
-func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string) (*dns.Msg, error) {
+func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string, forwarded *bool) (*dns.Msg, error) {
 	name := model.Name(q.Question[0].Name)
 	typ := q.Question[0].Qtype
 	policies := append([]model.Policy(nil), i.State.Policies...)
@@ -293,6 +300,8 @@ answer:
 			// 本地记录已确定该名称存在。未配置的类型返回 NODATA。
 			return m, nil
 		}
+		// 包含外部 CNAME 的查询和 singleflight 等待者都属于转发路径。
+		*forwarded = true
 		if name != original {
 			up := q.Copy()
 			up.Question[0].Name = name

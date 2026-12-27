@@ -1544,8 +1544,23 @@ canvas {
 @media (max-width: 440px) {
   .trend-selector { width: 100%; }
   .trend-selector button { flex: auto; padding-inline: 3px; }
-  .overview-events :is(th, td) { padding: 6px 3px; }
-  .overview-events :is(th, td):first-child { width: 76px; }
+}
+@media (max-width: 640px) {
+  .overview-events thead { display: none; }
+  .overview-events :is(table, tbody) { display: block; }
+  .overview-events tr {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: center;
+    gap: 6px 9px;
+    border-top: 1px solid var(--border);
+    padding: 12px 0;
+  }
+  .overview-events tr td { padding: 0; border: 0; max-width: none; }
+  .overview-events tr td:first-child { grid-column: 1 / -1; color: var(--muted); font-size: 11px; }
+  .overview-events tr td:nth-child(2) { width: auto; }
+  .overview-events tr td:nth-child(3) { font-weight: 600; }
+  .overview-events tr td:last-child { grid-column: 1 / -1; }
 }
 @media (max-width: 740px) {
   aside {

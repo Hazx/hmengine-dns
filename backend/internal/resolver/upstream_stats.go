@@ -4,13 +4,16 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/url"
 	"sort"
 	"sync"
 	"time"
+
+	"hmengine-dns/backend/internal/model"
 )
 
 // 每分钟一个槽，只为发生过请求的分钟分配计数。最后一桶为超过最高上界。
-var upstreamBounds = [...]int64{1, 2, 5, 10, 20, 30, 50, 75, 100, 125, 150, 175, 200, 225, 250, 275, 300, 350, 400, 450, 500, 600, 750, 1000, 1250, 1500, 1750, 2000, 2500, 3000, 5000, 10000}
+var upstreamBounds = [...]int64{1, 2, 5, 10, 20, 30, 50, 75, 100, 125, 150, 175, 200, 225, 250, 275, 300, 350, 400, 450, 500, 600, 750, 800, 1000, 1250, 1500, 1750, 2000, 2500, 3000, 5000, 10000}
 
 const windowMinutes = 24 * 60
 
@@ -28,9 +31,17 @@ type upstreamMinute struct {
 	upstreamTotals
 }
 type upstreamCounter struct {
-	mu      sync.Mutex
-	slots   map[int64]*upstreamMinute
-	details upstreamDetails
+	mu       sync.Mutex
+	slots    map[int64]*upstreamMinute
+	details  upstreamDetails
+	interval upstreamBaseline
+}
+
+// 按进程累加，避免 24 小时统计淘汰旧槽时影响控制器的相邻采样差值。
+type upstreamBaseline struct {
+	Counts   [len(upstreamBounds) + 1]uint64 `json:"counts"`
+	Failures uint64                          `json:"failures"`
+	Timeouts uint64                          `json:"timeouts"`
 }
 
 func (c *upstreamCounter) record(now time.Time, duration time.Duration, err error, fallback bool, peer upstreamPeer) {
@@ -65,12 +76,42 @@ func (c *upstreamCounter) record(now time.Time, duration time.Duration, err erro
 		m.FallbackUses++
 	}
 	if err != nil {
+		c.interval.Failures++
 		m.Failures++
 		m.LastFailure = max(m.LastFailure, now.Unix())
 		if timedOut {
 			m.Timeouts++
+			c.interval.Timeouts++
 		}
+	} else {
+		c.interval.Counts[bucket]++
 	}
+}
+
+func (e *Engine) MetricsSnapshot() map[string]any {
+	m := e.Metrics.Snapshot()
+	idx := e.index.Load()
+	paths := make([]any, 0, len(idx.endpoints)+1)
+	paths = append(paths, map[string]any{"path": "local", "counts": e.localLatency.Counts()})
+	for _, key := range idx.endpoints {
+		counter := idx.counters[key]
+		counter.mu.Lock()
+		sample := counter.interval
+		counter.mu.Unlock()
+		u, err := url.Parse(key.Address)
+		if err != nil {
+			continue
+		}
+		// 只传递主机和端口，路径与查询参数不进入告警及事件。
+		paths = append(paths, map[string]any{
+			"path": "upstream", "group": key.Group, "tier": key.Tier, "protocol": u.Scheme,
+			"address": u.Host, "id": model.Hash(key), "counts": sample.Counts,
+			"failures": sample.Failures, "timeouts": sample.Timeouts,
+		})
+	}
+	m["latency_paths"] = paths
+	m["upstream_bounds_ms"] = upstreamBounds
+	return m
 }
 
 func (c *upstreamCounter) snapshot(now time.Time) upstreamSnapshot {

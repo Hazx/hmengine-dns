@@ -123,6 +123,13 @@ UDP、TCP 上游使用 IP 和端口。DoT 支持域名或 IP，须指定端口�
 
 公共配置 `bootstrap_dns` 为 1 至 32 个不重复的 UDP 或 TCP 地址。仅支持数字 IP，IPv6 加方括号，省略端口时补 53。空数组或 `null` 会被拒绝。读取配置和导出备份均返回生效列表。普通写入省略此字段时保留当前配置，恢复不含该字段的旧备份时使用默认列表。
 
+## 分类延迟指标
+
+`GET /api/metrics` 的 `latency_paths` 返回进程内累计计数，供控制器对相邻快照做差。计数在进程重新启动或对应上游移除后重新积累。
+
+- `path=local` 的 `counts` 使用 `latency_bounds_us`，只包含无需转发的本地解析。CNAME 链需要访问上游时不计入此类。
+- `path=upstream` 的 `counts` 使用 `upstream_bounds_ms`，只包含成功的上游请求。每行带 `id`、`group`、`tier`、`protocol`、`address`，按上游组、层级和地址区分。失败次数 `failures` 包含超时次数 `timeouts`。总尝试次数为各桶计数之和加失败次数。
+
 ## 上游运行统计
 
 `GET /api/upstream-stats` 返回 `bounds_ms` 和 `rows`。每行由 `group`、`tier`（`primary`、`fallback` 或 `bootstrap`）和 `address` 标识，引导地址不属于任何上游组。

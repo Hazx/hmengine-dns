@@ -22,6 +22,9 @@ func readHistogram(m map[string]any) latencyHistogram {
 		}
 		scale = 1
 	}
+	return decodeHistogram(bounds, counts, scale)
+}
+func decodeHistogram(bounds, counts []any, scale float64) latencyHistogram {
 	if len(bounds) == 0 || len(bounds) > 128 || len(counts) != len(bounds)+1 {
 		return latencyHistogram{}
 	}
@@ -43,19 +46,27 @@ func readHistogram(m map[string]any) latencyHistogram {
 	return h
 }
 func (h latencyHistogram) percentile(prev latencyHistogram) (upper, overflow *float64) {
-	if len(h.bounds) == 0 || !slices.Equal(h.bounds, prev.bounds) {
+	total, ok := h.deltaCount(prev)
+	if !ok || total == 0 {
 		return nil, nil
 	}
-	var total, sum float64
+	return h.quantile(prev, total)
+}
+func (h latencyHistogram) deltaCount(prev latencyHistogram) (float64, bool) {
+	if len(h.bounds) == 0 || !slices.Equal(h.bounds, prev.bounds) || len(h.counts) != len(prev.counts) {
+		return 0, false
+	}
+	var total float64
 	for i, v := range h.counts {
 		if v < prev.counts[i] {
-			return nil, nil
+			return 0, false
 		}
 		total += v - prev.counts[i]
 	}
-	if total == 0 {
-		return nil, nil
-	}
+	return total, true
+}
+func (h latencyHistogram) quantile(prev latencyHistogram, total float64) (upper, overflow *float64) {
+	var sum float64
 	for i, limit := range h.bounds {
 		sum += h.counts[i] - prev.counts[i]
 		if sum >= total*.95 {
@@ -70,7 +81,7 @@ func delta(s, prev Sample, key string) (float64, bool) {
 	old, prior := prev.Metrics[key].(float64)
 	return v - old, ok && prior && v >= old
 }
-func (c *Controller) measure(name string, s *Sample, hist []Sample, h latencyHistogram) {
+func (c *Controller) measure(name string, s *Sample, hist []Sample, h latencyHistogram, paths map[pathSource]pathSample) {
 	if c.histograms == nil {
 		c.histograms = map[string]latencyHistogram{}
 	}
@@ -110,7 +121,7 @@ func (c *Controller) measure(name string, s *Sample, hist []Sample, h latencyHis
 	if !s.RateMissing {
 		c.alert(name, "dns_error_rate", s.ErrorRate > c.Config.ErrorThreshold, s.ErrorRate)
 	}
-	c.updateLatency(name, s.P95, s.Overflow)
+	c.observePaths(name, paths, s)
 	if backs, ok := s.Status["backends"].([]any); ok {
 		healthy := false
 		for _, raw := range backs {
@@ -125,54 +136,6 @@ func (c *Controller) measure(name string, s *Sample, hist []Sample, h latencyHis
 	c.alert(name, "audit_transfer", s.Status["audit_error"] != nil, s.Status["audit_error"])
 	c.alert(name, "storage_error", s.Status["storage_healthy"] == false, nil)
 	c.alert(name, "paused", s.Status["paused"] == true, nil)
-}
-
-type latencyState struct {
-	high, normal int
-	active       string
-}
-
-// 普通和严重告警共用一个状态。无有效样本时不推进触发或恢复计数。
-func (c *Controller) updateLatency(node string, p95, overflow *float64) {
-	if p95 == nil && overflow == nil {
-		return
-	}
-	if c.latencyStates == nil {
-		c.latencyStates = make(map[string]latencyState)
-	}
-	s := c.latencyStates[node]
-	exceeds := func(threshold float64) bool {
-		return p95 != nil && *p95 > threshold || overflow != nil && *overflow >= threshold
-	}
-	var value any = p95
-	if overflow != nil {
-		value = map[string]float64{"over_ms": *overflow}
-	}
-	if exceeds(c.Config.LatencyThreshold) {
-		s.normal = 0
-		s.high = min(s.high+1, c.Config.LatencyConsecutive)
-		if exceeds(c.Config.LatencyCritical) {
-			if s.active == "dns_latency" {
-				delete(c.alerts, alertKey{node, s.active})
-			}
-			s.active = "dns_latency_critical"
-		} else if s.active == "" && s.high >= c.Config.LatencyConsecutive {
-			s.active = "dns_latency"
-		}
-		if s.active != "" && (s.active == "dns_latency" || exceeds(c.Config.LatencyCritical)) {
-			c.alert(node, s.active, true, value)
-		}
-	} else {
-		s.high = 0
-		if s.active != "" {
-			s.normal++
-			if s.normal >= c.Config.LatencyRecovery {
-				c.alert(node, s.active, false, nil)
-				s = latencyState{}
-			}
-		}
-	}
-	c.latencyStates[node] = s
 }
 
 func (c *Controller) clusterAlerts() {
@@ -231,8 +194,9 @@ func (c *Controller) clusterAlerts() {
 }
 
 type alertKey struct {
-	Node string `json:"node"`
-	Kind string `json:"kind"`
+	Node   string     `json:"node"`
+	Kind   string     `json:"kind"`
+	Source pathSource `json:"source,omitzero"`
 }
 type activeAlert struct {
 	alertKey
@@ -240,16 +204,20 @@ type activeAlert struct {
 }
 
 func (c *Controller) alert(node, kind string, on bool, value any) {
+	c.setAlert(alertKey{Node: node, Kind: kind}, on, value)
+}
+func (c *Controller) setAlert(key alertKey, on bool, value any) {
 	if c.alerts == nil {
 		c.alerts = make(map[alertKey]any)
 	}
-	key := alertKey{node, kind}
 	_, active := c.alerts[key]
 	if on && !active {
-		c.event(node, kind, value)
+		c.signalEvent(key, value)
 	}
 	if !on && active {
-		c.event(node, kind+"_recovered", nil)
+		recovery := key
+		recovery.Kind += "_recovered"
+		c.signalEvent(recovery, nil)
 	}
 	if on {
 		c.alerts[key] = value

@@ -137,7 +137,23 @@ var processStart = time.Now()
 var latencyMicros = [...]int64{
 	50, 100, 250, 500, 750, 1000, 2000, 3000, 5000, 7500, 10000, 15000, 20000, 25000, 35000, 50000, 75000, 100000,
 	125000, 150000, 175000, 200000, 225000, 250000, 275000, 300000, 350000, 400000, 450000, 500000,
-	600000, 750000, 1000000, 1500000, 2000000, 3000000, 5000000, 10000000,
+	600000, 750000, 800000, 1000000, 1500000, 2000000, 3000000, 5000000, 10000000,
+}
+
+// Latency 按固定边界累计各类请求，使用与节点总延迟相同的桶。
+type Latency [len(latencyMicros) + 1]atomic.Uint64
+
+func (h *Latency) observeMicros(elapsed int64) {
+	i := sort.Search(len(latencyMicros), func(i int) bool { return latencyMicros[i] >= elapsed })
+	h[i].Add(1)
+}
+func (h *Latency) Observe(start time.Time) { h.observeMicros(time.Since(start).Microseconds()) }
+func (h *Latency) Counts() []uint64 {
+	values := make([]uint64, len(h))
+	for i := range h {
+		values[i] = h[i].Load()
+	}
+	return values
 }
 
 type Metrics struct {
@@ -147,7 +163,7 @@ type Metrics struct {
 	Hits      atomic.Uint64
 	Stale     atomic.Uint64
 	Inflight  atomic.Int64
-	buckets   [len(latencyMicros) + 1]atomic.Uint64
+	buckets   Latency
 	micros    atomic.Uint64
 }
 
@@ -156,8 +172,7 @@ func (m *Metrics) Observe(start time.Time) {
 }
 func (m *Metrics) observeMicros(elapsed int64) {
 	m.micros.Add(uint64(elapsed))
-	i := sort.Search(len(latencyMicros), func(i int) bool { return latencyMicros[i] >= elapsed })
-	m.buckets[i].Add(1)
+	m.buckets.observeMicros(elapsed)
 }
 func (m *Metrics) Snapshot() map[string]any {
 	bounds := []int64{1000, 5000, 10000, 25000, 50000, 100000, 500000}

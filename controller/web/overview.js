@@ -29,9 +29,40 @@ const overviewMessages = {
   master_change: ["主节点发生变更"],
 };
 
+function pathEvent({source, value}, kind, recovered) {
+  const critical = kind.endsWith("_critical");
+  const level = recovered ? ["恢复", "good"] : critical ? ["严重", "bad"] : ["提醒", "warn"];
+  const protocol = {udp: "UDP", tcp: "TCP", tls: "DoT", https: "DoH"}[source.protocol];
+  const tier = {primary: "首选", fallback: "备用", bootstrap: "引导"}[source.tier];
+  const target = {
+    cache: "网关缓存响应", local: "后端本地解析", forward: "网关转发端到端",
+    upstream: (source.tier === "bootstrap" ? "引导 DNS " : "上游 ") + protocol,
+  }[source.path];
+  const failure = kind === "upstream_failure";
+  let message = source.path === "upstream" ? target + " " : target;
+  if (failure) {
+    message += recovered ? "请求失败率恢复正常" :
+      value?.timeouts === value?.failures ? "请求持续超时" : "请求失败率偏高";
+  } else {
+    message += recovered ? "延迟恢复正常" : critical ? "延迟严重超限" : "延迟偏高";
+  }
+  if (source.address) message += " · " + source.address;
+  if (source.group) message += " · " + source.group + " / " + tier;
+  if (!recovered) {
+    if (failure && value) {
+      message += value.timeouts === value.failures
+        ? ` · 超时 ${value.timeouts}/${value.requests} 次`
+        : ` · 失败 ${value.failures}/${value.requests} 次，其中超时 ${value.timeouts} 次`;
+    } else if (Number.isFinite(value)) message += " · P95 上界 " + value + " ms";
+    else if (Number.isFinite(value?.over_ms)) message += " · P95 超过 " + value.over_ms + " ms";
+  }
+  return {message, level};
+}
+
 function overviewEvent(event) {
   const recovered = event.kind.endsWith("_recovered");
   const [kind, peer] = event.kind.replace(/_recovered$/, "").split("/");
+  if (event.source?.path) return pathEvent(event, kind, recovered);
   const info = ["master_change", "backup_ok"].includes(kind);
   const warn = ["paused", "replication_lag", "cluster_sync", "backend_unhealthy", "dns_latency", "dns_error_rate"].includes(kind);
   const level = recovered ? ["恢复", "good"] : info ? ["信息", ""] : kind === "dns_latency_critical" ? ["严重", "bad"] : warn ? ["提醒", "warn"] : ["异常", "bad"];
