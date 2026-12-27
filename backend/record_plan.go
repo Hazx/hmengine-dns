@@ -16,16 +16,21 @@ import (
 )
 
 type recordPreview struct {
-	Token       string                  `json:"token"`
-	Changed     int                     `json:"changed"`
-	Warnings    []string                `json:"warnings"`
-	Rows        []recordDelta           `json:"rows"`
-	Added       int                     `json:"added"`
-	Overwritten int                     `json:"overwritten"`
-	Disabled    int                     `json:"disabled"`
-	TTLChanges  []model.ImportTTLChange `json:"ttl_changes"`
+	ExpiredConflicts []model.Record          `json:"expired_conflicts,omitempty"`
+	DisabledExpired  []model.Record          `json:"disabled_expired,omitempty"`
+	Fingerprint      string                  `json:"fingerprint,omitempty"`
+	ImportDiff       any                     `json:"import_diff,omitempty"`
+	Token            string                  `json:"token"`
+	Changed          int                     `json:"changed"`
+	Warnings         []string                `json:"warnings"`
+	Rows             []recordDelta           `json:"rows"`
+	Added            int                     `json:"added"`
+	Overwritten      int                     `json:"overwritten"`
+	Disabled         int                     `json:"disabled"`
+	TTLChanges       []model.ImportTTLChange `json:"ttl_changes"`
 }
 type recordDelta struct {
+	ID      string `json:"id"`
 	Name    string `json:"name"`
 	View    string `json:"view"`
 	Type    string `json:"type"`
@@ -45,7 +50,41 @@ func recordPlan(old model.State, req recordRequest, now int64) (model.State, rec
 	if err != nil {
 		return next, preview, err
 	}
-	if req.Action == "import" {
+	if req.Action == "retention" {
+		err = setRetention(&next, req, &preview, now)
+		return next, preview, err
+	}
+	if req.Action == "create" || req.Action == "edit" {
+		conflicts := model.ExpiredConflicts(old.Records, req.Record, now)
+		if len(conflicts) > 0 && len(req.DisableExpired) == 0 {
+			preview.ExpiredConflicts = conflicts
+			preview.Warnings = []string{"存在已到期的同名冲突记录，请续期或确认停用旧记录。"}
+			return next, preview, nil
+		}
+		if len(req.DisableExpired) > 0 {
+			selected := recordSelection(req.DisableExpired)
+			if len(conflicts) != len(selected) {
+				return next, preview, errors.New("已到期冲突记录已变化，请重新检查")
+			}
+			for _, v := range conflicts {
+				if !selected[v.ID] {
+					return next, preview, errors.New("只能同时停用本次冲突的已到期记录")
+				}
+			}
+			for i := range next.Records {
+				if selected[next.Records[i].ID] {
+					next.Records[i].Disabled = true
+				}
+			}
+			preview.DisabledExpired = conflicts
+			preview.Warnings = append(preview.Warnings, fmt.Sprintf("同时停用 %d 条已到期的冲突记录。", len(conflicts)))
+		}
+	}
+	if req.Action == "recover" {
+		if err = restoreDeleted(&next, req, &preview, now); err != nil {
+			return next, preview, err
+		}
+	} else if req.Action == "import" {
 		if req.Import == nil {
 			return next, preview, errors.New("未选择导入文件")
 		}
@@ -53,6 +92,7 @@ func recordPlan(old model.State, req recordRequest, now int64) (model.State, rec
 		if err != nil {
 			return next, preview, err
 		}
+		preview.ImportDiff = recordImportDiff(old, plan.State, plan.Touched)
 		next = plan.State
 		preview.Added = plan.Added
 		preview.Overwritten = plan.Overwritten
@@ -71,6 +111,7 @@ func recordPlan(old model.State, req recordRequest, now int64) (model.State, rec
 	for _, v := range old.Records {
 		previous[v.ID] = v
 	}
+	disabledExpired := recordSelection(req.DisableExpired)
 	changed := map[string]bool{}
 	for _, v := range next.Records {
 		prior, exists := previous[v.ID]
@@ -79,21 +120,27 @@ func recordPlan(old model.State, req recordRequest, now int64) (model.State, rec
 			continue
 		}
 		changed[v.ID] = true
+		if (req.Action == "edit" || req.Action == "create") && disabledExpired[v.ID] {
+			continue
+		}
 		if req.Action != "import" {
 			before, after := fieldValue(prior, req.Action), fieldValue(v, req.Action)
 			if !exists {
 				before = nil
 			}
-			preview.Rows = append(preview.Rows, recordDelta{v.Name, v.View, v.Type, before, after, false})
+			preview.Rows = append(preview.Rows, recordDelta{v.ID, v.Name, v.View, v.Type, before, after, false})
 		}
 	}
 	for _, v := range old.Records {
 		if _, ok := previous[v.ID]; ok {
-			preview.Rows = append(preview.Rows, recordDelta{v.Name, v.View, v.Type, v.Value, nil, false})
+			preview.Rows = append(preview.Rows, recordDelta{v.ID, v.Name, v.View, v.Type, v.Value, nil, false})
 		}
 	}
 	preview.Changed = len(changed) + len(previous)
 	if preview.Changed == 0 {
+		if req.Action == "import" {
+			return next, preview, nil
+		}
 		if len(preview.Rows) > 0 {
 			return next, preview, errors.New("匹配的记录均关联常用记录，请前往常用记录修改")
 		}
@@ -107,13 +154,16 @@ func recordPlan(old model.State, req recordRequest, now int64) (model.State, rec
 		return next, preview, err
 	}
 	preview.Warnings = append(preview.Warnings, warnings...)
-	// 管理接口、全局备份与主备复制使用同一份业务状态。
-	data, err := json.Marshal(next)
-	if err != nil || len(data) > (8<<20)-1024 {
-		return next, preview, errors.New("变更后配置超过全局备份恢复接口容量限制")
+	if req.Action == "delete" || req.Action == "disable" || req.Action == "import" || req.Action == "edit" || req.Action == "restore" {
+		preview.Warnings = append(preview.Warnings, recordImpacts(old, next, now)...)
 	}
 	req.Token = ""
-	preview.Token = model.Hash([]any{req, model.Hash(next), preview.Warnings})
+	// 删除时间以正式提交时的服务器时间为准，不因跨秒使同一预览失效。
+	signed := next
+	if req.Action == "delete" {
+		signed.RecycleBin = old.RecycleBin
+	}
+	preview.Token = model.Hash([]any{req, model.Hash(signed), preview.Warnings})
 	return next, preview, nil
 }
 
@@ -185,7 +235,7 @@ func patchRecords(s *model.State, q recordRequest, p *recordPreview, now int64) 
 	if q.Action == "replace" && (q.From == "" || strings.TrimSpace(q.To) == "" || strings.ContainsAny(q.To, "\r\n") || q.Type == "") {
 		return errors.New("请选择记录类型并填写完整的原记录值和新记录值")
 	}
-	if q.Action == "expiry" && q.Days != 0 && (!slices.Contains([]int{7, 30, 90}, q.Days) || q.Anchor < now-3600 || q.Anchor > now+30) {
+	if q.Action == "expiry" && q.Days != 0 && (!slices.Contains([]int{7, 30, 90, 180, 365}, q.Days) || q.Anchor < now-3600 || q.Anchor > now+30) {
 		return errors.New("延期参数无效，请重新预览")
 	}
 	out := s.Records[:0]
@@ -202,6 +252,7 @@ func patchRecords(s *model.State, q recordRequest, p *recordPreview, now int64) 
 		case "disable":
 			v.Disabled = true
 		case "delete":
+			s.RecycleBin = append(s.RecycleBin, model.DeletedRecord{Record: v, DeletedBy: q.Actor, DeletedAt: now})
 			continue
 		case "ttl":
 			if q.TTL == nil {
@@ -224,7 +275,7 @@ func patchRecords(s *model.State, q recordRequest, p *recordPreview, now int64) 
 			if v.Type == q.Type && matchesValue(v.Value, q.From, q.Type) {
 				if v.CommonRecordID != "" {
 					skipped++
-					p.Rows = append(p.Rows, recordDelta{v.Name, v.View, v.Type, v.Value, v.Value, true})
+					p.Rows = append(p.Rows, recordDelta{v.ID, v.Name, v.View, v.Type, v.Value, v.Value, true})
 				} else {
 					v.Value = q.To
 				}

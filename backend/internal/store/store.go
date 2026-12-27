@@ -24,6 +24,8 @@ import (
 var ErrConflict = errors.New("配置版本冲突，请刷新后重新提交")
 
 type Command struct {
+	RecycleOmitted     bool        `json:"recycle_omitted,omitempty"`
+	RecordFingerprint  string      `json:"record_fingerprint,omitempty"`
 	CommonAction       string      `json:"common_action,omitempty"`
 	CommonTarget       string      `json:"common_target,omitempty"`
 	CommonIncluded     bool        `json:"common_records_included,omitempty"`
@@ -52,6 +54,7 @@ type Result struct {
 	Error    string `json:"error,omitempty"`
 }
 type Store struct {
+	historyDir      string
 	DB, Audi        *sql.DB
 	mu              sync.Mutex
 	State           atomic.Pointer[model.State]
@@ -82,6 +85,10 @@ func OpenDB(path string) (*sql.DB, error) {
 	return db, nil
 }
 func Open(dir string) (*Store, error) {
+	dir, e := filepath.Abs(dir)
+	if e != nil {
+		return nil, e
+	}
 	db, e := OpenDB(filepath.Join(dir, "business.db"))
 	if e != nil {
 		return nil, e
@@ -91,7 +98,7 @@ func Open(dir string) (*Store, error) {
 		db.Close()
 		return nil, e
 	}
-	s := &Store{DB: db, Audi: a, MaxPending: 10000, MaxEvents: 100000}
+	s := &Store{DB: db, Audi: a, historyDir: dir, MaxPending: 10000, MaxEvents: 100000}
 	for _, q := range []string{
 		"CREATE TABLE IF NOT EXISTS domain_blocks (position INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, data BLOB NOT NULL)",
 		"CREATE TABLE IF NOT EXISTS common_records (position INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, data BLOB NOT NULL)",
@@ -105,6 +112,13 @@ func Open(dir string) (*Store, error) {
 		}
 	}
 	if _, e = a.Exec("CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, time INTEGER NOT NULL, data BLOB NOT NULL); CREATE INDEX IF NOT EXISTS events_time ON events(time)"); e != nil {
+		s.Close()
+		return nil, e
+	}
+	if e = ensureHistoryIndex(db, "outbox"); e == nil {
+		e = ensureHistoryIndex(a, "events")
+	}
+	if e != nil {
 		s.Close()
 		return nil, e
 	}
@@ -184,55 +198,10 @@ func (s *Store) ApplyCommand(c Command) Result {
 	if c.Expected != old.Revision {
 		return Result{Error: ErrConflict.Error()}
 	}
-	if !c.Restore {
-		validate := model.ValidateCommonChange
-		if c.CommonAction == "merge" {
-			validate = model.ValidateCommonMerge
-		}
-		if err := validate(*old, c.State); err != nil {
-			return Result{Error: err.Error()}
-		}
-	}
-	model.MigrateLegacyRemarks(&c.State)
-	if c.TrackRecordHistory && !c.Restore {
-		applyRecordHistory(&c.State, old.Records, c.Actor, c.Time)
-		applyBlockHistory(&c.State, old.Blocks, c.Actor, c.Time)
-		applyCommonHistory(&c.State, old.CommonRecords, c.Actor, c.Time)
-	}
-	if e = model.Normalize(&c.State); e != nil {
+	change, e := s.prepareChange(old, &c, finger)
+	if e != nil {
 		return Result{Error: e.Error()}
 	}
-	c.State.Revision = old.Revision + 1
-	c.State.DNSRevision = old.DNSRevision
-	if model.DNSChanged(*old, c.State, c.CommonAction != "") {
-		c.State.DNSRevision++
-	}
-	action := "state.replace"
-	if c.CommonAction != "" {
-		action = "common." + c.CommonAction
-	}
-	if c.Restore {
-		action = "backup.restore"
-	}
-	ev := Event{CommonTarget: c.CommonTarget, ID: c.ID, Actor: c.Actor, Time: c.Time, Revision: c.State.Revision, Action: action, Changes: model.Diff(*old, c.State), Result: "success"}
-	ev.AffectedRecords = model.CommonImpact(*old, c.State)
-	if c.CommonAction != "" && len(old.Records) == len(c.State.Records) {
-		ev.AffectedRecords = 0
-		for i, r := range old.Records {
-			v := c.State.Records[i]
-			if v.CommonRecordID != r.CommonRecordID || v.Value != r.Value {
-				ev.AffectedRecords++
-			}
-		}
-	}
-	if ev.AffectedRecords > 0 {
-		// 批量展开后的状态仍需能通过现有的备份恢复接口提交。
-		raw, err := json.Marshal(model.Backup{Format: "hmengine-dns/1", State: c.State, SHA256: model.Hash(c.State)})
-		if err != nil || len(raw)+1 > (8<<20)-1024 {
-			return Result{Error: "关联变更后的配置超过备份恢复接口容量限制"}
-		}
-	}
-	event, _ := json.Marshal(ev)
 	tx, e := s.DB.Begin()
 	if e != nil {
 		return s.failure(e)
@@ -242,12 +211,10 @@ func (s *Store) ApplyCommand(c Command) Result {
 		_, e = tx.Exec("INSERT INTO operations(id,hash,revision) VALUES(?,?,?)", c.ID, finger, c.State.Revision)
 	}
 	if e == nil {
-		_, e = tx.Exec("INSERT INTO outbox(id,data) VALUES(?,?)", c.ID, event)
+		_, e = tx.Exec("INSERT INTO outbox(id,data) VALUES(?,?)", c.ID, []byte(change.Event))
 	}
 	if e == nil && s.Replication {
-		entry := ReplicaEntry{Before: model.Hash(*old), After: model.Hash(c.State), State: c.State,
-			Operation: Operation{ID: c.ID, Hash: finger, Revision: c.State.Revision}, Event: event}
-		e = putReplicaEntry(tx, entry)
+		e = putReplicaEntry(tx, change)
 		if errors.Is(e, errReplicaTooLarge) {
 			return Result{Error: e.Error()}
 		}
@@ -265,6 +232,9 @@ func (s *Store) ApplyCommand(c Command) Result {
 	return Result{Revision: c.State.Revision}
 }
 func commandHash(c Command) string {
+	if c.RecordFingerprint != "" {
+		return recordReceipt(c.Actor, c.RecordFingerprint)
+	}
 	return model.Hash(struct {
 		Actor        string
 		Expected     uint64
@@ -275,6 +245,7 @@ func commandHash(c Command) string {
 	}{c.Actor, c.Expected, c.State, c.Restore, c.CommonAction, c.CommonTarget})
 }
 func applyCommonHistory(state *model.State, previous []model.CommonRecord, actor string, at int64) {
+	state.CommonRecords = slices.Clone(state.CommonRecords)
 	oldByID := make(map[string]model.CommonRecord, len(previous))
 	for _, c := range previous {
 		oldByID[c.ID] = c
@@ -292,10 +263,22 @@ func applyCommonHistory(state *model.State, previous []model.CommonRecord, actor
 		}
 	}
 }
-func applyRecordHistory(state *model.State, previous []model.Record, actor string, at int64) {
+func applyRecordHistory(state, prior *model.State, actor string, at int64) {
+	previous := prior.Records
 	oldByID := make(map[string]model.Record, len(previous))
 	for _, record := range previous {
 		oldByID[record.ID] = record
+	}
+	// 只从已提交的回收站取原始创建信息，忽略客户端传来的署名。
+	var recovered map[string]model.Record
+	if len(prior.RecycleBin) > len(state.RecycleBin) {
+		recovered = make(map[string]model.Record, len(prior.RecycleBin))
+		for _, item := range prior.RecycleBin {
+			recovered[item.Record.ID] = item.Record
+		}
+		for _, item := range state.RecycleBin {
+			delete(recovered, item.Record.ID)
+		}
 	}
 	state.Records = slices.Clone(state.Records)
 	for i := range state.Records {
@@ -303,6 +286,9 @@ func applyRecordHistory(state *model.State, previous []model.Record, actor strin
 		old, exists := oldByID[record.ID]
 		if !exists {
 			record.CreatedBy, record.CreatedAt, record.UpdatedAt = actor, at, at
+			if archived, ok := recovered[record.ID]; ok {
+				record.CreatedBy, record.CreatedAt, record.UpdatedAt = archived.CreatedBy, archived.CreatedAt, max(at, archived.UpdatedAt)
+			}
 			continue
 		}
 		record.CreatedBy, record.CreatedAt, record.UpdatedAt = old.CreatedBy, old.CreatedAt, old.UpdatedAt

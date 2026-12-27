@@ -69,21 +69,40 @@ type Policy struct {
 	Action string `json:"action"`
 	Value  string `json:"value,omitempty"`
 }
+
+// DeletedRecord 保留删除时的记录快照，常用记录变更不改写回收站。
+type DeletedRecord struct {
+	Record    Record `json:"record"`
+	DeletedAt int64  `json:"deleted_at"`
+	DeletedBy string `json:"deleted_by"`
+}
+
+const DefaultRetentionDays = 30
+
+func (s State) RecordRetention() int {
+	if s.RetentionDays == 0 {
+		return DefaultRetentionDays
+	}
+	return s.RetentionDays
+}
+
 type State struct {
-	CommonRecords []CommonRecord `json:"common_records,omitempty"`
-	Blocks        []Block        `json:"blocks,omitempty"`
-	Revision      uint64         `json:"revision"`
-	DNSRevision   uint64         `json:"dns_revision"`
-	Records       []Record       `json:"records"`
-	Domains       []Domain       `json:"domains"`
-	TagTypes      []string       `json:"tag_types"`
-	Zones         []Zone         `json:"zones"`
-	Views         []View         `json:"views"`
-	Groups        []Group        `json:"groups"`
-	Forwards      []Forward      `json:"forwards"`
-	Policies      []Policy       `json:"policies"`
-	AllowedCIDRs  []string       `json:"allowed_cidrs"`
-	BootstrapDNS  BootstrapList  `json:"bootstrap_dns,omitzero"`
+	RecycleBin    []DeletedRecord `json:"recycle_bin,omitempty"`
+	RetentionDays int             `json:"record_retention_days,omitempty"`
+	CommonRecords []CommonRecord  `json:"common_records,omitempty"`
+	Blocks        []Block         `json:"blocks,omitempty"`
+	Revision      uint64          `json:"revision"`
+	DNSRevision   uint64          `json:"dns_revision"`
+	Records       []Record        `json:"records"`
+	Domains       []Domain        `json:"domains"`
+	TagTypes      []string        `json:"tag_types"`
+	Zones         []Zone          `json:"zones"`
+	Views         []View          `json:"views"`
+	Groups        []Group         `json:"groups"`
+	Forwards      []Forward       `json:"forwards"`
+	Policies      []Policy        `json:"policies"`
+	AllowedCIDRs  []string        `json:"allowed_cidrs"`
+	BootstrapDNS  BootstrapList   `json:"bootstrap_dns,omitzero"`
 }
 
 type Backup struct {
@@ -117,6 +136,8 @@ func Hash(v any) string {
 	return hex.EncodeToString(s[:])
 }
 func DNSHash(s State) string {
+	s.RecycleBin = nil
+	s.RetentionDays = 0
 	s.BootstrapDNS = s.EffectiveBootstrap()
 	s.CommonRecords = nil
 	s.Revision = 0
@@ -187,6 +208,27 @@ func RR(r Record) (dns.RR, error) {
 }
 
 func Normalize(s *State) error {
+	if s.RetentionDays < 0 || s.RetentionDays > 3650 {
+		return errors.New("记录回收站保留天数须为 1 至 3650 天")
+	}
+	if len(s.RecycleBin) > 0 {
+		deleted := make(map[string]bool, len(s.RecycleBin))
+		for _, item := range s.RecycleBin {
+			r := item.Record
+			if item.DeletedAt <= 0 || item.DeletedBy == "" || r.ID == "" || len(r.ID) > 128 || deleted[r.ID] || !ValidName(r.Name) || !supportedType(r.Type) || r.ExpiresAt < 0 {
+				return errors.New("回收站记录或删除信息无效")
+			}
+			if _, err := RR(r); err != nil {
+				return fmt.Errorf("回收站记录 %s 无效", r.Name)
+			}
+			deleted[r.ID] = true
+		}
+		for _, r := range s.Records {
+			if deleted[r.ID] {
+				return errors.New("记录 ID 与回收站重复，请从回收站恢复原记录")
+			}
+		}
+	}
 	if err := s.normalizeBootstrap(); err != nil {
 		return err
 	}
@@ -445,6 +487,26 @@ func Diff(a, b State) []Change {
 				out = append(out, Change{kind, k, am[k], bm[k]})
 			}
 		}
+	}
+	// 记录本体的变更单独审计，回收站记录删除信息和快照摘要，避免大批删除时重复写入原值。
+	if a.RecordRetention() != b.RecordRetention() {
+		out = append(out, Change{"record_retention_days", "", a.RecordRetention(), b.RecordRetention()})
+	}
+	if !slices.Equal(a.RecycleBin, b.RecycleBin) {
+		type tombstone struct {
+			Snapshot  string `json:"snapshot"`
+			ID        string `json:"id"`
+			DeletedAt int64  `json:"deleted_at"`
+			DeletedBy string `json:"deleted_by"`
+		}
+		meta := func(items []DeletedRecord) []tombstone {
+			rows := make([]tombstone, len(items))
+			for i, v := range items {
+				rows[i] = tombstone{Hash(v.Record), v.Record.ID, v.DeletedAt, v.DeletedBy}
+			}
+			return rows
+		}
+		entity("recycle_bin", meta(a.RecycleBin), meta(b.RecycleBin))
 	}
 	entity("record", a.Records, b.Records)
 	entity("common_record", a.CommonRecords, b.CommonRecords)

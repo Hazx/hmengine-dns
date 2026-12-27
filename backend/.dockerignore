@@ -46,6 +46,8 @@
 !internal/resolver/http_protocol_test.go
 !internal/resolver/latency_paths_test.go
 !internal/resolver/record_checks.go
+!internal/resolver/record_insights.go
+!internal/resolver/record_insights_test.go
 !internal/resolver/resolver.go
 !internal/resolver/resolver_test.go
 !internal/resolver/upstream_details.go
@@ -53,9 +55,12 @@
 !internal/resolver/upstream_test.go
 !internal/store/blocks.go
 !internal/store/blocks_test.go
+!internal/store/command.go
 !internal/store/common_history.go
 !internal/store/common_test.go
+!internal/store/history_index.go
 !internal/store/record_history.go
+!internal/store/records_upgrade_test.go
 !internal/store/replica.go
 !internal/store/replica_test.go
 !internal/store/store.go
@@ -112,8 +117,12 @@
 !pair_transfer.go
 !raft_auth.go
 !raft_auth_test.go
+!record_insights.go
+!record_insights_test.go
 !record_plan.go
 !records.go
 !records_test.go
+!recycle.go
+!recycle_test.go
 !version.go
 !version_test.go

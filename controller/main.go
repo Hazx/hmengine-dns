@@ -526,6 +526,28 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 			return
 		}
 	}
+	if path == "/api/backup" && !platform.Can(s.Role, "write") {
+		http.Error(w, "权限不足", 403)
+		return
+	}
+	if path == "/api/records/query" {
+		var query struct{ Mode string }
+		if err := json.Unmarshal(body, &query); err != nil {
+			platform.Error(w, 400, err)
+			return
+		}
+		// 导出、回收站和写入结果核对仅开放给管理员。操作结果必须向主节点查询。
+		switch query.Mode {
+		case "export", "recycle", "result", "selection", "ids":
+			if !platform.Can(s.Role, "write") {
+				http.Error(w, "权限不足", 403)
+				return
+			}
+			if query.Mode == "result" {
+				action = "write"
+			}
+		}
+	}
 	if path == "/api/state" && r.Method == "PUT" {
 		var cmd model.Command
 		if e := json.Unmarshal(body, &cmd); e != nil {
@@ -540,7 +562,7 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		}
 		body, _ = json.Marshal(cmd)
 	}
-	if path == "/api/control" || path == "/api/backup/restore" || path == "/api/ha/switch" || path == "/api/records/apply" || path == "/api/records/preview" || path == "/api/common_records/apply" || path == "/api/common_records/preview" {
+	if path == "/api/records/query" || path == "/api/control" || path == "/api/backup/restore" || path == "/api/ha/switch" || path == "/api/records/apply" || path == "/api/records/preview" || path == "/api/common_records/apply" || path == "/api/common_records/preview" {
 		var obj map[string]json.RawMessage
 		if e := json.Unmarshal(body, &obj); e != nil || obj == nil {
 			if e == nil {
@@ -548,6 +570,23 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 			}
 			platform.Error(w, 400, e)
 			return
+		}
+		if path == "/api/records/query" {
+			for key := range obj {
+				if key != "mode" && key != "Mode" && strings.EqualFold(key, "mode") {
+					http.Error(w, "无效的查询字段", 400)
+					return
+				}
+			}
+			if obj["Mode"] != nil && obj["mode"] != nil {
+				http.Error(w, "查询模式重复", 400)
+				return
+			}
+		}
+		for key := range obj {
+			if strings.EqualFold(key, "actor") {
+				delete(obj, key)
+			}
 		}
 		obj["actor"], _ = json.Marshal(s.User)
 		body, _ = json.Marshal(obj)

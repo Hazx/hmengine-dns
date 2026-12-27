@@ -159,7 +159,9 @@ func TestRecordOperationHistoryAndStaleSubmission(t *testing.T) {
 	bad.Record.Owner = "modified"
 	call("apply", bad, 409)
 	call("apply", q, 200)
-	call("apply", q, 409)
+	// 已提交但响应丢失时，原请求可安全重试，不能重复写入。
+	call("apply", q, 200)
+	call("apply", bad, 409)
 	q.Action = "edit"
 	q.ID = "edit-2"
 	q.Actor = "editor"
@@ -175,5 +177,128 @@ func TestRecordOperationHistoryAndStaleSubmission(t *testing.T) {
 		if err = b.Store.Drain(); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// 筛选、导出和跨页选择共用查询谓词，服务端校验作用域。
+func TestRecordFilteredExportAndSelection(t *testing.T) {
+	b := new(Backend)
+	snapshot := recordFixture()
+	snapshot.Records[0].Project = "A"
+	snapshot.Records[0].ExpiresAt = time.Now().Unix() + 2*daySeconds
+	snapshot.Records[1].Project = "B"
+	snapshot.Records[2].Project = "A"
+	get := func(q recordRequest) struct {
+		Records []model.Record
+		Outside []string
+		Next    int64 `json:"next_change"`
+		Matched int
+	} {
+		w := httptest.NewRecorder()
+		if err := b.recordQuery(w, httptest.NewRequest("POST", "/api/records/query", nil), snapshot, q); err != nil {
+			t.Fatal(err)
+		}
+		var response struct {
+			Records []model.Record
+			Outside []string
+			Next    int64 `json:"next_change"`
+			Matched int
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+			t.Fatal(err)
+		}
+		return response
+	}
+	q := recordRequest{Search: "project:A", IDs: []string{"a", "b"}, Size: 25, Sort: "expires_at", Direction: "desc"}
+	page := get(q)
+	if page.Matched != 2 || page.Next != snapshot.Records[0].ExpiresAt || page.Records[0].ID != "a" || len(page.Outside) != 1 || page.Outside[0] != "b" {
+		t.Fatal(page)
+	}
+	q.Mode = "selection"
+	selected := get(q)
+	if len(selected.Records) != 2 || len(selected.Outside) != 1 || selected.Outside[0] != "b" {
+		t.Fatal(selected)
+	}
+	q.Mode = "export"
+	q.Scope = "selected"
+	exported := get(q)
+	if len(exported.Records) != 2 || exported.Records[1].ID != "b" || exported.Records[1].CommonRecordID != "" || snapshot.Records[1].CommonRecordID == "" {
+		t.Fatal(exported)
+	}
+	q.IDs = nil
+	if b.recordQuery(httptest.NewRecorder(), nil, snapshot, q) == nil {
+		t.Fatal("空选择不能退化为全量导出")
+	}
+	q.Scope = "filtered"
+	filtered := get(q)
+	if len(filtered.Records) != 2 || filtered.Records[1].ID != "v6" {
+		t.Fatal(filtered)
+	}
+	q.Search = "project:absent"
+	if len(get(q).Records) != 0 {
+		t.Fatal("空结果不应全量导出")
+	}
+	q.Search = ""
+	q.Scope = "all"
+	if len(get(q).Records) != 3 {
+		t.Fatal("全量导出数量不匹配")
+	}
+}
+
+func TestRecordReceiptsAndRecycling(t *testing.T) {
+	b, err := Open(baseConfig(t, "one"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	call := func(path string, q recordRequest, expected int) []byte {
+		raw, _ := json.Marshal(q)
+		w := httptest.NewRecorder()
+		b.recordsAPI(w, httptest.NewRequest("POST", "/api/records/"+path, bytes.NewReader(raw)))
+		if w.Code != expected {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
+		}
+		return w.Body.Bytes()
+	}
+	cmd := recordRequest{ID: "op-one", Actor: "user1", Expected: b.Store.State.Load().Revision, Action: "create", Record: recordFixture().Records[0]}
+	var preview recordPreview
+	if err = json.Unmarshal(call("preview", cmd, 200), &preview); err != nil || len(preview.Fingerprint) != 64 {
+		t.Fatal(preview, err)
+	}
+	q := recordRequest{Mode: "result", ID: cmd.ID, Actor: cmd.Actor, Fingerprint: preview.Fingerprint}
+	if !bytes.Contains(call("query", q, 200), []byte(`"committed":false`)) {
+		t.Fatal("尚无回执")
+	}
+	cmd.Token = preview.Token
+	call("apply", cmd, 200)
+	if !bytes.Contains(call("query", q, 200), []byte(`"committed":true`)) {
+		t.Fatal("未获取正确回执")
+	}
+	q.Actor = "user2"
+	call("query", q, 409)
+	q.Actor = cmd.Actor
+	q.Fingerprint = strings.Repeat("f", 64)
+	call("query", q, 409)
+	call("apply", cmd, 200)
+	if b.Store.State.Load().Revision != cmd.Expected+1 {
+		t.Fatal("操作被重复提交")
+	}
+	call("query", recordRequest{Mode: "editor", ID: "a", Expected: cmd.Expected}, 409)
+	call("query", recordRequest{Mode: "editor", ID: "a", Latest: true, Expected: cmd.Expected}, 200)
+	// 全量配置写入也需让被删除的记录进入回收站。
+	snapshot := *b.Store.State.Load()
+	snapshot.Records = nil
+	raw, _ := json.Marshal(map[string]any{"id": "replace-state", "actor": "admin", "expected": snapshot.Revision, "state": snapshot})
+	w := httptest.NewRecorder()
+	b.putState(w, httptest.NewRequest("PUT", "/api/state", bytes.NewReader(raw)))
+	if w.Code != 200 || len(b.Store.State.Load().RecycleBin) != 1 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	a := *b.Store.State.Load()
+	other := a
+	other.RecycleBin = append([]model.DeletedRecord(nil), a.RecycleBin...)
+	other.RecycleBin[0].Record.Remark = "新的备注"
+	if len(model.Diff(a, other)) == 0 || model.DNSHash(a) != model.DNSHash(other) {
+		t.Fatal("回收站变更只影响管理信息")
 	}
 }

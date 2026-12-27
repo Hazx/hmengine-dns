@@ -150,3 +150,48 @@
   #record-review .domain-warnings,
   #record-review .change-preview { max-height: none; }
 }
+
+/* 域名记录在工具栏放不下时整组换行，选择信息与列表分开。 */
+.domain-panel .domain-selection .outside-count { color:#b45e12; }
+.domain-panel .record-table > button { display:block; margin:0 auto 20px; }
+#record-tools:has(.record-bin,.record-check-list) { width:min(1080px,94vw); }
+.record-check-toolbar {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  justify-content:space-between;
+  gap:10px 15px;
+  margin:4px 0 13px;
+}
+.record-check-toolbar .search-box { flex:1 1 230px; max-width:460px; }
+.record-check-toolbar .search-box input { width:100%; }
+.record-check-toolbar label, .record-restore .record-unlink { display:flex; align-items:center; gap:10px; }
+.record-check-toolbar label { margin-left:auto; color:var(--muted); font-size:12px; }
+.record-check-toolbar input[type="number"] { width:90px; }
+.record-check-list .table-wrap { max-height:48vh; }
+.record-check-list th { position:sticky; top:0; z-index:1; }
+.record-check-list td:first-child, .record-check-list td:nth-child(4), .record-restore strong {
+  white-space:normal;
+  overflow-wrap:anywhere;
+}
+.record-check-list :is(th,td):last-child {width:1%;text-align:right;}
+.record-restore input[type="checkbox"] { width:15px; height:15px; margin:0; accent-color:var(--accent); }
+#record-tools:has(.record-check-list) .record-pager { justify-content:flex-end; }
+#record-tools:has(.record-check-list) .record-page-controls { flex-wrap:wrap; }
+@container records (min-width:736px) and (max-width:920px) {
+  .domain-panel .toolbar .actions:has(.primary) { flex-basis:100%; gap:6px; }
+  .domain-panel .toolbar .actions:has(.primary) > button { padding-inline:7px; font-size:13px; }
+  .domain-panel .toolbar .search-box { min-width:105px; }
+}
+@container records (min-width:531px) and (max-width:735px) {
+  .domain-panel .toolbar .actions:has(.primary) { grid-template-columns:repeat(7,minmax(0,1fr)); }
+  .domain-panel .toolbar .actions:has(.primary) > button { font-size:12px; }
+}
+@container records (max-width:530px) {
+  .domain-panel .toolbar .actions:has(.primary) > button:nth-last-of-type(-n+4) { grid-column:span 3; }
+}
+@media (max-width:740px) {
+  .record-check-list table { min-width:630px; }
+  .record-check-toolbar label { margin-left:0; }
+  #record-tools:has(.record-check-list) .record-page-controls { gap:8px; }
+}

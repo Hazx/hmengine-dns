@@ -868,7 +868,6 @@ td button {
   color: #586780;
   font-size: 12px;
 }
-.overview-events tr:has(.incident-details[open]) td { vertical-align: top; }
 .overview-notice.warn, .badge.warn { background: #fff5e5; color: #985c11; }
 .badge.neutral { background: #eff2f7; color: #64718b; }
 .overview-charts {
@@ -881,7 +880,13 @@ td button {
 .overview-table .overview-node { color: #4356be; font-size: 12px; padding: 0; }
 .overview-table .overview-node:hover { text-decoration: underline; background: none; }
 .overview-table td, .overview-events td { font-variant-numeric: tabular-nums; }
-.overview-events td:last-child { white-space: normal; overflow-wrap: anywhere; }
+/* 由表头决定列宽，展开详情只增加行高。事件内容占剩余空间。 */
+.overview-events table { table-layout: fixed; }
+.overview-events th:first-child { width: 26%; }
+.overview-events th:nth-child(2) { width: 12%; }
+.overview-events th:nth-child(3) { width: 16%; }
+.overview-events td { vertical-align: top; }
+.overview-events td:nth-child(n+3) { white-space: normal; overflow-wrap: anywhere; }
 .trend-panel { position: relative; }
 .trend-panel .toolbar {
   margin-bottom: 17px;

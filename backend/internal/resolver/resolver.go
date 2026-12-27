@@ -71,6 +71,8 @@ func New() *Engine {
 func (e *Engine) Set(s model.State) {
 	// 关联值已在管理写入时展开，解析索引无需持有常用记录目录。
 	s.CommonRecords = nil
+	s.RecycleBin = nil
+	s.RetentionDays = 0
 	idx := &Index{State: s, Version: model.ExpiryVersion(s, time.Now()), records: map[string][]entry{}, names: map[string]bool{}}
 	for _, rule := range s.Blocks {
 		if !rule.Disabled {

@@ -123,6 +123,11 @@
 !web/nodes.css
 !web/nodes.js
 !web/overview.js
+!web/record-editor.css
+!web/record-editor.js
+!web/record-insights.css
+!web/record-insights.js
+!web/record-operations.js
 !web/records.css
 !web/records.js
 !web/style.css

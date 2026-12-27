@@ -187,12 +187,26 @@ UDP、TCP 上游使用 IP 和端口。DoT 支持域名或 IP，须指定端口�
 
 `search` 支持模糊搜索及 `domain:`、`ip:`、`owner:`、`project:`，IP 可使用 IPv4、IPv6 或 CIDR。`filter` 支持 `types` 数组、`view`、`status`、`linked`、`force`、`owner`、`project`、`createdBy`、`expiry` 和创建、修改、到期时间区间。区间使用 `createdFrom`、`createdTo`、`updatedFrom`、`updatedTo`、`expiresFrom`、`expiresTo`，值为 Unix 秒，包含边界。
 
-`mode` 可指定 `options`（筛选选项）、`ids`（全部匹配 ID）、`detail`、`editor`、`history`、`export`，均要求 `expected` 与当前业务版本一致。`editor` 返回 `has_common` 表示是否有常用记录，选择列表按需查询。`history` 按 `id` 查询，`page` 每页 25 条，多返回一条表示仍有下一页。`expiry` 供控制器查询前后 7 天内的启用记录。
+查询模式 | 参数与行为
+---|---
+默认 | 支持 `sort: "expires_at"`，永久记录排在末尾。`now` 和 `next_change` 为服务器当前时间和下一次状态变化的 Unix 秒，0 表示没有相应时间。传入已选 `ids` 时返回筛选外的 `outside`
+`options`、`ids` | 返回筛选候选项或全部符合条件的记录 ID
+`selection` | 按 `ids` 查询已选清单，`outside` 列出不满足 `search` 和 `filter` 的已选 ID
+`export` | 有 `ids` 时仅导出所选记录。`scope=filtered` 使用当前检索条件的全量结果，`scope=all` 用于无筛选导出。`scope=selected` 不接受空选择
+`editor`、`detail` | 返回记录、视图和关联资料。`editor` 还返回 `has_common`。遇到版本冲突可用 `latest: true` 重新读取编辑资料并核对草稿
+`relations` | 按 `id` 返回 `relations`，分析本地解析链、反向引用、同名记录、视图、屏蔽与通配符
+`history` | 按 `id` 和 `page` 查询，每页 25 条，额外一条表示还有下一页
+`recycle` | 返回当前保留的 `rows`、`total`、`retention_days` 和可选视图，支持 `page`、`size` 和 `search`
+`expiry` | 供控制器查询前后 7 天内的启用记录
+`result` | 以 `id`、`actor` 及预览返回的 `fingerprint` 到主节点核对回执，返回 `committed`，成功时附上原 `revision`。未查到回执时先核实状态，重试必须沿用同一命令和操作 ID
 
-- `create`、`edit` 传入 `record`。`restore` 使用 `record.id`、`event`、`before` 指定审计事件及变更侧。恢复保留当前创建人及创建时间。
-- `enable`、`disable`、`delete`、`ttl`、`owner`、`project`、`expiry` 使用 `ids`，按需携带 `ttl`、`text`、`expires`（0 为永久）或 `days` 和 `anchor`。按天延期从原到期时间和基准时间中的较晚者计算。
-- `replace` 指定 `type`、`from`、`to`，默认仅处理 `ids`，显式 `all=true` 可匹配全部记录。关联常用记录的条目在预览中标记为跳过。
-- `import` 使用 `import` 字段传入域名记录导出文件，按现有记录合并规则处理。批量校验失败时整笔不写入。
+除默认列表、`expiry`、`result` 和显式读取最新版的编辑请求外，查询须携带当前 `expected`。管理写入先预览，再携带 `token` 提交。重复提交同一操作只返回已提交版本，使用相同 ID 更换操作者或内容会被拒绝。
+
+- `create`、`edit` 传入 `record`。`restore` 使用 `record.id`、`event`、`before` 指定审计事件及变更侧。预览若返回 `expired_conflicts`，可续期原记录，或明确传入全部冲突 ID 到 `disable_expired` 后重新预览，停用与保存同时提交。
+- `enable`、`disable`、`delete`、`ttl`、`owner`、`project`、`expiry` 使用 `ids`，按需携带 `ttl`、`text`、`expires`（0 为永久）或 `days` 和 `anchor`。延期支持 7、30、90、180、365 天，从原到期时间和基准时间中的较晚者计算。
+- `delete` 移入回收站。`recover` 传入单个 ID 组成的 `ids`，可指定 `restore_view`、`expires`，或用 `detached: true` 解除常用记录关联并保留原值。`retention` 使用 `retention_days` 设置 1 至 3650 天，默认 30 天。缩短保留期会清理超期快照。
+- `replace` 指定 `type`、`from`、`to`，默认仅处理 `ids`，显式 `all=true` 可匹配全部记录。已关联常用记录的条目在预览中标记为跳过。
+- `import` 使用 `import` 传入域名记录文件。`import_diff` 区分新增、覆盖、停用冲突、TTL 联动及无变化。存在冲突或超出容量时整批不写入。
 
 ## 常用记录管理
 

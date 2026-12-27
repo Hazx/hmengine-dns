@@ -31,7 +31,7 @@ function linkedRecordValue(record, links) {
   return wrap;
 }
 
-function commonBinding(label, type, record) {
+function commonBinding(label, type, record, expected) {
   const input = $("input", label);
   const binding = {id:record.common_record_id || ""};
   const field = el("div", undefined, "full common-value-field");
@@ -40,6 +40,7 @@ function commonBinding(label, type, record) {
   const unlink = button("解除关联", () => {
     binding.id = "";
     update();
+    input.dispatchEvent(new Event("bindingchange", {bubbles:true}));
     input.focus();
   });
   const pick = button("常用", () => {
@@ -52,13 +53,14 @@ function commonBinding(label, type, record) {
     dialog.append(host);
     showCommon(dialog);
     libraryPicker(host, {
-      type:type.value, bound:binding.id, signal:libraryLifetime(dialog),
+      type:type.value, bound:binding.id, signal:libraryLifetime(dialog), expected,
       use(item) {
         requireBusinessWrite();
         if (!input.isConnected || item.type !== type.value || item.disabled) return;
         input.value = item.value;
         binding.id = item.id;
         update();
+        input.dispatchEvent(new Event("bindingchange", {bubbles:true}));
         dialog.close();
       },
     });
@@ -176,7 +178,7 @@ function libraryBrowser(host, {key, mode, columns, signal, fields, render, toolb
   return {list, pager, result, search, load, reset:() => load(true)};
 }
 
-function libraryPicker(host, {type, bound, exclude, use, signal}) {
+function libraryPicker(host, {type, bound, exclude, use, signal, expected}) {
   const recent = libraryRecentIDs(type);
   const bar = el("div", undefined, "library-search");
   const shortcuts = el("div", undefined, "library-recent");
@@ -186,7 +188,7 @@ function libraryPicker(host, {type, bound, exclude, use, signal}) {
     const filter = {};
     if (owner?.value) filter.owner = JSON.parse(owner.value);
     if (project?.value) filter.project = JSON.parse(project.value);
-    return {type, filter, exclude, recent};
+    return {type, filter, exclude, recent, ...(expected === undefined ? {} : {expected})};
   }
   function eligible(item) {
     return !item.disabled && item.type === type && item.id !== exclude;

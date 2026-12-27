@@ -5,6 +5,7 @@ package main
 
 import (
 	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -31,6 +32,7 @@ type recordFilter struct {
 	CreatedFrom, CreatedTo, UpdatedFrom, UpdatedTo, ExpiresFrom, ExpiresTo int64
 }
 type recordRequest struct {
+	RestoreView                   *string `json:"restore_view,omitempty"`
 	Mode, Search, Sort, Direction string
 	Event                         string
 	Before                        bool
@@ -47,6 +49,12 @@ type recordRequest struct {
 	Days                          int
 	Anchor                        int64
 	Import                        *model.RecordImport
+	Latest                        bool     `json:"latest,omitempty"`
+	Scope                         string   `json:"scope,omitempty"`
+	DisableExpired                []string `json:"disable_expired,omitempty"`
+	RetentionDays                 int      `json:"retention_days,omitempty"`
+	Detached                      bool     `json:"detached,omitempty"`
+	Fingerprint                   string   `json:"fingerprint,omitempty"`
 }
 
 func recordStatus(r model.Record, now int64) string {
@@ -206,7 +214,15 @@ func (b *Backend) recordsAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	snapshot := b.Store.State.Load()
 	if r.URL.Path == "/api/records/query" {
-		if req.Mode != "" && req.Mode != "expiry" && req.Expected != snapshot.Revision {
+		if req.Mode == "result" {
+			if req.ID == "" || req.Actor == "" || len(req.Fingerprint) != 64 {
+				platform.Error(w, 400, errors.New("缺少操作标识、操作者或变更摘要"))
+				return
+			}
+			b.recordResult(w, req.ID, req.Actor, req.Fingerprint, true)
+			return
+		}
+		if req.Mode != "" && req.Mode != "expiry" && !(req.Latest && req.Mode == "editor") && req.Expected != snapshot.Revision {
 			platform.Error(w, 409, store.ErrConflict)
 			return
 		}
@@ -215,12 +231,19 @@ func (b *Backend) recordsAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if req.Expected != snapshot.Revision {
-		platform.Error(w, 409, store.ErrConflict)
-		return
-	}
 	if req.ID == "" || req.Actor == "" || len(req.ID) > 128 {
 		platform.Error(w, 400, errors.New("缺少操作标识或操作员"))
+		return
+	}
+	unsigned := req
+	unsigned.Token = ""
+	unsigned.Fingerprint = ""
+	fingerprint := model.Hash(unsigned)
+	if r.URL.Path == "/api/records/apply" && b.recordResult(w, req.ID, req.Actor, fingerprint, false) {
+		return
+	}
+	if req.Expected != snapshot.Revision {
+		platform.Error(w, 409, store.ErrConflict)
 		return
 	}
 	if req.Action == "restore" {
@@ -231,20 +254,60 @@ func (b *Backend) recordsAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		req.Record = version
 	}
-	next, preview, err := recordPlan(*snapshot, req, time.Now().Unix())
+	now := time.Now().Unix()
+	next, preview, err := recordPlan(*snapshot, req, now)
 	if err != nil {
 		platform.Error(w, 400, err)
 		return
 	}
+	cmd := store.Command{State: next, Expected: req.Expected, ID: req.ID, Actor: req.Actor, Time: now, TrackRecordHistory: true, RecordFingerprint: fingerprint}
 	if r.URL.Path == "/api/records/preview" {
-		platform.JSON(w, 200, preview)
+		if preview.Changed > 0 {
+			if err := b.Store.CheckCapacity(cmd); err != nil {
+				status := 400
+				if errors.Is(err, store.ErrConflict) {
+					status = 409
+				}
+				platform.Error(w, status, err)
+				return
+			}
+		}
+		preview.Fingerprint = fingerprint
+		raw, e := json.Marshal(preview)
+		if e != nil || len(raw) > 16<<20 {
+			platform.Error(w, 413, errors.New("预览内容超过 16MB，请减少本次处理的记录数或拆分导入文件"))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_, _ = w.Write(raw)
 		return
 	}
-	if req.Token != preview.Token || preview.Changed == 0 {
+	if req.Token == "" || req.Token != preview.Token || preview.Changed == 0 {
 		platform.Error(w, 409, errors.New("变更内容或风险提示已变化，请重新预览"))
 		return
 	}
-	b.commitState(w, r, store.Command{State: next, Expected: req.Expected, ID: req.ID, Actor: req.Actor})
+	b.commitState(w, r, cmd)
+}
+
+// 先核对已提交的同一操作，再检查业务版本。重试不能重复修改记录。
+func (b *Backend) recordResult(w http.ResponseWriter, id, actor, fingerprint string, query bool) bool {
+	result, err := b.Store.RecordResult(id, actor, fingerprint)
+	switch {
+	case err != nil:
+		platform.Error(w, 503, errors.New("操作结果暂时无法核对"))
+	case result == nil:
+		if !query {
+			return false
+		}
+		platform.JSON(w, 200, map[string]any{"committed": false})
+	case result.Error != "":
+		platform.JSON(w, 409, result)
+	case query:
+		platform.JSON(w, 200, map[string]any{"committed": true, "revision": result.Revision})
+	default:
+		platform.JSON(w, 200, result)
+	}
+	return true
 }
 
 func (b *Backend) recordQuery(w http.ResponseWriter, r *http.Request, s model.State, q recordRequest) error {
@@ -278,7 +341,7 @@ func (b *Backend) recordQuery(w http.ResponseWriter, r *http.Request, s model.St
 			out[k] = vals
 		}
 		out["views"] = s.Views
-	case "editor", "detail", "history":
+	case "editor", "detail", "history", "relations":
 		var row *model.Record
 		if q.ID != "" {
 			for i := range s.Records {
@@ -292,7 +355,12 @@ func (b *Backend) recordQuery(w http.ResponseWriter, r *http.Request, s model.St
 			}
 			out["record"] = row
 		}
-		if q.Mode == "history" {
+		if q.Mode == "relations" {
+			if row == nil {
+				return errors.New("请选择记录")
+			}
+			out["relations"] = recordRelations(s, *row, now)
+		} else if q.Mode == "history" {
 			if row == nil {
 				return errors.New("请选择记录")
 			}
@@ -315,22 +383,23 @@ func (b *Backend) recordQuery(w http.ResponseWriter, r *http.Request, s model.St
 				}
 			}
 		}
-	case "export":
-		selected := recordSelection(q.IDs)
-		rows := []model.Record{}
-		for _, v := range s.Records {
-			if len(selected) == 0 || selected[v.ID] {
-				v.CommonRecordID = ""
-				rows = append(rows, v)
-			}
-		}
-		out["records"] = rows
-	case "", "ids":
+	case "recycle":
+		return recyclePage(w, s, q, now)
+	case "", "ids", "selection", "export":
 		match, err := recordMatcher(q.Search)
 		if err != nil {
 			return err
 		}
 		stats := map[string]int{"enabled": 0, "disabled": 0, "soon": 0, "expired": 0}
+		selected := recordSelection(q.IDs)
+		if len(selected) == 0 && (q.Mode == "selection" || q.Mode == "export" && q.Scope == "selected") {
+			return errors.New("请选择需要操作的记录")
+		}
+		if q.Mode == "export" && q.Scope != "" && q.Scope != "filtered" && q.Scope != "selected" && q.Scope != "all" {
+			return errors.New("无效的导出范围")
+		}
+		var outside []string
+		var deadline int64
 		rows := make([]*model.Record, 0, len(s.Records))
 		refs := map[string]int{}
 		for i := range s.Records {
@@ -340,12 +409,45 @@ func (b *Backend) recordQuery(w http.ResponseWriter, r *http.Request, s model.St
 			if v.CommonRecordID != "" {
 				refs[v.CommonRecordID]++
 			}
-			if q.Filter.matches(*v, status) && match(*v) {
+			if !v.Disabled && v.ExpiresAt > now {
+				at := v.ExpiresAt
+				if at > now+weekSeconds {
+					at -= weekSeconds
+				}
+				if deadline == 0 || at < deadline {
+					deadline = at
+				}
+			}
+			matches := q.Filter.matches(*v, status) && match(*v)
+			if selected[v.ID] && !matches {
+				outside = append(outside, v.ID)
+			}
+			if q.Mode == "selection" || q.Mode == "export" && len(selected) > 0 {
+				matches = selected[v.ID]
+			}
+			if matches {
 				rows = append(rows, v)
 			}
 		}
 		stats["enabled"] += stats["soon"]
-		if q.Mode == "ids" {
+		if q.Mode == "export" || q.Mode == "selection" {
+			if len(selected) > 0 && len(rows) != len(selected) {
+				return errors.New("已选记录发生变化，请刷新后重新选择")
+			}
+			sortPage(rows, q.Sort, q.Direction, now)
+			records := make([]model.Record, 0, len(rows))
+			for _, row := range rows {
+				copy := *row
+				if q.Mode == "export" {
+					copy.CommonRecordID = ""
+				}
+				records = append(records, copy)
+			}
+			out["records"] = records
+			if q.Mode == "selection" {
+				out["outside"] = outside
+			}
+		} else if q.Mode == "ids" {
 			ids := make([]string, len(rows))
 			for i, v := range rows {
 				ids[i] = v.ID
@@ -380,6 +482,8 @@ func (b *Backend) recordQuery(w http.ResponseWriter, r *http.Request, s model.St
 			out["records"] = visible
 			out["page"] = page
 			out["matched"] = len(rows)
+			out["outside"] = outside
+			out["next_change"] = deadline
 			out["stats"] = stats
 			out["total"] = len(s.Records)
 		}

@@ -39,8 +39,7 @@ let user,
   summary = { latest: {}, events: [] },
   trend, trendChart,
   current = "",
-  timer,
-  editing;
+  timer;
 let sessionDeadline = 0,
   sessionTimer,
   activityTimer,
@@ -68,6 +67,7 @@ const recordColumns = [
   { key: "remark", label: "备注", value: (r) => r.remark || "—" },
   { key: "created_by", label: "操作员", value: (r) => r.created_by || "—" },
   { key: "status", label: "状态", required: true, value: recordStatusCell },
+  { key: "expires_at", label: "到期时间", value: (r) => r.expires_at ? recordTime(r.expires_at) : "永久" },
   { key: "created_at", label: "创建时间", value: (r) => recordTime(r.created_at) },
   { key: "updated_at", label: "修改时间", value: (r) => recordTime(r.updated_at) },
 ];
@@ -115,7 +115,7 @@ async function api(path, options = {}, asFile = false) {
     if (requestingUser === user) showLogin(expired || user ? message : "");
     throw Error(message);
   }
-  if (!r.ok) throw Error(value.error || `请求失败 ${r.status}`);
+  if (!r.ok) throw Object.assign(Error(value.error || `请求失败 ${r.status}`), {status:r.status});
   if (path.startsWith("/api/node?")) {
     const query = new URLSearchParams(path.split("?")[1]);
     if (query.get("scope") === "management" && query.get("node") === current && (!query.get("group") || query.get("group") === managementKey)) {
@@ -489,6 +489,10 @@ async function refresh({background = false, force = false} = {}) {
       } catch (err) {
         if (!valid()) return;
         managementReadOnly = true; managementReason = err.message;
+        if (activePage === "records" && recordList.search) {
+          domainQueryFailure(err);
+          return;
+        }
         if (activePage === "records" || activePage === "common_records") {
           (activePage === "records" ? recordList : commonList).search = "";
           state = null;
@@ -777,7 +781,7 @@ function resetRecordView() {
 function recordPager(draw, list) {
   const pager = el("div", undefined, "record-pager");
   pager.setAttribute("role", "navigation");
-  const labels = {links:"关联域名", changes:"变更预览",events:"全部事件", backups:"备份文件", blocks:"域名屏蔽", common_records:"常用记录", picker:"常用记录选择", references:"关联域名"};
+  const labels = {links:"关联域名", changes:"变更预览",events:"全部事件", backups:"备份文件", blocks:"域名屏蔽", common_records:"常用记录", picker:"常用记录选择", references:"关联域名", recycle:"回收站", selected:"已选记录"};
   pager.setAttribute("aria-label", (labels[list.key] || "域名记录") + "分页");
 
   const selectAll = el("input", undefined, "record-selection");
@@ -1045,7 +1049,7 @@ function recordActionsCell(record, key, editor) {
 }
 function recordStatusCell(record) {
   const cell = el("span", undefined, "record-status");
-  const now = page === "records" && state?.now || Date.now()/1000;
+  const now = page === "records" ? recordServerNow() : Date.now()/1000;
   const status = recordStatusOrder(record, now);
   const soon = !status && record.expires_at && record.expires_at <= now + 7*86400;
   const label = soon ? ["即将到期","warn"] : [["启用","good"],["已停用","neutral"],["已到期","bad"]][status];
@@ -1219,84 +1223,6 @@ function appendRecordMetadata(grid, record) {
     $("textarea", label).rows = 1;
     grid.append(label);
   }
-}
-function recordEditor(record, options, copy = false) {
-  editing = record;
-  const r = record || { name: "", type: "A", value: "", ttl: 300, view: "" };
-  const grid = el("div", undefined, "form-grid");
-  const typeLabel = el("label", "记录类型");
-  const recordType = el("select");
-  recordType.name = "type";
-  recordType.required = true;
-  for (const type of recordTypes) recordType.add(new Option(type + "记录", type));
-  recordType.value = r.type;
-  typeLabel.append(recordType);
-
-  const forceResolve = el("input", undefined, "record-force-switch");
-  forceResolve.type = "checkbox";
-  forceResolve.id = "record-force-resolve";
-  forceResolve.name = "force_resolve";
-  forceResolve.checked = !!r.force_resolve;
-  forceResolve.setAttribute("role", "switch");
-  const forceLabel = el("label", "强制解析", "record-force-label");
-  forceLabel.htmlFor = forceResolve.id;
-  const helpAnchor = fieldHelp(grid, forceResolve, "record-force-hint", "强制解析说明", "忽略当前域名在上游的其他类型解析");
-  const forceRow = el("div", undefined, "record-force-row");
-  forceRow.append(forceLabel, helpAnchor, forceResolve);
-  const valueField = field("记录值", "value", r.value, "text", true);
-  const binding = options.has_common ? commonBinding(valueField, recordType, r) : null;
-  grid.append(
-    field("域名", "name", r.name),
-    typeLabel,
-    binding?.field || valueField,
-    field("TTL / 秒", "ttl", r.ttl, "number"),
-    recordViewField(options.views, r.view),
-    field(
-      "到期时间 / 留空为永久",
-      "expires",
-      expiryInput(r.expires_at),
-      "datetime-local",
-    ),
-    forceRow,
-  );
-  appendRecordMetadata(grid, r);
-  recordExpiryShortcuts(grid);
-  $("#edit-title").textContent = record && !copy ? "编辑记录" : "添加记录";
-  $("#edit-fields").replaceChildren(grid);
-  let saving = false;
-  $("#edit-form").onsubmit = async (e) => {
-    e.preventDefault();
-    if (saving) return;
-    saving = true;
-    try {
-      const data = Object.fromEntries(new FormData(e.target)),
-        name = data.name.trim().toLowerCase();
-      const item = {
-        ...r,
-        id: r.id || newID(),
-        name,
-        type: recordType.value,
-        common_record_id: binding?.id || undefined,
-        value: data.value,
-        ttl: Number(data.ttl),
-        view: data.view,
-        owner: data.owner,
-        project: data.project,
-        remark: data.remark,
-        force_resolve: forceResolve.checked,
-        expires_at: expirySeconds(data.expires, r.expires_at),
-      };
-      await planRecordChange({action:record && !copy ? "edit" : "create", record:item}, {
-        revision:options.revision, parent:$("#editor"), direct:true,
-      });
-    } catch (err) {
-      notice(err.message);
-    } finally {
-      saving = false;
-    }
-  };
-  openEditor(true);
-  if (copy) $("input[name=name]", grid).select();
 }
 async function save(next) {
   const preview = await nodeAPI("/api/preview", {
@@ -1638,7 +1564,7 @@ function backupChanges(changes, target) {
   contents.append(
     el("strong", `变更预览 · ${changes.length} 项`),
     list,
-    el("p", `确认后将用备份覆盖「${managementGroups.find(group => group.members.includes(target))?.label || target}」的公共配置、域名记录、常用记录及其关联、屏蔽规则。`, "backup-help"),
+    el("p", `确认后将用备份覆盖「${managementGroups.find(group => group.members.includes(target))?.label || target}」的公共配置、域名记录、常用记录及其关联、屏蔽规则、回收站及保留期限。备份不含回收站数据时会清空现有回收站，未指定期限时使用 30 天。`, "backup-help"),
   );
   return contents;
 }

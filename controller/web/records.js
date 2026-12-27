@@ -10,9 +10,13 @@ function recordCall(path, body, signal) {
 function recordQuery(mode, fields = {}, signal = pageController?.signal) {
   return recordCall("query", {mode, expected:state?.revision, ...fields}, signal);
 }
-function requestRecordPage(signal) {
-  const {search, filters, sort, page, size} = recordList;
-  return recordCall("query", {search, filter:filters, sort:sort.key, direction:sort.direction, page, size}, signal);
+async function requestRecordPage(signal) {
+  const {search, filters, sort, page, size, selected} = recordList;
+  const result = await recordCall("query", {
+    search, filter:filters, sort:sort.key, direction:sort.direction, page, size, ids:[...selected],
+  }, signal);
+  result.receivedAt = performance.now();
+  return result;
 }
 function recordModal(title, review = false) {
   const dialog = $(review ? "#record-review" : "#record-tools");
@@ -41,28 +45,13 @@ function recordSelect(title, name, options, value) {
 function recordViewField(views, current) {
   return recordSelect("解析视图", "view", [["","默认"], ...(views || []).map(v => [v.name,v.name])], current || "");
 }
-function recordExpiryShortcuts(grid) {
-  const input = $('input[name="expires"]',grid);
-  const tools = el("div", undefined, "expiry-presets full");
-  for (const days of [0,1,7,30,90]) {
-    tools.append(button(days ? days+"天" : "永久", () => {
-      input.value = days ? expiryInput(Math.floor(Date.now()/1000) + days*86400) : "";
-    }));
-  }
-  tools.append(button("自定义", () => {input.focus();try {input.showPicker?.();} catch {}}));
-  grid.insertBefore(tools, $(".record-metadata-field",grid));
-}
-
 async function editDomain(id = "", copy = false) {
   requireBusinessWrite();
-  const options = await recordQuery("editor",{id});
-  if (page !== "records" || state.revision !== options.revision) return;
-  let r = options.record;
-  if (copy) {
-    const {id,created_at,updated_at,created_by,disabled,expires_at,...rest} = r;
-    r = rest;
-  }
-  recordEditor(r, options, copy);
+  const group = managementKey;
+  const options = await recordQuery("editor", {id, latest: true});
+  if (page !== "records" || managementKey !== group || $("#editor").open) return;
+  requireBusinessWrite();
+  recordEditor(options, copy);
 }
 
 function copyable(content, text, label) {
@@ -114,9 +103,9 @@ function domainActions(r) {
 function domainRecords() {
   const list = recordList;
   list.filters ||= {};
-  let timer, pending, serial = 0, selectedMatch;
+  let timer, pending, expiryTimer, deferred = false, ready = false;
+  let serial = 0, selectionSerial = 0;
   const signal = pageController.signal;
-  signal.addEventListener("abort", () => {clearTimeout(timer);pending?.abort();},{once:true});
   const counts = el("div",undefined,"domain-counts");
   const search = searchBox("搜索域名、记录、负责人、项目或备注", list.search, value => {
     delete list.filters.id;
@@ -125,8 +114,9 @@ function domainRecords() {
   });
   $("input",search).title = "支持 domain:、ip:（含 CIDR）、owner:、project: 精确查询";
   const filter = button("筛选", async () => {
+    const ticket = serial;
     const settings = await recordQuery("options");
-    if (panelEl.isConnected) filterDialog(settings, next => { list.filters=next;resetResults(); });
+    if (isCurrent(ticket)) filterDialog(settings, next => { list.filters=next;resetResults(); });
   });
   const reset = button("重置", () => {
     list.search = $("input",search).value = "";
@@ -134,27 +124,51 @@ function domainRecords() {
     resetResults();
   },"plain");
   const actions=[search,filter,reset];
-  if (businessEditable()) actions.push(button("添加记录",()=>editDomain(),"primary"));
+  const add = button("添加记录",()=>editDomain(),"primary");
+  if (businessEditable()) actions.push(add);
   actions.push(button("选择列",()=>chooseRecordColumns(paint,list)));
   const selection = el("div",undefined,"domain-selection");
-  const batch = button("批量操作",domainBatch);
-  if (businessEditable()) actions.push(batch);
-  if (editable()) actions.push(button("导出记录", async()=>{
-    const {records} = await recordQuery("export",{ids:[...list.selected]});
-    DNSForms.download("hmengine-dns-records.json",{format:"hmengine-dns-records/2",records});
-  }));
+  const batch = button("批量操作",()=>{if (ready) domainBatch();});
+  const bin = button("回收站", showRecycleBin);
+  if (businessEditable()) actions.push(batch, bin);
+  const download = button("导出记录", async()=>{
+    if (!ready || download.disabled || !editable()) return;
+    const ticket = serial, picked = selectionSerial;
+    const {scope, count} = exportRange();
+    if (!count) return;
+    download.disabled = true;
+    try {
+      const {records} = await recordQuery("export", {
+        scope, ids:[...list.selected], search:list.search, filter:list.filters,
+        sort:list.sort.key, direction:list.sort.direction,
+      });
+      if (!isCurrent(ticket,picked)) return;
+      if (!Array.isArray(records) || records.length !== count ||
+          (scope === "selected" && records.some(row=>!list.selected.has(row.id)))) {
+        load();
+        throw Error("导出范围已变化，请重新核对后再导出。");
+      }
+      DNSForms.download("hmengine-dns-records.json",{format:"hmengine-dns-records/2",records});
+    } finally {
+      if (isCurrent(ticket,picked)) download.disabled = !ready || !exportRange().count;
+    }
+  });
+  if (editable()) actions.push(download);
+  const file = el("input");
+  const upload = button("导入记录",()=>file.click());
   if (businessEditable()) {
-    const file = el("input");file.type="file";file.id="record-import-file";file.accept=".json";file.hidden=true;
+    file.type="file";file.id="record-import-file";file.accept=".json";file.hidden=true;
     file.onchange = async () => {
       const chosen=file.files[0];file.value="";
-      if (!chosen) return;
+      if (!chosen || !ready) return;
+      const ticket=serial;
       try {
         const data=JSON.parse(await chosen.text());
-        if (!panelEl.isConnected) return;
+        if (!isCurrent(ticket) || !ready) return;
         await planRecordChange({action:"import",import:data});
       } catch(e){notice(e instanceof SyntaxError ? "请选择正确的 JSON 文件" : e.message);}
     };
-    actions.push(button("导入记录",()=>file.click()),file);
+    actions.push(upload,file);
   }
   const panelEl = panel("域名记录",actions);
   panelEl.classList.add("records-panel","domain-panel");
@@ -166,40 +180,94 @@ function domainRecords() {
   const pager=recordPager(()=>load(),list);
   panelEl.append(selection,rows,pager.element);
   $("#content").append(panelEl);
+
+  function isCurrent(ticket, picked = selectionSerial) {
+    return !signal.aborted && panelEl.isConnected && ticket===serial && picked===selectionSerial;
+  }
+  function exportRange() {
+    if (list.selected.size) return {scope:"selected",count:list.selected.size};
+    if (list.search.trim() || Object.keys(list.filters).length) return {scope:"filtered",count:state.matched};
+    return {scope:"all",count:state.total};
+  }
   function resetResults(delay=0){
     list.page=1;
     load(delay);
   }
-  function load(delay=0){
-    clearTimeout(timer);pending?.abort();
-    const ticket=++serial;
-    rows.inert=true;
+  function updateFilters() {
+    const count = Object.keys(list.filters).length;
+    filter.textContent=count?"筛选 "+count:"筛选";
+    reset.hidden=!(count||list.search);
+  }
+  function loading() {
+    ready=false;
+    updateFilters();
+    rows.inert=counts.inert=pager.element.inert=true;
     selection.hidden=true;
-    pager.selectAll.disabled=true;
-    batch.disabled=true;
+    pager.selectAll.disabled=batch.disabled=download.disabled=add.disabled=upload.disabled=bin.disabled=true;
+  }
+  function failed(message) {
+    loading();
+    state.queryError=message;
+    rows.inert=false;
+    const retry=el("div",undefined,"empty");
+    retry.setAttribute("role","alert");
+    retry.append(el("p",message),button("重新查询",()=>load()));
+    rows.replaceChildren(retry);
+    counts.replaceChildren();
+    pager.element.hidden=true;
+  }
+  function load(delay=0){
+    clearTimeout(timer);
+    clearTimeout(expiryTimer);
+    pending?.abort();
+    deferred=false;
+    const ticket=++serial;
+    loading();
     timer=setTimeout(async()=>{
-      if(!panelEl.isConnected || signal.aborted)return;
+      if (!isCurrent(ticket)) return;
       pending=new AbortController();
       try {
         const next=await requestRecordPage(pending.signal);
-        if(!panelEl.isConnected||ticket!==serial)return;
+        if (!isCurrent(ticket)) return;
         state=next;
+        ready=true;
         paint();
         markUpdated();
       }catch(err){
-        if(err.name==="AbortError"||ticket!==serial||!panelEl.isConnected)return;
-        rows.replaceChildren(el("div",err.message,"empty"));
-        counts.replaceChildren();
-        pager.element.hidden=true;
+        if (err.name==="AbortError" || !isCurrent(ticket)) return;
+        failed(err.message);
       }
     },delay);
   }
+  // 到期与提前 7 天的状态切换以服务端时间为准，避免定时重载正在编辑的记录。
+  function checkTime(){
+    if (!ready || !isCurrent(serial)) return;
+    if (document.hidden || $("dialog[open]")) {deferred=true;return;}
+    load();
+  }
+  function scheduleExpiry() {
+    clearTimeout(expiryTimer);
+    if (!state.next_change) return;
+    const ms=(state.next_change-recordServerNow())*1000+150;
+    expiryTimer=setTimeout(checkTime, Math.max(100,Math.min(ms,2147483647)));
+  }
+  signal.addEventListener("abort",()=>{
+    clearTimeout(timer);clearTimeout(expiryTimer);pending?.abort();
+  },{once:true});
+  document.addEventListener("visibilitychange",()=>{
+    if (!document.hidden) checkTime();
+  },{signal});
+  document.addEventListener("close",()=>{
+    if (deferred) checkTime();
+  },{capture:true,signal});
   function changeSort(key) {
     list.sort={key,direction:list.sort.key===key&&list.sort.direction==="asc"?"desc":"asc"};
     try{localStorage.setItem(list.prefix+"sort",JSON.stringify(list.sort));}catch{}
-    list.page=1;load();
+    resetResults();
   }
   function selectState(){
+    if (!ready || !isCurrent(serial)) return;
+    const picked = ++selectionSerial;
     const selected=list.selected;
     const boxes=[...rows.querySelectorAll(".record-selection")];
     let checked=0;
@@ -207,35 +275,53 @@ function domainRecords() {
     pager.selectAll.disabled=!businessEditable()||!boxes.length;
     pager.selectAll.checked=!!checked&&checked===boxes.length;
     pager.selectAll.indeterminate=checked>0&&checked<boxes.length;
-    if(!pager.selectAll.checked)selectedMatch=undefined;
+    const {scope,count}=exportRange();
+    download.textContent=scope==="all"?"导出记录":"导出 "+count+" 条";
+    download.title={all:"导出全部记录",selected:"仅导出勾选的记录",filtered:"导出全部筛选结果（含其他页）"}[scope];
+    download.disabled=!count;
     selection.replaceChildren();
     selection.hidden=!selected.size;
+    state.outside=(state.outside||[]).filter(id=>selected.has(id));
     if(!selected.size)return;
-    const elsewhere=selected.size-checked;
-    selection.append(el("span","已选择 "+selected.size+" 条记录"+(elsewhere?"（含本页以外 "+elsewhere+" 条）":"")));
-    if(pager.selectAll.checked && (checked<state.matched || elsewhere) && selectedMatch!==serial){
+    const outside=state.outside.length, inside=selected.size-outside;
+    selection.append(el("span","已选择 "+selected.size+" 条记录 · 当前筛选内 "+inside+" 条 · 筛选外 "+outside+" 条",outside?"outside-count":""));
+    selection.append(button("查看已选记录",async()=>{
+      const ticket=serial;
+      const result=await recordQuery("selection",{ids:[...selected],search:list.search,filter:list.filters,
+        sort:list.sort.key,direction:list.sort.direction});
+      if (!isCurrent(ticket,picked) || !ready) return;
+      state.outside=result.outside || [];
+      selectState();
+      chosenRecords(result.records,new Set(state.outside),selectState);
+    },"plain"));
+    if (outside) selection.append(button("移除筛选外记录",()=>{
+      for (const id of state.outside) selected.delete(id);
+      selectState();
+    },"plain"));
+    if(pager.selectAll.checked && inside<state.matched){
       selection.append(button("选择全部符合条件的 "+state.matched+" 条记录",async()=>{
         const ticket=serial;
         const result=await recordQuery("ids",{search:list.search,filter:list.filters});
-        if(!panelEl.isConnected||ticket!==serial)return;
+        if (!isCurrent(ticket,picked) || !ready) return;
         if(result.ids.length!==state.matched){load();throw Error("匹配结果已变化，请重新选择");}
-        list.selected=new Set(result.ids);selectedMatch=serial;selectState();
+        for (const id of result.ids) selected.add(id);
+        selectState();
       },"plain"));
     }
     selection.append(button("取消全部选择",()=>{list.selected.clear();selectState();},"plain"));
   }
   pager.selectAll.onchange=()=>{
+    if (!ready) return;
     for(const r of state.records)pager.selectAll.checked?list.selected.add(r.id):list.selected.delete(r.id);
     selectState();
   };
   function paint(){
+    if (!ready || !isCurrent(serial)) return;
     if(list.revision!==state.revision){list.selected.clear();list.revision=state.revision;}
     list.page=state.page;
-    const filters=Object.keys(list.filters).length;
-    filter.textContent=filters?"筛选 "+filters:"筛选";
-    reset.hidden=!(filters||list.search);
+    updateFilters();
     counts.replaceChildren(el("span","共 "+state.total.toLocaleString()+" 条"));
-    if(filters||list.search) counts.append(el("span","筛选结果 "+state.matched.toLocaleString()+" 条"));
+    if(Object.keys(list.filters).length||list.search) counts.append(el("span","筛选结果 "+state.matched.toLocaleString()+" 条"));
     else for(const [key,label] of [["enabled","启用"],["disabled","停用"],["soon","即将到期"],["expired","已到期"]]){
       counts.append(button(label+" "+state.stats[key],()=>{list.filters={status:key};resetResults();},"plain"));
     }
@@ -255,12 +341,15 @@ function domainRecords() {
     });
     const left=$(".table-wrap",rows)?.scrollLeft||0;
     rows.replaceChildren(grid);grid.scrollLeft=left;
-    rows.inert=false;batch.disabled=!businessEditable();
+    rows.inert=counts.inert=pager.element.inert=false;
+    batch.disabled=add.disabled=upload.disabled=bin.disabled=!businessEditable();
     pager.element.hidden=false;
     pager.update(Math.max(1,Math.ceil(state.matched/list.size)));
     selectState();
+    scheduleExpiry();
   }
-  paint();
+  if (state.queryError) failed(state.queryError);
+  else {ready=true;paint();}
 }
 
 function filterDialog(data, apply) {
@@ -396,7 +485,7 @@ async function domainDetails(id){
   let pageNumber=1,request=0;
   const showInfo=()=>{
     request++;
-    info.classList.add("primary");history.classList.remove("primary");
+    info.classList.add("primary");history.classList.remove("primary");relations.classList.remove("primary");
     body.replaceChildren(domainFacts(r, data.common));
     body.scrollTop = 0;
   };
@@ -404,7 +493,7 @@ async function domainDetails(id){
     const serial=++request;
     const {history:versions}=await recordQuery("history",{id,page:pageNumber});
     if(!dialog.open||!tabs.isConnected||request!==serial)return;
-    history.classList.add("primary");info.classList.remove("primary");
+    history.classList.add("primary");info.classList.remove("primary");relations.classList.remove("primary");
     body.scrollTop = 0;
     const rows=versions.slice(0,25).map(v=>{
       const details=el("details");
@@ -428,7 +517,16 @@ async function domainDetails(id){
   }
   const info=button("基本信息",showInfo);
   const history=button("变更历史",loadHistory);
-  tabs.append(info,history);
+  const relations=button("解析关系",async()=>{
+    const serial=++request;
+    const result=await recordQuery("relations",{id});
+    if(!dialog.open||!tabs.isConnected||request!==serial)return;
+    relations.classList.add("primary");info.classList.remove("primary");history.classList.remove("primary");
+    body.replaceChildren();
+    body.scrollTop=0;
+    showRecordRelations(body,result.relations);
+  });
+  tabs.append(info,relations,history);
   const actions=el("div",undefined,"dialog-actions");
   actions.append(button("解析诊断",()=>{
     const view=data.views?.find(v=>v.name===r.view);
@@ -439,11 +537,12 @@ async function domainDetails(id){
   dialog.append(tabs,body,actions);showInfo();
 }
 
-const recordActions={create:"添加记录",edit:"编辑记录",restore:"恢复历史版本",enable:"启用",disable:"停用",delete:"删除",owner:"修改负责人",project:"修改项目",ttl:"修改 TTL",expiry:"修改有效期",replace:"替换记录值",import:"导入记录"};
+const recordActions={recover:"恢复已删除记录",retention:"修改回收站期限",create:"添加记录",edit:"编辑记录",restore:"恢复历史版本",enable:"启用",disable:"停用",delete:"删除",owner:"修改负责人",project:"修改项目",ttl:"修改 TTL",expiry:"修改有效期",replace:"替换记录值",import:"导入记录"};
 
 function domainBatch(){
   requireBusinessWrite();
   const count=recordList.selected.size;
+  const outsideCount=(state.outside||[]).filter(id=>recordList.selected.has(id)).length;
   const dialog=$("#record-batch"),actions=$("#record-batch-actions");
   $("#record-batch-title").textContent="批量操作 "+count+" 条记录";
   const events=new AbortController();
@@ -455,6 +554,11 @@ function domainBatch(){
     if(!["enable","disable","delete"].includes(action)){
       const item=button(label,()=>{dialog.close();batchFields(action);});
       item.disabled=!count && action!=="replace";
+      return item;
+    }
+    if (action==="delete" || outsideCount) {
+      const item=button(label,()=>planRecordChange({action,ids:[...recordList.selected]},{parent:dialog,hold:true}),action==="delete"?"danger":"");
+      item.disabled=!count;
       return item;
     }
     const item=recordHoldButton(label,async()=>{
@@ -481,7 +585,7 @@ function batchFields(action){
       recordSelect("替换范围","scope",[...(ids.length?[["selected","已选择的记录"]]:[]),["all","全部匹配记录（忽略筛选）"]]),
       field("原记录值","from","","text",true),field("新记录值","to","","text",true));
   }else if(action==="expiry"){
-    form.append(recordSelect("有效期","expiry",[[7,"延长 7 天"],[30,"延长 30 天"],[90,"延长 90 天"],["at","指定到期时间"],["forever","永久有效"]]),
+    form.append(recordSelect("有效期","expiry",[[7,"延长 7 天"],[30,"延长 30 天"],[90,"延长 90 天"],[180,"延长 180 天"],[365,"延长 1 年（365 天）"],["at","指定到期时间"],["forever","永久有效"]]),
       field("到期时间（北京时间）","time","","datetime-local"));
     const fields=form.elements;
     fields.expiry.onchange=()=>fields.time.disabled=fields.expiry.value!=="at";
@@ -506,7 +610,7 @@ function batchFields(action){
       if(body.all)delete body.ids;
     }else if(action==="expiry"){
       if(v.expiry==="at"&&!v.time)return notice("请选择到期时间");
-      if(Number(v.expiry)){body.days=Number(v.expiry);body.anchor=Math.floor(Date.now()/1000);}
+      if(Number(v.expiry)){body.days=Number(v.expiry);body.anchor=recordServerNow();}
       else body.expires=expirySeconds(v.time);
     }else if(action==="ttl")body.ttl=Number(v.value);
     else body.text=v.value;
@@ -517,12 +621,16 @@ function batchFields(action){
   dialog.append(form);
 }
 
-async function planRecordChange(change,{revision=state.revision,parent,direct=false,hold=false}={}){
+async function planRecordChange(change,{revision=state.revision,parent,direct=false,hold=false,onConflict,onExpired}={}){
   requireBusinessWrite();
   const signal=pageController.signal;
   const command={...change,id:newID(),expected:revision};
   const preview=await recordCall("preview",command,signal);
   if(signal.aborted||parent&&!parent.open)return;
+  if(preview.expired_conflicts?.length){
+    if(onExpired)return onExpired(preview.expired_conflicts);
+    throw Error(preview.warnings[0]);
+  }
   command.token=preview.token;
   let pending=false;
   const commit=async dialog=>{
@@ -530,7 +638,7 @@ async function planRecordChange(change,{revision=state.revision,parent,direct=fa
     requireBusinessWrite();
     pending=true;
     try{
-      await recordCall("apply",command,signal);
+      await submitDomainChange(command,preview,signal);
       if(signal.aborted)return;
       if (["create","edit"].includes(change.action) && change.record?.common_record_id) {
         rememberLibraryUse(change.record.type,change.record.common_record_id);
@@ -541,23 +649,29 @@ async function planRecordChange(change,{revision=state.revision,parent,direct=fa
       await refresh().catch(e=>notice("已提交，刷新失败："+e.message));
     }finally{pending=false;}
   };
-  if(direct&&!preview.warnings?.length)return commit();
+  const outside=new Set(state.outside||[]);
+  const hidden=(change.ids||[]).filter(id=>outside.has(id)).length;
+  if(direct&&!preview.warnings?.length&&!hidden)return commit();
   const dialog=recordModal(recordActions[change.action]+"预览",true);
   const summary=change.action==="import"?
     "新增 "+preview.added+" 条 · 覆盖 "+preview.overwritten+" 条 · 停用冲突记录 "+preview.disabled+" 条":
     "将变更 "+preview.changed+" 条记录";
-  dialog.append(el("p",summary,"help"));
+  if(change.action!=="retention")dialog.append(el("p",summary,"help"));
+  if(hidden)dialog.append(el("p","本次选择包括 "+hidden+" 条筛选范围外的记录，请核对清单。","domain-warnings"));
+  if(change.action==="delete")dialog.append(el("p","删除后可在回收站保留期内恢复。","help"));
+  if(preview.disabled_expired?.length)dialog.append(table(["将停用的记录","视图","类型","原值","到期时间"],preview.disabled_expired.map(v=>[v.name,v.view||"默认",v.type,v.value,recordTime(v.expires_at)])));
   if(preview.warnings?.length){
     const warnings=el("div",undefined,"domain-warnings");
     for(const message of preview.warnings)warnings.append(el("p",message));
     dialog.append(warnings);
   }
-  if(preview.ttl_changes?.length){
+  if(preview.import_diff)showRecordImportDiff(dialog,preview);
+  else if(preview.ttl_changes?.length){
     dialog.append(table(["域名","视图","类型","原 TTL","新 TTL"],preview.ttl_changes.map(v=>[v.name,v.view||"默认",v.type,v.before,v.after])));
   }
   if(preview.rows?.length){
     const rows=preview.rows;
-    if(["create","edit","restore"].includes(change.action)){
+    if(["create","edit","restore","recover"].includes(change.action)){
       dialog.append(changedFields(rows[0].before,rows[0].after));
     }else{
       const body=el("div",undefined,"change-preview");
@@ -567,8 +681,8 @@ async function planRecordChange(change,{revision=state.revision,parent,direct=fa
       const text=v=>change.action==="expiry"?v?recordTime(v):"永久":v===""?"（清空）":v??"—";
       function draw(){
         const start=(list.page-1)*list.size;
-        body.replaceChildren(table(["域名","视图","类型","原值","新值"],rows.slice(start,start+list.size).map(v=>[
-          v.name,v.view||"默认",v.type,text(v.before),v.skipped?"已关联，跳过":text(v.after),
+        body.replaceChildren(table(["域名","视图","类型","原值","新值",...(hidden?["范围"]:[])],rows.slice(start,start+list.size).map(v=>[
+          v.name,v.view||"默认",v.type,text(v.before),v.skipped?"已关联，跳过":text(v.after),...(hidden?[outside.has(v.id)?el("span","筛选外","badge warn"):"筛选内"]:[]),
         ])));
         pager.update(Math.ceil(rows.length/list.size));
       }
@@ -582,11 +696,15 @@ async function planRecordChange(change,{revision=state.revision,parent,direct=fa
   const apply=async()=>{
     const buttons=dialog.querySelectorAll("button");
     for(const b of buttons)b.disabled=true;
-    try{await commit(dialog);}catch(e){notice(e.message);}
+    try{await commit(dialog);}catch(e){
+      if(e.status===409&&onConflict){dialog.close();await onConflict(e);}
+      else notice(e.message);
+    }
     finally{for(const b of buttons)b.disabled=false;}
   };
   const confirm=hold?recordHoldButton("长按 3 秒确认",apply,events.signal):button("确认"+(change.action==="delete"?"删除":change.action==="import"?"导入":"提交"),apply);
   confirm.classList.add(change.action==="delete"?"danger":"primary");
-  actions.append(button("取消",()=>dialog.close()),confirm);
+  actions.append(button(preview.changed?"取消":"关闭",()=>dialog.close()));
+  if(preview.changed)actions.append(confirm);
   dialog.append(actions);
 }

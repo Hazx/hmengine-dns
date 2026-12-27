@@ -269,3 +269,72 @@ func TestConcurrentDNSConfigurationAndAudit(t *testing.T) {
 		t.Fatal("未执行并发查询")
 	}
 }
+
+func TestRecycleIsolationAndBackup(t *testing.T) {
+	b, err := Open(baseConfig(t, "record-settings"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	h := b.Handler()
+	call := func(method, path string, body any) []byte {
+		t.Helper()
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(method, path, bytes.NewReader(raw))
+		if err := platform.NewAuth(testToken, nil).SignRequest(req); err != nil {
+			t.Fatal(err)
+		}
+		out := httptest.NewRecorder()
+		h.ServeHTTP(out, req)
+		if out.Code != 200 {
+			t.Fatalf("%s %s: %d %s", method, path, out.Code, out.Body.String())
+		}
+		return out.Body.Bytes()
+	}
+	st := *b.Store.State.Load()
+	deleted := model.DeletedRecord{Record: model.Record{ID: "snapshot", Name: "removed.example.", Type: "A", TTL: 30, Value: "192.0.2.10"}, DeletedBy: "admin", DeletedAt: time.Now().Unix()}
+	st.RecycleBin = []model.DeletedRecord{deleted}
+	st.RetentionDays = 60
+	if code, result := b.commitCommand(context.Background(), store.Command{ID: "config", Actor: "admin", Expected: st.Revision, State: st}); code != 200 {
+		t.Fatal(code, result)
+	}
+	public := call("GET", "/api/state", nil)
+	if bytes.Contains(public, []byte("recycle_bin")) || bytes.Contains(public, []byte("removed.example.")) {
+		t.Fatal("常规配置返回了回收站详情")
+	}
+	var next model.State
+	if err = json.Unmarshal(public, &next); err != nil {
+		t.Fatal(err)
+	}
+	next.RetentionDays = 0
+	preview := call("POST", "/api/preview", next)
+	if bytes.Contains(preview, []byte("recycle_bin")) || bytes.Contains(preview, []byte("record_retention_days")) {
+		t.Fatal("普通配置预览不应覆盖回收站设置")
+	}
+	next.Zones = []model.Zone{{Name: "example."}}
+	call("PUT", "/api/state", store.Command{ID: "zone", Actor: "admin", Expected: next.Revision, State: next})
+	var backup model.Backup
+	if err = json.Unmarshal(call("GET", "/api/backup", nil), &backup); err != nil {
+		t.Fatal(err)
+	}
+	if err = backup.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if backup.State.RetentionDays != 60 || len(backup.State.RecycleBin) != 1 || backup.State.RecycleBin[0] != deleted {
+		t.Fatal("备份未保留回收站")
+	}
+	changed := *b.Store.State.Load()
+	changed.RetentionDays = 45
+	changed.RecycleBin = nil
+	if code, result := b.commitCommand(context.Background(), store.Command{ID: "change", Actor: "admin", Expected: changed.Revision, State: changed}); code != 200 {
+		t.Fatal(code, result)
+	}
+	call("POST", "/api/backup/restore", map[string]any{"backup": backup, "id": "restore", "expected": b.Store.State.Load().Revision, "actor": "admin"})
+	got := b.Store.State.Load()
+	if got.RetentionDays != 60 || len(got.RecycleBin) != 1 || got.RecycleBin[0] != deleted || got.DNSRevision != changed.DNSRevision {
+		t.Fatal("备份恢复丢失回收站或修改了解析版本")
+	}
+}

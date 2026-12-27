@@ -28,14 +28,22 @@ CREATE TABLE IF NOT EXISTS replica_meta(id INTEGER PRIMARY KEY CHECK(id=1), data
 
 var errReplicaTooLarge = errors.New("变更及审计内容超过单次复制容量限制，请减少本次变更量")
 
-func putReplicaEntry(tx *sql.Tx, entry ReplicaEntry) error {
+func encodeReplicaEntry(entry ReplicaEntry) ([]byte, error) {
 	raw, err := json.Marshal(entry)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// 单次内部请求为 8MB，预留协议封装空间。
 	if len(raw) > (8<<20)-4096 {
-		return errReplicaTooLarge
+		return nil, fmt.Errorf("%w（本次约 %.3f MB，上限 8 MB，含封装）。请将变更拆为更小批次后重新预览", errReplicaTooLarge, float64(len(raw))/(1<<20))
+	}
+	return raw, nil
+}
+
+func putReplicaEntry(tx *sql.Tx, entry ReplicaEntry) error {
+	raw, err := encodeReplicaEntry(entry)
+	if err != nil {
+		return err
 	}
 	_, err = tx.Exec("INSERT INTO replica_log(revision,before_hash,after_hash,data) VALUES(?,?,?,?)", entry.State.Revision, entry.Before, entry.After, raw)
 	return err

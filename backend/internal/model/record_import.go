@@ -35,6 +35,8 @@ type RecordImportPreview struct {
 	Disabled    int               `json:"disabled"`
 	TTLChanges  []ImportTTLChange `json:"ttl_changes"`
 	Changed     bool              `json:"changed"`
+	// 对应合并后的记录下标，区分文件中明确指定的记录与被冲突或 TTL 连带调整的记录。
+	Touched map[int]bool `json:"-"`
 }
 
 type ImportTTLChange struct {
@@ -185,6 +187,10 @@ func (f RecordImport) Preview(existing State, operation string) (RecordImportPre
 	// 同一记录的历史停用副本仍可存在。每条导入记录最多覆盖一条现有记录。
 	byKey := make(map[importRecordKey]*importMatches, len(existing.Records))
 	byID := make(map[string]int, len(existing.Records))
+	// 导入与已删除的记录 ID 冲突时生成新的 ID，保留原回收站快照。
+	for _, item := range existing.RecycleBin {
+		byID[item.Record.ID] = -1
+	}
 	oldTTLs := make(map[importRRSet]uint32)
 	existingKeys := make([]importRecordKey, 0, len(existing.Records)+len(incoming))
 	for i, r := range existing.Records {
@@ -214,7 +220,7 @@ func (f RecordImport) Preview(existing State, operation string) (RecordImportPre
 			}
 			key := keys[i]
 			sameID, idExists := byID[r.ID]
-			if !idExists || touched[sameID] || existingKeys[sameID] != key {
+			if !idExists || sameID < 0 || touched[sameID] || existingKeys[sameID] != key {
 				sameID = -1
 			}
 			index := sameID
@@ -299,6 +305,7 @@ func (f RecordImport) Preview(existing State, operation string) (RecordImportPre
 		return RecordImportPreview{}, err
 	}
 	result.Changed = Hash(existing) != Hash(result.State)
+	result.Touched = touched
 	return result, nil
 }
 
@@ -325,4 +332,31 @@ func ValidateRecordChanges(records []Record, changed map[string]bool) error {
 		seen[k] = true
 	}
 	return nil
+}
+
+// ExpiredConflicts 使用与导入一致的 DNS 记录规范化规则，不把同名多地址误判为冲突。
+func ExpiredConflicts(records []Record, next Record, now int64) []Record {
+	if next.Disabled {
+		return nil
+	}
+	next.Name = Name(strings.TrimSpace(next.Name))
+	next.Type = strings.ToUpper(next.Type)
+	target, err := recordImportKey(next)
+	if err != nil {
+		return nil
+	}
+	var conflicts []Record
+	for _, old := range records {
+		if old.Disabled || old.ExpiresAt <= 0 || old.ExpiresAt > now || old.ID == next.ID || old.View != next.View || old.Name != next.Name {
+			continue
+		}
+		key, err := recordImportKey(old)
+		if err != nil {
+			continue
+		}
+		if old.Type == "CNAME" || next.Type == "CNAME" || key == target || old.Type == next.Type && old.TTL != next.TTL {
+			conflicts = append(conflicts, old)
+		}
+	}
+	return conflicts
 }

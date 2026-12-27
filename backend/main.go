@@ -334,6 +334,8 @@ func (b *Backend) Handler() http.Handler {
 	mux.HandleFunc("GET /api/state", wrap(func(w http.ResponseWriter, r *http.Request) {
 		state := *b.Store.State.Load()
 		state.BootstrapDNS = state.EffectiveBootstrap()
+		// 回收站只经专用管理接口或全局备份返回。
+		state.RecycleBin = nil
 		platform.JSON(w, 200, state)
 	}))
 	mux.HandleFunc("PUT /api/state", wrap(b.putState))
@@ -347,15 +349,16 @@ func (b *Backend) Handler() http.Handler {
 			platform.Error(w, 400, e)
 			return
 		}
+		old := b.Store.State.Load()
 		if s.BootstrapDNS == nil {
-			s.BootstrapDNS = b.Store.State.Load().BootstrapDNS
+			s.BootstrapDNS = old.BootstrapDNS
 		}
+		s.RecycleBin, s.RetentionDays = old.RecycleBin, old.RetentionDays
 		model.MigrateLegacyRemarks(&s)
 		if e := model.Normalize(&s); e != nil {
 			platform.Error(w, 400, e)
 			return
 		}
-		old := b.Store.State.Load()
 		if err := model.ValidateCommonChange(*old, s); err != nil {
 			platform.Error(w, 400, err)
 			return
@@ -456,6 +459,11 @@ func (b *Backend) putState(w http.ResponseWriter, r *http.Request) {
 	if c.State.BootstrapDNS == nil {
 		c.State.BootstrapDNS = b.Store.State.Load().BootstrapDNS
 	}
+	// 普通配置表单不负责回收站，也不能代替记录接口写入操作回执。
+	current := b.Store.State.Load()
+	c.State.RecycleBin, c.State.RetentionDays = current.RecycleBin, current.RetentionDays
+	c.RecordFingerprint = ""
+	c.RecycleOmitted = true
 	c.Restore = false
 	c.CommonAction, c.CommonTarget = "", ""
 	b.commitState(w, r, c)
@@ -485,9 +493,18 @@ func (b *Backend) restoreBackup(w http.ResponseWriter, r *http.Request) {
 	})
 }
 func (b *Backend) commitState(w http.ResponseWriter, r *http.Request, c store.Command) {
-	if e := model.Normalize(&c.State); e != nil {
-		platform.Error(w, 400, e)
+	status, result := b.commitCommand(r.Context(), c)
+	if err, ok := result.(error); ok {
+		platform.Error(w, status, err)
 		return
+	}
+	platform.JSON(w, status, result)
+}
+
+// 管理请求和回收站定时清理共用写入资格、容量保护、审计和复制流程。
+func (b *Backend) commitCommand(ctx context.Context, c store.Command) (int, any) {
+	if e := model.Normalize(&c.State); e != nil {
+		return 400, e
 	}
 	c.Time = time.Now().Unix()
 	c.TrackRecordHistory = true
@@ -495,48 +512,48 @@ func (b *Backend) commitState(w http.ResponseWriter, r *http.Request, c store.Co
 	defer b.writeMu.Unlock()
 	if b.pair != nil {
 		if reason := b.pairWriteReasonLocked(); reason != "" {
-			platform.JSON(w, 409, map[string]any{"error": reason, "master": b.pair.meta.Primary, "read_only": true})
-			return
+			return 409, map[string]any{"error": reason, "master": b.pair.meta.Primary, "read_only": true}
 		}
 	}
-	if r.Context().Err() != nil {
-		return
+	if e := ctx.Err(); e != nil {
+		return 503, e
 	}
 	if existing, e := b.Store.Admission(c); e != nil {
-		platform.Error(w, 503, e)
-		return
+		return 503, e
 	} else if existing != nil {
-		status := 200
 		if existing.Error != "" {
-			status = 409
+			return 409, existing
 		}
-		platform.JSON(w, status, existing)
-		return
+		return 200, existing
 	}
 	var result store.Result
 	if b.Raft != nil {
-		raw, _ := json.Marshal(c)
+		if b.Raft.State() != raft.Leader {
+			leader, api := b.leader()
+			return 409, map[string]string{"error": "not_master", "master": leader, "master_api": api}
+		}
+		raw, err := json.Marshal(c)
+		if err != nil {
+			return 400, err
+		}
 		f := b.Raft.Apply(raw, 10*time.Second)
 		if e := f.Error(); e != nil {
-			platform.Error(w, 503, e)
-			return
+			return 503, e
 		}
 		var ok bool
 		result, ok = f.Response().(store.Result)
 		if !ok {
-			platform.Error(w, 500, errors.New("集群应用响应无效"))
-			return
+			return 500, errors.New("集群应用响应无效")
 		}
 	} else {
 		result = b.Store.ApplyCommand(c)
 	}
 	if result.Error != "" {
-		platform.JSON(w, 409, result)
-		return
+		return 409, result
 	}
 	b.Engine.Set(*b.Store.State.Load())
 	b.wakePair()
-	platform.JSON(w, 200, result)
+	return 200, result
 }
 func (b *Backend) control(w http.ResponseWriter, r *http.Request) {
 	b.controlMu.Lock()
@@ -703,6 +720,8 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go b.Engine.RefreshBootstrap(ctx)
+	b.workers.Add(1)
+	go func() { defer b.workers.Done(); b.sweepRecycleBin(ctx) }()
 	select {
 	case <-ctx.Done():
 	case <-errs:

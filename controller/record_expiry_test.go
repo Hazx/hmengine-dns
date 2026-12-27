@@ -75,3 +75,42 @@ func TestRecordAccessAndActor(t *testing.T) {
 		}
 	}
 }
+
+func TestRecordExportScopeAndReceiptRole(t *testing.T) {
+	target := httptest.NewServer(platform.NewAuth("secret-backend-token-12345678", nil).Wrap(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/status" {
+			platform.JSON(w, 200, map[string]any{"name": "backend-1", "mode": "standalone", "master": "backend-1"})
+			return
+		}
+		if r.Method == "POST" {
+			var body struct{ Actor string }
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Actor != "user" {
+				t.Error("操作人应由会话确定", err, body.Actor)
+			}
+		}
+		platform.JSON(w, 200, map[string]any{"revision": 1})
+	}))
+	defer target.Close()
+	for _, role := range []string{"admin", "operator", "readonly"} {
+		h := controller(t, role, target.URL).Handler()
+		for _, mode := range []string{"export", "selection", "ids", "result", "recycle", "backup", "detail", "relations", ""} {
+			path, method := "/api/records/query", "POST"
+			if mode == "backup" {
+				path, method = "/api/backup", "GET"
+			}
+			body, _ := json.Marshal(map[string]string{"mode": mode, "Actor": "other"})
+			req := httptest.NewRequest(method, "/api/node?scope=management&node=backend-1&path="+path, strings.NewReader(string(body)))
+			req.Header.Set("Content-Type", "application/json")
+			req.AddCookie(&http.Cookie{Name: "hm_dns", Value: "test"})
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			want := 200
+			if role != "admin" && mode != "" && mode != "detail" && mode != "relations" {
+				want = 403
+			}
+			if w.Code != want {
+				t.Fatalf("%s / %s: got %d, want %d: %s", role, mode, w.Code, want, w.Body.String())
+			}
+		}
+	}
+}

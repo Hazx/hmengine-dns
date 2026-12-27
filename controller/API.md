@@ -159,6 +159,6 @@
 
 ## 域名与记录
 
-通过 `POST /api/node?scope=management&node=<节点>&group=<管理对象>&path=<路径>` 调用[后端记录管理接口](../backend/API.md#域名记录管理)。`/api/records/query` 使用读取权限，`/api/records/preview` 和 `/api/records/apply` 需要管理员权限，控制器以当前会话用户覆盖操作者。列表按页读取，单条历史、编辑资料及筛选选项按需获取。
+通过 `POST /api/node?scope=management&node=<节点>&group=<管理对象>&path=<路径>` 调用[后端记录管理接口](../backend/API.md#域名记录管理)。普通列表、详情、历史及解析关系使用读取权限。`/api/records/query` 的 `ids`、`selection`、`export`、`recycle`、`result` 模式及 `/api/records/preview`、`/api/records/apply` 仅管理员可用。控制器以登录会话确定操作人。提交响应不明确时，可用原操作 ID 和预览摘要向主节点查询 `result`。完整备份地址 `/api/backup` 仅供管理员读取。
 
 控制器每分钟按管理对象查询到期情况。`record_expiring` 和 `record_expired` 是“记录到期”类提醒，不计为未恢复的运行故障。同一管理对象、记录 ID 和到期时间的每个阶段只记录一次。事件和去重记录保存在控制器本地事件库。
