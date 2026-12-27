@@ -27,11 +27,18 @@
 `cache_latency` | 网关直接命中缓存的响应延迟
 `local_latency` | 后端无需转发的本地解析延迟
 `upstream_latency` | 后端某条上游成功请求的延迟，按 UDP、TCP 或 DoH、DoT 选择阈值
-`forward_latency_critical` | 网关转发端到端严重延迟，包含等待和重试
+`forward_latency` | 网关转发端到端 P95 持续超过普通阈值
+`forward_latency_critical` | 网关转发持续严重超限，或单次转发同时出现严重延迟和解析失败
 `upstream_failure` | 同一上游的请求失败率持续超限，`value` 含该周期 `requests`、`failures`、`timeouts`
 `dns_latency` | 未提供分类指标的节点整体延迟
 
-延迟类事件在严重超限时带 `_critical` 后缀。解除事件在原类型末尾追加 `_recovered` 并保留来源。延迟值为 P95 毫秒上界，超过最大有限桶时使用 `over_ms` 表示下界。分类计数仅用于相邻采集差分，完整历史不保留每个上游的原始直方图。
+延迟类事件在严重超限时带 `_critical` 后缀。解除事件在原类型末尾追加 `_recovered` 并保留来源。普通延迟值为 P95 毫秒上界，超过最大有限桶时使用 `over_ms` 表示下界。
+
+网关转发事件的 `value` 对象包含转发样本数 `samples`、P95 毫秒上界 `p95_ms` 或下界 `over_ms`。因请求失败而立即触发时还包含超限失败数 `slow_failures`、严重阈值 `critical_ms` 以及可选的 SERVFAIL 来源 `backends`。不具备失败分桶的网关仍按 P95 判断，跨越阈值的粗粒度桶不作为确认超限的证据。
+
+同一采集轮次的严重转发失败与相关错误率告警可带相同的 `incident`。仅关联网关自身及明确返回 SERVFAIL 的后端。解除事件沿用关联标识。接口分别保留各条原始数据，管理页面按标识和触发、恢复状态折叠展示。
+
+分类计数仅用于相邻采集差分，完整历史不保留每个上游的原始直方图。
 
 ## 常用记录
 

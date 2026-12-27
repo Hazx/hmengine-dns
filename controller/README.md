@@ -8,8 +8,8 @@
 
 # 组件版本
 
-- 本组件版本：`1.21-r0`
-- 默认镜像：`hazx/hmengine-dns:controller-1.21-r0`
+- 本组件版本：`1.21-r1`
+- 默认镜像：`hazx/hmengine-dns:controller-1.21-r1`
 
 - Go 语言基线：1.24
 - DNS 协议库：`github.com/miekg/dns v1.1.68`，用于解析诊断
@@ -32,7 +32,7 @@ docker run -d \
     -v /path/to/hmengine-dns/data-controller:/var/lib/hmengine-dns \
     --network host \
     --restart unless-stopped \
-    hazx/hmengine-dns:controller-1.21-r0
+    hazx/hmengine-dns:controller-1.21-r1
 ```
 
 默认通过 `http://服务器地址:8080` 登录。需要 HTTPS 时配置 `http.cert`、`http.key` 并挂载相应文件。
@@ -80,8 +80,12 @@ docker run -d \
 `encrypted_upstream_latency_alert_ms` | DoH、DoT 上游普通阈值 | 毫秒 | `800`
 `encrypted_upstream_latency_critical_ms` | DoH、DoT 上游严重阈值 | 毫秒 | `2000`
 `upstream_error_rate_threshold` | 单个上游请求失败率阈值，含超时 | 大于 0 且不超过 1 | `0.05`
+`forward_latency_alert_ms` | 网关转发端到端普通提醒阈值 | 毫秒 | `2000`
+`forward_latency_critical_ms` | 网关转发端到端严重阈值 | 毫秒 | `2500`
+`forward_latency_min_samples` | 仅按 P95 触发严重告警时每周期最少完成的转发请求数 | 正整数 | `10`
+`forward_latency_critical_consecutive` | 仅按 P95 触发严重告警时所需连续超限周期数 | 正整数 | `2`
 `latency_alert_ms` | 未提供分类指标的节点整体普通阈值 | 毫秒 | `250`
-`latency_critical_ms` | 网关转发端到端严重阈值，兼用于未提供分类指标的节点 | 毫秒 | `1500`
+`latency_critical_ms` | 未提供分类指标的节点整体严重阈值 | 毫秒 | `1500`
 `latency_alert_consecutive` | 普通延迟及上游失败率告警所需连续有效超限周期数 | 正整数 | `3`
 `latency_recovery_consecutive` | 解除延迟告警的连续正常周期数 | 正整数 | `2`
 `http.listen` | 页面与 API 监听地址 | IP:端口 | `0.0.0.0:8080`
@@ -120,7 +124,7 @@ users: []
 ```shell
 docker run --rm \
     -e HM_DNS_PASSWORD=替换为至少12字符的密码 \
-    hazx/hmengine-dns:controller-1.21-r0 -hash-password
+    hazx/hmengine-dns:controller-1.21-r1 -hash-password
 ```
 
 将结果填入用户的 `password_hash`，不同时设置 `password_env`。登录使用 HttpOnly、SameSite=Strict 会话 Cookie，HTTPS 下增加 Secure。服务端检查角色，修改请求执行来源和内容类型检查。
@@ -177,9 +181,13 @@ docker run --rm \
 
 运行总览汇总节点健康、实时告警及请求速率、缓存命中率和解析延迟趋势。请求速率卡片只汇总网关的客户端请求。P95 延迟按相邻采集间隔内的直方图增量计算，显示所在区间的上界。控制器接口及趋势参数见 [API 说明](API.md)。
 
-告警按网关缓存命中、后端本地解析及各上游协议分别判断。网关转发只监测端到端严重延迟。总览曲线和节点列表仍展示整体 P95。上游延迟取成功请求的 P95 上界，失败率单独计算，即使备用上游成功也会保留首选上游的失败统计。
+告警按网关缓存命中、后端本地解析及各上游协议分别判断。网关转发单独监测端到端延迟。总览曲线和节点列表仍展示整体 P95。上游延迟取成功请求的 P95 上界，失败率单独计算，即使备用上游成功也会保留首选上游的失败统计。
 
-延迟阈值为正数，严重阈值不能低于普通阈值。连续 3 个有效周期超限时提醒，超过严重阈值立即告警，连续 2 个有效周期恢复正常后解除。无样本的周期不触发或解除告警。节点重启或计数回退后重建采样基线。
+延迟阈值为正数，严重阈值不能低于普通阈值。默认连续 3 个有效周期普通超限时提醒，连续 2 个有效周期正常后解除。无样本时维持当前状态。节点重启或计数回退后重建采样基线。
+
+网关端到端延迟按每个网关完成的转发请求数判断，排除缓存命中和后台预刷新。默认 P95 连续 3 个有效周期超过 2000ms 时提醒。连续 2 个有效周期各至少完成 10 次转发且 P95 均超过 2500ms 时严重告警。同一请求耗时超过 2500ms 且最终失败时立即严重告警，不受样本量限制。其他解析路径仍在严重超限时立即告警。
+
+运行总览会折叠同轮采集且有关联证据的转发失败和节点错误率告警。点击展开可查看原始事件，恢复记录单独分组。
 
 请求总量、缓存命中率、过期缓存响应和屏蔽请求统计最近 24 小时，跨零点不重置。命中率为有效网关命中次数之和除以对应的客户端请求总数，包含过期缓存命中。网关重启或数据缺失时标注覆盖情况；网关未提供窗口统计时不使用进程累计值代替。
 
@@ -189,10 +197,10 @@ docker run --rm \
 
 ```shell
 bash build.sh
-bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:controller-1.21-r0
+bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:controller-1.21-r1
 ```
 
-支持 `--base-image`、`--image-path`、`--image-tag`、`--image`、`--output`，以及对应的 `BASE_IMAGE`、`IMAGE_PATH`、`IMAGE_TAG`、`IMAGE_REF`、`OUTPUT_DIR` 环境变量。默认镜像为 `hazx/hmengine-dns:controller-1.21-r0`，归档默认导出至本组件 `build.sh` 同级的 `output/`。Docker 上下文只使用本目录，其中排除 `output/`。
+支持 `--base-image`、`--image-path`、`--image-tag`、`--image`、`--output`，以及对应的 `BASE_IMAGE`、`IMAGE_PATH`、`IMAGE_TAG`、`IMAGE_REF`、`OUTPUT_DIR` 环境变量。默认镜像为 `hazx/hmengine-dns:controller-1.21-r1`，归档默认导出至本组件 `build.sh` 同级的 `output/`。Docker 上下文只使用本目录，其中排除 `output/`。
 
 构建阶段继承打包节点的大小写 HTTP 代理环境变量；基础镜像拉取由 Docker daemon/BuildKit 配置控制，构建代理不自动进入运行容器。
 
@@ -203,14 +211,14 @@ bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengi
 
 ```shell
 IMAGE_PATH=${IMAGE_PATH:-hazx/hmengine-dns}
-IMAGE_TAG=${IMAGE_TAG:-controller-1.21-r0}
+IMAGE_TAG=${IMAGE_TAG:-controller-1.21-r1}
 ```
 
 支持 `--image-path`、`--image-tag`，以及对应环境变量；也可使用 `--image` 或 `IMAGE_REF` 指定包含 tag 的完整镜像引用。命令行按出现顺序覆盖环境中的对应配置。
 
-tag 必须符合 `controller-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-controller-1.21-r0-<架构>.tar.gz`。
+tag 必须符合 `controller-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-controller-1.21-r1-<架构>.tar.gz`。
 
-默认版本保持 `1.21-r0`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-controller -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.21-r0"` 显式指定版本。
+默认版本保持 `1.21-r1`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-controller -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.21-r1"` 显式指定版本。
 
 ## 构建依赖镜像
 

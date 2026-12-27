@@ -35,33 +35,37 @@ type User struct {
 	PasswordEnv  string `yaml:"password_env" json:"-"`
 }
 type Config struct {
-	BackupDir          string              `yaml:"backup_dir"`
-	AdminPassword      string              `yaml:"admin_password" json:"-"`
-	InternalPassword   string              `yaml:"internal_password" json:"-"`
-	Remark             string              `yaml:"platform_remark"`
-	HTTP               platform.HTTPConfig `yaml:"http"`
-	Backends           []platform.Node     `yaml:"backends"`
-	Gateways           []platform.Node     `yaml:"gateways"`
-	Users              []User              `yaml:"users"`
-	SessionIdleTimeout string              `yaml:"session_idle_timeout"`
-	Retention          time.Duration       `yaml:"history_retention"`
-	Interval           time.Duration       `yaml:"collect_interval"`
-	SyncInterval       time.Duration       `yaml:"sync_interval"`
-	SyncTimeout        time.Duration       `yaml:"sync_timeout"`
-	ErrorThreshold     float64             `yaml:"error_rate_threshold"`
-	CacheLatency       float64             `yaml:"cache_latency_alert_ms"`
-	CacheCritical      float64             `yaml:"cache_latency_critical_ms"`
-	LocalLatency       float64             `yaml:"local_latency_alert_ms"`
-	LocalCritical      float64             `yaml:"local_latency_critical_ms"`
-	UpstreamLatency    float64             `yaml:"upstream_latency_alert_ms"`
-	UpstreamCritical   float64             `yaml:"upstream_latency_critical_ms"`
-	EncryptedLatency   float64             `yaml:"encrypted_upstream_latency_alert_ms"`
-	EncryptedCritical  float64             `yaml:"encrypted_upstream_latency_critical_ms"`
-	UpstreamErrorRate  float64             `yaml:"upstream_error_rate_threshold"`
-	LatencyThreshold   float64             `yaml:"latency_alert_ms"`
-	LatencyCritical    float64             `yaml:"latency_critical_ms"`
-	LatencyConsecutive int                 `yaml:"latency_alert_consecutive"`
-	LatencyRecovery    int                 `yaml:"latency_recovery_consecutive"`
+	BackupDir                  string              `yaml:"backup_dir"`
+	AdminPassword              string              `yaml:"admin_password" json:"-"`
+	InternalPassword           string              `yaml:"internal_password" json:"-"`
+	Remark                     string              `yaml:"platform_remark"`
+	HTTP                       platform.HTTPConfig `yaml:"http"`
+	Backends                   []platform.Node     `yaml:"backends"`
+	Gateways                   []platform.Node     `yaml:"gateways"`
+	Users                      []User              `yaml:"users"`
+	SessionIdleTimeout         string              `yaml:"session_idle_timeout"`
+	Retention                  time.Duration       `yaml:"history_retention"`
+	Interval                   time.Duration       `yaml:"collect_interval"`
+	SyncInterval               time.Duration       `yaml:"sync_interval"`
+	SyncTimeout                time.Duration       `yaml:"sync_timeout"`
+	ErrorThreshold             float64             `yaml:"error_rate_threshold"`
+	CacheLatency               float64             `yaml:"cache_latency_alert_ms"`
+	CacheCritical              float64             `yaml:"cache_latency_critical_ms"`
+	LocalLatency               float64             `yaml:"local_latency_alert_ms"`
+	LocalCritical              float64             `yaml:"local_latency_critical_ms"`
+	UpstreamLatency            float64             `yaml:"upstream_latency_alert_ms"`
+	UpstreamCritical           float64             `yaml:"upstream_latency_critical_ms"`
+	EncryptedLatency           float64             `yaml:"encrypted_upstream_latency_alert_ms"`
+	EncryptedCritical          float64             `yaml:"encrypted_upstream_latency_critical_ms"`
+	UpstreamErrorRate          float64             `yaml:"upstream_error_rate_threshold"`
+	ForwardLatency             float64             `yaml:"forward_latency_alert_ms"`
+	ForwardCritical            float64             `yaml:"forward_latency_critical_ms"`
+	ForwardMinSamples          int                 `yaml:"forward_latency_min_samples"`
+	ForwardCriticalConsecutive int                 `yaml:"forward_latency_critical_consecutive"`
+	LatencyThreshold           float64             `yaml:"latency_alert_ms"`
+	LatencyCritical            float64             `yaml:"latency_critical_ms"`
+	LatencyConsecutive         int                 `yaml:"latency_alert_consecutive"`
+	LatencyRecovery            int                 `yaml:"latency_recovery_consecutive"`
 }
 type Sample struct {
 	Time             time.Time      `json:"time"`
@@ -113,6 +117,7 @@ type Controller struct {
 	history            map[string][]Sample
 	events             []map[string]any
 	alerts             map[alertKey]any
+	incidents          map[alertKey]string
 	histograms         map[string]latencyHistogram
 	observedClusters   map[string]string
 	pathStates         map[string]map[pathSource]*pathState
@@ -650,6 +655,7 @@ func (c *Controller) diagnose(w http.ResponseWriter, r *http.Request, s session)
 	platform.JSON(w, 200, map[string]any{"elapsed_ms": float64(time.Since(start).Microseconds()) / 1000, "response": m.String(), "rcode": dns.RcodeToString[m.Rcode], "authoritative": m.Authoritative, "block": detail.Block, "view": detail.View, "block_supported": len(detail.Wire) > 0})
 }
 func (c *Controller) CollectOnce(ctx context.Context) {
+	round := time.Now()
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 16)
 	for _, group := range [][]platform.Node{c.Config.Backends, c.Config.Gateways} {
@@ -710,6 +716,7 @@ func (c *Controller) CollectOnce(ctx context.Context) {
 	c.metricsMu.Lock()
 	defer c.metricsMu.Unlock()
 	c.clusterAlerts()
+	c.linkForwardEvents(round)
 }
 func (c *Controller) event(node, kind string, value any) {
 	c.signalEvent(alertKey{Node: node, Kind: kind}, value)

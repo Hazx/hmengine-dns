@@ -30,9 +30,17 @@ encrypted_upstream_latency_alert_ms: 800
 encrypted_upstream_latency_critical_ms: 2000
 # 每个上游的失败率阈值，包含超时，范围大于 0 至 1，0 使用默认值
 upstream_error_rate_threshold: 0.05
+# 网关转发端到端 P95 普通提醒阈值，连续周期数使用 latency_alert_consecutive
+forward_latency_alert_ms: 2000
+# 网关转发端到端 P95 严重阈值，同一请求超过此阈值且失败时立即告警
+forward_latency_critical_ms: 2500
+# 仅凭 P95 触发严重告警时，每个周期至少完成的转发请求数
+forward_latency_min_samples: 10
+# 仅凭 P95 触发严重告警所需的连续有效周期数
+forward_latency_critical_consecutive: 2
 # 未提供分类指标的节点使用此普通延迟阈值，单位毫秒
 latency_alert_ms: 250
-# 网关转发端到端及未提供分类指标的节点的严重延迟阈值，单位毫秒
+# 未提供分类指标的节点使用此严重延迟阈值，单位毫秒
 latency_critical_ms: 1500
 # 普通延迟及上游失败率告警所需的连续有效超限周期数，正整数
 latency_alert_consecutive: 3

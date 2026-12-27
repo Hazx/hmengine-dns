@@ -17,6 +17,7 @@ func (c *Config) latencyDefaults() error {
 		{"本地解析", &c.LocalLatency, &c.LocalCritical, 20, 100},
 		{"普通上游", &c.UpstreamLatency, &c.UpstreamCritical, 300, 1500},
 		{"加密上游", &c.EncryptedLatency, &c.EncryptedCritical, 800, 2000},
+		{"网关转发", &c.ForwardLatency, &c.ForwardCritical, 2000, 2500},
 		{"节点整体", &c.LatencyThreshold, &c.LatencyCritical, 250, 1500},
 	} {
 		if *p.alert == 0 {
@@ -35,8 +36,14 @@ func (c *Config) latencyDefaults() error {
 	if c.LatencyRecovery == 0 {
 		c.LatencyRecovery = 2
 	}
-	if c.LatencyConsecutive < 1 || c.LatencyRecovery < 1 {
-		return errors.New("告警和恢复周期数必须为正整数")
+	if c.ForwardMinSamples == 0 {
+		c.ForwardMinSamples = 10
+	}
+	if c.ForwardCriticalConsecutive == 0 {
+		c.ForwardCriticalConsecutive = 2
+	}
+	if c.LatencyConsecutive < 1 || c.LatencyRecovery < 1 || c.ForwardMinSamples < 1 || c.ForwardCriticalConsecutive < 1 {
+		return errors.New("告警和恢复周期数、转发最少样本数必须为正整数")
 	}
 	if c.UpstreamErrorRate == 0 {
 		c.UpstreamErrorRate = .05
@@ -59,10 +66,13 @@ type pathSource struct {
 type pathSample struct {
 	latencyHistogram
 	failures, timeouts float64
+	failedCounts       []float64
+	servfailCounts     map[string][]float64
 }
 type pathState struct {
 	previous         pathSample
 	latency, failure alertStreak
+	criticalPeriods  int
 }
 
 type alertStreak struct {
@@ -88,7 +98,17 @@ func readPaths(m map[string]any) map[pathSource]pathSample {
 		bounds, scale := local, .001
 		var sample pathSample
 		switch key.Path {
-		case "cache", "local", "forward":
+		case "cache", "local":
+		case "forward":
+			failed, _ := row["failed_counts"].([]any)
+			sample.failedCounts = decodeHistogram(local, failed, scale).counts
+			if via, ok := row["servfail_counts"].(map[string]any); ok && len(via) > 0 {
+				sample.servfailCounts = make(map[string][]float64, len(via))
+				for name, raw := range via {
+					counts, _ := raw.([]any)
+					sample.servfailCounts[name] = decodeHistogram(local, counts, scale).counts
+				}
+			}
 		case "upstream":
 			bounds, scale = remote, 1
 			key.Group, key.Tier, key.Protocol, key.Address, key.ID = str("group"), str("tier"), str("protocol"), str("address"), str("id")
@@ -130,7 +150,9 @@ func (c *Controller) observePaths(node string, paths map[pathSource]pathSample, 
 		if _, ok := paths[source]; !ok {
 			for _, kind := range []string{state.latency.active, state.failure.active} {
 				if kind != "" {
-					delete(c.alerts, alertKey{Node: node, Kind: kind, Source: source})
+					key := alertKey{Node: node, Kind: kind, Source: source}
+					delete(c.alerts, key)
+					delete(c.incidents, key)
 				}
 			}
 			delete(states, source)
@@ -164,6 +186,10 @@ func (c *Controller) observePaths(node string, paths map[pathSource]pathSample, 
 			c.advance(node, source, &state.failure, "upstream_failure", failed/attempts > c.Config.UpstreamErrorRate, false, value)
 		}
 		if total > 0 {
+			if source.Path == "forward" {
+				c.observeForward(node, state, current, prev, total)
+				continue
+			}
 			upper, overflow := current.quantile(prev.latencyHistogram, total)
 			c.updateLatency(node, source, &state.latency, upper, overflow)
 		}
@@ -171,6 +197,7 @@ func (c *Controller) observePaths(node string, paths map[pathSource]pathSample, 
 }
 
 func (s *pathState) resetStreaks() {
+	s.criticalPeriods = 0
 	s.latency.high, s.latency.normal = 0, 0
 	s.failure.high, s.failure.normal = 0, 0
 }
@@ -186,9 +213,6 @@ func (c *Controller) updateLatency(node string, source pathSource, state *alertS
 		kind, normal, critical = "cache_latency", c.Config.CacheLatency, c.Config.CacheCritical
 	case "local":
 		kind, normal, critical = "local_latency", c.Config.LocalLatency, c.Config.LocalCritical
-	case "forward":
-		// 转发只保留端到端严重告警，普通上游延迟交给后端判断。
-		kind, normal = "forward_latency", critical
 	case "upstream":
 		kind, normal, critical = "upstream_latency", c.Config.UpstreamLatency, c.Config.UpstreamCritical
 		if source.Protocol == "https" || source.Protocol == "tls" {

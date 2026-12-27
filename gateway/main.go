@@ -53,21 +53,23 @@ type health struct {
 	BlockPending         bool `json:"block_pending,omitempty"`
 }
 type Gateway struct {
-	Config         Config
-	Client         *http.Client
-	Cache          *Cache
-	Metrics        platform.Metrics
-	cacheLatency   platform.Latency
-	forwardLatency platform.Latency
-	cacheWindow    *cacheWindow
-	mu             sync.RWMutex
-	health         []health
-	next           atomic.Uint64
-	flights        singleflight.Group
-	blockLoads     singleflight.Group
-	blocked        atomic.Uint64
-	slots          chan struct{}
-	prefetching    sync.Map
+	Config          Config
+	Client          *http.Client
+	Cache           *Cache
+	Metrics         platform.Metrics
+	cacheLatency    platform.Latency
+	forwardSuccess  platform.Latency
+	forwardFailures platform.Latency
+	failedVia       []platform.Latency
+	cacheWindow     *cacheWindow
+	mu              sync.RWMutex
+	health          []health
+	next            atomic.Uint64
+	flights         singleflight.Group
+	blockLoads      singleflight.Group
+	blocked         atomic.Uint64
+	slots           chan struct{}
+	prefetching     sync.Map
 }
 
 func New(c Config) (*Gateway, error) {
@@ -108,6 +110,7 @@ func New(c Config) (*Gateway, error) {
 	}
 	g := &Gateway{Config: c, Client: &http.Client{Timeout: c.QueryTimeout, Transport: platform.NewTransport(c.InternalPassword, &http.Transport{MaxIdleConns: 256, MaxIdleConnsPerHost: 128, IdleConnTimeout: 60 * time.Second}), CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return errors.New("不跟随后端重定向") }}, Cache: NewCache(cacheBudget, c.CacheEntries), health: make([]health, len(c.Backends)), slots: make(chan struct{}, c.MaxInflight)}
 	g.cacheWindow = newCacheWindow(time.Now())
+	g.failedVia = make([]platform.Latency, len(c.Backends))
 	return g, nil
 }
 func (g *Gateway) check(ctx context.Context, n int) {
@@ -219,13 +222,14 @@ type forwardedReply struct {
 	cluster string
 }
 
+var errBackendServfail = errors.New("后端返回 SERVFAIL")
 var errSourceRefused = errors.New("DNS 查询来源不在允许网段内")
 
 func (g *Gateway) Query(ctx context.Context, q *dns.Msg, source string) (*dns.Msg, error) {
 	return g.query(ctx, q, source, time.Now())
 }
 
-func (g *Gateway) query(ctx context.Context, q *dns.Msg, source string, began time.Time) (*dns.Msg, error) {
+func (g *Gateway) query(ctx context.Context, q *dns.Msg, source string, began time.Time) (response *dns.Msg, queryErr error) {
 	if len(q.Question) != 1 || q.Response || q.Opcode != dns.OpcodeQuery {
 		return resolver.Failure(q, dns.RcodeFormatError), nil
 	}
@@ -298,13 +302,25 @@ func (g *Gateway) query(ctx context.Context, q *dns.Msg, source string, began ti
 		return resolver.Failure(q, dns.RcodeServerFailure), errors.New("并发请求已达上限")
 	}
 	// 计入同一查询合并等待、重试及超时，后台预刷新不计入客户端延迟。
-	defer g.forwardLatency.Observe(began)
+	var failedVia []int
+	defer func() {
+		elapsed := time.Since(began)
+		if queryErr == nil {
+			g.forwardSuccess.ObserveDuration(elapsed)
+			return
+		}
+		g.forwardFailures.ObserveDuration(elapsed)
+		for _, n := range failedVia {
+			g.failedVia[n].ObserveDuration(elapsed)
+		}
+	}()
 	ctx, cancel := context.WithTimeout(ctx, g.Config.QueryTimeout)
 	defer cancel()
 	flight := g.flights.DoChan(prefix, func() (any, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), g.Config.QueryTimeout)
 		defer cancel()
 		var last error
+		var refusedBy []int
 		for offset := range healthy {
 			n := healthy[(start+offset)%len(healthy)]
 			g.mu.RLock()
@@ -326,6 +342,9 @@ func (g *Gateway) query(ctx context.Context, q *dns.Msg, source string, began ti
 			}
 			m, version, cluster, blocked, e := g.forward(ctx, n, q, source)
 			if e != nil {
+				if errors.Is(e, errBackendServfail) {
+					refusedBy = append(refusedBy, n)
+				}
 				last = e
 				continue
 			}
@@ -357,7 +376,7 @@ func (g *Gateway) query(ctx context.Context, q *dns.Msg, source string, began ti
 		if last == nil {
 			last = errSourceRefused
 		}
-		return nil, last
+		return refusedBy, last
 	})
 	select {
 	case <-ctx.Done():
@@ -367,6 +386,7 @@ func (g *Gateway) query(ctx context.Context, q *dns.Msg, source string, began ti
 			return resolver.Failure(q, dns.RcodeRefused), nil
 		}
 		if result.Err != nil {
+			failedVia, _ = result.Val.([]int)
 			return resolver.Failure(q, dns.RcodeServerFailure), result.Err
 		}
 		reply := result.Val.(forwardedReply)
@@ -461,7 +481,7 @@ func (g *Gateway) forward(ctx context.Context, n int, q *dns.Msg, source string)
 		return nil, "", "", false, errors.New("后端 DNS 响应无效")
 	}
 	if m.Rcode == dns.RcodeServerFailure {
-		return nil, "", "", false, fmt.Errorf("后端返回 %s", dns.RcodeToString[m.Rcode])
+		return nil, "", "", false, errBackendServfail
 	}
 	return m, resp.Header.Get("X-DNS-Version"), resp.Header.Get("X-DNS-Cluster"), resp.Header.Get("Content-Type") == "application/dns-message; blocked=1", nil
 }
@@ -478,6 +498,26 @@ func (g *Gateway) ServeDNS(w dns.ResponseWriter, q *dns.Msg) {
 	}
 	resolver.Write(w, q, m)
 }
+
+// 同一请求仅增加一个结果桶。转发总数由成功和失败快照相加，避免跨采样时重复计数。
+func (g *Gateway) forwardSnapshot() map[string]any {
+	total, failed := g.forwardSuccess.Counts(), g.forwardFailures.Counts()
+	for i := range total {
+		total[i] += failed[i]
+	}
+	via := make(map[string][]uint64)
+	for i := range g.failedVia {
+		counts := g.failedVia[i].Counts()
+		for _, n := range counts {
+			if n != 0 {
+				via[g.Config.Backends[i].Name] = counts
+				break
+			}
+		}
+	}
+	return map[string]any{"path": "forward", "counts": total, "failed_counts": failed, "servfail_counts": via}
+}
+
 func (g *Gateway) Handler() http.Handler {
 	mux := http.NewServeMux()
 	wrap := platform.NewAuth(g.Config.InternalPassword, g.Config.HTTP.AllowedCIDRs).Wrap
@@ -493,7 +533,7 @@ func (g *Gateway) Handler() http.Handler {
 		metrics["cache_window"] = g.cacheWindowSnapshot()
 		metrics["latency_paths"] = []map[string]any{
 			{"path": "cache", "counts": g.cacheLatency.Counts()},
-			{"path": "forward", "counts": g.forwardLatency.Counts()},
+			g.forwardSnapshot(),
 		}
 		for key, value := range g.Cache.stats() {
 			metrics[key] = value

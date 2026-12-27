@@ -137,7 +137,9 @@ var processStart = time.Now()
 var latencyMicros = [...]int64{
 	50, 100, 250, 500, 750, 1000, 2000, 3000, 5000, 7500, 10000, 15000, 20000, 25000, 35000, 50000, 75000, 100000,
 	125000, 150000, 175000, 200000, 225000, 250000, 275000, 300000, 350000, 400000, 450000, 500000,
-	600000, 750000, 800000, 1000000, 1500000, 2000000, 3000000, 5000000, 10000000,
+	600000, 750000, 800000, 1000000, 1500000, 2000000,
+	2100000, 2200000, 2300000, 2400000, 2500000, 2600000, 2700000, 2800000, 2900000, 3000000,
+	3100000, 3200000, 3300000, 3400000, 3500000, 4000000, 4500000, 5000000, 10000000,
 }
 
 // Latency 按固定边界累计各类请求，使用与节点总延迟相同的桶。
@@ -147,7 +149,8 @@ func (h *Latency) observeMicros(elapsed int64) {
 	i := sort.Search(len(latencyMicros), func(i int) bool { return latencyMicros[i] >= elapsed })
 	h[i].Add(1)
 }
-func (h *Latency) Observe(start time.Time) { h.observeMicros(time.Since(start).Microseconds()) }
+func (h *Latency) Observe(start time.Time)         { h.ObserveDuration(time.Since(start)) }
+func (h *Latency) ObserveDuration(d time.Duration) { h.observeMicros(d.Microseconds()) }
 func (h *Latency) Counts() []uint64 {
 	values := make([]uint64, len(h))
 	for i := range h {

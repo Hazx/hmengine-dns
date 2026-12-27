@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -67,7 +68,7 @@ func TestHeartbeatAloneControlsStaleAndRecovery(t *testing.T) {
 		}
 		return n
 	}
-	if count(&g.cacheLatency) != 1 || count(&g.forwardLatency) != 1 {
+	if count(&g.cacheLatency) != 1 || count(&g.forwardSuccess) != 1 || count(&g.forwardFailures) != 0 {
 		t.Fatal("缓存和转发计数混淆")
 	}
 	for n := range g.Cache.Shards {
@@ -92,7 +93,7 @@ func TestHeartbeatAloneControlsStaleAndRecovery(t *testing.T) {
 	if e != nil || r.Answer[0].Header().Ttl != 30 || queries.Load() != before {
 		t.Fatalf("故障缓存异常 %v %s", e, r)
 	}
-	if count(&g.cacheLatency) != 2 || count(&g.forwardLatency) != 2 {
+	if count(&g.cacheLatency) != 2 || count(&g.forwardSuccess) != 1 || count(&g.forwardFailures) != 1 {
 		t.Fatal("过期缓存或失败转发计数错误")
 	}
 	health.Store(true)
@@ -109,6 +110,65 @@ func TestCacheIsolatesClients(t *testing.T) {
 	c.Put("client-a", m, cacheEntry{Created: time.Now(), Expires: time.Now().Add(time.Hour)})
 	if _, ok, _ := c.Get("client-b", false); ok {
 		t.Fatal("跨客户端缓存泄漏")
+	}
+}
+
+func TestForwardFailureAttribution(t *testing.T) {
+	const password = "local-test-password-123456"
+	var failed atomic.Bool
+	failed.Store(true)
+	server := httptest.NewServer(platform.NewAuth(password, nil).Wrap(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/heartbeat" {
+			platform.JSON(w, 200, map[string]any{"healthy": true, "cluster_id": "one", "version": "1", "query_acl": aclReport(0)})
+			return
+		}
+		q := new(dns.Msg)
+		raw, err := io.ReadAll(r.Body)
+		if err != nil || q.Unpack(raw) != nil {
+			t.Error("query")
+			return
+		}
+		code := dns.RcodeSuccess
+		if failed.Load() {
+			code = dns.RcodeServerFailure
+		}
+		m := resolver.Failure(q, code)
+		w.Header().Set("X-DNS-Version", "1")
+		w.Header().Set("X-DNS-Cluster", "one")
+		body, _ := m.Pack()
+		w.Write(body)
+	}))
+	defer server.Close()
+	g, err := New(Config{InternalPassword: password, Name: "test", Backends: []platform.Node{{Name: "b", URL: server.URL}}, HTTP: platform.HTTPConfig{Listen: "127.0.0.1:0"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.check(context.Background(), 0)
+	q := new(dns.Msg).SetQuestion("slow.test.", dns.TypeA)
+	for _, fail := range []bool{true, false} {
+		failed.Store(fail)
+		_, err := g.query(context.Background(), q, "192.0.2.1", time.Now().Add(-2600*time.Millisecond))
+		if (err != nil) != fail {
+			t.Fatal(fail, err)
+		}
+	}
+	m := g.forwardSnapshot()
+	all := m["counts"].([]uint64)
+	bad := m["failed_counts"].([]uint64)
+	via := m["servfail_counts"].(map[string][]uint64)["b"]
+	if len(via) != len(bad) {
+		t.Fatal(m)
+	}
+	var total, failures uint64
+	for i, v := range all {
+		total += v
+		failures += bad[i]
+		if bad[i] != via[i] || bad[i] > v {
+			t.Fatal(m)
+		}
+	}
+	if total != 2 || failures != 1 {
+		t.Fatal(m)
 	}
 }
 

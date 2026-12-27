@@ -200,7 +200,8 @@ type alertKey struct {
 }
 type activeAlert struct {
 	alertKey
-	Value any `json:"value,omitempty"`
+	Value    any    `json:"value,omitempty"`
+	Incident string `json:"incident,omitempty"`
 }
 
 func (c *Controller) alert(node, kind string, on bool, value any) {
@@ -218,6 +219,10 @@ func (c *Controller) setAlert(key alertKey, on bool, value any) {
 		recovery := key
 		recovery.Kind += "_recovered"
 		c.signalEvent(recovery, nil)
+		if incident := c.incidents[key]; incident != "" {
+			c.events[len(c.events)-1]["incident"] = incident
+			delete(c.incidents, key)
+		}
 	}
 	if on {
 		c.alerts[key] = value

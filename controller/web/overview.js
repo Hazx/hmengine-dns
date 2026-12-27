@@ -39,6 +39,14 @@ function pathEvent({source, value}, kind, recovered) {
     upstream: (source.tier === "bootstrap" ? "引导 DNS " : "上游 ") + protocol,
   }[source.path];
   const failure = kind === "upstream_failure";
+  if (source.path === "forward" && !recovered && value?.samples) {
+    const latency = Number.isFinite(value.p95_ms) ? "P95 上界 " + value.p95_ms + "\u00a0ms" : "P95 超过 " + value.over_ms + "\u00a0ms";
+    const summary = value.slow_failures
+      ? `网关转发 ${value.samples} 次，${value.slow_failures} 次耗时超过 ${value.critical_ms}\u00a0ms 且失败`
+      : critical ? "网关转发延迟持续严重超限" : "网关转发延迟持续偏高";
+    const samples = value.slow_failures ? "" : ` · 本周期转发 ${value.samples} 次`;
+    return {level, message: summary + samples + " · " + latency};
+  }
   let message = source.path === "upstream" ? target + " " : target;
   if (failure) {
     message += recovered ? "请求失败率恢复正常" :
@@ -87,18 +95,56 @@ function overviewSource(event) {
   return group ? "控制器 · " + group.label : event.node.slice(0, 14);
 }
 
+// 只折叠控制器明确关联的事件。触发和恢复分开，保留各节点的原始时间与指标。
+function overviewGroups(events) {
+  const groups = [], linked = new Map();
+  for (const event of events) {
+    const key = event.incident && event.incident + (event.kind.endsWith("_recovered") ? "/end" : "/start");
+    let group = key && linked.get(key);
+    if (!group) {
+      group = {main: event, entries: [], time: event.time, key};
+      if (key) linked.set(key, group);
+      groups.push(group);
+    }
+    group.entries.push(event);
+    if (event.kind.startsWith("forward_latency")) group.main = event;
+  }
+  return groups;
+}
+
+function overviewMessage(group, message) {
+  if (group.entries.length < 2) return el("span", message);
+  const details = el("details", undefined, "incident-details");
+  details.dataset.incident = group.key;
+  const title = el("summary", group.main.value?.slow_failures ? "网关转发失败并伴随严重延迟" : message);
+  title.append(el("span", `共 ${group.entries.length} 条`));
+  details.append(title);
+  for (const entry of group.entries) {
+    const time = entry.time ? beijingClock.format(new Date(entry.time)) + " · " : "";
+    details.append(el("div", time + overviewSource(entry) + " · " + overviewEvent(entry).message));
+  }
+  return details;
+}
+
+function preserveIncidentExpansion(container, content) {
+  const expanded = new Set([...container.querySelectorAll(".incident-details[open]")].map(d => d.dataset.incident));
+  container.replaceChildren(content);
+  for (const d of container.querySelectorAll(".incident-details")) d.open = expanded.has(d.dataset.incident);
+}
+
 function overviewAlerts(container, alerts) {
   const outage = new Set(alerts.filter(a => a.kind === "stale_cache_mode").map(a => a.node));
-  const rows = [];
-  for (const event of alerts) {
+  const rows = document.createDocumentFragment();
+  for (const group of overviewGroups(alerts)) {
+    const event = group.main;
     if (event.kind.startsWith("backend_unhealthy/") && outage.has(event.node)) continue;
     const {message, level} = overviewEvent(event);
     const row = el("div", undefined, "overview-notice " + level[1]);
-    row.append(el("strong", overviewSource(event)), el("span", message));
-    rows.push(row);
+    row.append(el("strong", overviewSource(event)), overviewMessage(group, message));
+    rows.append(row);
   }
-  container.hidden = !rows.length;
-  container.replaceChildren(...rows);
+  container.hidden = !rows.childElementCount;
+  preserveIncidentExpansion(container, rows);
 }
 
 function overviewCards(members) {
@@ -200,6 +246,8 @@ function createOverview() {
   status.append(list);
   const events = panel("最近事件");
   events.classList.add("overview-events");
+  const eventBody = el("div");
+  events.append(eventBody);
   $("#content").append(alerts, cards, charts[0].panel, grid, status, events);
 
   function ranges(data) {
@@ -253,12 +301,12 @@ function createOverview() {
     const nextKey = JSON.stringify(recent);
     if (eventsKey !== nextKey) {
       eventsKey = nextKey;
-      const history = table(["时间", "级别", "节点 / 对象", "事件内容"], recent.slice(-10).reverse().map(event => {
+      const history = table(["时间", "级别", "节点 / 对象", "事件内容"], overviewGroups(recent.slice(-10).reverse()).map(group => {
+        const event = group.main;
         const {message, level} = overviewEvent(event);
-        return [beijingTime(new Date(event.time)), el("span", level[0], "badge " + level[1]), overviewSource(event), message];
+        return [beijingTime(new Date(group.time)), el("span", level[0], "badge " + level[1]), overviewSource(event), overviewMessage(group, message)];
       }));
-      $(".table-wrap", events)?.remove();
-      events.append(history);
+      preserveIncidentExpansion(eventBody, history);
     }
     // 三张图使用同一实际采样范围，刚启动时不预留数小时的空白。
     data.start = Infinity;

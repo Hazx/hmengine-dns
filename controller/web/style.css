@@ -815,6 +815,23 @@ td button {
   overflow-wrap: anywhere;
 }
 .overview-notice + .overview-notice { margin-top: 6px; }
+.incident-details { min-width: 0; overflow-wrap: anywhere; }
+.incident-details summary { cursor: pointer; }
+.incident-details summary span {
+  display: inline-block;
+  margin-left: 8px;
+  font-size: 11px;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.incident-details div {
+  margin: 6px 0 0 4px;
+  padding-left: 10px;
+  border-left: 2px solid #dbe1f0;
+  color: #586780;
+  font-size: 12px;
+}
+.overview-events tr:has(.incident-details[open]) td { vertical-align: top; }
 .overview-notice.warn, .badge.warn { background: #fff5e5; color: #985c11; }
 .badge.neutral { background: #eff2f7; color: #64718b; }
 .overview-charts {

@@ -33,7 +33,7 @@ func (c *Controller) summaryResponse(w http.ResponseWriter, r *http.Request, _ s
 	events := append([]map[string]any{}, c.events[start:]...)
 	alerts := make([]activeAlert, 0, len(c.alerts))
 	for key, value := range c.alerts {
-		alerts = append(alerts, activeAlert{key, value})
+		alerts = append(alerts, activeAlert{alertKey: key, Value: value, Incident: c.incidents[key]})
 	}
 	c.metricsMu.RUnlock()
 	sort.Slice(alerts, func(i, j int) bool {

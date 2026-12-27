@@ -17,14 +17,14 @@ func TestPathDefaultsAndTemplate(t *testing.T) {
 		t.Fatal(err)
 	}
 	values := func(c Config) []float64 {
-		return []float64{c.CacheLatency, c.CacheCritical, c.LocalLatency, c.LocalCritical, c.UpstreamLatency, c.UpstreamCritical, c.EncryptedLatency, c.EncryptedCritical, c.LatencyThreshold, c.LatencyCritical, float64(c.LatencyConsecutive), float64(c.LatencyRecovery), c.UpstreamErrorRate}
+		return []float64{c.CacheLatency, c.CacheCritical, c.LocalLatency, c.LocalCritical, c.UpstreamLatency, c.UpstreamCritical, c.EncryptedLatency, c.EncryptedCritical, c.LatencyThreshold, c.LatencyCritical, float64(c.LatencyConsecutive), float64(c.LatencyRecovery), c.UpstreamErrorRate, c.ForwardLatency, c.ForwardCritical, float64(c.ForwardMinSamples), float64(c.ForwardCriticalConsecutive)}
 	}
-	expected := []float64{20, 100, 20, 100, 300, 1500, 800, 2000, 250, 1500, 3, 2, .05}
+	expected := []float64{20, 100, 20, 100, 300, 1500, 800, 2000, 250, 1500, 3, 2, .05, 2000, 2500, 10, 2}
 	defaults := controller(t, "readonly", "http://127.0.0.1:8053").Config
 	if !slices.Equal(values(example), expected) || !slices.Equal(values(defaults), expected) {
 		t.Fatal(values(example), values(defaults))
 	}
-	for _, invalid := range []Config{{CacheLatency: -1}, {EncryptedCritical: 700}, {LocalCritical: math.NaN()}, {UpstreamLatency: math.Inf(1)}, {LatencyConsecutive: -1}, {UpstreamErrorRate: 1.2}} {
+	for _, invalid := range []Config{{CacheLatency: -1}, {EncryptedCritical: 700}, {LocalCritical: math.NaN()}, {UpstreamLatency: math.Inf(1)}, {LatencyConsecutive: -1}, {UpstreamErrorRate: 1.2}, {ForwardCritical: 1900}, {ForwardMinSamples: -1}, {ForwardCriticalConsecutive: -1}} {
 		if invalid.latencyDefaults() == nil {
 			t.Fatal("invalid threshold accepted")
 		}
@@ -37,7 +37,7 @@ func TestPathThresholdsAndRecovery(t *testing.T) {
 		normal, critical float64
 	}{
 		{"cache", "", 20, 100}, {"local", "", 20, 100}, {"upstream", "udp", 300, 1500}, {"upstream", "tcp", 300, 1500},
-		{"upstream", "https", 800, 2000}, {"upstream", "tls", 800, 2000}, {"forward", "", 1500, 1500},
+		{"upstream", "https", 800, 2000}, {"upstream", "tls", 800, 2000},
 	} {
 		t.Run(tc.path+"-"+tc.proto, func(t *testing.T) {
 			c := new(Controller)
@@ -53,16 +53,14 @@ func TestPathThresholdsAndRecovery(t *testing.T) {
 			if len(c.alerts) != 0 {
 				t.Fatal("alert at threshold")
 			}
-			if tc.path != "forward" {
-				step(tc.normal + 1)
-				step(tc.normal + 1)
-				if len(c.alerts) != 0 {
-					t.Fatal("too early")
-				}
-				step(tc.critical)
-				if len(c.alerts) != 1 || c.events[0]["kind"] != tc.path+"_latency" {
-					t.Fatal(c.events)
-				}
+			step(tc.normal + 1)
+			step(tc.normal + 1)
+			if len(c.alerts) != 0 {
+				t.Fatal("too early")
+			}
+			step(tc.critical)
+			if len(c.alerts) != 1 || c.events[0]["kind"] != tc.path+"_latency" {
+				t.Fatal(c.events)
 			}
 			step(tc.critical + 1)
 			last := len(c.events)
