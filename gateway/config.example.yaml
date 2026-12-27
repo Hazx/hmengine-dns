@@ -18,6 +18,8 @@ cache_entries: 0
 max_inflight: 4096
 # 剩余 TTL 达到此值时预刷新，0s 关闭
 prefetch_before: 5s
+# 是否统计通配规则实际命中的热门子域名。默认关闭。仅在内存保留最近 24 小时的有界统计，不记录客户端地址
+block_top_domains: false
 # 后端对接配置
 backends:
   - name: backend-1

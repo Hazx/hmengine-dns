@@ -103,6 +103,11 @@ func (s State) RecordRetention() int {
 }
 
 type State struct {
+	BlockCategories     []BlockOption         `json:"block_categories,omitempty"`
+	BlockSources        []BlockOption         `json:"block_sources,omitempty"`
+	BlockBatches        []BlockBatch          `json:"block_batches,omitempty"`
+	BlockRecycleBin     []DeletedBlock        `json:"block_recycle_bin,omitempty"`
+	BlockRetentionDays  int                   `json:"block_retention_days,omitempty"`
 	CommonRecycleBin    []DeletedCommonRecord `json:"common_recycle_bin,omitempty"`
 	CommonRetentionDays int                   `json:"common_retention_days,omitempty"`
 	RecycleBin          []DeletedRecord       `json:"recycle_bin,omitempty"`
@@ -154,6 +159,7 @@ func Hash(v any) string {
 	return hex.EncodeToString(s[:])
 }
 func DNSHash(s State) string {
+	s.PreserveBlockSettings(State{})
 	s.CommonRecycleBin = nil
 	s.CommonRetentionDays = 0
 	s.RecycleBin = nil
@@ -167,8 +173,7 @@ func DNSHash(s State) string {
 	s.Blocks = slices.Clone(s.Blocks)
 	for i := range s.Blocks {
 		b := &s.Blocks[i]
-		b.ID, b.Remark, b.CreatedBy = "", "", ""
-		b.CreatedAt, b.UpdatedAt = 0, 0
+		*b = Block{ID: b.ID, Name: b.Name, View: b.View, Disabled: b.Disabled, Action: b.Action, ExpiresAt: b.ExpiresAt, Generation: b.Generation}
 	}
 	s.Records = slices.Clone(s.Records)
 	for i := range s.Records {
@@ -228,6 +233,9 @@ func RR(r Record) (dns.RR, error) {
 }
 
 func Normalize(s *State) error {
+	if err := s.validateBlockSettings(); err != nil {
+		return err
+	}
 	if s.CommonRetentionDays < 0 || s.CommonRetentionDays > 3650 {
 		return errors.New("常用记录回收站保留天数须为 1 至 3650 天")
 	}
@@ -576,7 +584,10 @@ func Diff(a, b State) []Change {
 	}
 	entity("record", a.Records, b.Records)
 	entity("common_record", a.CommonRecords, b.CommonRecords)
-	entity("block", a.Blocks, b.Blocks)
+	if !slices.Equal(a.Blocks, b.Blocks) {
+		entity("block", a.Blocks, b.Blocks)
+	}
+	out = append(out, blockMetadataDiff(a, b, entity)...)
 	entity("domain", a.Domains, b.Domains)
 	entity("zone", a.Zones, b.Zones)
 	entity("view", a.Views, b.Views)

@@ -11,22 +11,59 @@ import (
 	"hmengine-dns/backend/internal/model"
 )
 
-func applyBlockHistory(state *model.State, previous []model.Block, actor string, at int64) {
-	byID := make(map[string]model.Block, len(previous))
-	for _, b := range previous {
+func applyBlockHistory(state, prior *model.State, c *Command) {
+	byID := make(map[string]model.Block, len(prior.Blocks))
+	recovered := map[string]bool{}
+	for _, b := range prior.Blocks {
 		byID[b.ID] = b
+	}
+	if c.BlockAction == "undelete" || c.BlockAction == "batch_undo" {
+		for _, d := range prior.BlockRecycleBin {
+			byID[d.Rule.ID] = d.Rule
+			recovered[d.Rule.ID] = true
+		}
 	}
 	state.Blocks = slices.Clone(state.Blocks)
 	for i := range state.Blocks {
 		b := &state.Blocks[i]
 		old, exists := byID[b.ID]
 		if !exists {
-			b.CreatedBy, b.CreatedAt, b.UpdatedAt = actor, at, at
+			b.CreatedBy, b.CreatedAt, b.UpdatedAt = c.Actor, c.Time, c.Time
+			b.Generation = 0
+			if c.BlockAction != "" {
+				b.EditRevision = prior.Revision + 1
+			}
 			continue
 		}
 		b.CreatedBy, b.CreatedAt, b.UpdatedAt = old.CreatedBy, old.CreatedAt, old.UpdatedAt
-		if *b != old && at > b.UpdatedAt {
-			b.UpdatedAt = at
+		b.Generation, b.EditRevision = old.Generation, old.EditRevision
+		if *b != old || recovered[b.ID] {
+			if b.Name != old.Name || b.View != old.View || (b.Action == "allow") != (old.Action == "allow") {
+				b.Generation = prior.Revision + 1
+			}
+			if c.BlockAction != "" || old.EditRevision != 0 {
+				b.EditRevision = prior.Revision + 1
+			}
+			b.UpdatedAt = max(b.UpdatedAt, c.Time)
+		}
+	}
+	// 批次按提交后的真实值归档，包括服务端生成的创建者、时间和版本。即使同秒被改回原值，也不允许撤销时覆盖后来的编辑。
+	if n := len(state.BlockBatches); n > 0 && (c.BlockAction == "import" || c.BlockAction == "update_source") {
+		state.BlockBatches = slices.Clone(state.BlockBatches)
+		last := &state.BlockBatches[n-1]
+		if last.ID != c.ID {
+			return
+		}
+		for _, b := range state.Blocks {
+			byID[b.ID] = b
+		}
+		last.Items = slices.Clone(last.Items)
+		for i := range last.Items {
+			item := &last.Items[i]
+			if item.After != nil {
+				b := byID[item.ID]
+				item.After = &b
+			}
 		}
 	}
 }
@@ -50,41 +87,61 @@ func persistState(tx *sql.Tx, state model.State, previous *model.State) error {
 
 // 表名只取自上面的固定常量。仅更新受影响的行，保留复制快照的行序。
 func persistRows[T comparable](tx *sql.Tx, table string, blocks, previous []T, id func(T) string) error {
-	first := 0
-	for first < len(blocks) && first < len(previous) && blocks[first] == previous[first] {
-		first++
-	}
-	if first == len(previous) && first == len(blocks) {
+	if slices.Equal(blocks, previous) {
 		return nil
 	}
-	// 记录被删除或重排后，先释放发生位移的 ID，避免唯一键相撞。
-	shifted := min(len(previous), len(blocks))
-	for n := first; n < shifted; n++ {
-		if id(previous[n]) != id(blocks[n]) {
-			shifted = n
+	// position 是有序的行号，无需连续。删除后保留空位，普通新增让 SQLite 追加，
+	// 编辑只更新 data。只有显式重排或快照替换，才需要重新追加顺序改变的后缀。
+	prior := make(map[string]int, len(previous))
+	for i, b := range previous {
+		prior[id(b)] = i
+	}
+	next, last := 0, -1
+	for next < len(blocks) {
+		k := id(blocks[next])
+		i, ok := prior[k]
+		if !ok || i <= last {
 			break
 		}
+		if previous[i] != blocks[next] {
+			raw, err := json.Marshal(blocks[next])
+			if err != nil {
+				return err
+			}
+			if _, err = tx.Exec("UPDATE "+table+" SET data=? WHERE id=?", raw, k); err != nil {
+				return err
+			}
+		}
+		delete(prior, k)
+		last = i
+		next++
 	}
-	if shifted < len(previous) {
-		if _, err := tx.Exec("DELETE FROM "+table+" WHERE position>=?", shifted); err != nil {
+	if len(prior) > 0 {
+		remove, err := tx.Prepare("DELETE FROM " + table + " WHERE id=?")
+		if err != nil {
 			return err
 		}
+		defer remove.Close()
+		for k := range prior {
+			if _, err = remove.Exec(k); err != nil {
+				return err
+			}
+		}
 	}
-	insert, err := tx.Prepare("INSERT INTO " + table + "(position,id,data) VALUES(?,?,?) ON CONFLICT(position) DO UPDATE SET data=excluded.data")
+	if next == len(blocks) {
+		return nil
+	}
+	insert, err := tx.Prepare("INSERT INTO " + table + "(id,data) VALUES(?,?)")
 	if err != nil {
 		return err
 	}
 	defer insert.Close()
-	for n := first; n < len(blocks); n++ {
-		if n < shifted && blocks[n] == previous[n] {
-			continue
-		}
-		b := blocks[n]
+	for _, b := range blocks[next:] {
 		raw, err := json.Marshal(b)
 		if err != nil {
 			return err
 		}
-		if _, err = insert.Exec(n, id(b), raw); err != nil {
+		if _, err = insert.Exec(id(b), raw); err != nil {
 			return err
 		}
 	}

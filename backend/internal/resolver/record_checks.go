@@ -22,12 +22,7 @@ func (e *CNAMEConflict) Error() string { return e.reason }
 // 仅在管理预览和提交时构造候选索引，复用实际查询的视图回退及最近祖先通配匹配。
 func CheckRecords(s model.State, changed map[string]bool, now int64) ([]string, error) {
 	idx := Index{names: map[string]bool{}, records: map[string][]entry{}}
-	policy := model.BlockPolicy{Views: s.Views}
-	for _, b := range s.Blocks {
-		if !b.Disabled {
-			policy.Rules = append(policy.Rules, model.BlockRule{Name: b.Name, View: b.View})
-		}
-	}
+	policy := model.NewBlockPolicy(s)
 	blocks, err := policy.Compile()
 	if err != nil {
 		return nil, err
@@ -152,7 +147,7 @@ func CheckRecords(s model.State, changed map[string]bool, now int64) ([]string, 
 			}
 			current := r.Name
 			for depth := 0; depth < 16; depth++ {
-				if rule := blocks.Match(current, view); rule != nil {
+				if rule := blocks.Decide(current, view, now); rule != nil && rule.Action != "allow" {
 					warn(fmt.Sprintf("%s 在%s视图命中屏蔽规则 %s，解析将受到限制。", r.Name, displayView(view), rule.Name))
 					break
 				}

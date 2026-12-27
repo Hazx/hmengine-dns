@@ -12,6 +12,15 @@
 !about.go
 !about_test.go
 !apt-mirror.sh
+!block_api.go
+!block_gateway_test.go
+!block_import.go
+!block_insights.go
+!block_plan.go
+!block_plan_test.go
+!block_query.go
+!block_query_test.go
+!block_tools.go
 !bootstrap_test.go
 !build.sh
 !common_api.go
@@ -30,6 +39,7 @@
 !go.mod
 !go.sum
 !internal/model/block_index.go
+!internal/model/block_stats.go
 !internal/model/blocks.go
 !internal/model/bootstrap.go
 !internal/model/bootstrap_test.go
@@ -45,6 +55,8 @@
 !internal/platform/auth_test.go
 !internal/platform/metrics_test.go
 !internal/platform/platform.go
+!internal/resolver/block_local.go
+!internal/resolver/block_policy_test.go
 !internal/resolver/blocks_test.go
 !internal/resolver/bootstrap.go
 !internal/resolver/bootstrap_test.go
@@ -60,6 +72,8 @@
 !internal/resolver/upstream_details.go
 !internal/resolver/upstream_stats.go
 !internal/resolver/upstream_test.go
+!internal/store/block_history.go
+!internal/store/block_history_test.go
 !internal/store/blocks.go
 !internal/store/blocks_test.go
 !internal/store/command.go

@@ -134,7 +134,7 @@ func (b *Backend) sweepRecycleBin(ctx context.Context) {
 			timer.Reset(time.Hour)
 		}
 		old := b.Store.State.Load()
-		if old == nil || (len(old.RecycleBin) == 0 && len(old.CommonRecycleBin) == 0) {
+		if old == nil || (len(old.RecycleBin) == 0 && len(old.CommonRecycleBin) == 0 && len(old.BlockRecycleBin) == 0) {
 			continue
 		}
 		if primary, _ := b.leader(); primary != b.Config.Name {
@@ -142,6 +142,7 @@ func (b *Backend) sweepRecycleBin(ctx context.Context) {
 		}
 		now := time.Now().Unix()
 		if !slices.ContainsFunc(old.RecycleBin, func(v model.DeletedRecord) bool { return v.DeletedAt <= now-int64(old.RecordRetention())*daySeconds }) &&
+			!slices.ContainsFunc(old.BlockRecycleBin, func(v model.DeletedBlock) bool { return v.DeletedAt <= now-int64(old.BlockRetention())*daySeconds }) &&
 			!slices.ContainsFunc(old.CommonRecycleBin, func(v model.DeletedCommonRecord) bool {
 				return v.DeletedAt <= now-int64(old.CommonRetention())*daySeconds
 			}) {
@@ -153,7 +154,7 @@ func (b *Backend) sweepRecycleBin(ctx context.Context) {
 			log.Print("回收站快照读取失败")
 			continue
 		}
-		if purgeOld(&next, now)+purgeCommonOld(&next, now) == 0 {
+		if purgeOld(&next, now)+purgeCommonOld(&next, now)+purgeBlockOld(&next, now) == 0 {
 			continue
 		}
 		code, _ := b.commitCommand(ctx, store.Command{
@@ -163,4 +164,11 @@ func (b *Backend) sweepRecycleBin(ctx context.Context) {
 			log.Printf("回收站清理未提交（HTTP %d），下个周期重新核对", code)
 		}
 	}
+}
+
+func purgeBlockOld(s *model.State, now int64) int {
+	cutoff := now - int64(s.BlockRetention())*daySeconds
+	before := len(s.BlockRecycleBin)
+	s.BlockRecycleBin = slices.DeleteFunc(s.BlockRecycleBin, func(t model.DeletedBlock) bool { return t.DeletedAt <= cutoff })
+	return before - len(s.BlockRecycleBin)
 }

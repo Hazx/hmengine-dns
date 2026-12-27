@@ -134,7 +134,7 @@ func readCommonVersion(raw []byte, id string) (CommonVersion, bool, error) {
 
 func (s *Store) CommonHistory(ctx context.Context, id string, page int) ([]CommonVersion, error) {
 	versions := make([]CommonVersion, 0, 26)
-	err := s.historyPage(ctx, id, page, true, func(raw []byte) error {
+	err := s.historyPage(ctx, id, page, "common", func(raw []byte) error {
 		v, ok, err := readCommonVersion(raw, id)
 		if err != nil {
 			return err

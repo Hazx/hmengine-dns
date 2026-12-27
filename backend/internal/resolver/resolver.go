@@ -32,17 +32,19 @@ type entry struct {
 	forceResolve bool
 }
 type Index struct {
-	Blocks       *model.BlockIndex
-	Policy       model.BlockPolicy
-	BlockVersion string
-	State        model.State
-	Version      string
-	records      map[string][]entry
-	names        map[string]bool
-	upstreams    map[string]*upstreamGroup
-	bootstrap    *bootstrapResolver
-	endpoints    []endpoint
-	counters     map[endpoint]*upstreamCounter
+	Blocks        *model.BlockIndex
+	Policy        model.BlockPolicy
+	BlockVersion  string
+	legacyVersion string
+	CacheVersion  string
+	State         model.State
+	Version       string
+	records       map[string][]entry
+	names         map[string]bool
+	upstreams     map[string]*upstreamGroup
+	bootstrap     *bootstrapResolver
+	endpoints     []endpoint
+	counters      map[endpoint]*upstreamCounter
 }
 type Engine struct {
 	index         atomic.Pointer[Index]
@@ -71,20 +73,21 @@ func New() *Engine {
 func (e *Engine) Set(s model.State) {
 	// 关联值已在管理写入时展开，解析索引无需持有常用记录目录。
 	s.CommonRecords = nil
+	s.PreserveBlockSettings(model.State{})
 	s.RecycleBin = nil
 	s.CommonRecycleBin = nil
 	s.CommonRetentionDays = 0
 	s.RetentionDays = 0
-	idx := &Index{State: s, Version: model.ExpiryVersion(s, time.Now()), records: map[string][]entry{}, names: map[string]bool{}}
-	for _, rule := range s.Blocks {
-		if !rule.Disabled {
-			idx.Policy.Rules = append(idx.Policy.Rules, model.BlockRule{Name: rule.Name, View: rule.View})
-		}
-	}
-	if len(idx.Policy.Rules) > 0 {
-		idx.Policy.Views = s.Views
-	}
+	asOf := time.Now()
+	idx := &Index{State: s, Version: model.ExpiryVersion(s, asOf), records: map[string][]entry{}, names: map[string]bool{}}
+	idx.Policy = model.NewBlockPolicy(s)
+	// 缓存中仅保存未被屏蔽的答案。屏蔽快照单独演进，变更后逐次复核命中的名称和别名。
+	answers := s
+	answers.Blocks = nil
+	_, expiry, _ := strings.Cut(idx.Version, ":")
+	idx.CacheVersion = model.DNSHash(answers) + ":" + expiry
 	idx.BlockVersion = idx.Policy.Version()
+	idx.legacyVersion = legacyBlockPolicy(idx.Policy).Version()
 	idx.Blocks, _ = idx.Policy.Compile() // State 的视图网段已通过 Normalize 校验。
 	idx.upstreams = make(map[string]*upstreamGroup, len(s.Groups))
 	previous := e.index.Load()
@@ -107,7 +110,7 @@ func (e *Engine) Set(s model.State) {
 		}
 		idx.upstreams[group.Name] = &upstreamGroup{config: group, bootstrap: idx.bootstrap, primaryStats: primary, fallbackStats: fallback}
 	}
-	now := time.Now().Unix()
+	now := asOf.Unix()
 	for _, r := range s.Records {
 		if r.Disabled || (r.ExpiresAt > 0 && r.ExpiresAt <= now) {
 			continue
@@ -149,6 +152,37 @@ func (e *Engine) State() model.State { return e.index.Load().State }
 func (e *Engine) StateWithVersion() (model.State, string) {
 	i := e.index.Load()
 	return i.State, i.Version
+}
+
+// 旧网关只能识别名称和视图。普通规则保留原快照格式和摘要。
+// 遇到例外或到期时间不能降级，保留完整摘要让旧网关进入快照待同步模式。
+func legacyBlockPolicy(policy model.BlockPolicy) model.BlockPolicy {
+	for _, r := range policy.Rules {
+		if r.Action == "allow" || r.ExpiresAt != 0 {
+			return policy
+		}
+	}
+	legacy := model.BlockPolicy{Views: policy.Views, Rules: make([]model.BlockRule, 0, len(policy.Rules))}
+	for _, r := range policy.Rules {
+		legacy.Rules = append(legacy.Rules, model.BlockRule{Name: r.Name, View: r.View})
+	}
+	return legacy
+}
+
+func (e *Engine) HeartbeatSnapshot(v2 bool) (model.State, string, string, string) {
+	i := e.index.Load()
+	version := i.BlockVersion
+	if !v2 {
+		version = i.legacyVersion
+	}
+	return i.State, i.Version, version, i.CacheVersion
+}
+func (e *Engine) GatewayPolicy(v2 bool) (model.State, string, model.BlockPolicy) {
+	i := e.index.Load()
+	if !v2 {
+		return i.State, i.legacyVersion, legacyBlockPolicy(i.Policy)
+	}
+	return i.State, i.BlockVersion, i.Policy
 }
 func (e *Engine) BlockSnapshot() (model.State, string, string, model.BlockPolicy) {
 	i := e.index.Load()

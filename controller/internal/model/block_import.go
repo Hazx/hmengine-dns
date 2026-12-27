@@ -28,6 +28,9 @@ func (f BlockImport) Preview(existing State) (RecordImportPreview, error) {
 	}
 	seen := make(map[[2]string]bool, len(f.Blocks))
 	for _, input := range f.Blocks {
+		if input.Action != "" && input.Action != "block" || input.ExpiresAt != 0 || input.Category != "" || input.Source != "" || input.OtherSources != "" || input.Owner != "" || input.SourceID != "" {
+			return RecordImportPreview{}, errors.New("此文件包含扩展规则字段，请使用域名屏蔽页面的规则导入")
+		}
 		name, err := BlockName(input.Name)
 		if err != nil {
 			return RecordImportPreview{}, err
@@ -40,8 +43,16 @@ func (f BlockImport) Preview(existing State) (RecordImportPreview, error) {
 		// 外部 ID、操作员和时间不参与匹配，也不能覆盖已有记录的历史。
 		if index, ok := byKey[key]; ok {
 			b := &out.State.Blocks[index]
-			if b.Disabled != input.Disabled || b.Remark != input.Remark {
-				b.Disabled, b.Remark = input.Disabled, input.Remark
+			// v1 的零值在旧导出中常被省略。兼容入口只补充非空备注、显式停用，
+			// 重新启用或清空字段须通过带有逐行差异的规则导入操作确认。
+			before := *b
+			if input.Disabled {
+				b.Disabled = true
+			}
+			if input.Remark != "" {
+				b.Remark = input.Remark
+			}
+			if *b != before {
 				out.Overwritten++
 			}
 			continue

@@ -326,6 +326,15 @@ func (b *Backend) recordQuery(w http.ResponseWriter, r *http.Request, s model.St
 				list = append(list, exp{v.ID, v.Name, v.View, v.Type, v.ExpiresAt})
 			}
 		}
+		for _, v := range s.Blocks {
+			if !v.Disabled && v.ExpiresAt > now-weekSeconds && v.ExpiresAt <= now+weekSeconds {
+				t := "域名屏蔽"
+				if v.Action == "allow" {
+					t = "例外放行"
+				}
+				list = append(list, exp{"block/" + v.ID, v.Name, v.View, t, v.ExpiresAt})
+			}
+		}
 		out["items"] = list
 	case "options":
 		for k, get := range map[string]func(model.Record) string{"owners": func(v model.Record) string { return v.Owner }, "projects": func(v model.Record) string { return v.Project }, "operators": func(v model.Record) string { return v.CreatedBy }} {

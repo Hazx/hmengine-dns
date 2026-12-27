@@ -69,6 +69,17 @@ func (s *Store) CheckCapacity(c Command) error {
 func (s *Store) prepareChange(old *model.State, c *Command, fingerprint string) (ReplicaEntry, error) {
 	// 兼容通过全量配置提交删除的客户端。回放旧日志和恢复完整快照沿用原语义。
 	if c.RecycleOmitted && !c.Restore {
+		c.State.PreserveBlockSettings(*old)
+		c.State.BlockRecycleBin = slices.Clone(old.BlockRecycleBin)
+		active := make(map[string]bool, len(c.State.Blocks))
+		for _, b := range c.State.Blocks {
+			active[b.ID] = true
+		}
+		for _, b := range old.Blocks {
+			if !active[b.ID] {
+				c.State.BlockRecycleBin = append(c.State.BlockRecycleBin, model.DeletedBlock{Rule: b, DeletedAt: c.Time, DeletedBy: c.Actor})
+			}
+		}
 		present := make(map[string]bool, len(c.State.CommonRecords))
 		for _, v := range c.State.CommonRecords {
 			present[v.ID] = true
@@ -104,7 +115,7 @@ func (s *Store) prepareChange(old *model.State, c *Command, fingerprint string) 
 	model.MigrateLegacyRemarks(&c.State)
 	if c.TrackRecordHistory && !c.Restore {
 		applyRecordHistory(&c.State, old, c.Actor, c.Time)
-		applyBlockHistory(&c.State, old.Blocks, c.Actor, c.Time)
+		applyBlockHistory(&c.State, old, c)
 		applyCommonHistory(&c.State, old, c.Actor, c.Time)
 	}
 	if e := model.Normalize(&c.State); e != nil {
@@ -116,6 +127,9 @@ func (s *Store) prepareChange(old *model.State, c *Command, fingerprint string) 
 		c.State.DNSRevision++
 	}
 	action := "state.replace"
+	if c.BlockAction != "" {
+		action = "block." + c.BlockAction
+	}
 	if c.CommonAction != "" {
 		action = "common." + c.CommonAction
 	}
@@ -124,6 +138,9 @@ func (s *Store) prepareChange(old *model.State, c *Command, fingerprint string) 
 	}
 	ev := Event{CommonTarget: c.CommonTarget, ID: c.ID, Actor: c.Actor, Time: c.Time, Revision: c.State.Revision, Action: action, Changes: model.Diff(*old, c.State), Result: "success"}
 	ev.AffectedRecords = model.CommonImpact(*old, c.State)
+	if c.BlockAction != "" {
+		ev.AffectedRecords = c.BlockImpact
+	}
 	if c.CommonAction != "" && len(old.Records) == len(c.State.Records) {
 		ev.AffectedRecords = 0
 		for i, r := range old.Records {

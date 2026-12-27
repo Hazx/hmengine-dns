@@ -26,3 +26,17 @@ func TestBlockImportIdentity(t *testing.T) {
 		t.Fatal("duplicate accepted")
 	}
 }
+
+func TestLegacyBlockImportPreservesMissingStatusAndRemark(t *testing.T) {
+	existing := Default()
+	existing.Blocks = []Block{{ID: "local", Name: "a.test.", Disabled: true, Remark: "保留"}}
+	data := BlockImport{Format: "hmengine-dns-blocks/1", Blocks: []Block{{Name: "a.test"}}}
+	preview, err := data.Preview(existing)
+	if err != nil || preview.Changed || preview.State.Blocks[0] != existing.Blocks[0] {
+		t.Fatal(preview, err)
+	}
+	data.Blocks[0].Action = "allow"
+	if _, err = data.Preview(existing); err == nil {
+		t.Fatal("legacy reader must not turn an exception into a block")
+	}
+}

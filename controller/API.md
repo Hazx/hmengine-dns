@@ -138,7 +138,9 @@
 
 ## 域名屏蔽
 
-管理员通过公共配置的 `blocks` 字段管理屏蔽规则。`POST /api/blocks/import/preview` 接收 `node`、可选的 `group` 和 `data`。文件对象 `data` 包含 `format`（`hmengine-dns-blocks/1`）和 `blocks` 数组。预览返回合并后的 `state`、`added`、`overwritten`、`changed`。确认时按预览版本提交完整公共状态。
+通过 `POST /api/node` 访问当前管理组的规则接口，指定 `node`、`scope=management`、`group` 和 `path`。路径为 `/api/blocks/query`、`/api/blocks/match`、`/api/blocks/stats`、`/api/blocks/preview` 或 `/api/blocks/apply`。请求字段见[后端规则接口](../backend/API.md#域名屏蔽)。控制器按登录会话填入操作员，按管理组采集网关签名统计。导出、批次、回收站、核对写入回执和变更操作仅允许管理员使用。
+
+导出文件包含 `format`（`hmengine-dns-blocks/2`）与 `blocks`，显式保存启停状态。网页可读取版本 1 和 2，在本地解析文件后将条目发送给预览接口。`POST /api/blocks/import/preview` 保留旧版文件预览。
 
 `POST /api/diagnose` 的 `block_supported` 表示所选后端是否提供规则详情。支持时，`view` 为查询匹配的视图，`block` 为命中的规则名和规则视图，未命中时为 null。
 

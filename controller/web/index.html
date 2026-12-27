@@ -20,6 +20,8 @@
     <link rel="stylesheet" href="/record-insights.css?v={{.BuildID}}" />
     <link rel="stylesheet" href="/library-tools.css?v={{.BuildID}}" />
     <link rel="stylesheet" href="/library-impact.css?v={{.BuildID}}" />
+    <link rel="stylesheet" href="/blocks.css?v={{.BuildID}}" />
+    <link rel="stylesheet" href="/block-tools.css?v={{.BuildID}}" />
     <script defer src="/update.js?v={{.BuildID}}"></script>
     <script defer src="/forms.js?v={{.BuildID}}"></script>
     <script defer src="/login.js?v={{.BuildID}}"></script>
@@ -38,6 +40,8 @@
     <script defer src="/library-links.js?v={{.BuildID}}"></script>
     <script defer src="/library-tools.js?v={{.BuildID}}"></script>
     <script defer src="/library-impact.js?v={{.BuildID}}"></script>
+    <script defer src="/blocks.js?v={{.BuildID}}"></script>
+    <script defer src="/block-tools.js?v={{.BuildID}}"></script>
     <script defer src="/app.js?v={{.BuildID}}"></script>
     <script defer src="/about.js?v={{.BuildID}}"></script>
   </head>
@@ -128,14 +132,6 @@
     <dialog id="record-batch" aria-labelledby="record-batch-title">
       <h2 id="record-batch-title"></h2>
       <div id="record-batch-actions"></div>
-    </dialog>
-    <dialog id="record-import" aria-labelledby="record-import-title">
-      <h2 id="record-import-title">导入记录预览</h2>
-      <div id="record-import-preview"></div>
-      <div class="dialog-actions">
-        <button id="record-import-cancel" type="button">取消</button>
-        <button id="record-import-apply" class="primary" type="button">确认导入</button>
-      </div>
     </dialog>
     <dialog id="upstream-details" aria-labelledby="upstream-details-title">
       <div class="dialog-heading">

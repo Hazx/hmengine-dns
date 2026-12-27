@@ -7,6 +7,8 @@
 方法 | 路径 | 接口类型 | 用途
 ---|---|---|---
 GET | `/api/blocks` | 解析 | 已启用的域名屏蔽规则和视图快照
+POST | `/api/blocks/query`、`/api/blocks/match`、`/api/blocks/stats` | 读取 | 列表、历史、本地匹配与网关统计汇总
+POST | `/api/blocks/preview`、`/api/blocks/apply` | 写入 | 变更预览和原子提交
 GET | `/heartbeat` | 解析 | 网关健康、数据归属及解析版本
 POST | `/api/resolve` | 解析 | DNS wire 请求与响应
 POST | `/api/diagnose` | 读取 | DNS wire 诊断
@@ -34,9 +36,16 @@ POST | `/api/ha/switch` | 主备管理 | 提交预览参数、唯一 `id` 及 `a
 
 # 域名屏蔽
 
-公共状态的 `blocks` 列表包含 `id`、`name`、`view`、`remark`、`disabled`、`created_by`、`created_at`、`updated_at`。普通写入由后端维护创建者和时间。使用 `PUT /api/state` 提交完整状态，清空规则时显式提交 `"blocks":[]`。后端拒绝意外遗漏已有规则的写入。
+规则以 `id` 标识，`name` 保存规范化的域名模式，`view` 为空表示所有视图。相同视图和模式只能有一条规则。`action` 为 `block`（默认）或仅精确匹配可用的 `allow`，`disabled` 表示停用，`expires_at` 为 Unix 秒，0 表示永久。管理字段包括 `category`、`source`、`other_sources`、`source_id`、`owner`、`remark` 和 `batch`。后端维护创建者、时间、编辑版本和统计代次。
 
-心跳 `block_version` 为启用规则及视图的摘要，`none` 表示没有启用的规则。网关通过 `GET /api/blocks` 读取 `cluster_id`、`revision`、`block_version` 与 `policy`。其中 `policy.rules` 只包含规则名和视图，`policy.views` 按配置顺序给出来源网段。
+- `POST /api/blocks/query` 默认返回当前版本、统计、筛选选项和分页结果。用 `filter`、`sort`、`desc`、`page`、`size` 指定范围，支持 25、50、100、200 条。筛选后全量排序，默认创建时间倒序。传入 `ids` 可核对已选规则在筛选范围内外的分布。
+- 其他读取传入 `mode` 和查询所依据的 `expected` 版本。`detail`、`history` 按规则 `id` 读取详情或历史。`ids` 返回全部匹配标识，`export` 优先导出所选标识，否则导出全部筛选结果。`options`、`recycle`、`batches`、`batch` 和 `batch_export` 用于管理分类、来源、回收站和导入批次。
+- `POST /api/blocks/match` 接收完整 `name` 和可选的 `ip` 或 `view`。有 IP 时按解析视图顺序选择。只读本地记录和 CNAME 链，无上游查询或计数。
+- `POST /api/blocks/preview` 接收唯一操作 `id`、`actor`、`expected`、`action` 及操作数据。单条保存用 `save` 和 `rule`。批量指令包括 `enable`、`disable`、`expire`、`edit`、`delete`、`undelete`、`purge`，目标为 `ids`。历史恢复用 `restore` 和 `rule.id`、`event`、`before`。分类、来源和回收期限分别用 `category`、`source`、`retention`。
+- `import` 和 `update_source` 使用 `import.rows`，可传 `exclude` 明确排除从 1 开始的行号。`mode` 可选 `preserve`（默认）、`add`、`explicit`、`replace`。来源更新需指定 `source`，`removed` 可选 `keep`（默认）、`disable`、`delete`。按批次操作使用 `target` 及 `batch_enable`、`batch_disable`、`batch_undo`、`batch_purge`。清理批次档案不删除规则。
+- 预览提供 `blocked`、`changed`、`warnings`、`high_risk`、`changes`、`impact`、`coverage` 和导入行差异。影响与覆盖明细各展示前 500 条，总数见 `impact_total`、`coverage_total`。确认后以相同请求加上 `token` 调用 `POST /api/blocks/apply`。版本或范围改变返回 409。结果不确定时用 `mode=result`、原操作 `id`、`actor` 及预览所给 `fingerprint` 核对回执。
+
+网关通过 `GET /heartbeat?blocks=2` 获取 `block_version` 和独立的 `cache_version`，按需调用 `GET /api/blocks?blocks=2` 获取规则及视图快照。规则只携带匹配和命中归因所需字段。`POST /api/resolve?details=1&blocks=2` 在屏蔽时通过签名响应的媒体类型参数传递命中规则。
 
 `POST /api/resolve?details=1` 仍返回 DNS 报文，命中屏蔽时响应类型为 `application/dns-message; blocked=1`。`POST /api/diagnose?details=1` 返回 JSON，包含 Base64 编码的报文 `wire`、查询视图 `view` 和命中规则 `block`，未命中时 `block` 为 null。省略参数时保留原 DNS 报文格式。
 

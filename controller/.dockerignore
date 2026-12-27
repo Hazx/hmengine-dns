@@ -22,6 +22,8 @@
 !backup_schedule.go
 !backup_store.go
 !backup_test.go
+!block_stats.go
+!block_stats_test.go
 !build.sh
 !cache_window.go
 !cache_window_test.go
@@ -38,6 +40,7 @@
 !history_test.go
 !internal/model/block_import.go
 !internal/model/block_import_test.go
+!internal/model/block_stats.go
 !internal/model/blocks.go
 !internal/model/bootstrap.go
 !internal/model/bootstrap_test.go
@@ -110,6 +113,10 @@
 !web/app.js
 !web/backups.css
 !web/backups.js
+!web/block-tools.css
+!web/block-tools.js
+!web/blocks.css
+!web/blocks.js
 !web/common.css
 !web/common.js
 !web/events.js

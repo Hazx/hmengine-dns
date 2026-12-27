@@ -24,6 +24,8 @@ import (
 var ErrConflict = errors.New("配置版本冲突，请刷新后重新提交")
 
 type Command struct {
+	BlockAction        string      `json:"block_action,omitempty"`
+	BlockImpact        int         `json:"block_impact,omitempty"`
 	RecycleOmitted     bool        `json:"recycle_omitted,omitempty"`
 	RecordFingerprint  string      `json:"record_fingerprint,omitempty"`
 	CommonAction       string      `json:"common_action,omitempty"`
@@ -242,7 +244,9 @@ func commandHash(c Command) string {
 		Restore      bool   `json:",omitempty"`
 		CommonAction string `json:",omitempty"`
 		CommonTarget string `json:",omitempty"`
-	}{c.Actor, c.Expected, c.State, c.Restore, c.CommonAction, c.CommonTarget})
+		BlockAction  string `json:",omitempty"`
+		BlockImpact  int    `json:",omitempty"`
+	}{c.Actor, c.Expected, c.State, c.Restore, c.CommonAction, c.CommonTarget, c.BlockAction, c.BlockImpact})
 }
 func applyCommonHistory(state, prior *model.State, actor string, at int64) {
 	previous := prior.CommonRecords

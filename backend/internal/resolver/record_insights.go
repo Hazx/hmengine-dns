@@ -13,6 +13,7 @@ import (
 
 // 只读管理快照。查询复用 Index.lookup 的优先级，不创建上游连接或访问数据库。
 type recordGraph struct {
+	asOf         int64
 	index        Index
 	byRR         map[dns.RR]*model.Record
 	incoming     map[string][]*model.Record
@@ -55,17 +56,13 @@ func relationParent(name string) string {
 
 func buildRecordGraph(s model.State, now int64, reverse bool) *recordGraph {
 	g := &recordGraph{
+		asOf:         now,
 		index:        Index{State: s, records: make(map[string][]entry), names: make(map[string]bool)},
 		byRR:         make(map[dns.RR]*model.Record),
 		incoming:     make(map[string][]*model.Record),
 		wildcardRefs: make(map[string][]*model.Record),
 	}
-	var bp model.BlockPolicy
-	for _, b := range s.Blocks {
-		if !b.Disabled {
-			bp.Rules = append(bp.Rules, model.BlockRule{View: b.View, Name: b.Name})
-		}
-	}
+	bp := model.NewBlockPolicy(s)
 	g.index.Blocks, _ = bp.Compile()
 	for _, z := range s.Zones {
 		g.index.names[z.View+"/"+z.Name] = true
@@ -158,9 +155,20 @@ func (g *recordGraph) upstream(name, view string) string {
 	return "上游 DNS（" + group + "）"
 }
 
+func (g *recordGraph) blockedBy(name, view string) *model.BlockRule {
+	if b := g.index.Blocks.Decide(name, view, g.asOf); b != nil && b.Action != "allow" {
+		return b
+	}
+	return nil
+}
+
 func (g *recordGraph) restriction(name, view string, checkPolicy bool) string {
-	if b := g.index.Blocks.Match(name, view); b != nil {
-		return "命中屏蔽规则 " + b.Name + "（" + displayView(b.View) + "）"
+	if b := g.blockedBy(name, view); b != nil {
+		scope := b.View
+		if scope == "" {
+			scope = "所有视图"
+		}
+		return "命中屏蔽规则 " + b.Name + "（" + scope + "）"
 	}
 	if checkPolicy {
 		return g.policy(name, view)
@@ -208,7 +216,7 @@ func (g *recordGraph) references(name, view, scope string) []*model.Record {
 				}
 				sourceView = scope
 			}
-			if g.index.Blocks.Match(r.Name, sourceView) != nil || g.policy(r.Name, sourceView) != "" {
+			if g.blockedBy(r.Name, sourceView) != nil || g.policy(r.Name, sourceView) != "" {
 				continue
 			}
 			target := name
@@ -219,7 +227,7 @@ func (g *recordGraph) references(name, view, scope string) []*model.Record {
 				}
 				target = relationTarget(rr)
 			}
-			if g.index.Blocks.Match(target, sourceView) != nil {
+			if g.blockedBy(target, sourceView) != nil {
 				continue
 			}
 			rs, _ := g.index.lookup(sourceView, target)
@@ -385,7 +393,7 @@ func RecordRelations(s model.State, record model.Record, now int64) RecordGraph 
 // 默认视图中的 CNAME 被其他视图继承时，整条链都需要在查询方视图重新核对。
 func (g *recordGraph) reaches(start, scope string, target model.Record) bool {
 	for depth := 0; depth < 16; depth++ {
-		if g.index.Blocks.Match(start, scope) != nil {
+		if g.blockedBy(start, scope) != nil {
 			return false
 		}
 		records, _ := g.index.lookup(scope, start)

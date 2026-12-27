@@ -7,16 +7,24 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/netip"
 	"strings"
+	"time"
 
 	"github.com/miekg/dns"
 )
 
 // 下发给网关的快照只含解析必需字段。
 type BlockRule struct {
-	Name string `json:"name"`
-	View string `json:"view,omitempty"`
+	Name       string `json:"name"`
+	View       string `json:"view,omitempty"`
+	ID         string `json:"id,omitempty"`
+	Action     string `json:"action,omitempty"`
+	ExpiresAt  int64  `json:"expires_at,omitempty"`
+	Generation uint64 `json:"generation,omitempty"`
+	// 仅在 CNAME 命中时由匹配函数填入，快照不包含实际查询名称。
+	Matched string `json:"matched,omitempty"`
 }
 type BlockPolicy struct {
 	Rules []BlockRule `json:"rules"`
@@ -68,6 +76,12 @@ func (p BlockPolicy) Compile() (*BlockIndex, error) {
 			key.kind = 1
 			key.suffix = r.Name[2:]
 		}
+		if (r.Action != "" && r.Action != "block" && r.Action != "allow") || (r.Action == "allow" && key.kind != 0) || r.Matched != "" || r.ExpiresAt < 0 {
+			return nil, errors.New("屏蔽规则动作或有效期无效")
+		}
+		if _, exists := index.bySuffix[key]; exists {
+			return nil, errors.New("重复的域名屏蔽规则")
+		}
 		index.bySuffix[key] = r
 	}
 	return index, nil
@@ -83,10 +97,11 @@ func (b *BlockIndex) View(ip netip.Addr) string {
 	return ""
 }
 
-// 同层先查指定视图再查默认视图。逐级取父域名，查询开销仅随标签层数增长。
-func (b *BlockIndex) Match(raw, view string) *BlockRule {
+// 查询和管理预览共用一个遍历顺序。更具体的名称、匹配方式优先，
+// 同一模式先查指定视图，再查所有视图。返回 false 时停止遍历。
+func (b *BlockIndex) walk(raw, view string, visit func(BlockRule) bool) {
 	if b == nil {
-		return nil
+		return
 	}
 	name := Name(raw)
 	for suffix := name; suffix != "."; {
@@ -94,34 +109,83 @@ func (b *BlockIndex) Match(raw, view string) *BlockRule {
 		if suffix != name {
 			kind = 1
 		}
-		for _, scope := range [2]string{view, ""} {
-			if r, ok := b.bySuffix[blockKey{scope, suffix, kind}]; ok {
-				return &r
+		for _, k := range [2]byte{kind, 2} {
+			if view != "" {
+				if r, ok := b.bySuffix[blockKey{view, suffix, k}]; ok && !visit(r) {
+					return
+				}
 			}
-			if r, ok := b.bySuffix[blockKey{scope, suffix, 2}]; ok {
-				return &r
-			}
-			if scope == "" {
-				break
+			if r, ok := b.bySuffix[blockKey{"", suffix, k}]; ok && !visit(r) {
+				return
 			}
 		}
 		n, end := dns.NextLabel(suffix, 0)
 		if end || n <= 0 || n >= len(suffix) {
-			break
+			return
 		}
 		suffix = suffix[n:]
 	}
+}
+
+func (b *BlockIndex) Candidates(name, view string) []BlockRule {
+	var out []BlockRule
+	b.walk(name, view, func(rule BlockRule) bool {
+		out = append(out, rule)
+		return true
+	})
+	return out
+}
+
+// Decide 在每次查询时判断到期。网关离线、长时间不刷新快照时也能生效。
+func (b *BlockIndex) Decide(name, view string, now int64) *BlockRule {
+	var winner *BlockRule
+	b.walk(name, view, func(rule BlockRule) bool {
+		if rule.ExpiresAt > 0 && rule.ExpiresAt <= now {
+			return true
+		}
+		winner = &rule
+		return false
+	})
+	return winner
+}
+
+func (b *BlockIndex) Match(raw, view string) *BlockRule {
+	if b == nil {
+		return nil
+	}
+	if r := b.Decide(raw, view, time.Now().Unix()); r != nil && r.Action != "allow" {
+		return r
+	}
 	return nil
 }
-func (b *BlockIndex) MatchAliases(m *dns.Msg, view string) *BlockRule {
+
+// 一条精确例外只放行该名称。每一跳都需单独判断，有屏蔽时以首个被屏蔽目标为准。
+func (b *BlockIndex) DecideAliases(m *dns.Msg, view string, now int64) *BlockRule {
+	var permitted *BlockRule
 	if b != nil && m != nil {
 		for _, rr := range m.Answer {
 			if alias, ok := rr.(*dns.CNAME); ok {
-				if hit := b.Match(alias.Target, view); hit != nil {
-					return hit
+				if hit := b.Decide(alias.Target, view, now); hit != nil {
+					hit.Matched = Name(alias.Target)
+					if hit.Action != "allow" {
+						return hit
+					}
+					if permitted == nil {
+						permitted = hit
+					}
 				}
 			}
 		}
+	}
+	return permitted
+}
+
+func (b *BlockIndex) MatchAliases(m *dns.Msg, view string) *BlockRule {
+	if b == nil || m == nil {
+		return nil
+	}
+	if hit := b.DecideAliases(m, view, time.Now().Unix()); hit != nil && hit.Action != "allow" {
+		return hit
 	}
 	return nil
 }

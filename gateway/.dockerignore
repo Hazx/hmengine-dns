@@ -11,6 +11,8 @@
 !about.go
 !about_test.go
 !apt-mirror.sh
+!block_stats.go
+!block_stats_test.go
 !blocks.go
 !blocks_test.go
 !build.sh

@@ -474,9 +474,9 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		}
 	} else {
 		switch {
-		case (strings.HasPrefix(path, "/api/records/") || strings.HasPrefix(path, "/api/common_records/")) && r.Method == "POST":
+		case (strings.HasPrefix(path, "/api/blocks/") || strings.HasPrefix(path, "/api/records/") || strings.HasPrefix(path, "/api/common_records/")) && r.Method == "POST":
 			allowed = c.isBackend(node.Name) && r.URL.Query().Get("scope") == "management" && managementPath(path)
-			if !strings.HasSuffix(path, "/query") {
+			if !strings.HasSuffix(path, "/query") && path != "/api/blocks/match" && path != "/api/blocks/stats" {
 				action = "write"
 			}
 		case path == "/api/state" && r.Method == "PUT":
@@ -530,7 +530,8 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		http.Error(w, "权限不足", 403)
 		return
 	}
-	recordQuery := path == "/api/records/query" || path == "/api/common_records/query"
+	blockQuery := path == "/api/blocks/query" || path == "/api/blocks/stats"
+	recordQuery := blockQuery || path == "/api/records/query" || path == "/api/common_records/query"
 	if recordQuery {
 		var query struct{ Mode string }
 		if err := json.Unmarshal(body, &query); err != nil {
@@ -539,7 +540,7 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		}
 		// 导出、回收站和写入结果核对仅开放给管理员。操作结果必须向主节点查询。
 		switch query.Mode {
-		case "export", "recycle", "result", "selection", "ids", "link_ids", "link_selection", "link_export", "candidate_ids", "candidates":
+		case "batch", "batches", "batch_export", "export", "recycle", "result", "selection", "ids", "link_ids", "link_selection", "link_export", "candidate_ids", "candidates":
 			if !platform.Can(s.Role, "write") {
 				http.Error(w, "权限不足", 403)
 				return
@@ -563,7 +564,7 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		}
 		body, _ = json.Marshal(cmd)
 	}
-	if recordQuery || path == "/api/control" || path == "/api/backup/restore" || path == "/api/ha/switch" || path == "/api/records/apply" || path == "/api/records/preview" || path == "/api/common_records/apply" || path == "/api/common_records/preview" {
+	if recordQuery || path == "/api/blocks/apply" || path == "/api/blocks/preview" || path == "/api/control" || path == "/api/backup/restore" || path == "/api/ha/switch" || path == "/api/records/apply" || path == "/api/records/preview" || path == "/api/common_records/apply" || path == "/api/common_records/preview" {
 		var obj map[string]json.RawMessage
 		if e := json.Unmarshal(body, &obj); e != nil || obj == nil {
 			if e == nil {
@@ -600,6 +601,13 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 			return
 		}
 		node = target
+		if blockQuery {
+			body, err = c.blockMetrics(r.Context(), group.Cluster, body)
+			if err != nil {
+				platform.Error(w, 400, err)
+				return
+			}
+		}
 		setManagementHeaders(w, group)
 	} else if action == "write" && path != "/api/preview" && path != "/api/backup/preview" && path != "/api/ha/preview" && path != "/api/ha/switch" {
 		code, raw, e := c.call(r.Context(), node, "GET", "/api/status", nil, nil)

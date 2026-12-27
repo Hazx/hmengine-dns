@@ -17,7 +17,7 @@ func ensureHistoryIndex(db *sql.DB, source string) error {
 	if source != "events" && source != "outbox" {
 		return errors.New("无效的审计来源")
 	}
-	for _, name := range []string{"record", "common"} {
+	for _, name := range []string{"record", "common", "block"} {
 		if err := ensureEventIndex(db, source, name); err != nil {
 			return err
 		}
@@ -58,6 +58,9 @@ func ensureEventIndex(db *sql.DB, source, name string) error {
 		raw := "CAST(" + row + ".data AS TEXT)"
 		fields := `(SELECT 'record' AS kind,'$.before.id' AS path UNION ALL SELECT 'record','$.after.id')`
 		target, extra := "", ""
+		if name == "block" {
+			fields = `(SELECT 'block' AS kind,'$.before.id' AS path UNION ALL SELECT 'block','$.after.id')`
+		}
 		if name == "common" {
 			fields = `(SELECT 'common_record' AS kind,'$.before.id' AS path
                      UNION ALL SELECT 'common_record','$.after.id'
@@ -146,15 +149,19 @@ func (s *Store) withHistory(ctx context.Context, fn func(*sql.Tx) error) error {
 	return fn(tx)
 }
 
-func (s *Store) historyPage(ctx context.Context, id string, page int, common bool, visit func([]byte) error) error {
+func (s *Store) historyPage(ctx context.Context, id string, page int, kind string, visit func([]byte) error) error {
 	if page > 1000000 || id == "" {
 		return errors.New("无效的历史记录 ID 或页码")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	query := recordHistoryPage
-	if common {
-		query = strings.ReplaceAll(query, "record_events", "common_events")
+	switch kind {
+	case "common", "block":
+		query = strings.ReplaceAll(query, "record_events", kind+"_events")
+	case "record":
+	default:
+		return errors.New("未知的历史索引类型")
 	}
 	return s.withHistory(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, query, id, (max(page, 1)-1)*25)
@@ -177,7 +184,7 @@ func (s *Store) historyPage(ctx context.Context, id string, page int, common boo
 
 func (s *Store) RecordHistory(ctx context.Context, id string, page int) ([]RecordVersion, error) {
 	versions := make([]RecordVersion, 0, 26)
-	err := s.historyPage(ctx, id, page, false, func(raw []byte) error {
+	err := s.historyPage(ctx, id, page, "record", func(raw []byte) error {
 		v, err := readVersion(raw, id)
 		if err != nil {
 			return err

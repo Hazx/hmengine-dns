@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -17,6 +18,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -65,22 +67,25 @@ type Config struct {
 	MaxUpstream      int                 `yaml:"max_upstream_queries"`
 }
 type Backend struct {
-	libraryMu sync.Mutex
-	library   *commonIndex
-	Config    Config
-	Store     *store.Store
-	Engine    *resolver.Engine
-	Raft      *raft.Raft
-	raftDB    *store.RaftDB
-	transport *raft.NetworkTransport
-	paused    atomic.Bool
-	stop      chan struct{}
-	closeOnce sync.Once
-	workers   sync.WaitGroup
-	controlMu sync.Mutex
-	writeMu   sync.Mutex
-	pair      *pairRuntime
-	switchMu  sync.Mutex
+	blockMu    sync.Mutex
+	blockState *model.State
+	blockInfo  *blockAnalysis
+	libraryMu  sync.Mutex
+	library    *commonIndex
+	Config     Config
+	Store      *store.Store
+	Engine     *resolver.Engine
+	Raft       *raft.Raft
+	raftDB     *store.RaftDB
+	transport  *raft.NetworkTransport
+	paused     atomic.Bool
+	stop       chan struct{}
+	closeOnce  sync.Once
+	workers    sync.WaitGroup
+	controlMu  sync.Mutex
+	writeMu    sync.Mutex
+	pair       *pairRuntime
+	switchMu   sync.Mutex
 }
 
 func Open(c Config) (b *Backend, err error) {
@@ -278,17 +283,17 @@ func (b *Backend) Handler() http.Handler {
 		if !healthy {
 			status = 503
 		}
-		state, version, blockVersion, _ := b.Engine.BlockSnapshot()
+		state, version, blockVersion, cacheVersion := b.Engine.HeartbeatSnapshot(r.URL.Query().Get("blocks") == "2")
 		platform.JSON(w, status, map[string]any{
 			"healthy": healthy, "name": b.Config.Name, "cluster_id": b.Config.ClusterID,
-			"version": version, "program_version": Version, "block_version": blockVersion,
+			"version": version, "program_version": Version, "block_version": blockVersion, "cache_version": cacheVersion,
 			"query_acl": map[string]any{
 				"revision": state.DNSRevision, "allowed_cidrs": append([]string{}, state.AllowedCIDRs...),
 			},
 		})
 	}))
 	mux.HandleFunc("GET /api/blocks", wrap(func(w http.ResponseWriter, r *http.Request) {
-		state, _, token, policy := b.Engine.BlockSnapshot()
+		state, token, policy := b.Engine.GatewayPolicy(r.URL.Query().Get("blocks") == "2")
 		platform.JSON(w, 200, map[string]any{"cluster_id": b.Config.ClusterID, "revision": state.DNSRevision, "block_version": token, "policy": policy})
 	}))
 	mux.HandleFunc("GET /api/about", wrap(aboutHTTP))
@@ -330,6 +335,9 @@ func (b *Backend) Handler() http.Handler {
 	mux.HandleFunc("GET /api/metrics", wrap(func(w http.ResponseWriter, r *http.Request) { platform.JSON(w, 200, b.Engine.MetricsSnapshot()) }))
 	mux.HandleFunc("GET /api/upstream-stats", wrap(func(w http.ResponseWriter, r *http.Request) { platform.JSON(w, 200, b.Engine.UpstreamStats()) }))
 	mux.HandleFunc("POST /api/resolve", wrap(b.resolveHTTP))
+	for _, path := range []string{"match", "stats"} {
+		mux.HandleFunc("POST /api/blocks/"+path, wrap(b.blockAPI))
+	}
 	mux.HandleFunc("POST /api/diagnose", wrap(b.resolveHTTP))
 	mux.HandleFunc("GET /api/state", wrap(func(w http.ResponseWriter, r *http.Request) {
 		state := *b.Store.State.Load()
@@ -337,12 +345,14 @@ func (b *Backend) Handler() http.Handler {
 		// 回收站只经专用管理接口或全局备份返回。
 		state.RecycleBin = nil
 		state.CommonRecycleBin = nil
+		state.BlockRecycleBin, state.BlockBatches = nil, nil
 		platform.JSON(w, 200, state)
 	}))
 	mux.HandleFunc("PUT /api/state", wrap(b.putState))
 	for _, path := range []string{"query", "preview", "apply"} {
 		mux.HandleFunc("POST /api/records/"+path, wrap(b.recordsAPI))
 		mux.HandleFunc("POST /api/common_records/"+path, wrap(b.commonAPI))
+		mux.HandleFunc("POST /api/blocks/"+path, wrap(b.blockAPI))
 	}
 	mux.HandleFunc("POST /api/preview", wrap(func(w http.ResponseWriter, r *http.Request) {
 		var s model.State
@@ -356,6 +366,7 @@ func (b *Backend) Handler() http.Handler {
 		}
 		s.RecycleBin, s.RetentionDays = old.RecycleBin, old.RetentionDays
 		s.CommonRecycleBin, s.CommonRetentionDays = old.CommonRecycleBin, old.CommonRetentionDays
+		s.PreserveBlockSettings(*old)
 		model.MigrateLegacyRemarks(&s)
 		if e := model.Normalize(&s); e != nil {
 			platform.Error(w, 400, e)
@@ -469,6 +480,13 @@ func (b *Backend) putState(w http.ResponseWriter, r *http.Request) {
 	c.RecycleOmitted = true
 	c.Restore = false
 	c.CommonAction, c.CommonTarget = "", ""
+	// 旧表单可能省略例外、有效期等字段，禁止它通过完整配置覆盖新版规则。
+	if !slices.Equal(current.Blocks, c.State.Blocks) && (hasManagedBlocks(current.Blocks) || hasManagedBlocks(c.State.Blocks)) {
+		platform.Error(w, 409, errors.New("请通过域名屏蔽专用接口预览并提交规则变更"))
+		return
+	}
+	c.State.PreserveBlockSettings(*current)
+	c.BlockAction, c.BlockImpact = "", 0
 	b.commitState(w, r, c)
 }
 func (b *Backend) restoreBackup(w http.ResponseWriter, r *http.Request) {
@@ -655,6 +673,11 @@ func (b *Backend) resolveHTTP(w http.ResponseWriter, r *http.Request) {
 	contentType := "application/dns-message"
 	if hit != nil && r.URL.Query().Get("details") == "1" {
 		contentType += "; blocked=1"
+		// 仅向支持规则归因的网关返回胜者。媒体类型参数在原有响应签名保护范围内。
+		if r.URL.Query().Get("blocks") == "2" {
+			info, _ := json.Marshal(hit)
+			contentType += "; rule=" + base64.RawURLEncoding.EncodeToString(info)
+		}
 	}
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("X-DNS-View", view)

@@ -106,12 +106,17 @@ func (g *Gateway) cacheWindowSnapshot() cacheWindowView {
 func (g *Gateway) collectCacheWindow(ctx context.Context) {
 	ticker := time.NewTicker(cacheWindowStep)
 	defer ticker.Stop()
+	lastSweep := time.Now().Unix() / 60
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case now := <-ticker.C:
 			g.sampleCacheWindow()
+			if minute := now.Unix() / 60; minute != lastSweep {
+				g.blockStats.expire(now.Unix())
+				lastSweep = minute
+			}
 		}
 	}
 }
