@@ -469,6 +469,11 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		}
 	} else {
 		switch {
+		case strings.HasPrefix(path, "/api/records/") && r.Method == "POST":
+			allowed = c.isBackend(node.Name) && r.URL.Query().Get("scope") == "management" && (path == "/api/records/query" || path == "/api/records/preview" || path == "/api/records/apply")
+			if path != "/api/records/query" {
+				action = "write"
+			}
 		case path == "/api/state" && r.Method == "PUT":
 			allowed = true
 			action = "write"
@@ -530,7 +535,7 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		}
 		body, _ = json.Marshal(cmd)
 	}
-	if path == "/api/control" || path == "/api/backup/restore" || path == "/api/ha/switch" {
+	if path == "/api/control" || path == "/api/backup/restore" || path == "/api/ha/switch" || path == "/api/records/apply" || path == "/api/records/preview" {
 		var obj map[string]json.RawMessage
 		if e := json.Unmarshal(body, &obj); e != nil || obj == nil {
 			if e == nil {
@@ -820,7 +825,13 @@ func main() {
 	defer c.journal.db.Close()
 	defer c.flushEvents()
 	collectDone := make(chan struct{})
-	go func() { defer close(collectDone); c.Collect(ctx) }()
+	go func() {
+		defer close(collectDone)
+		expiryDone := make(chan struct{})
+		go func() { defer close(expiryDone); c.watchExpiry(ctx) }()
+		c.Collect(ctx)
+		<-expiryDone
+	}()
 	backupDone := make(chan struct{})
 	go func() {
 		defer close(backupDone)

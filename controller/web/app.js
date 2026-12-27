@@ -49,7 +49,7 @@ let refreshSerial = 0, auditNode = "";
 let pageController, refreshPending = false;
 let pageReveal;
 const managementPages = new Set(["records", "common_records", "blocks", "zones", "routing", "views", "policies", "backup"]);
-const managementPaths = new Set(["/api/state", "/api/preview", "/api/backup", "/api/backup/preview", "/api/backup/restore"]);
+const managementPaths = new Set(["/api/records/query","/api/records/preview","/api/records/apply","/api/state", "/api/preview", "/api/backup", "/api/backup/preview", "/api/backup/restore"]);
 const recordPageSizes = [25, 50, 100, 200];
 const recordTextOrder = new Intl.Collator("zh-CN", {numeric: true, sensitivity: "base"});
 const recordTypes = ["A", "AAAA", "CNAME", "TXT", "MX", "SRV", "PTR", "SOA", "NS"];
@@ -129,7 +129,7 @@ async function api(path, options = {}, asFile = false) {
   }
   if (path.startsWith("/api/node?") && options.method && options.method !== "GET") {
     const route = new URLSearchParams(path.split("?")[1]).get("path");
-    if (["/api/state", "/api/backup/restore", "/api/ha/switch"].includes(route)) {
+    if (["/api/state", "/api/records/apply", "/api/backup/restore", "/api/ha/switch"].includes(route)) {
       const command = JSON.parse(options.body || "{}");
       const node = r.headers.get("X-HM-Sync-Node") || current;
       const revision = value.revision || command.revision || command.expected + 1;
@@ -224,7 +224,7 @@ function pauseMessage() {
   messagePopup.classList.remove("leaving");
 }
 function syncMessageSurface() {
-  const parent = $("#common-window[open]") || $("dialog[open]") || document.body;
+  const parent = $("#record-review[open]") || $("#record-tools[open]") || $("#common-window[open]") || $("dialog[open]") || document.body;
   if (messagePopup.parentElement !== parent) parent.append(messagePopup);
 }
 function notice(text, success = false) {
@@ -476,13 +476,19 @@ async function refresh({background = false, force = false} = {}) {
   try {
     if (managementPages.has(activePage)) {
       try {
-        const next = await nodeAPI("/api/state", {signal: controller.signal}, target);
+        const next = activePage === "records" ? await requestRecordPage(controller.signal)
+          : await nodeAPI("/api/state", {signal: controller.signal}, target);
         if (!valid()) return;
         state = next;
       } catch (err) {
         if (!valid()) return;
         managementReadOnly = true; managementReason = err.message;
-        state ||= {records: []};
+        if (activePage === "records") {
+          recordList.search = "";
+          state = null;
+          throw err;
+        }
+        state = {records: []};
       }
     } else if (["overview", "nodes"].includes(activePage)) {
       const [next, history] = await Promise.all([
@@ -620,7 +626,7 @@ function render() {
       records(blockList);
       break;
     case "records":
-      records();
+      domainRecords();
       break;
     case "common_records":
       records(commonList);
@@ -711,7 +717,7 @@ function readRecordSort(prefix, columns) {
   return {key: "created_at", direction: "desc"};
 }
 function recordStatusOrder(record, now = Date.now() / 1000) {
-  return record.disabled ? 1 : record.expires_at && record.expires_at < now ? 2 : 0;
+  return record.disabled ? 1 : record.expires_at && record.expires_at <= now ? 2 : 0;
 }
 function recordSortValue(record, key, now) {
   if (key === "references") return record.references;
@@ -752,6 +758,8 @@ function recordSortHeader(column, change, recordSort) {
   return header;
 }
 function resetRecordView() {
+  recordList.filters = {};
+  recordList.revision = undefined;
   for (const list of [recordList, commonList, blockList]) {
     list.selected.clear();
     list.page = 1;
@@ -761,7 +769,7 @@ function resetRecordView() {
 function recordPager(draw, list) {
   const pager = el("div", undefined, "record-pager");
   pager.setAttribute("role", "navigation");
-  const labels = {events:"全部事件", backups:"备份文件", blocks:"域名屏蔽", common_records:"常用记录", picker:"常用记录选择", references:"关联域名"};
+  const labels = {changes:"变更预览",events:"全部事件", backups:"备份文件", blocks:"域名屏蔽", common_records:"常用记录", picker:"常用记录选择", references:"关联域名"};
   pager.setAttribute("aria-label", (labels[list.key] || "域名记录") + "分页");
 
   const selectAll = el("input", undefined, "record-selection");
@@ -852,10 +860,10 @@ function searchBox(placeholder, value, onSearch) {
   box.append(input, clear);
   return box;
 }
-function records(list = recordList) {
+function records(list) {
   const blocking = list.key === "blocks";
   const common = list.key === "common_records";
-  const editor = blocking ? blockEditor : common ? commonEditor : recordEditor;
+  const editor = blocking ? blockEditor : commonEditor;
   const links = !blocking && state.common_records?.length ? commonIndex(state) : null;
   const source = state[list.key] || [];
   const allRecords = common ? source.map(r => ({...r, references: links.get(r.id).records.length})) : source;
@@ -885,9 +893,9 @@ function records(list = recordList) {
     }
     showSelection();
   };
-  const p = panel(blocking ? "域名屏蔽" : common ? "常用记录" : "域名记录", [
+  const p = panel(blocking ? "域名屏蔽" : "常用记录", [
     searchBox(
-      blocking ? "搜索域名、视图、备注或操作员" : common ? "记录、负责人、项目、备注或操作员" : "搜索域名、记录、负责人、项目或备注",
+      blocking ? "搜索域名、视图、备注或操作员" : "记录、负责人、项目、备注或操作员",
       list.search,
       (value) => {
         list.search = value;
@@ -897,7 +905,7 @@ function records(list = recordList) {
       },
     ),
     ...(businessEditable()
-      ? [button(blocking ? "添加屏蔽" : common ? "添加常用记录" : "添加记录", () => editor(), "primary")]
+      ? [button(blocking ? "添加屏蔽" : "添加常用记录", () => editor(), "primary")]
       : []),
     button("选择列", () => chooseRecordColumns(draw, list)),
     ...(businessEditable() ? [selectionCount] : []),
@@ -1034,10 +1042,12 @@ function recordActionsCell(record, key, editor) {
 }
 function recordStatusCell(record) {
   const cell = el("span", undefined, "record-status");
-  const status = recordStatusOrder(record);
-  cell.append(
-    badge(["启用", "已停用", "已到期"][status], status === 0),
-  );
+  const now = page === "records" && state?.now || Date.now()/1000;
+  const status = recordStatusOrder(record, now);
+  const soon = !status && record.expires_at && record.expires_at <= now + 7*86400;
+  const label = soon ? ["即将到期","warn"] : [["启用","good"],["已停用","neutral"],["已到期","bad"]][status];
+  cell.append(el("span",label[0],"badge "+label[1]));
+  if (record.expires_at) cell.title = "到期时间 " + recordTime(record.expires_at);
   if (record.force_resolve) cell.append(badge("强制解析"));
   return cell;
 }
@@ -1207,7 +1217,7 @@ function appendRecordMetadata(grid, record) {
     grid.append(label);
   }
 }
-function recordEditor(record) {
+function recordEditor(record, options, copy = false) {
   editing = record;
   const r = record || { name: "", type: "A", value: "", ttl: 300, view: "" };
   const grid = el("div", undefined, "form-grid");
@@ -1231,13 +1241,13 @@ function recordEditor(record) {
   const forceRow = el("div", undefined, "record-force-row");
   forceRow.append(forceLabel, helpAnchor, forceResolve);
   const valueField = field("记录值", "value", r.value, "text", true);
-  const binding = state.common_records?.length ? commonBinding(valueField, recordType, r) : null;
+  const binding = options.common_records?.length ? commonBinding(valueField, recordType, r, options.common_records) : null;
   grid.append(
     field("域名", "name", r.name),
     typeLabel,
     binding?.field || valueField,
     field("TTL / 秒", "ttl", r.ttl, "number"),
-    field("视图名称 / 留空为默认", "view", r.view),
+    recordViewField(options.views, r.view),
     field(
       "到期时间 / 留空为永久",
       "expires",
@@ -1247,7 +1257,8 @@ function recordEditor(record) {
     forceRow,
   );
   appendRecordMetadata(grid, r);
-  $("#edit-title").textContent = record ? "编辑记录" : "添加记录";
+  recordExpiryShortcuts(grid);
+  $("#edit-title").textContent = record && !copy ? "编辑记录" : "添加记录";
   $("#edit-fields").replaceChildren(grid);
   let saving = false;
   $("#edit-form").onsubmit = async (e) => {
@@ -1256,8 +1267,7 @@ function recordEditor(record) {
     saving = true;
     try {
       const data = Object.fromEntries(new FormData(e.target)),
-        next = structuredClone(state),
-        name = data.name.toLowerCase().replace(/\.$/, "") + ".";
+        name = data.name.trim().toLowerCase();
       const item = {
         ...r,
         id: r.id || newID(),
@@ -1273,13 +1283,9 @@ function recordEditor(record) {
         force_resolve: forceResolve.checked,
         expires_at: expirySeconds(data.expires, r.expires_at),
       };
-      next.records = next.records || [];
-      const i = next.records.findIndex((x) => x.id === item.id);
-      if (i >= 0) next.records[i] = item;
-      else next.records.push(item);
-      await submitChanges(next, next.revision);
-      await refresh().catch((err) => notice("配置已提交，页面刷新失败：" + err.message));
-      if (grid.isConnected) $("#editor").close();
+      await planRecordChange({action:record && !copy ? "edit" : "create", record:item}, {
+        revision:options.revision, parent:$("#editor"), direct:true,
+      });
     } catch (err) {
       notice(err.message);
     } finally {
@@ -1287,6 +1293,7 @@ function recordEditor(record) {
     }
   };
   openEditor(true);
+  if (copy) $("input[name=name]", grid).select();
 }
 async function save(next) {
   const preview = await nodeAPI("/api/preview", {
@@ -1375,13 +1382,15 @@ async function previewHASwitch(node) {
   syncMessageSurface();
 }
 function diagnose() {
+  const draft = diagnosisDraft;
+  diagnosisDraft = null;
   const p = panel("解析诊断"),
     f = el("form", undefined, "inline-form");
   f.append(
-    nodeSelect(""),
-    field("域名", "name", ""),
-    field("记录类型", "type", "A"),
-    field("模拟客户端 IP / 可选", "source", ""),
+    nodeSelect(draft?.node || ""),
+    field("域名", "name", draft?.name || ""),
+    field("记录类型", "type", draft?.type || "A"),
+    field("模拟客户端 IP / 可选", "source", draft?.source || ""),
   );
   const submit = el("button", "执行查询", "primary");
   submit.type = "submit";
@@ -1404,6 +1413,7 @@ function diagnose() {
       notice(err.message);
     }
   };
+  if (draft) p.append(el("p", "记录视图 · " + (draft.view || "默认") + "。实际查询视图由模拟客户端 IP 决定。", "help"));
   p.append(f, out);
   $("#content").append(p);
 }

@@ -69,6 +69,9 @@ function pathEvent({source, value}, kind, recovered) {
 }
 
 function overviewEvent(event) {
+  if (["record_expiring","record_expired"].includes(event.kind)) return {
+    level:["提醒","warn"], message:(event.kind === "record_expired" ? "域名记录已到期" : "域名记录即将到期") + " · " + event.value,
+  };
   const recovered = event.kind.endsWith("_recovered");
   const [kind, peer] = event.kind.replace(/_recovered$/, "").split("/");
   if (event.source?.path) return pathEvent(event, kind, recovered);

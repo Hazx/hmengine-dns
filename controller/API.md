@@ -149,3 +149,9 @@
 `page`、`size` | 页码从 1 开始，每页 25、50、100 或 200 条，默认 25
 
 `started`、`ended` 为告警触发和结束时间（Unix 毫秒）。未结束时省略 `ended`，信息类事件无持续时间。监测目标移除时以 `retired` 标明终止跟踪。
+
+## 域名与记录
+
+通过 `POST /api/node?scope=management&node=<节点>&group=<管理对象>&path=<路径>` 调用[后端记录管理接口](../backend/API.md#域名记录管理)。`/api/records/query` 使用读取权限，`/api/records/preview` 和 `/api/records/apply` 需要管理员权限，控制器以当前会话用户覆盖操作者。列表按页读取，单条历史、编辑资料及筛选选项按需获取。
+
+控制器每分钟按管理对象查询到期情况。`record_expiring` 和 `record_expired` 是“记录到期”类提醒，不计为未恢复的运行故障。同一管理对象、记录 ID 和到期时间的每个阶段只记录一次。事件和去重记录保存在控制器本地事件库。

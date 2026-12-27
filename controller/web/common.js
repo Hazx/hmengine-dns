@@ -52,7 +52,7 @@ function linkedRecordValue(record, links) {
     for (const [label, text] of [
       ["记录", item.value], ["类型", item.type], ["负责人", item.owner],
       ["项目", item.project], ["备注", item.remark], ["操作员", item.created_by],
-      ["状态", item.disabled ? "停用" : "启用"], ["关联数量", String(records.length)],
+      ["状态", item.disabled ? "停用" : "启用"], ["关联数量", String(entry.references ?? records.length)],
       ["创建时间", recordTime(item.created_at)], ["修改时间", recordTime(item.updated_at)],
     ]) fields.append(el("dt", label), el("dd", text || "—"));
     dialog.append(fields);
@@ -112,7 +112,7 @@ function commonTable(records, use, impact = false) {
   return container;
 }
 
-function commonBinding(label, type, record) {
+function commonBinding(label, type, record, choicesSource) {
   const binding = {id: record.common_record_id || ""};
   const input = $("input", label);
   const wrap = el("div", undefined, "common-input");
@@ -123,7 +123,7 @@ function commonBinding(label, type, record) {
     input.focus();
   });
   const pick = button("常用", () => {
-    const choices = state.common_records.filter(r => !r.disabled && r.type === type.value);
+    const choices = choicesSource.filter(r => !r.disabled && r.type === type.value);
     const dialog = commonWindow("选择常用记录", "picker");
     const rect = $("#edit-form").getBoundingClientRect();
     dialog.style.width = rect.width + "px";

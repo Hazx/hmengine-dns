@@ -27,7 +27,7 @@ type managementGroup struct {
 
 func managementPath(path string) bool {
 	switch path {
-	case "/api/state", "/api/preview", "/api/backup", "/api/backup/preview", "/api/backup/restore":
+	case "/api/records/query", "/api/records/preview", "/api/records/apply", "/api/state", "/api/preview", "/api/backup", "/api/backup/preview", "/api/backup/restore":
 		return true
 	}
 	return false

@@ -38,6 +38,7 @@ func (c *Controller) openJournal(file string) error {
 	db.SetMaxOpenConns(1)
 	_, err = db.Exec(`PRAGMA busy_timeout=3000;
  PRAGMA journal_mode=WAL;
+ CREATE TABLE IF NOT EXISTS expiry_notice (scope TEXT NOT NULL,cycle TEXT NOT NULL,expires INTEGER NOT NULL, PRIMARY KEY(scope,cycle));
  CREATE TABLE IF NOT EXISTS events (
  id INTEGER PRIMARY KEY, at INTEGER NOT NULL, node TEXT NOT NULL, category TEXT NOT NULL,
  level TEXT NOT NULL, message TEXT NOT NULL, identity TEXT NOT NULL, payload TEXT NOT NULL,
@@ -223,6 +224,9 @@ func eventLabels(kind string, source pathSource) (level, category, message strin
 		level = "恢复"
 	}
 	switch base {
+	case "record_expiring", "record_expired":
+		category = "记录到期"
+		level = "提醒"
 	case "dns_error_rate":
 		category = "解析错误"
 	case "stale_cache_mode", "cache_latency", "cache_latency_critical":
@@ -293,7 +297,11 @@ func saveEvents(db *sql.DB, events []map[string]any) error {
 			continue
 		}
 		var started, ended any
-		if level != "信息" {
+		if category == "记录到期" {
+			if _, err = tx.Exec("INSERT INTO expiry_notice(scope,cycle,expires) VALUES(?,?,?)", e["scope"], e["cycle"], e["expires"]); err != nil {
+				return err
+			}
+		} else if level != "信息" {
 			var first int64
 			err = tx.QueryRow(`SELECT started FROM events WHERE identity=? AND started IS NOT NULL AND ended IS NULL LIMIT 1`, string(key)).Scan(&first)
 			if err != nil && err != sql.ErrNoRows {
@@ -476,6 +484,8 @@ func (c *Controller) queryEvents(r *http.Request) (eventPage, error) {
 }
 
 var eventMessages = map[string][2]string{
+	"record_expiring":      {"域名记录即将到期", ""},
+	"record_expired":       {"域名记录已到期", ""},
 	"collect_error":        {"节点状态或指标采集失败", "采集恢复正常"},
 	"dns_error_rate":       {"解析错误率超过阈值", "解析错误率恢复正常"},
 	"dns_latency_critical": {"P95 延迟严重超限", "严重延迟告警解除"},

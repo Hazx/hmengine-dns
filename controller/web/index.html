@@ -7,6 +7,7 @@
     <link rel="stylesheet" href="/style.css?v={{.BuildID}}" />
     <link rel="stylesheet" href="/nodes.css?v={{.BuildID}}" />
     <link rel="stylesheet" href="/backups.css?v={{.BuildID}}" />
+    <link rel="stylesheet" href="/records.css?v={{.BuildID}}" />
     <link rel="stylesheet" href="/common.css?v={{.BuildID}}" />
     <script defer src="/update.js?v={{.BuildID}}"></script>
     <script defer src="/forms.js?v={{.BuildID}}"></script>
@@ -18,6 +19,7 @@
     <script defer src="/events.js?v={{.BuildID}}"></script>
     <script defer src="/overview.js?v={{.BuildID}}"></script>
     <script defer src="/upstreams.js?v={{.BuildID}}"></script>
+    <script defer src="/records.js?v={{.BuildID}}"></script>
     <script defer src="/app.js?v={{.BuildID}}"></script>
   </head>
   <body>
@@ -95,6 +97,8 @@
       </form>
     </dialog>
     <dialog id="common-window" aria-labelledby="common-title"></dialog>
+    <dialog id="record-tools" aria-labelledby="record-tools-title"></dialog>
+    <dialog id="record-review" aria-labelledby="record-review-title"></dialog>
     <dialog id="record-columns" aria-labelledby="record-columns-title">
       <h2 id="record-columns-title">选择列</h2>
       <div id="record-column-list"></div>

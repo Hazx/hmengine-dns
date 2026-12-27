@@ -169,3 +169,22 @@ UDP、TCP 上游使用 IP 和端口。DoT 支持域名或 IP，须指定端口�
 备份结构为 `{"format":"hmengine-dns/1","state":配置快照,"sha256":"配置快照的校验值"}`。先调用备份预览接口，再以当前配置版本将恢复内容提交到 `/api/state`。备份不包含节点专属文件、登录会话或完整审计历史。
 
 审计库与业务库独立。业务变更的最小事件通过 Raft 与业务事务可靠保存，再转存到各节点审计库；完整历史保留属于各节点本地策略。新节点快照同步不等同于复制其他节点全部历史审计，可分别查询所需节点。
+
+## 域名记录管理
+
+以下接口使用 POST 和内部签名。管理写入由主节点处理。查询使用已发布的业务快照，无需逐条访问解析数据库。
+
+路径 | 请求和返回
+---|---
+`/api/records/query` | 默认查询当前页。`page` 从 1 开始，`size` 可选 25、50、100、200。按 `sort`、`direction` 排序，默认按创建时间倒序。返回 `revision`、`total`、`matched`、`stats`、`page`、`records` 和本页关联摘要
+`/api/records/preview` | 提交 `id`、`actor`、`expected`、`action` 及变更字段。返回 `token`、`changed`、`rows`、`warnings`，导入额外返回增改数量及 TTL 调整
+`/api/records/apply` | 提交与预览一致的命令和 `token`。重新读取业务状态、校验版本及变更范围，成功返回新版本，过期请求返回 409
+
+`search` 支持模糊搜索及 `domain:`、`ip:`、`owner:`、`project:`，IP 可使用 IPv4、IPv6 或 CIDR。`filter` 支持 `types` 数组、`view`、`status`、`linked`、`force`、`owner`、`project`、`createdBy`、`expiry` 和创建、修改、到期时间区间。区间使用 `createdFrom`、`createdTo`、`updatedFrom`、`updatedTo`、`expiresFrom`、`expiresTo`，值为 Unix 秒，包含边界。
+
+`mode` 可指定 `options`（筛选选项）、`ids`（全部匹配 ID）、`detail`、`editor`、`history`、`export`，均要求 `expected` 与当前业务版本一致。`history` 按 `id` 查询，`page` 每页 25 条，多返回一条表示仍有下一页。`expiry` 供控制器查询前后 7 天内的启用记录。
+
+- `create`、`edit` 传入 `record`。`restore` 使用 `record.id`、`event`、`before` 指定审计事件及变更侧。恢复保留当前创建人及创建时间。
+- `enable`、`disable`、`delete`、`ttl`、`owner`、`project`、`expiry` 使用 `ids`，按需携带 `ttl`、`text`、`expires`（0 为永久）或 `days` 和 `anchor`。按天延期从原到期时间和基准时间中的较晚者计算。
+- `replace` 指定 `type`、`from`、`to`，默认仅处理 `ids`，显式 `all=true` 可匹配全部记录。关联常用记录的条目在预览中标记为跳过。
+- `import` 使用 `import` 字段传入域名记录导出文件，按现有记录合并规则处理。批量校验失败时整笔不写入。

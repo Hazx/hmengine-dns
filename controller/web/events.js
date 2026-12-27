@@ -51,7 +51,7 @@ function openEventHistory() {
     return box;
   }
   const level = select("全部级别", ["严重", "异常", "提醒", "恢复", "信息"]);
-  const category = select("全部类型", ["节点连接", "解析错误", "解析延迟", "上游异常", "缓存异常", "数据同步", "存储异常", "定时备份"]);
+  const category = select("全部类型", ["节点连接", "解析错误", "解析延迟", "上游异常", "缓存异常", "数据同步", "存储异常", "定时备份", "记录到期"]);
   const node = select("全部节点", []);
   filters.append(search, level, category, node);
   function date(label) {

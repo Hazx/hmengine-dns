@@ -330,6 +330,9 @@ func (b *Backend) Handler() http.Handler {
 		platform.JSON(w, 200, state)
 	}))
 	mux.HandleFunc("PUT /api/state", wrap(b.putState))
+	for _, path := range []string{"query", "preview", "apply"} {
+		mux.HandleFunc("POST /api/records/"+path, wrap(b.recordsAPI))
+	}
 	mux.HandleFunc("POST /api/preview", wrap(func(w http.ResponseWriter, r *http.Request) {
 		var s model.State
 		if e := platform.Decode(w, r, &s); e != nil {
