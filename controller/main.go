@@ -319,6 +319,8 @@ func (c *Controller) Handler() http.Handler {
 	mux.HandleFunc("POST /api/common_records/import/preview", c.auth("write", c.previewRecordImport))
 	mux.HandleFunc("POST /api/records/import/preview", c.auth("write", c.previewRecordImport))
 	mux.HandleFunc("POST /api/diagnose", c.auth("read", c.diagnose))
+	mux.HandleFunc("GET /api/about", aboutHTTP)
+	mux.HandleFunc("GET /api/notices", noticesHTTP)
 	registerWeb(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -467,7 +469,7 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		switch path {
 		case "/api/upstream-stats":
 			allowed = c.isBackend(node.Name)
-		case "/api/state", "/api/status", "/api/metrics", "/api/audit", "/api/backup", "/api/cache":
+		case "/api/state", "/api/status", "/api/metrics", "/api/audit", "/api/backup", "/api/cache", "/api/about", "/api/notices":
 			allowed = true
 		}
 	} else {
@@ -800,6 +802,9 @@ func main() {
 		fmt.Printf("HMengine-DNS controller %s\n", Version)
 		return
 	}
+	if infoCommand() {
+		return
+	}
 	if *hash {
 		v := os.Getenv("HM_DNS_PASSWORD")
 		if len(v) < 12 {
@@ -845,6 +850,7 @@ func main() {
 		log.Fatal(e)
 	}
 	log.Printf("控制器已启动: %s，版本 %s", cfg.HTTP.Listen, Version)
+	logLicense()
 	<-ctx.Done()
 	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

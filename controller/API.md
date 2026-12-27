@@ -4,10 +4,17 @@
 
 `GET /api/version` 无需登录，受控制器来源网段限制，仅返回程序版本 `version` 和前端资源标识 `build_id`。响应禁止缓存，读取不会创建或续期登录会话。
 
+`GET /api/about` 及 `GET /api/notices` 在相同的来源限制下允许匿名读取本控制器的内嵌信息，不接受文件路径或目标节点参数，不查询其他节点。
+
+- `/api/about` 返回 `project`、`component`、`version`、`copyright`、`license`、`contact`、`repository`、`revision`、`source_url`、`source_archive`、`source_digest`、`build_time`、`go_version`、`os`、`arch`。构建时未提供的字段为空字符串，`source_digest` 为源码归档的 SHA-256。
+- `/api/notices` 返回 `files` 和 `modules`。`files` 按相对文件名索引文本原文，`modules` 每项包含名称 `name`、版本 `version`、许可 `license`、模块地址 `url`、版本源码地址 `source` 和原文文件名列表 `files`。
+
 以下接口由浏览器通过控制器登录会话访问，管理员、运维及只读用户均可读取。自动采集和读取指标不延长无操作登录期限。节点内部密码不提供给浏览器。
 
 接口 | 用途
 ---|---
+`GET /api/node?node=<节点名>&path=/api/about` | 通过已认证的内部连接读取指定节点的构建信息
+`GET /api/node?node=<节点名>&path=/api/notices` | 按需读取指定节点的许可材料，不设置 `scope=management`
 `GET /api/summary` | 最新样本 `latest`、当前告警 `alerts`、最多 10 条最近事件 `events`，以及缓存滚动窗口汇总 `cache_window`
 `GET /api/trend` | 单个或全部节点的请求速率趋势，不包含每个历史样本的完整指标和节点状态
 `GET /api/events` | 按条件查询本控制器 SQLite 事件历史，需读取权限

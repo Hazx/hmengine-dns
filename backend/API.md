@@ -10,6 +10,8 @@ GET | `/api/blocks` | 解析 | 已启用的域名屏蔽规则和视图快照
 GET | `/heartbeat` | 解析 | 网关健康、数据归属及解析版本
 POST | `/api/resolve` | 解析 | DNS wire 请求与响应
 POST | `/api/diagnose` | 读取 | DNS wire 诊断
+GET | `/api/about` | 读取 | 本节点的版本、版权和构建来源，不依赖主节点
+GET | `/api/notices` | 读取 | 内嵌许可文件 `files` 与模块索引 `modules`
 GET | `/api/status` | 读取 | 节点、master、暂停、数据和 Raft 状态
 GET | `/api/metrics` | 读取 | 请求、上游、错误和延迟指标
 GET | `/api/upstream-stats` | 读取 | 本节点最近 24 小时的首选、备用和引导 DNS 统计

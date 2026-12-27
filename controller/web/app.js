@@ -226,7 +226,7 @@ function pauseMessage() {
   messagePopup.classList.remove("leaving");
 }
 function syncMessageSurface() {
-  const parent = $("#record-review[open]") || $("#record-tools[open]") || $("#common-window[open]") || $("dialog[open]") || document.body;
+  const parent = $("#about-dialog[open]") || $("#record-review[open]") || $("#record-tools[open]") || $("#common-window[open]") || $("dialog[open]") || document.body;
   if (messagePopup.parentElement !== parent) parent.append(messagePopup);
 }
 function notice(text, success = false) {

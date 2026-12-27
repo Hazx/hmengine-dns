@@ -255,6 +255,7 @@ function openNodeDetails(name, backend) {
   updateNodeDetails(nodeInfo(name, backend));
   dialog.showModal();
   syncMessageSurface();
+  programInfo.showNode(name, backend);
 }
 
 function updateNodeDetails(info) {

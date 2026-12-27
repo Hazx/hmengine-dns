@@ -291,6 +291,8 @@ func (b *Backend) Handler() http.Handler {
 		state, _, token, policy := b.Engine.BlockSnapshot()
 		platform.JSON(w, 200, map[string]any{"cluster_id": b.Config.ClusterID, "revision": state.DNSRevision, "block_version": token, "policy": policy})
 	}))
+	mux.HandleFunc("GET /api/about", wrap(aboutHTTP))
+	mux.HandleFunc("GET /api/notices", wrap(noticesHTTP))
 	mux.HandleFunc("GET /api/status", wrap(func(w http.ResponseWriter, r *http.Request) {
 		id, api := b.leader()
 		state := b.Store.State.Load()
@@ -664,6 +666,9 @@ func main() {
 		fmt.Printf("HMengine-DNS backend %s\n", Version)
 		return
 	}
+	if infoCommand() {
+		return
+	}
 	c := Config{
 		DNSListen: "0.0.0.0:5353", QueryTimeout: 3 * time.Second,
 		HTTP:    platform.HTTPConfig{Listen: "0.0.0.0:8053", AllowedCIDRs: []string{"127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "::1/128", "fc00::/7"}},
@@ -694,6 +699,7 @@ func main() {
 		}()
 	}
 	log.Printf("后端 %s 已启动，版本 %s", c.Name, Version)
+	logLicense()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go b.Engine.RefreshBootstrap(ctx)

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 ARG BASE_IMAGE=ubuntu:resolute-20261123
-ARG VERSION=1.24-r3
+ARG VERSION=1.24-r4
 FROM ${BASE_IMAGE} AS build
 RUN --mount=type=bind,source=apt-mirror.sh,target=/tmp/apt-mirror.sh \
     sh /tmp/apt-mirror.sh \
@@ -17,7 +17,16 @@ ENV GOPROXY=https://goproxy.cn \
 RUN go mod download
 COPY . .
 ARG VERSION
-RUN go build -trimpath -ldflags="-s -w -X main.Version=${VERSION}" -o /out/hmengine-dns-controller  .
+ARG REVISION
+ARG SOURCE_DIGEST
+ARG SOURCE_ARCHIVE
+ARG SOURCE_URL
+ARG BUILD_TIME
+RUN go build -trimpath -ldflags="-s -w -X main.Version=${VERSION} -X main.Revision=${REVISION} \
+    -X main.SourceDigest=${SOURCE_DIGEST} -X main.SourceArchive=${SOURCE_ARCHIVE} \
+    -X main.SourceURL=${SOURCE_URL} -X main.BuildTime=${BUILD_TIME}" \
+    -o /out/hmengine-dns-controller . \
+    && /out/hmengine-dns-controller -build-info > /out/BUILD-INFO.json
 FROM ${BASE_IMAGE}
 ENV TZ=Asia/Shanghai
 RUN --mount=type=bind,source=apt-mirror.sh,target=/tmp/apt-mirror.sh \
@@ -28,7 +37,27 @@ RUN --mount=type=bind,source=apt-mirror.sh,target=/tmp/apt-mirror.sh \
     && echo Asia/Shanghai > /etc/timezone \
     && rm -rf /var/lib/apt/lists/*
 ARG VERSION
-LABEL org.opencontainers.image.title="HMengine-DNS controller" org.opencontainers.image.version="${VERSION}"
+ARG REVISION
+ARG SOURCE_DIGEST
+ARG SOURCE_URL
+ARG BUILD_TIME
+LABEL org.opencontainers.image.title="HMengine-DNS Controller" \
+    org.opencontainers.image.description="HMengine-DNS Web Management Controller" \
+    org.opencontainers.image.version="${VERSION}" \
+    org.opencontainers.image.licenses="AGPL-3.0-only AND GPL-3.0-or-later AND Apache-2.0 AND BSD-3-Clause AND MIT" \
+    io.hmengine.dns.license-scope="Application and primary Go module licenses" \
+    io.hmengine.dns.notices="/usr/share/doc/hmengine-dns/THIRD-PARTY-NOTICES.md" \
+    org.opencontainers.image.authors="Hazx" \
+    org.opencontainers.image.url="https://github.com/Hazx/hmengine-dns" \
+    org.opencontainers.image.source="${SOURCE_URL:-https://github.com/Hazx/hmengine-dns}" \
+    org.opencontainers.image.revision="${REVISION}" \
+    org.opencontainers.image.created="${BUILD_TIME}" \
+    io.hmengine.dns.component="controller" \
+    io.hmengine.dns.project-license="AGPL-3.0-only" \
+    io.hmengine.dns.copyright="Copyright (c) 2026 Hazx" \
+    io.hmengine.dns.source-digest="${SOURCE_DIGEST}"
+COPY --from=build /src/LICENSE /src/COPYRIGHT /src/LICENSING.md /src/THIRD-PARTY-NOTICES.md /src/WEB-NOTICES.md /out/BUILD-INFO.json /usr/share/doc/hmengine-dns/
+COPY --from=build /src/licenses/ /usr/share/doc/hmengine-dns/licenses/
 COPY --from=build /out/hmengine-dns-controller /usr/local/bin/hmengine-dns-controller
 EXPOSE 8080/tcp
 ENTRYPOINT ["/usr/local/bin/hmengine-dns-controller"]

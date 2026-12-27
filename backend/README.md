@@ -8,8 +8,8 @@
 
 # 组件版本
 
-- 本组件版本：`1.11-r1`
-- 默认镜像：`hazx/hmengine-dns:backend-1.11-r1`
+- 本组件版本：`1.11-r2`
+- 默认镜像：`hazx/hmengine-dns:backend-1.11-r2`
 
 - Go 语言基线：1.24；镜像编译阶段使用基础发行版提供的 `golang-go`
 - DNS 协议库：`github.com/miekg/dns v1.1.68`
@@ -50,7 +50,7 @@ docker run -d \
     -v /path/to/hmengine-dns/data-backend:/var/lib/hmengine-dns \
     --network host \
     --restart unless-stopped \
-    hazx/hmengine-dns:backend-1.11-r1
+    hazx/hmengine-dns:backend-1.11-r2
 ```
 
 示例使用宿主机网络。跨主机部署时，使用可访问的后端 API 地址。启用高可用集群时，各后端的 Raft 端口也需互通。
@@ -161,16 +161,17 @@ Raft 使用 TLS 1.3 双向证书认证并加密传输，集群信任根由 `inte
 
 ```shell
 bash build.sh
-bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:backend-1.11-r1
+bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:backend-1.11-r2
 ```
 
 参数 | 功能 | 默认值
 ---|---|---
 `--base-image` / `BASE_IMAGE` | 编译和运行基础镜像 | `ubuntu:resolute-20261123`
 `--image-path` / `IMAGE_PATH` | 镜像路径 | `hazx/hmengine-dns`
-`--image-tag` / `IMAGE_TAG` | 组件与版本 tag | `backend-1.11-r1`
+`--image-tag` / `IMAGE_TAG` | 组件与版本 tag | `backend-1.11-r2`
 `--image` / `IMAGE_REF` | 完整镜像引用，拆分为路径与 tag | 按上述两项组合
-`--output` / `OUTPUT_DIR` | 镜像归档导出目录 | 本组件 `build.sh` 同级的 `output/`
+`--source-url` / `SOURCE_URL` | 本次构建的公开源码地址 | 空，按 Git 状态判断
+`--output` / `OUTPUT_DIR` | 镜像、源码及清单导出目录 | 本组件 `build.sh` 同级的 `output/`
 
 构建上下文仅包含本目录，其中排除 `output/`。构建入口继承打包节点已导出的大小写 HTTP 代理变量。基础镜像拉取使用 Docker daemon/BuildKit 的网络与代理配置。构建代理不自动写入运行镜像。
 
@@ -181,14 +182,32 @@ bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengi
 
 ```shell
 IMAGE_PATH=${IMAGE_PATH:-hazx/hmengine-dns}
-IMAGE_TAG=${IMAGE_TAG:-backend-1.11-r1}
+IMAGE_TAG=${IMAGE_TAG:-backend-1.11-r2}
 ```
 
 支持 `--image-path`、`--image-tag`，以及对应环境变量；也可使用 `--image` 或 `IMAGE_REF` 指定包含 tag 的完整镜像引用。命令行按出现顺序覆盖环境中的对应配置。
 
-tag 必须符合 `backend-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-backend-1.11-r1-<架构>.tar.gz`。
+tag 必须符合 `backend-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-backend-1.11-r2-<架构>.tar.gz`。
 
-默认版本保持 `1.11-r1`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-backend -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.11-r1"` 显式指定版本。
+默认版本保持 `1.11-r2`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-backend -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.11-r2"` 显式指定版本。
+
+## 源码归档与构建清单
+
+在 Linux 上使用 Bash、Docker BuildKit、GNU tar、gzip 和 GNU coreutils。`build.sh` 将 `.dockerignore` 中逐项列出的文件打包，以同一份快照构建镜像。新增源码或随附文件时，请同步维护清单。不要将真实配置、密钥或备份写入交付文件。
+
+每次构建在输出目录生成以下配套文件。
+
+- `hmengine-dns-backend-1.11-r2-<架构>.tar.gz` 为 Docker 镜像，可交给 `docker load`。
+- `hmengine-dns-backend-1.11-r2-source-<SHA256>.tar.gz` 为组件源码，解压后可在该目录运行 `bash build.sh`。
+- `hmengine-dns-backend-1.11-r2-<架构>-build.json` 记录镜像 ID、源码信息、构建时间和两份归档的 SHA-256。重新构建相同 tag 会更新镜像归档和清单，可按 `source_digest` 区分源码。
+
+`SOURCE_URL` 默认留空，也可在构建时指定用户可访问的 HTTP(S) 源码地址，命令行参数优先。该地址会公开显示，请使用固定版本的地址，不含账号、密码、查询参数或片段。
+
+```shell
+bash build.sh --source-url https://example.org/releases/backend-1.11-r2/source/
+```
+
+在官方仓库中构建时，脚本核对工作区、远端跟踪引用和快照内容。能确认提交且未指定地址时使用该提交的 GitHub 目录。独立目录或存在本地修改时仍可构建，无法确认的提交号留空。脚本不会上传文件。分发前请核对实际源码获取渠道及第三方材料，`source_digest` 仅校验本次生成的源码包。
 
 ## 构建依赖镜像
 
@@ -215,6 +234,18 @@ export https_proxy=http://proxy.example.com:3128
 export no_proxy=localhost,127.0.0.1,.internal.example
 bash build.sh
 ```
+
+# 离线查询
+
+```shell
+docker run --rm hazx/hmengine-dns:backend-1.11-r2 -about
+```
+
+用 `-version` 仅查看版本，`-build-info` 输出构建信息 JSON，`-license` 输出许可正文，`-notices` 输出第三方声明和许可材料，`-source` 查看源码获取方式。以上命令均支持双连字符，无需配置文件，不启动服务。
+
+镜像内的 `/usr/share/doc/hmengine-dns/` 包含 [版权信息](COPYRIGHT)、[授权说明](LICENSING.md)、`LICENSE`、第三方声明、`licenses/` 和 `BUILD-INFO.json`，无需挂载。
+
+`io.hmengine.dns.project-license` 标明项目原创部分的许可。`org.opencontainers.image.licenses` 汇总应用及所用 Go 模块的主要许可。文件级附加条款、例外和基础系统包的许可见各自声明。
 
 # 验证方法
 

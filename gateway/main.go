@@ -528,6 +528,8 @@ func (g *Gateway) forwardSnapshot() map[string]any {
 func (g *Gateway) Handler() http.Handler {
 	mux := http.NewServeMux()
 	wrap := platform.NewAuth(g.Config.InternalPassword, g.Config.HTTP.AllowedCIDRs).Wrap
+	mux.HandleFunc("GET /api/about", wrap(aboutHTTP))
+	mux.HandleFunc("GET /api/notices", wrap(noticesHTTP))
 	mux.HandleFunc("GET /api/status", wrap(func(w http.ResponseWriter, r *http.Request) {
 		status := g.Cache.stats()
 		status["name"] = g.Config.Name
@@ -581,6 +583,9 @@ func main() {
 		fmt.Printf("HMengine-DNS gateway %s\n", Version)
 		return
 	}
+	if infoCommand() {
+		return
+	}
 	c := Config{
 		Listen: "0.0.0.0:53", Prefetch: 5 * time.Second,
 		HTTP: platform.HTTPConfig{Listen: "0.0.0.0:8054", AllowedCIDRs: []string{"127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "::1/128", "fc00::/7"}},
@@ -608,6 +613,7 @@ func main() {
 		go func() { errs <- s.ListenAndServe() }()
 	}
 	log.Printf("网关 %s 已启动，版本 %s", c.Name, Version)
+	logLicense()
 	select {
 	case <-ctx.Done():
 	case e := <-errs:
