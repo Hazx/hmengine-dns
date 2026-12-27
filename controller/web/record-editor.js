@@ -186,10 +186,9 @@ const recordEditor = (() => {
   }
 
   // 类型、解析值与常用记录引用必须共同选择，防止合并出类型错误或隐式改绑的记录。
-  function mergePlan(before, latest, draft) {
-    const values = ["type","value","common_record_id"];
-    const groups = domainFields.filter(([k]) => !values.includes(k)).map(([key,label]) => ({label, keys:[key]}));
-    groups.splice(1,0,{label:"类型、记录值及关联", keys:values});
+  function mergePlan(before, latest, draft, fields = domainFields, values = ["type","value","common_record_id"]) {
+    const groups = fields.filter(([k]) => !values.includes(k)).map(([key,label]) => ({label, keys:[key]}));
+    groups.splice(1,0,{label:values.includes("common_record_id") ? "类型、记录值及关联" : "类型及记录值", keys:values});
     const original = {disabled:false, force_resolve:false, expires_at:0};
     const get = (record,key) => record[key] ?? original[key] ?? "";
     const rows = [];
@@ -204,12 +203,12 @@ const recordEditor = (() => {
     return rows;
   }
 
-  function mergeDialog(plan, original, latest, draft, apply) {
+  function mergeDialog(plan, original, latest, draft, apply, describeField = domainText) {
     const dialog = recordModal("记录已被其他管理员修改", true);
     dialog.append(el("p","请核对发生变化的字段。双方修改了同一项时，请明确选择保留的内容。应用后仍需检查并保存。","help"));
     const merged = {...latest};
     const rows = plan.map(row => {
-      const describe = record => row.keys.map(k => domainText(record,k)).join(" · ");
+      const describe = record => row.keys.map(k => describeField(record,k)).join(" · ");
       const select = el("select");
       select.setAttribute("aria-label",row.label+"采用");
       if (row.conflict) select.add(new Option("请选择",""));
@@ -278,7 +277,7 @@ const recordEditor = (() => {
     return draft;
   }
 
-  return function openDomainEditor(initial,copy = false) {
+  function openDomainEditor(initial,copy = false) {
     const editor = $("#editor"), form = $("#edit-form");
     const submit = $('button[type="submit"]',form);
     const target = managementKey;
@@ -513,5 +512,6 @@ const recordEditor = (() => {
       return () => form.reportValidity() && save(false);
     }
     render(initial,initialRecord(initial,copy));
-  };
+  }
+  return Object.assign(openDomainEditor,{valueControl,mergePlan,mergeDialog});
 })();

@@ -115,8 +115,12 @@
 !web/events.js
 !web/forms.js
 !web/index.html
+!web/library-impact.css
+!web/library-impact.js
 !web/library-links.css
 !web/library-links.js
+!web/library-tools.css
+!web/library-tools.js
 !web/library.css
 !web/library.js
 !web/login.js

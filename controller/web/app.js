@@ -488,6 +488,10 @@ async function refresh({background = false, force = false} = {}) {
         state = next;
       } catch (err) {
         if (!valid()) return;
+        if (activePage === "common_records" && commonList.search && err.status === 400) {
+          state = {queryError:err.message};
+          return render();
+        }
         managementReadOnly = true; managementReason = err.message;
         if (activePage === "records" && recordList.search) {
           domainQueryFailure(err);
@@ -533,6 +537,7 @@ function markUpdated() {
   $("#updated").textContent = "更新于 " + beijingClock.format(new Date());
 }
 function navigate(id) {
+  libraryNavigation(id);
   page = id;
   refresh().catch(err => notice(err.message));
 }
@@ -768,6 +773,7 @@ function recordSortHeader(column, change, recordSort) {
   return header;
 }
 function resetRecordView() {
+  libraryNavigation("reset");
   commonList.filters = {};
   commonList.revision = undefined;
   recordList.filters = {};
@@ -781,7 +787,7 @@ function resetRecordView() {
 function recordPager(draw, list) {
   const pager = el("div", undefined, "record-pager");
   pager.setAttribute("role", "navigation");
-  const labels = {links:"关联域名", changes:"变更预览",events:"全部事件", backups:"备份文件", blocks:"域名屏蔽", common_records:"常用记录", picker:"常用记录选择", references:"关联域名", recycle:"回收站", selected:"已选记录"};
+  const labels = {links:"关联域名", changes:"变更预览",events:"全部事件", backups:"备份文件", blocks:"域名屏蔽", common_records:"常用记录", picker:"常用记录选择", references:"关联域名", recycle:"回收站", common_bin:"常用记录回收站", candidates:"可关联域名", selected:"已选记录"};
   pager.setAttribute("aria-label", (labels[list.key] || "域名记录") + "分页");
 
   const selectAll = el("input", undefined, "record-selection");
@@ -1315,6 +1321,7 @@ function diagnose() {
   diagnosisDraft = null;
   const p = panel("解析诊断"),
     f = el("form", undefined, "inline-form");
+  appendLibraryReturn(p);
   f.append(
     nodeSelect(draft?.node || ""),
     field("域名", "name", draft?.name || ""),
@@ -1564,7 +1571,7 @@ function backupChanges(changes, target) {
   contents.append(
     el("strong", `变更预览 · ${changes.length} 项`),
     list,
-    el("p", `确认后将用备份覆盖「${managementGroups.find(group => group.members.includes(target))?.label || target}」的公共配置、域名记录、常用记录及其关联、屏蔽规则、回收站及保留期限。备份不含回收站数据时会清空现有回收站，未指定期限时使用 30 天。`, "backup-help"),
+    el("p", `确认后将用备份覆盖「${managementGroups.find(group => group.members.includes(target))?.label || target}」的公共配置、域名记录、常用记录及其关联、屏蔽规则、两个回收站及各自保留期限。备份缺少某个回收站时会清空其中现有数据，未指定期限时使用 30 天。`, "backup-help"),
   );
   return contents;
 }

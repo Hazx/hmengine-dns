@@ -14,6 +14,7 @@ import (
 	"golang.org/x/text/collate"
 	"golang.org/x/text/language"
 	"hmengine-dns/backend/internal/model"
+	"hmengine-dns/backend/internal/resolver"
 )
 
 type libraryFilter struct {
@@ -22,15 +23,21 @@ type libraryFilter struct {
 	MinRefs, MaxRefs *int
 }
 type libraryQuery struct {
-	Mode, ID, Type, Exclude string
-	Search, Sort, Direction string
-	Expected                uint64
-	Filter                  libraryFilter
-	Page, Size              int
-	IDs, Recent             []string
+	Latest                           bool   `json:"latest,omitempty"`
+	SameValue                        string `json:"same_value,omitempty"`
+	DomainID                         string `json:"domain_id,omitempty"`
+	Actor, Fingerprint, Scope, Event string
+	Before                           bool
+	Mode, ID, Type, Exclude          string
+	Search, Sort, Direction          string
+	Expected                         uint64
+	Filter                           libraryFilter
+	Page, Size                       int
+	IDs, Recent                      []string
 }
 
 type libraryRow struct {
+	Stats map[string]int `json:"stats,omitempty"`
 	*model.CommonRecord
 	References int  `json:"references"`
 	Duplicate  bool `json:"duplicate"`
@@ -38,6 +45,7 @@ type libraryRow struct {
 
 // 每次发布的业务快照不可变。索引只在管理查询时按需更新，DNS 请求不持有此锁。
 type commonIndex struct {
+	keys     map[string]string
 	snapshot *model.State
 	entries  map[string]*libraryRow
 	links    map[string][]*model.Record
@@ -53,6 +61,7 @@ func (b *Backend) libraryIndex(s *model.State) *commonIndex {
 	}
 	idx := &commonIndex{snapshot: s, entries: make(map[string]*libraryRow, len(s.CommonRecords)), links: map[string][]*model.Record{}, domains: map[string][]string{},
 		stats: map[string]int{"enabled": 0, "disabled": 0, "unlinked": 0, "references": 0}}
+	idx.keys = map[string]string{}
 	for i := range s.Records {
 		r := &s.Records[i]
 		if id := r.CommonRecordID; id != "" {
@@ -75,6 +84,7 @@ func (b *Backend) libraryIndex(s *model.State) *commonIndex {
 			idx.stats["unlinked"]++
 		}
 		key := model.CommonValueKey(*c)
+		idx.keys[c.ID] = key
 		if other := first[key]; other != nil && key != "" {
 			row.Duplicate = true
 			other.Duplicate = true
@@ -205,11 +215,21 @@ func (idx *commonIndex) matcher(q libraryQuery) (func(*libraryRow) bool, error) 
 	if (f.MinRefs != nil && *f.MinRefs < 0) || (f.MaxRefs != nil && *f.MaxRefs < 0) || (f.MinRefs != nil && f.MaxRefs != nil && *f.MinRefs > *f.MaxRefs) {
 		return nil, errors.New("关联数量范围无效")
 	}
+	var same string
+	if q.SameValue != "" {
+		same = idx.keys[q.SameValue]
+		if same == "" {
+			return nil, errors.New("同值比较的来源已失效")
+		}
+	}
 	var reverse map[string]bool
 	if prefix == "domain" {
 		reverse = recordSelection(idx.domains[model.Name(term)])
 	}
 	return func(c *libraryRow) bool {
+		if same != "" && idx.keys[c.ID] != same {
+			return false
+		}
 		if f.MinRefs != nil && c.References < *f.MinRefs || f.MaxRefs != nil && c.References > *f.MaxRefs || f.Duplicate != nil && *f.Duplicate != c.Duplicate {
 			return false
 		}
@@ -234,53 +254,57 @@ func (b *Backend) queryLibrary(ctx context.Context, s *model.State, q libraryQue
 	idx := b.libraryIndex(s)
 	out := map[string]any{"revision": s.Revision, "total": len(s.CommonRecords), "stats": idx.stats}
 	now := time.Now().Unix()
+	out["now"] = now
+	if (q.Mode == "link_export" || q.Mode == "export") && !slices.Contains([]string{"", "all", "filtered", "selected"}, q.Scope) {
+		return nil, errors.New("无效的导出范围")
+	}
+	selected := recordSelection(q.IDs)
 	switch q.Mode {
-	case "detail", "history", "links", "link_ids", "link_export", "link_options":
-		row := idx.entries[q.ID]
-		if row == nil {
-			return nil, errors.New("常用记录已不存在，请刷新列表")
+	case "recycle":
+		return queryCommonRecycle(*s, q, now)
+	case "history", "history_detail":
+		if q.ID == "" {
+			return nil, errors.New("请选择常用记录")
 		}
-		out["record"] = row
-		if q.Mode == "history" {
+		if row := idx.entries[q.ID]; row != nil {
+			out["record"] = row
+		}
+		if q.Mode == "history_detail" {
+			detail, err := b.Store.CommonHistoryDetail(ctx, q.ID, q.Event, *s, q.Before)
+			if err != nil {
+				return nil, err
+			}
+			out["detail"] = detail
+		} else {
 			history, err := b.Store.CommonHistory(ctx, q.ID, q.Page)
 			if err != nil {
 				return nil, err
 			}
 			out["history"] = history
+		}
+		return out, nil
+	case "candidates", "candidate_ids":
+		return idx.candidates(q, now)
+	case "detail", "links", "link_ids", "link_export", "link_options", "link_selection", "relations":
+		row := idx.entries[q.ID]
+		if row == nil {
+			return nil, errors.New("常用记录已不存在，请刷新列表")
+		}
+		out["record"] = row
+		if q.Mode == "relations" {
+			out["relations"] = resolver.CommonRelations(*s, q.ID, now)
 			return out, nil
 		}
 		return out, idx.queryLinks(out, q, now)
 	case "selection", "export":
-		selected := recordSelection(q.IDs)
-		if q.Mode == "selection" && len(selected) == 0 {
+		if len(selected) == 0 && (q.Mode == "selection" || q.Scope == "selected") {
 			return nil, errors.New("请选择常用记录")
 		}
-		rows := []*libraryRow{}
-		items := []*model.CommonRecord{}
-		for i := range s.CommonRecords {
-			v := &s.CommonRecords[i]
-			if len(selected) > 0 && !selected[v.ID] {
-				continue
-			}
-			if q.Mode == "selection" {
-				rows = append(rows, idx.entries[v.ID])
-			} else {
-				items = append(items, v)
-			}
-		}
-		if len(selected) > 0 && len(selected) != len(rows)+len(items) {
-			return nil, errors.New("选择的常用记录已变化，请刷新后重试")
-		}
-		if q.Mode == "selection" {
-			out["common_records"] = rows
-		} else {
-			out["common_records"] = items
-		}
-		return out, nil
 	case "", "ids", "picker", "options":
 	default:
 		return nil, errors.New("常用记录查询方式无效")
 	}
+	outside := []string{}
 	match, err := idx.matcher(q)
 	if err != nil {
 		return nil, err
@@ -299,11 +323,23 @@ func (b *Backend) queryLibrary(ctx context.Context, s *model.State, q libraryQue
 		if q.Mode == "picker" || q.Mode == "options" {
 			fac.add(row.Owner, row.Project, row.CreatedBy)
 		}
-		if q.Mode != "options" && match(row) {
+		if q.Mode == "options" {
+			continue
+		}
+		matches := match(row)
+		if selected[row.ID] && !matches {
+			outside = append(outside, row.ID)
+		}
+		if (q.Mode == "selection" || q.Mode == "export") && len(selected) > 0 {
+			matches = selected[row.ID]
+		}
+		if matches {
 			rows = append(rows, row)
 		}
 	}
 	out["total"] = n
+	slices.Sort(outside)
+	out["outside"] = outside
 	if q.Mode == "options" || q.Mode == "picker" {
 		fac.put(out)
 	}
@@ -337,46 +373,102 @@ func (b *Backend) queryLibrary(ctx context.Context, s *model.State, q libraryQue
 		return nil, err
 	}
 	q.sortRows(rows)
+	if q.Mode == "selection" || q.Mode == "export" {
+		if len(selected) > 0 && len(rows) != len(selected) {
+			return nil, errors.New("选择的常用记录已变化，请刷新后重试")
+		}
+		if q.Mode == "export" {
+			items := make([]*model.CommonRecord, len(rows))
+			for i, r := range rows {
+				items[i] = r.CommonRecord
+			}
+			out["common_records"] = items
+		} else {
+			out["common_records"] = rows
+		}
+		return out, nil
+	}
 	page, start, end := q.bounds(len(rows))
-	out["page"], out["matched"], out["common_records"] = page, len(rows), rows[start:end]
+	visible := rows[start:end]
+	if q.Mode == "" {
+		recycled := idx.recycledCounts(now)
+		for i, entry := range visible {
+			item := *entry
+			item.Stats = idx.linkStats(entry.ID, now, recycled[entry.ID])
+			visible[i] = &item
+		}
+	}
+	out["page"], out["matched"], out["common_records"] = page, len(rows), visible
 	return out, nil
+}
+
+func (idx *commonIndex) recycledCounts(now int64) map[string]int {
+	result := map[string]int{}
+	cutoff := now - int64(idx.snapshot.RecordRetention())*daySeconds
+	for _, r := range idx.snapshot.RecycleBin {
+		if r.DeletedAt > cutoff && r.Record.CommonRecordID != "" {
+			result[r.Record.CommonRecordID]++
+		}
+	}
+	return result
+}
+
+func (idx *commonIndex) linkStats(id string, now int64, recycled int) map[string]int {
+	stats := map[string]int{"enabled": 0, "disabled": 0, "expired": 0, "soon": 0, "recycled": recycled}
+	projects, views := map[string]bool{}, map[string]bool{}
+	for _, r := range idx.links[id] {
+		status := recordStatus(*r, now)
+		stats[status]++
+		if status == "soon" {
+			stats["enabled"]++
+		}
+		if r.Project != "" {
+			projects[r.Project] = true
+		}
+		views[r.View] = true
+	}
+	stats["views"], stats["projects"] = len(views), len(projects)
+	return stats
 }
 
 func (idx *commonIndex) queryLinks(out map[string]any, q libraryQuery, now int64) error {
 	all := idx.links[q.ID]
-	stats := map[string]int{"enabled": 0, "disabled": 0, "expired": 0}
-	out["total"], out["stats"] = len(all), stats
+	out["total"] = len(all)
+	out["stats"] = idx.linkStats(q.ID, now, idx.recycledCounts(now)[q.ID])
+	if q.Mode == "detail" {
+		return nil
+	}
 	match, err := recordMatcher(q.Search)
 	if err != nil {
 		return err
 	}
 	selected := recordSelection(q.IDs)
+	chosen := q.Mode == "link_export" || q.Mode == "link_selection"
+	if chosen && len(selected) == 0 && (q.Mode == "link_selection" || q.Scope == "selected") {
+		return errors.New("请选择关联域名")
+	}
 	fac := newFacets()
+	outside := []string{}
 	rows := make([]*model.Record, 0, len(all))
 	for _, v := range all {
-		status := recordStatus(*v, now)
-		if status == "soon" {
-			stats["enabled"]++
-		} else {
-			stats[status]++
-		}
-		switch q.Mode {
-		case "detail":
-			continue
-		case "link_options":
+		if q.Mode == "link_options" {
 			fac.add(v.Owner, v.Project, v.CreatedBy)
-		case "link_export":
-			if len(selected) > 0 && !selected[v.ID] || len(selected) == 0 && !(q.Filter.matches(*v, status) && match(*v)) {
-				continue
-			}
-			copy := *v
-			copy.CommonRecordID = ""
-			rows = append(rows, &copy)
-		default:
-			if q.Filter.matches(*v, status) && match(*v) {
-				rows = append(rows, v)
-			}
+			continue
 		}
+		matches := q.Filter.matches(*v, recordStatus(*v, now)) && match(*v)
+		if selected[v.ID] && !matches {
+			outside = append(outside, v.ID)
+		}
+		if chosen && len(selected) > 0 {
+			matches = selected[v.ID]
+		}
+		if matches {
+			rows = append(rows, v)
+		}
+	}
+	out["outside"] = outside
+	if chosen && len(selected) > 0 && len(rows) != len(selected) {
+		return errors.New("关联范围已变化，请重新选择")
 	}
 	switch q.Mode {
 	case "link_options":
@@ -392,9 +484,14 @@ func (idx *commonIndex) queryLinks(out map[string]any, q libraryQuery, now int64
 			ids[i] = v.ID
 		}
 		out["ids"] = ids
-	case "link_export":
-		if len(selected) > 0 && len(rows) != len(selected) {
-			return errors.New("关联范围已变化，请重新选择")
+	case "link_export", "link_selection":
+		sortPage(rows, q.Sort, q.Direction, now)
+		if q.Mode == "link_export" {
+			for i, r := range rows {
+				v := *r
+				v.CommonRecordID = ""
+				rows[i] = &v
+			}
 		}
 		out["records"] = rows
 	}

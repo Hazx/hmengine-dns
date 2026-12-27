@@ -32,6 +32,7 @@ type recordFilter struct {
 	CreatedFrom, CreatedTo, UpdatedFrom, UpdatedTo, ExpiresFrom, ExpiresTo int64
 }
 type recordRequest struct {
+	CommonAction                  string  `json:"common_action,omitempty"`
 	RestoreView                   *string `json:"restore_view,omitempty"`
 	Mode, Search, Sort, Direction string
 	Event                         string

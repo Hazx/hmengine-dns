@@ -44,7 +44,17 @@ func recyclePage(w http.ResponseWriter, s model.State, q recordRequest, now int6
 	}
 	page := max(1, min(q.Page, (len(rows)+q.Size-1)/q.Size))
 	start := (page - 1) * q.Size
-	platform.JSON(w, 200, map[string]any{"revision": s.Revision, "now": now, "page": page, "total": len(rows), "retention_days": days, "rows": rows[start:min(start+q.Size, len(rows))], "views": s.Views})
+	type recycleRow struct {
+		model.DeletedRecord
+		Common *recoverableCommon `json:"common,omitempty"`
+	}
+	items := rows[start:min(start+q.Size, len(rows))]
+	indexed := indexRecovery(&s, now)
+	results := make([]recycleRow, len(items))
+	for i, item := range items {
+		results[i] = recycleRow{item, indexed.options(item.Record)}
+	}
+	platform.JSON(w, 200, map[string]any{"revision": s.Revision, "now": now, "page": page, "total": len(rows), "retention_days": days, "rows": results, "views": s.Views})
 	return nil
 }
 
@@ -99,25 +109,11 @@ func restoreDeleted(s *model.State, q recordRequest, p *recordPreview, now int64
 			return errors.New("原记录已到期，请指定未来的到期时间或选择永久有效")
 		}
 		if rec.CommonRecordID != "" {
-			if q.Detached {
-				rec.CommonRecordID = ""
-				p.Warnings = append(p.Warnings, "使用删除时的记录值恢复，不再关联常用记录。")
-			} else {
-				found := false
-				for _, entry := range s.CommonRecords {
-					if entry.ID == rec.CommonRecordID && !entry.Disabled && entry.Type == rec.Type {
-						found = true
-						if entry.Value != rec.Value {
-							p.Warnings = append(p.Warnings, fmt.Sprintf("常用记录已变更，恢复时将使用当前值 %s（原值 %s）。", entry.Value, rec.Value))
-							rec.Value = entry.Value
-						}
-						break
-					}
-				}
-				if !found {
-					return errors.New("原常用记录已停用、删除或更改类型，请解除关联后恢复")
-				}
+			if err := recoverLink(s, &rec, q, p, now); err != nil {
+				return err
 			}
+		} else if q.CommonAction != "" {
+			return errors.New("该域名没有历史常用记录关联")
 		}
 		s.RecycleBin = slices.Delete(s.RecycleBin, i, i+1)
 		s.Records = append(s.Records, rec)
@@ -138,14 +134,17 @@ func (b *Backend) sweepRecycleBin(ctx context.Context) {
 			timer.Reset(time.Hour)
 		}
 		old := b.Store.State.Load()
-		if old == nil || len(old.RecycleBin) == 0 {
+		if old == nil || (len(old.RecycleBin) == 0 && len(old.CommonRecycleBin) == 0) {
 			continue
 		}
 		if primary, _ := b.leader(); primary != b.Config.Name {
 			continue
 		}
 		now := time.Now().Unix()
-		if !slices.ContainsFunc(old.RecycleBin, func(v model.DeletedRecord) bool { return v.DeletedAt <= now-int64(old.RecordRetention())*daySeconds }) {
+		if !slices.ContainsFunc(old.RecycleBin, func(v model.DeletedRecord) bool { return v.DeletedAt <= now-int64(old.RecordRetention())*daySeconds }) &&
+			!slices.ContainsFunc(old.CommonRecycleBin, func(v model.DeletedCommonRecord) bool {
+				return v.DeletedAt <= now-int64(old.CommonRetention())*daySeconds
+			}) {
 			continue
 		}
 		var next model.State
@@ -154,7 +153,7 @@ func (b *Backend) sweepRecycleBin(ctx context.Context) {
 			log.Print("回收站快照读取失败")
 			continue
 		}
-		if purgeOld(&next, now) == 0 {
+		if purgeOld(&next, now)+purgeCommonOld(&next, now) == 0 {
 			continue
 		}
 		code, _ := b.commitCommand(ctx, store.Command{

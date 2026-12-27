@@ -530,7 +530,8 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		http.Error(w, "权限不足", 403)
 		return
 	}
-	if path == "/api/records/query" {
+	recordQuery := path == "/api/records/query" || path == "/api/common_records/query"
+	if recordQuery {
 		var query struct{ Mode string }
 		if err := json.Unmarshal(body, &query); err != nil {
 			platform.Error(w, 400, err)
@@ -538,7 +539,7 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		}
 		// 导出、回收站和写入结果核对仅开放给管理员。操作结果必须向主节点查询。
 		switch query.Mode {
-		case "export", "recycle", "result", "selection", "ids":
+		case "export", "recycle", "result", "selection", "ids", "link_ids", "link_selection", "link_export", "candidate_ids", "candidates":
 			if !platform.Can(s.Role, "write") {
 				http.Error(w, "权限不足", 403)
 				return
@@ -562,7 +563,7 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		}
 		body, _ = json.Marshal(cmd)
 	}
-	if path == "/api/records/query" || path == "/api/control" || path == "/api/backup/restore" || path == "/api/ha/switch" || path == "/api/records/apply" || path == "/api/records/preview" || path == "/api/common_records/apply" || path == "/api/common_records/preview" {
+	if recordQuery || path == "/api/control" || path == "/api/backup/restore" || path == "/api/ha/switch" || path == "/api/records/apply" || path == "/api/records/preview" || path == "/api/common_records/apply" || path == "/api/common_records/preview" {
 		var obj map[string]json.RawMessage
 		if e := json.Unmarshal(body, &obj); e != nil || obj == nil {
 			if e == nil {
@@ -571,7 +572,7 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 			platform.Error(w, 400, e)
 			return
 		}
-		if path == "/api/records/query" {
+		if recordQuery {
 			for key := range obj {
 				if key != "mode" && key != "Mode" && strings.EqualFold(key, "mode") {
 					http.Error(w, "无效的查询字段", 400)

@@ -178,6 +178,7 @@ function domainRecords() {
   toolbar.prepend(heading);
   const rows=el("div",undefined,"record-table");
   const pager=recordPager(()=>load(),list);
+  appendLibraryReturn(panelEl);
   panelEl.append(selection,rows,pager.element);
   $("#content").append(panelEl);
 
@@ -528,6 +529,9 @@ async function domainDetails(id){
   });
   tabs.append(info,relations,history);
   const actions=el("div",undefined,"dialog-actions");
+  if (businessEditable() && !r.common_record_id) {
+    actions.append(button("创建常用记录",()=>commonFromDomain(r,dialog,data.revision)));
+  }
   actions.append(button("解析诊断",()=>{
     const view=data.views?.find(v=>v.name===r.view);
     diagnosisDraft={...r,node:managementGroups.find(g=>g.key===managementKey)?.read_node||current,source:view?.cidrs?.[0]?.split("/")[0]||""};
@@ -638,7 +642,7 @@ async function planRecordChange(change,{revision=state.revision,parent,direct=fa
     requireBusinessWrite();
     pending=true;
     try{
-      await submitDomainChange(command,preview,signal);
+      await submitRecordCommand(command,preview,signal,recordCall,recordQuery);
       if(signal.aborted)return;
       if (["create","edit"].includes(change.action) && change.record?.common_record_id) {
         rememberLibraryUse(change.record.type,change.record.common_record_id);

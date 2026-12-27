@@ -244,7 +244,18 @@ func commandHash(c Command) string {
 		CommonTarget string `json:",omitempty"`
 	}{c.Actor, c.Expected, c.State, c.Restore, c.CommonAction, c.CommonTarget})
 }
-func applyCommonHistory(state *model.State, previous []model.CommonRecord, actor string, at int64) {
+func applyCommonHistory(state, prior *model.State, actor string, at int64) {
+	previous := prior.CommonRecords
+	var recovered map[string]model.CommonRecord
+	if len(state.CommonRecycleBin) < len(prior.CommonRecycleBin) {
+		recovered = make(map[string]model.CommonRecord, len(prior.CommonRecycleBin))
+		for _, item := range prior.CommonRecycleBin {
+			recovered[item.Record.ID] = item.Record
+		}
+		for _, item := range state.CommonRecycleBin {
+			delete(recovered, item.Record.ID)
+		}
+	}
 	state.CommonRecords = slices.Clone(state.CommonRecords)
 	oldByID := make(map[string]model.CommonRecord, len(previous))
 	for _, c := range previous {
@@ -255,6 +266,9 @@ func applyCommonHistory(state *model.State, previous []model.CommonRecord, actor
 		old, ok := oldByID[c.ID]
 		if !ok {
 			c.CreatedBy, c.CreatedAt, c.UpdatedAt = actor, at, at
+			if snapshot, ok := recovered[c.ID]; ok {
+				c.CreatedBy, c.CreatedAt, c.UpdatedAt = snapshot.CreatedBy, snapshot.CreatedAt, max(at, snapshot.UpdatedAt)
+			}
 			continue
 		}
 		c.CreatedBy, c.CreatedAt, c.UpdatedAt = old.CreatedBy, old.CreatedAt, old.UpdatedAt

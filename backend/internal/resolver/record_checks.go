@@ -11,6 +11,14 @@ import (
 	"hmengine-dns/backend/internal/model"
 )
 
+// CNAMEConflict 记录候选快照中的全部循环成员，便于批量调整时一次定位不同域名。
+type CNAMEConflict struct {
+	reason  string
+	Records []model.Record
+}
+
+func (e *CNAMEConflict) Error() string { return e.reason }
+
 // 仅在管理预览和提交时构造候选索引，复用实际查询的视图回退及最近祖先通配匹配。
 func CheckRecords(s model.State, changed map[string]bool, now int64) ([]string, error) {
 	idx := Index{names: map[string]bool{}, records: map[string][]entry{}}
@@ -64,6 +72,8 @@ func CheckRecords(s model.State, changed map[string]bool, now int64) ([]string, 
 			}
 		}
 	}
+	cycles := &CNAMEConflict{}
+	members := map[dns.RR]bool{}
 	for _, view := range views {
 		done := map[string]bool{}
 		for _, r := range aliases {
@@ -74,7 +84,20 @@ func CheckRecords(s model.State, changed map[string]bool, now int64) ([]string, 
 			name := r.Name
 			for !done[name] {
 				if seen[name] {
-					return nil, fmt.Errorf("CNAME 存在循环引用：%s（视图 %s）", name, displayView(view))
+					if cycles.reason == "" {
+						cycles.reason = fmt.Sprintf("CNAME 存在循环引用：%s（视图 %s）", name, displayView(view))
+					}
+					// 仅从首次重复点起标记环内记录，不包括环外引用方。
+					current := name
+					for {
+						chain, _ := idx.lookup(view, current)
+						members[chain[0].rr] = true
+						current = model.Name(chain[0].rr.(*dns.CNAME).Target)
+						if current == name {
+							break
+						}
+					}
+					break
 				}
 				seen[name] = true
 				matches, _ := idx.lookup(view, name)
@@ -91,6 +114,14 @@ func CheckRecords(s model.State, changed map[string]bool, now int64) ([]string, 
 				done[n] = true
 			}
 		}
+	}
+	if cycles.reason != "" {
+		for _, r := range aliases {
+			if members[idx.records[r.View+"/"+r.Name][0].rr] {
+				cycles.Records = append(cycles.Records, r)
+			}
+		}
+		return nil, cycles
 	}
 	warnings := []string{}
 	reported := map[string]bool{}

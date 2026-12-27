@@ -43,6 +43,9 @@ func commonPlanFixture(t *testing.T) model.State {
 // 检查预览、提交重算及错误路径都不污染已发布的只读快照。
 func previewCommon(t *testing.T, s model.State, q commonRequest) (model.State, commonPreview) {
 	t.Helper()
+	if q.Actor == "" {
+		q.Actor = "admin"
+	}
 	before := model.Hash(s)
 	next, p, err := commonPlan(s, q, 100)
 	if err != nil || p.Blocked || p.Changed <= 0 || p.Token == "" {
@@ -50,7 +53,7 @@ func previewCommon(t *testing.T, s model.State, q commonRequest) (model.State, c
 	}
 	q.Token = p.Token
 	repeated, p2, err := commonPlan(s, q, 101)
-	if err != nil || p.Token != p2.Token || model.Hash(next) != model.Hash(repeated) || before != model.Hash(s) {
+	if err != nil || p.Token != p2.Token || commonTokenState(s, next, q.Action) != commonTokenState(s, repeated, q.Action) || before != model.Hash(s) {
 		t.Fatal("预览和提交不一致", err, p, p2)
 	}
 	return next, p

@@ -75,3 +75,36 @@ func TestCommonNameCompatibility(t *testing.T) {
 		}
 	}
 }
+
+func TestCommonSensitiveQueryModes(t *testing.T) {
+	server := httptest.NewServer(platform.NewAuth("secret-backend-token-12345678", nil).Wrap(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/status" {
+			platform.JSON(w, 200, map[string]any{"name": "backend-1", "mode": "standalone", "master": "backend-1"})
+			return
+		}
+		var req struct{ Actor string }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Actor != "user" {
+			t.Errorf("身份未由会话提供 %v", err)
+		}
+		platform.JSON(w, 200, map[string]bool{"ok": true})
+	}))
+	defer server.Close()
+	for _, role := range []string{"admin", "operator", "readonly"} {
+		h := controller(t, role, server.URL).Handler()
+		for _, mode := range []string{"export", "link_export", "selection", "ids", "link_ids", "link_selection", "candidates", "candidate_ids", "result", "recycle", "detail", "history", "relations", "links"} {
+			want := 200
+			if role != "admin" && mode != "detail" && mode != "history" && mode != "relations" && mode != "links" {
+				want = 403
+			}
+			body, _ := json.Marshal(map[string]string{"mode": mode, "Actor": "other"})
+			r := httptest.NewRequest("POST", "/api/node?node=backend-1&scope=management&path=/api/common_records/query", strings.NewReader(string(body)))
+			r.Header.Set("Content-Type", "application/json")
+			r.AddCookie(&http.Cookie{Name: "hm_dns", Value: "test"})
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != want {
+				t.Fatalf("%s %s HTTP %d want %d", role, mode, w.Code, want)
+			}
+		}
+	}
+}

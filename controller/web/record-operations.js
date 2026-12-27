@@ -93,7 +93,7 @@ function showRecycleBin() {
           const seconds=item.deleted_at+data.retention_days*86400-data.now;
           const remaining=seconds>=86400?Math.floor(seconds/86400)+" 天":seconds>=3600?Math.floor(seconds/3600)+" 小时":"不足 1 小时";
           return [r.name,r.view||"默认",r.type,r.value,item.deleted_by,recordTime(item.deleted_at),
-            remaining,button("恢复",()=>restore(r))];
+            remaining,button("恢复",()=>restore(r,item.common))];
         });
         body.replaceChildren(table(["域名","视图","类型","记录值","删除人","删除时间","剩余保留","操作"],rows));
         body.inert=false;save.disabled=!businessEditable();
@@ -106,7 +106,7 @@ function showRecycleBin() {
       }
     },delay);
   }
-  function restore(record){
+  function restore(record,common){
     const form=el("form",undefined,"form-grid record-restore");
     const missing=record.view && !(data.views||[]).some(v=>v.name===record.view);
     const views=recordViewField(data.views,record.view);
@@ -121,16 +121,29 @@ function showRecycleBin() {
     action.append(button("返回列表",()=>{form.remove();pane.hidden=false;}),preview);
     form.append(el("strong",record.name+" · "+record.type+" · "+record.value,"full"),views,expiry);
     if(record.common_record_id){
-      const label=el("label",undefined,"full record-unlink");
-      const box=el("input");box.type="checkbox";box.name="detach";
-      label.append(box,"解除常用记录关联，使用删除时的记录值");form.append(label);
+      const choices=[];
+      const status=common?.status;
+      const current=common?.current, dest=common?.target;
+      if(status==="active")choices.push(["","保留原关联 · "+commonIdentity(current)]);
+      if(status==="disabled")choices.push(["enable","启用原常用记录并关联 · "+commonIdentity(current)]);
+      if(status==="merged"&&dest&&!dest.disabled&&dest.type===record.type)choices.push(["target","关联到合并保留项 · "+commonIdentity(dest)]);
+      if(["deleted","merged"].includes(status))choices.push(["restore","同时恢复并启用原常用记录 · "+commonIdentity(common.deleted)]);
+      choices.push(["detach","解除关联 · 保留删除时的值 "+record.value]);
+      if(choices.length>1 && status!=="active") choices.unshift(["choose","请选择原关联的处理方式"]);
+      const pick=recordSelect("常用记录关联","linkMode",choices);
+      pick.classList.add("full");
+      form.append(pick);
+      if(status==="missing"||status==="incompatible")form.append(el("p","原常用记录已清理或类型不匹配，只能使用原值独立恢复。","help full"));
     }
     form.append(action);
     form.onsubmit=async event=>{
       event.preventDefault();
       if(select.selectedIndex<0)return notice("请选择有效的解析视图。");
       const values=new FormData(form);
-      const change={action:"recover",ids:[record.id],restore_view:select.value,detached:values.has("detach"),
+      const mode=values.get("linkMode");
+      if(mode==="choose")return notice("请选择常用记录的恢复方式。");
+      const change={action:"recover",ids:[record.id],restore_view:select.value,detached:mode==="detach",
+        common_action:mode && mode!=="detach" ? mode : undefined,
         expires:expirySeconds(values.get("expires"),record.expires_at)};
       preview.disabled=true;
       try { await planRecordChange(change,{parent:dialog,revision:data.revision}); }
@@ -143,9 +156,9 @@ function showRecycleBin() {
 }
 
 // 写请求返回不明确时，只向同一管理对象核对操作回执，绝不换 ID 自动重发。
-async function submitDomainChange(command,preview,signal) {
+async function submitRecordCommand(command,preview,signal,call,query) {
   try {
-    return await recordCall("apply",command,signal);
+    return await call("apply",command,signal);
   } catch(error){
     if (signal.aborted || (error.status && error.status<500))throw error;
     const unknown="提交结果暂时无法确认，请核对记录或操作审计后再处理。操作 ID "+command.id;
@@ -154,7 +167,7 @@ async function submitDomainChange(command,preview,signal) {
       await new Promise(resolve=>setTimeout(resolve,delay));
       if(signal.aborted) throw error;
       try {
-        const result=await recordQuery("result",{id:command.id,fingerprint:preview.fingerprint},signal);
+        const result=await query("result",{id:command.id,fingerprint:preview.fingerprint},signal);
         if (result.committed)return result;
         if (result.committed===false && delay===1200)
           throw Object.assign(Error("尚未查到提交回执，请刷新核对后重试。操作 ID "+command.id),{missing:true});

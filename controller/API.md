@@ -50,9 +50,9 @@
 
 ## 常用记录
 
-通过 `POST /api/node?scope=management&node=<节点>&group=<管理对象>&path=<路径>` 访问[后端常用记录接口](../backend/API.md#常用记录管理)。`/api/common_records/query` 需要读取权限，`/api/common_records/preview` 和 `/api/common_records/apply` 需要管理员权限。控制器按登录会话设置操作者，管理写入路由至主节点。
+通过 `POST /api/node?scope=management&node=<节点>&group=<管理对象>&path=<路径>` 访问[后端常用记录接口](../backend/API.md#常用记录管理)。`/api/common_records/query` 的列表、详情、历史、解析关系和关联清单使用读取权限。`export`、`link_export`、`ids`、`selection`、`link_ids`、`link_selection`、`candidates`、`candidate_ids`、`recycle`、`result` 仅限管理员。`/api/common_records/preview` 和 `/api/common_records/apply` 需要管理员权限。控制器按登录会话设置操作者，管理写入路由至主节点。
 
-域名编辑器通过 `has_common` 判断是否显示常用记录入口，选择时按类型分页查询。`recent` 只传当前管理对象、登录用户和记录类型下最近使用的 ID。预览时显示受影响的关联、视图和项目，状态发生变化导致原预览失效时需重新确认。
+域名编辑器通过 `has_common` 判断是否显示常用记录入口，选择时按类型分页查询。`recent` 只传当前管理对象、登录用户和记录类型下最近使用的 ID。预览时显示受影响的关联、视图和项目，状态发生变化导致原预览失效时需重新确认。提交响应丢失后，用同一操作 ID 和预览摘要向主节点核对 `result`，避免重复写入。
 
 完整配置继续使用 `/api/state`，导入文件由 `format` 和 `common_records` 组成。`POST /api/common_records/import/preview` 也支持传入 `node`、`group` 和 `data` 读取完整导入预览。
 

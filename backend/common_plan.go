@@ -4,7 +4,6 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -24,6 +23,8 @@ type commonDuplicate struct {
 	References int `json:"references"`
 }
 type commonLinkDelta struct {
+	ID      string `json:"id"`
+	Effect  string `json:"effect"`
 	Name    string `json:"name"`
 	Type    string `json:"type"`
 	View    string `json:"view"`
@@ -35,24 +36,32 @@ type commonLinkDelta struct {
 	Target  string `json:"target"`
 }
 type commonPreview struct {
-	Token           string            `json:"token"`
-	Changed         int               `json:"changed"`
-	Added           int               `json:"added"`
-	Overwritten     int               `json:"overwritten"`
-	Removed         int               `json:"removed"`
-	Affected        int               `json:"affected"`
-	Enabled         int               `json:"enabled"`
-	Disabled        int               `json:"disabled"`
-	Expired         int               `json:"expired"`
-	Views           int               `json:"views"`
-	Projects        int               `json:"projects"`
-	AfterReferences int               `json:"after_references"`
-	Hold            bool              `json:"hold"`
-	Blocked         bool              `json:"blocked"`
-	Warnings        []string          `json:"warnings"`
-	Rows            []commonLinkDelta `json:"rows"`
-	Items           []commonItemDelta `json:"items"`
-	Duplicates      []commonDuplicate `json:"duplicates"`
+	Token            string                       `json:"token"`
+	Changed          int                          `json:"changed"`
+	Added            int                          `json:"added"`
+	Overwritten      int                          `json:"overwritten"`
+	Removed          int                          `json:"removed"`
+	Affected         int                          `json:"affected"`
+	Enabled          int                          `json:"enabled"`
+	Disabled         int                          `json:"disabled"`
+	Expired          int                          `json:"expired"`
+	Views            int                          `json:"views"`
+	Projects         int                          `json:"projects"`
+	AfterReferences  int                          `json:"after_references"`
+	Hold             bool                         `json:"hold"`
+	Blocked          bool                         `json:"blocked"`
+	Warnings         []string                     `json:"warnings"`
+	Rows             []commonLinkDelta            `json:"rows"`
+	Items            []commonItemDelta            `json:"items"`
+	Duplicates       []commonDuplicate            `json:"duplicates"`
+	Fingerprint      string                       `json:"fingerprint,omitempty"`
+	Conflicts        []model.Record               `json:"conflicts,omitempty"`
+	ExpiredConflicts []model.Record               `json:"expired_conflicts,omitempty"`
+	DisabledExpired  []model.Record               `json:"disabled_expired,omitempty"`
+	Immediate        int                          `json:"immediate"`
+	Delayed          int                          `json:"delayed"`
+	LinkedOnly       int                          `json:"linked_only"`
+	Indirect         []resolver.LibraryDependency `json:"indirect,omitempty"`
 }
 
 // 所有写操作和 Normalize 都只在候选状态上执行。复制其会改写的列表，
@@ -88,6 +97,17 @@ func commonPlan(old model.State, q commonRequest, now int64) (model.State, commo
 		return old, p, nil
 	}
 
+	if q.Action == "bind" || q.Action == "create" && len(q.IDs) > 0 {
+		if err := bindLibrary(&next, q); err != nil {
+			return old, p, err
+		}
+	}
+	if err := commonRecyclePlan(old, &next, q, &p, now); err != nil {
+		return old, p, err
+	}
+	if err := commonConflicts(old, next, q, &p, now); err != nil || p.Blocked {
+		return old, p, err
+	}
 	if err := model.Normalize(&next); err != nil {
 		return old, p, err
 	}
@@ -104,20 +124,23 @@ func commonPlan(old model.State, q commonRequest, now int64) (model.State, commo
 		return old, p, err
 	}
 	if p.Changed == 0 {
+		if q.Action == "import" || q.Action == "recycle_retention" {
+			return old, p, nil
+		}
 		return old, p, errors.New("没有需要变更的常用记录或关联")
-	}
-	raw, err := json.Marshal(next)
-	if err != nil || len(raw) > (8<<20)-1024 {
-		return old, p, errors.New("变更后配置超过全局备份恢复接口容量限制")
 	}
 	q.Token = ""
 	// 包含受影响行和状态，避免预览后记录到期导致确认内容偏离实际影响。
-	p.Token = model.Hash([]any{q, model.Hash(next), p})
+	p.Token = model.Hash([]any{q, commonTokenState(old, next, q.Action), p})
 	return next, p, nil
 }
 
 func patchCommon(s *model.State, q commonRequest, p *commonPreview, positions, refs map[string]int) error {
 	switch q.Action {
+	case "bind", "recycle_restore", "recycle_retention":
+		return nil
+	case "replace":
+		return replaceCommon(s, q, p, positions)
 	case "create", "edit", "restore":
 		c := q.Record
 		if strings.TrimSpace(c.ID) == "" {
@@ -250,9 +273,19 @@ func moveCommonLinks(s *model.State, q commonRequest, selected map[string]bool, 
 
 // 统一在展开关联值后比较，元数据变化不会被计作解析影响。
 func summarizeCommon(old, next model.State, q commonRequest, positions, refs map[string]int, p *commonPreview) {
-	if q.Action == "relink" || q.Action == "unlink" {
+	if q.Action == "recycle_retention" {
 		p.Hold = true
 		return
+	}
+	if q.Action == "bind" || q.Action == "relink" || q.Action == "unlink" {
+		p.Hold = true
+		return
+	}
+	imported := map[string]bool{}
+	if q.Action == "import" {
+		for _, item := range q.Import.CommonRecords {
+			imported[item.ID] = true
+		}
 	}
 	kept := make(map[string]bool, len(next.CommonRecords))
 	// key 对应唯一新增/改值项的 ID，空 ID 表示同批已有多个改值项。
@@ -266,7 +299,7 @@ func summarizeCommon(old, next model.State, q commonRequest, positions, refs map
 			previous := &old.CommonRecords[pos]
 			d.Before = previous
 			if *c == *previous {
-				if q.Action == "merge" && c.ID == q.Target {
+				if imported[c.ID] || q.Action == "merge" && c.ID == q.Target {
 					p.Items = append(p.Items, d)
 				}
 				continue
@@ -293,7 +326,7 @@ func summarizeCommon(old, next model.State, q commonRequest, positions, refs map
 		}
 	}
 	p.Changed = p.Added + p.Overwritten + p.Removed
-	p.Hold = q.Action == "merge" || q.Action == "owner" || q.Action == "project" || len(q.IDs) > 1
+	p.Hold = p.Hold || q.Action == "recycle_restore" || q.Action == "merge" || q.Action == "owner" || q.Action == "project" || len(q.IDs) > 1
 	if len(keys) > 0 {
 		for _, c := range next.CommonRecords {
 			if id, ok := keys[model.CommonValueKey(c)]; ok && id != c.ID {
@@ -310,6 +343,8 @@ func summarizeLinks(old, next model.State, q commonRequest, p *commonPreview, no
 	views := map[string]bool{}
 	projects := map[string]bool{}
 	changed := map[string]bool{}
+	immediate := map[string]bool{}
+	key := commonKeyCache()
 	for i, v := range next.Records {
 		was := old.Records[i]
 		if was.CommonRecordID == v.CommonRecordID && was.Value == v.Value {
@@ -329,7 +364,19 @@ func summarizeLinks(old, next model.State, q commonRequest, p *commonPreview, no
 		if v.Project != "" {
 			projects[v.Project] = true
 		}
+		effect := "linked"
+		if was.Value == v.Value || key(v.Type, v.Value) == key(v.Type, was.Value) {
+			p.LinkedOnly++
+		} else if status == "enabled" {
+			effect = "immediate"
+			immediate[v.ID] = true
+			p.Immediate++
+		} else {
+			effect = "delayed"
+			p.Delayed++
+		}
 		p.Rows = append(p.Rows, commonLinkDelta{
+			ID: v.ID, Effect: effect,
 			Name: v.Name, View: v.View, Type: v.Type, Project: v.Project, Before: was.Value, After: v.Value,
 			Status: status, Source: was.CommonRecordID, Target: v.CommonRecordID,
 		})
@@ -342,7 +389,7 @@ func summarizeLinks(old, next model.State, q commonRequest, p *commonPreview, no
 	if p.Affected > 0 {
 		p.Hold = true
 	}
-	if q.Action == "unlink" || q.Action == "relink" {
+	if q.Action == "bind" || q.Action == "unlink" || q.Action == "relink" {
 		p.Changed = p.Affected
 	}
 	if len(changed) > 0 {
@@ -351,9 +398,17 @@ func summarizeLinks(old, next model.State, q commonRequest, p *commonPreview, no
 		}
 		warnings, err := resolver.CheckRecords(next, changed, now)
 		if err != nil {
+			var cycle *resolver.CNAMEConflict
+			if errors.As(err, &cycle) {
+				p.Blocked = true
+				p.Changed = 0
+				p.Conflicts = cycle.Records
+				p.Warnings = append(p.Warnings, err.Error())
+			}
 			return err
 		}
 		p.Warnings = append(p.Warnings, warnings...)
+		p.Indirect = resolver.CommonDependencies(next, immediate, now)
 	}
 	return nil
 }

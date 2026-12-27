@@ -1,0 +1,47 @@
+/*
+ * Copyright (c) 2026 Hazx
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
+.library-create-tools { display:grid; gap:10px; overflow-wrap:anywhere; }
+.library-create-tools > label { color:#52637a; font-size:12px; }
+.library-create-tools > label select { margin-top:5px; }
+.library-create-tools .form-grid { gap:10px 14px; }
+.library-create-tools [hidden] { display:none; }
+.library-create-tools .help,.library-match-actions .help { margin:0; }
+.library-match-filters,.library-match-actions {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:8px 12px;
+}
+.library-match-filters select { width:auto; flex:1 1 95px; min-width:0; }
+.library-match-filters .search-box { flex:2 1 220px; min-width:0; }
+.library-match-filters .search-box input { width:100%; }
+.library-match-actions { justify-content:flex-end; }
+.library-match-actions .help { margin-right:auto; }
+#common-window .library-matches { min-height:65px; overflow:auto; }
+.library-matches .table-wrap { overflow:visible; }
+.library-matches table { min-width:740px; }
+.library-matches :is(th,td) { padding:10px 8px; }
+.library-matches td { white-space:normal; overflow-wrap:anywhere; }
+.library-matches th { position:sticky; top:0; z-index:1; }
+.library-matches :is(th,td):first-child { width:32px; }
+.library-matches td:last-child { white-space:nowrap; }
+.library-matches .record-selection { vertical-align:middle; }
+#record-tools .record-check-list summary { cursor:pointer; color:var(--accent); }
+#record-tools .record-check-list details { min-width:125px; max-width:250px; }
+#record-tools .record-check-list details .help { margin:6px 0; white-space:pre-wrap; overflow-wrap:anywhere; }
+#record-tools .record-check-list td:nth-child(3) { white-space:pre-wrap; overflow-wrap:anywhere; }
+#record-review:has(.library-audit-compare) { width:min(1060px,94vw); }
+.library-audit-info button { color:var(--accent); padding:4px 0; }
+.library-audit-compare .insight-rows td { max-width:260px; white-space:normal; overflow-wrap:anywhere; }
+.library-audit-compare .insight-kinds { margin:12px 0; }
+#common-window.common-library[data-tab="candidates"] .library-pane { overflow:auto; }
+#common-window.common-library[data-tab="candidates"] .library-matches { max-height:38vh; flex:0 0 auto; }
+@media(max-width:740px) {
+  .library-match-actions > .help,.library-match-filters .search-box { flex-basis:100%; }
+  .library-match-filters select { flex-basis:40%; }
+  .library-create-tools .form-grid { grid-template-columns:minmax(0,1fr); }
+  .library-create-tools .form-grid > label { min-width:0; }
+}

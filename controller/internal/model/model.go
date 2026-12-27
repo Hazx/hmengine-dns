@@ -77,7 +77,23 @@ type DeletedRecord struct {
 	DeletedBy string `json:"deleted_by"`
 }
 
+// 常用记录回收快照与域名回收快照独立保留，合并只记录去向，不改写历史域名。
+type DeletedCommonRecord struct {
+	Record    CommonRecord `json:"record"`
+	DeletedAt int64        `json:"deleted_at"`
+	DeletedBy string       `json:"deleted_by"`
+	Reason    string       `json:"reason"`
+	Target    string       `json:"target,omitempty"`
+}
+
 const DefaultRetentionDays = 30
+
+func (s State) CommonRetention() int {
+	if s.CommonRetentionDays == 0 {
+		return DefaultRetentionDays
+	}
+	return s.CommonRetentionDays
+}
 
 func (s State) RecordRetention() int {
 	if s.RetentionDays == 0 {
@@ -87,22 +103,24 @@ func (s State) RecordRetention() int {
 }
 
 type State struct {
-	RecycleBin    []DeletedRecord `json:"recycle_bin,omitempty"`
-	RetentionDays int             `json:"record_retention_days,omitempty"`
-	CommonRecords []CommonRecord  `json:"common_records,omitempty"`
-	Blocks        []Block         `json:"blocks,omitempty"`
-	Revision      uint64          `json:"revision"`
-	DNSRevision   uint64          `json:"dns_revision"`
-	Records       []Record        `json:"records"`
-	Domains       []Domain        `json:"domains"`
-	TagTypes      []string        `json:"tag_types"`
-	Zones         []Zone          `json:"zones"`
-	Views         []View          `json:"views"`
-	Groups        []Group         `json:"groups"`
-	Forwards      []Forward       `json:"forwards"`
-	Policies      []Policy        `json:"policies"`
-	AllowedCIDRs  []string        `json:"allowed_cidrs"`
-	BootstrapDNS  BootstrapList   `json:"bootstrap_dns,omitzero"`
+	CommonRecycleBin    []DeletedCommonRecord `json:"common_recycle_bin,omitempty"`
+	CommonRetentionDays int                   `json:"common_retention_days,omitempty"`
+	RecycleBin          []DeletedRecord       `json:"recycle_bin,omitempty"`
+	RetentionDays       int                   `json:"record_retention_days,omitempty"`
+	CommonRecords       []CommonRecord        `json:"common_records,omitempty"`
+	Blocks              []Block               `json:"blocks,omitempty"`
+	Revision            uint64                `json:"revision"`
+	DNSRevision         uint64                `json:"dns_revision"`
+	Records             []Record              `json:"records"`
+	Domains             []Domain              `json:"domains"`
+	TagTypes            []string              `json:"tag_types"`
+	Zones               []Zone                `json:"zones"`
+	Views               []View                `json:"views"`
+	Groups              []Group               `json:"groups"`
+	Forwards            []Forward             `json:"forwards"`
+	Policies            []Policy              `json:"policies"`
+	AllowedCIDRs        []string              `json:"allowed_cidrs"`
+	BootstrapDNS        BootstrapList         `json:"bootstrap_dns,omitzero"`
 }
 
 type Backup struct {
@@ -146,6 +164,8 @@ func Hash(v any) string {
 	return hex.EncodeToString(s[:])
 }
 func DNSHash(s State) string {
+	s.CommonRecycleBin = nil
+	s.CommonRetentionDays = 0
 	s.RecycleBin = nil
 	s.RetentionDays = 0
 	s.BootstrapDNS = s.EffectiveBootstrap()
@@ -218,6 +238,31 @@ func RR(r Record) (dns.RR, error) {
 }
 
 func Normalize(s *State) error {
+	if s.CommonRetentionDays < 0 || s.CommonRetentionDays > 3650 {
+		return errors.New("常用记录回收站保留天数须为 1 至 3650 天")
+	}
+	if len(s.CommonRecycleBin) > 0 {
+		// 回收条目不参与关联展开，仅按普通常用记录的格式校验。
+		deleted := make(map[string]bool, len(s.CommonRecycleBin))
+		archived := State{CommonRecords: make([]CommonRecord, 0, len(s.CommonRecycleBin))}
+		for _, item := range s.CommonRecycleBin {
+			r := item.Record
+			if item.DeletedAt <= 0 || item.DeletedBy == "" || len(item.Target) > 128 || item.Target == r.ID ||
+				(item.Reason != "merge" && item.Reason != "delete") || (item.Reason == "merge") != (item.Target != "") {
+				return errors.New("常用记录回收站的删除或合并信息无效")
+			}
+			deleted[r.ID] = true
+			archived.CommonRecords = append(archived.CommonRecords, r)
+		}
+		if err := expandCommon(&archived); err != nil {
+			return fmt.Errorf("常用记录回收站：%w", err)
+		}
+		for _, v := range s.CommonRecords {
+			if deleted[v.ID] {
+				return errors.New("该常用记录 ID 仍在回收站，请先恢复或使用新 ID")
+			}
+		}
+	}
 	if s.RetentionDays < 0 || s.RetentionDays > 3650 {
 		return errors.New("记录回收站保留天数须为 1 至 3650 天")
 	}
@@ -517,6 +562,27 @@ func Diff(a, b State) []Change {
 			return rows
 		}
 		entity("recycle_bin", meta(a.RecycleBin), meta(b.RecycleBin))
+	}
+	if a.CommonRetention() != b.CommonRetention() {
+		out = append(out, Change{"common_retention_days", "", a.CommonRetention(), b.CommonRetention()})
+	}
+	if !slices.Equal(a.CommonRecycleBin, b.CommonRecycleBin) {
+		type commonTombstone struct {
+			ID        string `json:"id"`
+			Snapshot  string `json:"snapshot"`
+			DeletedAt int64  `json:"deleted_at"`
+			DeletedBy string `json:"deleted_by"`
+			Reason    string `json:"reason"`
+			Target    string `json:"target,omitempty"`
+		}
+		meta := func(items []DeletedCommonRecord) []commonTombstone {
+			rows := make([]commonTombstone, len(items))
+			for i, v := range items {
+				rows[i] = commonTombstone{v.Record.ID, Hash(v.Record), v.DeletedAt, v.DeletedBy, v.Reason, v.Target}
+			}
+			return rows
+		}
+		entity("common_recycle_bin", meta(a.CommonRecycleBin), meta(b.CommonRecycleBin))
 	}
 	entity("record", a.Records, b.Records)
 	entity("common_record", a.CommonRecords, b.CommonRecords)

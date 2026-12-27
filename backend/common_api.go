@@ -4,6 +4,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
@@ -14,6 +15,10 @@ import (
 )
 
 type commonRequest struct {
+	Type, From, To           string
+	Subnet, All              bool
+	DisableExpired           []string `json:"disable_expired,omitempty"`
+	RetentionDays            int      `json:"retention_days,omitempty"`
 	ID, Actor, Action, Token string
 	Source, Target, Text     string
 	Event                    string
@@ -31,8 +36,16 @@ func (b *Backend) commonAPI(w http.ResponseWriter, r *http.Request) {
 			platform.Error(w, 400, err)
 			return
 		}
+		if q.Mode == "result" {
+			if q.ID == "" || q.Actor == "" || len(q.Fingerprint) != 64 {
+				platform.Error(w, 400, errors.New("缺少操作标识、操作者或变更摘要"))
+				return
+			}
+			b.recordResult(w, q.ID, q.Actor, q.Fingerprint, true)
+			return
+		}
 		snapshot := b.Store.State.Load()
-		if q.Mode != "" && q.Expected != snapshot.Revision {
+		if (q.Mode != "" || q.SameValue != "") && !(q.Mode == "detail" && q.Latest) && q.Expected != snapshot.Revision {
 			platform.Error(w, 409, store.ErrConflict)
 			return
 		}
@@ -41,7 +54,7 @@ func (b *Backend) commonAPI(w http.ResponseWriter, r *http.Request) {
 			platform.Error(w, 400, err)
 			return
 		}
-		platform.JSON(w, 200, data)
+		libraryResponse(w, data)
 		return
 	}
 	var q commonRequest
@@ -51,6 +64,14 @@ func (b *Backend) commonAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	if q.ID == "" || len(q.ID) > 128 || q.Actor == "" {
 		platform.Error(w, 400, errors.New("缺少操作标识或操作员"))
+		return
+	}
+	// 先查提交回执，再检查版本。历史恢复按原请求计算摘要，不能使用展开后的状态。
+	unsigned := q
+	unsigned.Token = ""
+	fingerprint := model.Hash([]any{"common/1", unsigned})
+	previewing := r.URL.Path == "/api/common_records/preview"
+	if !previewing && b.recordResult(w, q.ID, q.Actor, fingerprint, false) {
 		return
 	}
 	old := b.Store.State.Load()
@@ -66,13 +87,26 @@ func (b *Backend) commonAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		q.Record = v
 	}
-	next, preview, err := commonPlan(*old, q, time.Now().Unix())
-	if err != nil {
+	now := time.Now().Unix()
+	next, preview, err := commonPlan(*old, q, now)
+	if err != nil && !(previewing && preview.Blocked) {
 		platform.Error(w, 400, err)
 		return
 	}
-	if r.URL.Path == "/api/common_records/preview" {
-		platform.JSON(w, 200, preview)
+	cmd := store.Command{ID: q.ID, Actor: q.Actor, Expected: q.Expected, State: next, CommonAction: q.Action, CommonTarget: q.Target, RecordFingerprint: fingerprint, Time: now, TrackRecordHistory: true}
+	if previewing {
+		if !preview.Blocked && preview.Changed > 0 {
+			if err := b.Store.CheckCapacity(cmd); err != nil {
+				status := 400
+				if errors.Is(err, store.ErrConflict) {
+					status = 409
+				}
+				platform.Error(w, status, err)
+				return
+			}
+		}
+		preview.Fingerprint = fingerprint
+		libraryResponse(w, preview)
 		return
 	}
 	if preview.Blocked || preview.Changed == 0 || q.Token == "" || q.Token != preview.Token {
@@ -82,5 +116,16 @@ func (b *Backend) commonAPI(w http.ResponseWriter, r *http.Request) {
 	if r.Context().Err() != nil {
 		return
 	}
-	b.commitState(w, r, store.Command{ID: q.ID, Actor: q.Actor, Expected: q.Expected, State: next, CommonAction: q.Action, CommonTarget: q.Target})
+	b.commitState(w, r, cmd)
+}
+
+// 与控制器代理的响应上限保持一致，避免截断后误读为部分预览。
+func libraryResponse(w http.ResponseWriter, value any) {
+	raw, err := json.Marshal(value)
+	if err != nil || len(raw) > 16<<20 {
+		platform.Error(w, http.StatusRequestEntityTooLarge, errors.New("本次常用记录明细超过 16MB，请缩小查询范围或分批处理"))
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_, _ = w.Write(raw)
 }

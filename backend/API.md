@@ -204,7 +204,7 @@ UDP、TCP 上游使用 IP 和端口。DoT 支持域名或 IP，须指定端口�
 
 - `create`、`edit` 传入 `record`。`restore` 使用 `record.id`、`event`、`before` 指定审计事件及变更侧。预览若返回 `expired_conflicts`，可续期原记录，或明确传入全部冲突 ID 到 `disable_expired` 后重新预览，停用与保存同时提交。
 - `enable`、`disable`、`delete`、`ttl`、`owner`、`project`、`expiry` 使用 `ids`，按需携带 `ttl`、`text`、`expires`（0 为永久）或 `days` 和 `anchor`。延期支持 7、30、90、180、365 天，从原到期时间和基准时间中的较晚者计算。
-- `delete` 移入回收站。`recover` 传入单个 ID 组成的 `ids`，可指定 `restore_view`、`expires`，或用 `detached: true` 解除常用记录关联并保留原值。`retention` 使用 `retention_days` 设置 1 至 3650 天，默认 30 天。缩短保留期会清理超期快照。
+- `delete` 移入回收站。`recover` 传入单个 ID 组成的 `ids`，可指定 `restore_view`、`expires`，或用 `detached: true` 解除常用记录关联并保留原值。原常用记录停用、删除或合并时，依据 `recycle` 返回的 `common` 选项显式指定 `common_action`。`enable` 启用原项，`restore` 恢复并启用原项，`target` 改为关联可用的合并保留项。`retention` 使用 `retention_days` 设置 1 至 3650 天，默认 30 天。缩短保留期会清理超期快照。
 - `replace` 指定 `type`、`from`、`to`，默认仅处理 `ids`，显式 `all=true` 可匹配全部记录。已关联常用记录的条目在预览中标记为跳过。
 - `import` 使用 `import` 传入域名记录文件。`import_diff` 区分新增、覆盖、停用冲突、TTL 联动及无变化。存在冲突或超出容量时整批不写入。
 
@@ -218,23 +218,35 @@ UDP、TCP 上游使用 IP 和端口。DoT 支持域名或 IP，须指定端口�
 
 - 关键词支持 `name:`、`owner:`、`project:`、`ip:`（含 IPv4、IPv6 和网段）以及 `domain:` 精确反查关联域名。
 - `filter` 支持 `types`、`status`、`linked`、`duplicate`、`minRefs`、`maxRefs`、`owner`、`project`、`createdBy`，以及与域名记录相同的创建和修改时间区间。数量范围含边界。
-- 指定下列 `mode` 时，使用 `expected` 传入已读取的业务版本。过期请求返回 409。
+- 用 `same_value` 传入常用记录 ID，可查看同类型、规范化 DNS 值相同的记录。列表与关联清单接收勾选的 `ids`，用 `outside` 返回筛选条件之外的已选 ID。列表项的 `stats` 统计启用、停用、到期、项目、视图及回收站历史引用。即将到期的数量是启用项的子集。
+- 指定下列 `mode` 或使用 `same_value` 时，使用 `expected` 传入已读取的业务版本。版本过期返回 409。`detail` 指定 `latest: true` 时可重取最新编辑资料，`result` 查询不校验旧版本。
 
 模式 | 用途
 ---|---
 `options`、`ids` | 查询筛选候选项或全部匹配 ID
 `detail`、`history` | 按 `id` 查询详情或当前后端保留的审计记录。历史每页 25 条，额外一条用于判断是否还有下一页
-`selection`、`export` | 按 `ids` 读取候选项或导出原始条目。导出时未选记录则导出全部
+`selection`、`export` | 有勾选按 `ids` 读取已选条目或导出。无勾选时按 `search`、`filter` 导出全部匹配项，未筛选时导出全部。`scope=selected` 不允许空选择
+`candidates`、`candidate_ids` | 传入 `id`（已启用常用记录）或 `domain_id`（未关联域名记录）之一，查询规范化同类型同值、未关联的域名或其 ID。`domain_id` 还可查询同值常用记录 `alternatives`
+`relations` | 按常用记录 `id` 获取直接和间接引用及本地解析关系。仅分析本地快照
+`history_detail` | 传入 `id`、`event` 和 `before`。`detail.changes` 列出当次关联变化；`complete` 为真时另有 `both`、`removed`、`added`，分别表示仍关联、后来移除和后来新增。历史不连续时不推断完整关联集
+`recycle` | 按 `search`、`page`、`size` 查询回收站，包含删除时间、删除人、移除原因、合并目标及历史引用
+`result` | 传入操作 `id`、`actor`、预览返回的 `fingerprint` 查询回执，已提交时返回 `committed: true` 及原版本号
 `picker` | 按 `type` 查询同类型启用项。`exclude` 可排除原关联目标，`recent` 指定近期 ID，最多返回 5 条有效记录
-`links`、`link_options`、`link_ids`、`link_export` | 按 `id` 分页查询关联域名、筛选候选项、匹配 ID 或导出关联域名。导出优先使用所选 `ids`，否则使用筛选结果，文件保留实际解析值
+`links`、`link_options`、`link_ids`、`link_selection`、`link_export` | 按 `id` 分页查询关联域名、筛选候选项、匹配 ID、已选条目或导出关联域名。导出优先使用所选 `ids`，否则使用筛选结果，文件保留实际解析值
 
 ### 变更
 
 `POST /api/common_records/preview` 接收 `id`（操作 ID）、`actor`、`expected` 和 `action`，返回 `token`、`changed`、`items`、`duplicates`、`warnings`、`blocked` 及影响统计和关联域名明细 `rows`。确认后将原命令和 `token` 提交至 `POST /api/common_records/apply`。主节点重新校验版本、目标和预览范围，整笔提交。受限的删除请求不会部分执行。
 
+`rows` 逐条标记即时改值、停用或过期改值和仅管理调整。`indirect` 为间接引用。有效冲突 `conflicts` 会阻止变更。仅有已到期冲突 `expired_conflicts` 时，可用 `disable_expired` 明确指定全部冲突 ID 再预览。确认后在同一事务中停用旧项和修改关联。重复提交同一成功命令时返回已保存的回执，不能换人或更改内容。
+
 操作 | 数据
 ---|---
-`create`、`edit` | `record` 包含常用记录的 `id` 和可写字段。新增相同值允许使用不同 ID
+`create`、`edit` | `record` 包含常用记录的 `id` 和可写字段。新增相同值允许使用不同 ID。`create` 可携带 `ids` 同时关联指定域名记录
+`bind` | `target` 为已启用常用记录 ID，`ids` 为域名记录 ID。后端逐条复核匹配条件，已有关联或值不匹配则整笔拒绝
+`replace` | 指定 `type`、`from`、`to` 和 `ids`。使用 `all=true` 且不传 `ids` 时匹配该类型的全部记录。`subnet=true` 仅适用于 A 或 AAAA 的相同前缀长度网段迁移，地址族须与类型一致
+`recycle_restore` | `ids` 指定回收站中的单条记录，恢复其属性和原启停状态，不迁回域名
+`recycle_retention` | 用 `retention_days` 设置独立的 1 至 3650 天保留期，默认 30 天
 `enable`、`disable`、`delete`、`owner`、`project` | `ids` 为常用记录 ID，负责人和项目用 `text` 传值
 `merge` | `ids` 选中类型及规范化 DNS 值相同的条目，`target` 为其中一个启用项，保留其管理信息
 `unlink`、`relink` | `source` 为原常用记录 ID，`ids` 为关联域名记录 ID。迁移另传同类型且已启用的 `target`

@@ -91,7 +91,7 @@
   border-color:#e1e6f7;
   border-radius:6px;
   padding:4px 9px;
-  max-width:min(150px,100%);
+  max-width:min(255px,100%);
   overflow:hidden;
   text-overflow:ellipsis;
   white-space:nowrap;
@@ -142,7 +142,6 @@
   #common-window .library-pane { gap:10px; }
   .library-ref-actions .help { flex:1 0 100%; }
   .library-references > .library-result table { min-width:800px; }
-  .library-picker .library-result table { min-width:560px; }
   .library-history > .table-wrap > table { min-width:760px; }
 }
 @media(max-width:600px) {
@@ -153,8 +152,44 @@
   .library-ref-summary { gap:4px 10px; }
   .library-references .record-pager { flex-wrap:wrap; }
 }
-@media (max-height: 580px), (max-width: 680px) and (max-height: 780px) {
+@media (max-height: 580px), (max-width: 680px) {
   #common-window .library-pane { overflow: auto; }
   #common-window .library-pane > .library-pane,
   #common-window .library-result { flex: none; overscroll-behavior-y: auto; }
+}
+
+.library-ref-actions .outside-count { color: #b45e12; }
+.library-same .record-pager { justify-content: flex-end; }
+.library-same .library-ref-actions > span {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.library-references .library-result th { white-space:nowrap; }
+.library-references .library-result :is(td,th) { padding-inline: 8px; }
+.library-references .library-result td:has(.library-link) { max-width: 190px; }
+.library-references .library-result td:has(.library-cell) { max-width: 116px; }
+#common-window.common-library .record-tabs { flex-wrap: wrap; }
+#common-window.common-library .record-tabs button { max-width: 100%; }
+#common-window.common-library .library-references { overflow: auto; }
+@media(max-width:850px) {
+  .library-picker .library-result table { min-width: 650px; }
+  .library-same .library-result table { min-width: 680px; }
+  .library-references .library-result table { min-width: 890px; }
+}
+@media(max-width:640px) {
+  #common-window.common-library .record-tabs { gap:5px; }
+  #common-window.common-library .record-tabs button { padding-inline: 7px; }
+  .library-same .record-page-controls { flex-wrap:wrap; }
+}
+
+@media(max-width:460px) {
+  #common-window.common-library > .record-tabs {
+    display:grid;
+    grid-template-columns:repeat(6,minmax(0,1fr));
+  }
+  #common-window.common-library > .record-tabs button { grid-column:span 3; white-space:normal; padding-inline:3px; }
+  #common-window.common-library > .record-tabs:has(> :nth-child(5)) button:nth-child(-n+3) {
+    grid-column:span 2;
+  }
 }

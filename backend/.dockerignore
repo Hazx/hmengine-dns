@@ -15,10 +15,16 @@
 !bootstrap_test.go
 !build.sh
 !common_api.go
+!common_candidates.go
+!common_candidates_test.go
+!common_changes.go
+!common_changes_test.go
 !common_plan.go
 !common_plan_test.go
 !common_query.go
 !common_query_test.go
+!common_recycle.go
+!common_recycle_test.go
 !config.example.yaml
 !config_test.go
 !go.mod
@@ -45,6 +51,7 @@
 !internal/resolver/common_test.go
 !internal/resolver/http_protocol_test.go
 !internal/resolver/latency_paths_test.go
+!internal/resolver/library_insights.go
 !internal/resolver/record_checks.go
 !internal/resolver/record_insights.go
 !internal/resolver/record_insights_test.go
@@ -57,6 +64,7 @@
 !internal/store/blocks_test.go
 !internal/store/command.go
 !internal/store/common_history.go
+!internal/store/common_index_test.go
 !internal/store/common_test.go
 !internal/store/history_index.go
 !internal/store/record_history.go

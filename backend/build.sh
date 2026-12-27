@@ -7,7 +7,7 @@ set -euo pipefail
 # 镜像路径、tag 和公开源码地址。版本仅在用户明确要求时更新。
 component=backend
 IMAGE_PATH=${IMAGE_PATH:-hazx/hmengine-dns}
-IMAGE_TAG=${IMAGE_TAG:-backend-1.12-r0}
+IMAGE_TAG=${IMAGE_TAG:-backend-1.13-r0}
 BASE_IMAGE=${BASE_IMAGE:-ubuntu:resolute-20261123}
 SOURCE_URL=${SOURCE_URL:-}
 project_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
@@ -42,7 +42,7 @@ done
 [[ -n "$BASE_IMAGE" && -n "$IMAGE_PATH" && -n "$OUTPUT_DIR" ]] || die "构建参数不能为空"
 image_pattern='^[][a-zA-Z0-9._:/-]+$'
 [[ $IMAGE_PATH =~ $image_pattern && $IMAGE_PATH != -* ]] || die "镜像路径包含无效字符"
-[[ $IMAGE_TAG =~ ^${component}-[0-9]+\.[0-9]+-r[0-9]+$ ]] || die "tag 必须为 ${component}-大版本号.小版本号-r修订版本号，例如 ${component}-1.12-r0"
+[[ $IMAGE_TAG =~ ^${component}-[0-9]+\.[0-9]+-r[0-9]+$ ]] || die "tag 必须为 ${component}-大版本号.小版本号-r修订版本号，例如 ${component}-1.13-r0"
 if [[ -n $SOURCE_URL ]]; then
     url_pattern='^https?://([a-zA-Z0-9][a-zA-Z0-9.-]*|\[[a-fA-F0-9:]+\])(:([0-9]{1,5}))?(/[a-zA-Z0-9._~/-]*)?$'
     [[ $SOURCE_URL =~ $url_pattern ]] || die "源码地址仅允许公开 HTTP(S) 地址，不可含凭据、查询参数或片段"

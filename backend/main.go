@@ -336,6 +336,7 @@ func (b *Backend) Handler() http.Handler {
 		state.BootstrapDNS = state.EffectiveBootstrap()
 		// 回收站只经专用管理接口或全局备份返回。
 		state.RecycleBin = nil
+		state.CommonRecycleBin = nil
 		platform.JSON(w, 200, state)
 	}))
 	mux.HandleFunc("PUT /api/state", wrap(b.putState))
@@ -354,6 +355,7 @@ func (b *Backend) Handler() http.Handler {
 			s.BootstrapDNS = old.BootstrapDNS
 		}
 		s.RecycleBin, s.RetentionDays = old.RecycleBin, old.RetentionDays
+		s.CommonRecycleBin, s.CommonRetentionDays = old.CommonRecycleBin, old.CommonRetentionDays
 		model.MigrateLegacyRemarks(&s)
 		if e := model.Normalize(&s); e != nil {
 			platform.Error(w, 400, e)
@@ -462,6 +464,7 @@ func (b *Backend) putState(w http.ResponseWriter, r *http.Request) {
 	// 普通配置表单不负责回收站，也不能代替记录接口写入操作回执。
 	current := b.Store.State.Load()
 	c.State.RecycleBin, c.State.RetentionDays = current.RecycleBin, current.RetentionDays
+	c.State.CommonRecycleBin, c.State.CommonRetentionDays = current.CommonRecycleBin, current.CommonRetentionDays
 	c.RecordFingerprint = ""
 	c.RecycleOmitted = true
 	c.Restore = false

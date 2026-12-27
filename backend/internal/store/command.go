@@ -69,6 +69,17 @@ func (s *Store) CheckCapacity(c Command) error {
 func (s *Store) prepareChange(old *model.State, c *Command, fingerprint string) (ReplicaEntry, error) {
 	// 兼容通过全量配置提交删除的客户端。回放旧日志和恢复完整快照沿用原语义。
 	if c.RecycleOmitted && !c.Restore {
+		present := make(map[string]bool, len(c.State.CommonRecords))
+		for _, v := range c.State.CommonRecords {
+			present[v.ID] = true
+		}
+		c.State.CommonRecycleBin = slices.Clone(old.CommonRecycleBin)
+		c.State.CommonRetentionDays = old.CommonRetentionDays
+		for _, v := range old.CommonRecords {
+			if !present[v.ID] {
+				c.State.CommonRecycleBin = append(c.State.CommonRecycleBin, model.DeletedCommonRecord{Record: v, DeletedAt: c.Time, DeletedBy: c.Actor, Reason: "delete"})
+			}
+		}
 		existing := make(map[string]bool, len(c.State.Records))
 		for _, v := range c.State.Records {
 			existing[v.ID] = true
@@ -94,7 +105,7 @@ func (s *Store) prepareChange(old *model.State, c *Command, fingerprint string) 
 	if c.TrackRecordHistory && !c.Restore {
 		applyRecordHistory(&c.State, old, c.Actor, c.Time)
 		applyBlockHistory(&c.State, old.Blocks, c.Actor, c.Time)
-		applyCommonHistory(&c.State, old.CommonRecords, c.Actor, c.Time)
+		applyCommonHistory(&c.State, old, c.Actor, c.Time)
 	}
 	if e := model.Normalize(&c.State); e != nil {
 		return ReplicaEntry{}, e
