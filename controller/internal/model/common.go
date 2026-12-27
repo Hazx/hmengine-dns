@@ -10,6 +10,7 @@ import (
 )
 
 type CommonRecord struct {
+	Name      string `json:"name,omitempty"`
 	ID        string `json:"id"`
 	Type      string `json:"type"`
 	Value     string `json:"value"`
@@ -43,8 +44,8 @@ func expandCommon(s *State) error {
 		if strings.TrimSpace(c.ID) == "" || len(c.ID) > 128 || byID[c.ID] != nil {
 			return fmt.Errorf("第 %d 条常用记录 ID 无效或重复", i+1)
 		}
-		if len(c.Owner) > 4096 || len(c.Project) > 4096 || len(c.Remark) > 4096 || c.CreatedAt < 0 || c.UpdatedAt < 0 {
-			return fmt.Errorf("第 %d 条常用记录的管理信息无效", i+1)
+		if len(c.Name) > 4096 || strings.ContainsAny(c.Name, "\r\n") || len(c.Owner) > 4096 || len(c.Project) > 4096 || len(c.Remark) > 4096 || c.CreatedAt < 0 || c.UpdatedAt < 0 {
+			return fmt.Errorf("第 %d 条常用记录的名称或管理信息无效", i+1)
 		}
 		if !supportedType(c.Type) || strings.TrimSpace(c.Value) == "" || strings.ContainsAny(c.Value, "\r\n") {
 			return fmt.Errorf("第 %d 条常用记录的类型或记录值无效", i+1)

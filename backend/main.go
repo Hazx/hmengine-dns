@@ -62,6 +62,8 @@ type Config struct {
 	MaxUpstream      int                 `yaml:"max_upstream_queries"`
 }
 type Backend struct {
+	libraryMu sync.Mutex
+	library   *commonIndex
 	Config    Config
 	Store     *store.Store
 	Engine    *resolver.Engine
@@ -332,6 +334,7 @@ func (b *Backend) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/state", wrap(b.putState))
 	for _, path := range []string{"query", "preview", "apply"} {
 		mux.HandleFunc("POST /api/records/"+path, wrap(b.recordsAPI))
+		mux.HandleFunc("POST /api/common_records/"+path, wrap(b.commonAPI))
 	}
 	mux.HandleFunc("POST /api/preview", wrap(func(w http.ResponseWriter, r *http.Request) {
 		var s model.State
@@ -449,6 +452,7 @@ func (b *Backend) putState(w http.ResponseWriter, r *http.Request) {
 		c.State.BootstrapDNS = b.Store.State.Load().BootstrapDNS
 	}
 	c.Restore = false
+	c.CommonAction, c.CommonTarget = "", ""
 	b.commitState(w, r, c)
 }
 func (b *Backend) restoreBackup(w http.ResponseWriter, r *http.Request) {

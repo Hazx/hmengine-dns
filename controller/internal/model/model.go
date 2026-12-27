@@ -428,7 +428,7 @@ func Diff(a, b State) []Change {
 				if r["view"] != nil {
 					key += string(r["view"])
 				}
-				if kind == "block" {
+				if kind == "block" || kind == "common_record" {
 					key = string(r["id"])
 				}
 				if kind == "forward" || kind == "policy" {

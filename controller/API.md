@@ -43,11 +43,11 @@
 
 ## 常用记录
 
-通过 `/api/node` 使用 `scope=management` 和所选管理对象的 `node`、`group`，将 `path` 指向 `/api/state`。读取时，`common_records` 为常用记录列表，`records[].common_record_id` 指向对应的 `id`，`value` 为实际记录值。空列表或未关联时可省略对应字段。
+通过 `POST /api/node?scope=management&node=<节点>&group=<管理对象>&path=<路径>` 访问[后端常用记录接口](../backend/API.md#常用记录管理)。`/api/common_records/query` 需要读取权限，`/api/common_records/preview` 和 `/api/common_records/apply` 需要管理员权限。控制器按登录会话设置操作者，管理写入路由至主节点。
 
-管理员修改时使用 `POST /api/preview` 对应的管理路径预览变更，返回的 `affected_records` 为同步更新的关联记录数量。确认后通过 `PUT /api/state` 对应的管理路径提交完整状态及 `id`、`expected`。删除最后一项时明确发送 `common_records: []`。解除关联时移除 `common_record_id` 并保留原值。
+域名编辑器通过 `has_common` 判断是否显示常用记录入口，选择时按类型分页查询。`recent` 只传当前管理对象、登录用户和记录类型下最近使用的 ID。预览时显示受影响的关联、视图和项目，状态发生变化导致原预览失效时需重新确认。
 
-控制器接口 `POST /api/common_records/import/preview` 接收 `node`、`group` 和 `data`。文件对象 `data` 包含 `format`（`hmengine-dns-common-records/1`）和 `common_records` 数组。相同 ID 更新，缺少 ID 时新增；重复 ID 会被拒绝。预览不会写入数据。
+完整配置继续使用 `/api/state`，导入文件由 `format` 和 `common_records` 组成。`POST /api/common_records/import/preview` 也支持传入 `node`、`group` 和 `data` 读取完整导入预览。
 
 ## 控制器备份
 

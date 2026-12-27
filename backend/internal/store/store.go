@@ -21,6 +21,8 @@ import (
 var ErrConflict = errors.New("配置版本冲突，请刷新后重新提交")
 
 type Command struct {
+	CommonAction       string      `json:"common_action,omitempty"`
+	CommonTarget       string      `json:"common_target,omitempty"`
 	CommonIncluded     bool        `json:"common_records_included,omitempty"`
 	BlocksIncluded     bool        `json:"blocks_included,omitempty"`
 	ID                 string      `json:"id"`
@@ -32,6 +34,7 @@ type Command struct {
 	TrackRecordHistory bool        `json:"track_record_history,omitempty"`
 }
 type Event struct {
+	CommonTarget    string         `json:"common_target,omitempty"`
 	AffectedRecords int            `json:"affected_records,omitempty"`
 	ID              string         `json:"id"`
 	Actor           string         `json:"actor"`
@@ -179,7 +182,11 @@ func (s *Store) ApplyCommand(c Command) Result {
 		return Result{Error: ErrConflict.Error()}
 	}
 	if !c.Restore {
-		if err := model.ValidateCommonChange(*old, c.State); err != nil {
+		validate := model.ValidateCommonChange
+		if c.CommonAction == "merge" {
+			validate = model.ValidateCommonMerge
+		}
+		if err := validate(*old, c.State); err != nil {
 			return Result{Error: err.Error()}
 		}
 	}
@@ -194,15 +201,27 @@ func (s *Store) ApplyCommand(c Command) Result {
 	}
 	c.State.Revision = old.Revision + 1
 	c.State.DNSRevision = old.DNSRevision
-	if model.DNSHash(c.State) != model.DNSHash(*old) {
+	if model.DNSChanged(*old, c.State, c.CommonAction != "") {
 		c.State.DNSRevision++
 	}
 	action := "state.replace"
+	if c.CommonAction != "" {
+		action = "common." + c.CommonAction
+	}
 	if c.Restore {
 		action = "backup.restore"
 	}
-	ev := Event{ID: c.ID, Actor: c.Actor, Time: c.Time, Revision: c.State.Revision, Action: action, Changes: model.Diff(*old, c.State), Result: "success"}
+	ev := Event{CommonTarget: c.CommonTarget, ID: c.ID, Actor: c.Actor, Time: c.Time, Revision: c.State.Revision, Action: action, Changes: model.Diff(*old, c.State), Result: "success"}
 	ev.AffectedRecords = model.CommonImpact(*old, c.State)
+	if c.CommonAction != "" && len(old.Records) == len(c.State.Records) {
+		ev.AffectedRecords = 0
+		for i, r := range old.Records {
+			v := c.State.Records[i]
+			if v.CommonRecordID != r.CommonRecordID || v.Value != r.Value {
+				ev.AffectedRecords++
+			}
+		}
+	}
 	if ev.AffectedRecords > 0 {
 		// 批量展开后的状态仍需能通过现有的备份恢复接口提交。
 		raw, err := json.Marshal(model.Backup{Format: "hmengine-dns/1", State: c.State, SHA256: model.Hash(c.State)})
@@ -244,11 +263,13 @@ func (s *Store) ApplyCommand(c Command) Result {
 }
 func commandHash(c Command) string {
 	return model.Hash(struct {
-		Actor    string
-		Expected uint64
-		State    model.State
-		Restore  bool `json:",omitempty"`
-	}{c.Actor, c.Expected, c.State, c.Restore})
+		Actor        string
+		Expected     uint64
+		State        model.State
+		Restore      bool   `json:",omitempty"`
+		CommonAction string `json:",omitempty"`
+		CommonTarget string `json:",omitempty"`
+	}{c.Actor, c.Expected, c.State, c.Restore, c.CommonAction, c.CommonTarget})
 }
 func applyCommonHistory(state *model.State, previous []model.CommonRecord, actor string, at int64) {
 	oldByID := make(map[string]model.CommonRecord, len(previous))

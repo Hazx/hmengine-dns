@@ -226,10 +226,6 @@ window.DNSForms = {
     const contents = $("#record-import-preview");
     const group = managementGroups.find(group => group.members.includes(target));
     contents.replaceChildren(el("p", `管理对象：${group?.label || target}`, "muted"), stats);
-    if (key === "common_records") {
-      const changes = commonImpacts(state, preview.state);
-      if (changes.length) contents.append(el("h3", "将同步更新 " + changes.length + " 条关联域名记录"), commonTable(changes, null, true));
-    }
     if (preview.ttl_changes.length > 0) {
       contents.append(
         el("h3", "记录集 TTL 调整"),
@@ -304,10 +300,6 @@ window.DNSForms = {
       for (const button of controls) button.disabled = true;
       try {
         const next = structuredClone(baseline);
-        if (key === "common_records" && action === "delete") {
-          const used = (next.records || []).filter(r => ids.has(r.common_record_id)).length;
-          if (used) throw Error(`选中项已关联 ${used} 条域名记录，请先解除关联。`);
-        }
         if (action === "delete")
           next[key] = next[key].filter((r) => !ids.has(r.id));
         else

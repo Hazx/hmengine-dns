@@ -49,7 +49,7 @@ let refreshSerial = 0, auditNode = "";
 let pageController, refreshPending = false;
 let pageReveal;
 const managementPages = new Set(["records", "common_records", "blocks", "zones", "routing", "views", "policies", "backup"]);
-const managementPaths = new Set(["/api/records/query","/api/records/preview","/api/records/apply","/api/state", "/api/preview", "/api/backup", "/api/backup/preview", "/api/backup/restore"]);
+const managementPaths = new Set(["/api/common_records/query","/api/common_records/preview","/api/common_records/apply","/api/records/query","/api/records/preview","/api/records/apply","/api/state", "/api/preview", "/api/backup", "/api/backup/preview", "/api/backup/restore"]);
 const recordPageSizes = [25, 50, 100, 200];
 const recordTextOrder = new Intl.Collator("zh-CN", {numeric: true, sensitivity: "base"});
 const recordTypes = ["A", "AAAA", "CNAME", "TXT", "MX", "SRV", "PTR", "SOA", "NS"];
@@ -72,10 +72,8 @@ const blockColumns = ["name", "view", "remark", "created_by", "status", "created
   initial: ["view", "remark", "created_by"].includes(key),
 }));
 const recordList = createList("records", recordColumns);
-const commonList = createList("common_records", ["value", "type", "owner", "project", "remark", "created_by", "references", "status", "created_at", "updated_at"].map(key =>
-  key === "references"
-    ? {key, label: "关联数量", initial: true, value: (r, links) => commonCountButton(r, links)}
-    : {...recordColumns.find(column => column.key === key), initial: ["owner","project","remark"].includes(key)}));
+const commonList = createList("common_records", libraryColumns());
+commonList.filters = {};
 const blockList = createList("blocks", blockColumns);
 const pages = [
   ["overview", "◫", "运行总览"],
@@ -129,7 +127,7 @@ async function api(path, options = {}, asFile = false) {
   }
   if (path.startsWith("/api/node?") && options.method && options.method !== "GET") {
     const route = new URLSearchParams(path.split("?")[1]).get("path");
-    if (["/api/state", "/api/records/apply", "/api/backup/restore", "/api/ha/switch"].includes(route)) {
+    if (["/api/state", "/api/common_records/apply", "/api/records/apply", "/api/backup/restore", "/api/ha/switch"].includes(route)) {
       const command = JSON.parse(options.body || "{}");
       const node = r.headers.get("X-HM-Sync-Node") || current;
       const revision = value.revision || command.revision || command.expected + 1;
@@ -477,14 +475,15 @@ async function refresh({background = false, force = false} = {}) {
     if (managementPages.has(activePage)) {
       try {
         const next = activePage === "records" ? await requestRecordPage(controller.signal)
+          : activePage === "common_records" ? await requestLibraryPage(controller.signal)
           : await nodeAPI("/api/state", {signal: controller.signal}, target);
         if (!valid()) return;
         state = next;
       } catch (err) {
         if (!valid()) return;
         managementReadOnly = true; managementReason = err.message;
-        if (activePage === "records") {
-          recordList.search = "";
+        if (activePage === "records" || activePage === "common_records") {
+          (activePage === "records" ? recordList : commonList).search = "";
           state = null;
           throw err;
         }
@@ -629,7 +628,7 @@ function render() {
       domainRecords();
       break;
     case "common_records":
-      records(commonList);
+      libraryPage();
       break;
     case "zones":
       jsonSection(
@@ -758,6 +757,8 @@ function recordSortHeader(column, change, recordSort) {
   return header;
 }
 function resetRecordView() {
+  commonList.filters = {};
+  commonList.revision = undefined;
   recordList.filters = {};
   recordList.revision = undefined;
   for (const list of [recordList, commonList, blockList]) {
@@ -769,7 +770,7 @@ function resetRecordView() {
 function recordPager(draw, list) {
   const pager = el("div", undefined, "record-pager");
   pager.setAttribute("role", "navigation");
-  const labels = {changes:"变更预览",events:"全部事件", backups:"备份文件", blocks:"域名屏蔽", common_records:"常用记录", picker:"常用记录选择", references:"关联域名"};
+  const labels = {links:"关联域名", changes:"变更预览",events:"全部事件", backups:"备份文件", blocks:"域名屏蔽", common_records:"常用记录", picker:"常用记录选择", references:"关联域名"};
   pager.setAttribute("aria-label", (labels[list.key] || "域名记录") + "分页");
 
   const selectAll = el("input", undefined, "record-selection");
@@ -829,7 +830,7 @@ function recordPager(draw, list) {
   const pageButtons = el("div", undefined, "record-page-buttons");
   pageButtons.append(previous, next);
   controls.append(size, jump, pageStatus, pageButtons);
-  if (["records","blocks","common_records"].includes(list.key)) pager.append(selectLabel);
+  if (["records","blocks","common_records","links"].includes(list.key)) pager.append(selectLabel);
   pager.append(controls);
   return {
     element: pager,
@@ -861,12 +862,8 @@ function searchBox(placeholder, value, onSearch) {
   return box;
 }
 function records(list) {
-  const blocking = list.key === "blocks";
-  const common = list.key === "common_records";
-  const editor = blocking ? blockEditor : commonEditor;
-  const links = !blocking && state.common_records?.length ? commonIndex(state) : null;
-  const source = state[list.key] || [];
-  const allRecords = common ? source.map(r => ({...r, references: links.get(r.id).records.length})) : source;
+  const editor = blockEditor;
+  const allRecords = state.blocks || [];
   const currentIDs = new Set(allRecords.map((r) => r.id));
   for (const id of list.selected) {
     if (!currentIDs.has(id)) list.selected.delete(id);
@@ -893,9 +890,9 @@ function records(list) {
     }
     showSelection();
   };
-  const p = panel(blocking ? "域名屏蔽" : "常用记录", [
+  const p = panel("域名屏蔽", [
     searchBox(
-      blocking ? "搜索域名、视图、备注或操作员" : "记录、负责人、项目、备注或操作员",
+      "搜索域名、视图、备注或操作员",
       list.search,
       (value) => {
         list.search = value;
@@ -905,7 +902,7 @@ function records(list) {
       },
     ),
     ...(businessEditable()
-      ? [button(blocking ? "添加屏蔽" : "添加常用记录", () => editor(), "primary")]
+      ? [button("添加屏蔽", () => editor(), "primary")]
       : []),
     button("选择列", () => chooseRecordColumns(draw, list)),
     ...(businessEditable() ? [selectionCount] : []),
@@ -916,7 +913,7 @@ function records(list) {
   let matchingRecords;
   function filterRecords() {
     const search = list.search.toLowerCase();
-    const ascii = blocking ? asciiBlockName(search) : "";
+    const ascii = asciiBlockName(search);
     const filtered = search
       ? allRecords.filter((r) =>
           (ascii && r.name.includes(ascii)) || [r.name, r.view, r.type, r.value, r.owner, r.project, r.remark, r.created_by]
@@ -950,13 +947,13 @@ function records(list) {
         checkbox.type = "checkbox";
         checkbox.value = r.id;
         checkbox.disabled = !businessEditable();
-        checkbox.setAttribute("aria-label", blocking ? "选择 " + r.name + " " + (r.view || "默认") : common ? `选择 ${r.type} ${r.value}` : `选择 ${r.name} ${r.type} ${r.value}`);
+        checkbox.setAttribute("aria-label", "选择 " + r.name + " " + (r.view || "默认"));
         checkbox.onchange = () => {
           if (checkbox.checked) list.selected.add(r.id);
           else list.selected.delete(r.id);
           showSelection();
         };
-        return [checkbox, ...columns.map((column) => column.value(r, links)), recordActionsCell(r, list.key, editor)];
+        return [checkbox, ...columns.map((column) => column.value(r)), recordActionsCell(r, list.key, editor)];
       }),
     );
     const headers = grid.querySelectorAll("th");
@@ -1031,7 +1028,6 @@ function recordActionsCell(record, key, editor) {
       await save(next);
     }),
     button("删除", async () => {
-      if (key === "common_records" && record.references) throw Error(`已关联 ${record.references} 条域名记录，请先解除关联。`);
       if (!confirm("删除记录 " + (record.name || record.value) + "？")) return;
       const next = structuredClone(state);
       next[key] = next[key].filter((item) => item.id !== record.id);
@@ -1241,7 +1237,7 @@ function recordEditor(record, options, copy = false) {
   const forceRow = el("div", undefined, "record-force-row");
   forceRow.append(forceLabel, helpAnchor, forceResolve);
   const valueField = field("记录值", "value", r.value, "text", true);
-  const binding = options.common_records?.length ? commonBinding(valueField, recordType, r, options.common_records) : null;
+  const binding = options.has_common ? commonBinding(valueField, recordType, r) : null;
   grid.append(
     field("域名", "name", r.name),
     typeLabel,

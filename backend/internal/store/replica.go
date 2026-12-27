@@ -157,7 +157,7 @@ func (s *Store) ExportReplica() (SnapshotData, error) {
 		}
 		seen[event.ID] = true
 	}
-	rows, err := s.Audi.Query("SELECT data FROM events WHERE json_extract(data,'$.action') IN ('state.replace','backup.restore') AND json_extract(data,'$.revision')<=? ORDER BY time,id", data.State.Revision)
+	rows, err := s.Audi.Query("SELECT data FROM events WHERE (json_extract(data,'$.action') IN ('state.replace','backup.restore') OR json_extract(data,'$.action') LIKE 'common.%') AND json_extract(data,'$.revision')<=? ORDER BY time,id", data.State.Revision)
 	if err != nil {
 		return data, err
 	}

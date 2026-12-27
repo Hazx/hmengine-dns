@@ -112,6 +112,7 @@ function domainRecords() {
   signal.addEventListener("abort", () => {clearTimeout(timer);pending?.abort();},{once:true});
   const counts = el("div",undefined,"domain-counts");
   const search = searchBox("搜索域名、记录、负责人、项目或备注", list.search, value => {
+    delete list.filters.id;
     list.search=value;
     resetResults(300);
   });
@@ -232,7 +233,6 @@ function domainRecords() {
       counts.append(button(label+" "+state.stats[key],()=>{list.filters={status:key};resetResults();},"plain"));
     }
     const links=commonIndex(state);
-    for(const [id,v] of links)v.references=state.references[id];
     const columns=list.columns.filter(c=>list.visible.has(c.key));
     const grid=table([el("span","选择","visually-hidden"), ...columns.map(c=>recordSortHeader(c,changeSort,list.sort)), "操作"],state.records.map(r=>{
       const box=el("input",undefined,"record-selection");
@@ -346,7 +346,7 @@ async function domainDetails(id){
     const facts=el("dl",undefined,"common-facts");
     for (const [key,label] of [...domainFields,["created_by","操作员"],["created_at","创建时间"],["updated_at","修改时间"]]){
       let value=domainText(r,key);
-      if (key==="common_record_id")value=data.common?[data.common.value,data.common.project,data.common.disabled?"已停用":""].filter(Boolean).join(" · "):"未关联";
+      if (key==="common_record_id")value=data.common?[data.common.name,data.common.value,data.common.project,data.common.disabled?"已停用":""].filter(Boolean).join(" · "):"未关联";
       if (key==="created_at"||key==="updated_at")value=recordTime(r[key]);
       if (key==="value"||key==="name")value=copyable(el("span",value),key==="name"?value.replace(/\.$/,""):value,label);
       if (key==="disabled")value=recordStatusCell(r);
@@ -486,6 +486,9 @@ async function planRecordChange(change,{revision=state.revision,parent,direct=fa
     try{
       await recordCall("apply",command,signal);
       if(signal.aborted)return;
+      if (["create","edit"].includes(change.action) && change.record?.common_record_id) {
+        rememberLibraryUse(change.record.type,change.record.common_record_id);
+      }
       dialog?.close();parent?.close();
       recordList.selected.clear();
       notice(recordActions[change.action]+"成功，共变更 "+preview.changed+" 条记录。",true);

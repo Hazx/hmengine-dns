@@ -14,6 +14,9 @@ GET | `/api/status` | 读取 | 节点、master、暂停、数据和 Raft 状态
 GET | `/api/metrics` | 读取 | 请求、上游、错误和延迟指标
 GET | `/api/upstream-stats` | 读取 | 本节点最近 24 小时的首选、备用和引导 DNS 统计
 GET | `/api/state` | 读取 | 公共配置快照及版本
+POST | `/api/common_records/query` | 读取 | 常用记录分页、关联、选择及历史
+POST | `/api/common_records/preview` | 管理写入 | 校验常用记录及关联命令，预览影响
+POST | `/api/common_records/apply` | 管理写入 | 按版本和预览结果提交变更
 POST | `/api/preview` | 管理写入 | 校验配置并返回变更差异
 PUT | `/api/state` | 管理写入 | 提交完整公共配置
 GET | `/api/backup` | 读取 | 导出带 SHA-256 的配置备份
@@ -182,9 +185,44 @@ UDP、TCP 上游使用 IP 和端口。DoT 支持域名或 IP，须指定端口�
 
 `search` 支持模糊搜索及 `domain:`、`ip:`、`owner:`、`project:`，IP 可使用 IPv4、IPv6 或 CIDR。`filter` 支持 `types` 数组、`view`、`status`、`linked`、`force`、`owner`、`project`、`createdBy`、`expiry` 和创建、修改、到期时间区间。区间使用 `createdFrom`、`createdTo`、`updatedFrom`、`updatedTo`、`expiresFrom`、`expiresTo`，值为 Unix 秒，包含边界。
 
-`mode` 可指定 `options`（筛选选项）、`ids`（全部匹配 ID）、`detail`、`editor`、`history`、`export`，均要求 `expected` 与当前业务版本一致。`history` 按 `id` 查询，`page` 每页 25 条，多返回一条表示仍有下一页。`expiry` 供控制器查询前后 7 天内的启用记录。
+`mode` 可指定 `options`（筛选选项）、`ids`（全部匹配 ID）、`detail`、`editor`、`history`、`export`，均要求 `expected` 与当前业务版本一致。`editor` 返回 `has_common` 表示是否有常用记录，选择列表按需查询。`history` 按 `id` 查询，`page` 每页 25 条，多返回一条表示仍有下一页。`expiry` 供控制器查询前后 7 天内的启用记录。
 
 - `create`、`edit` 传入 `record`。`restore` 使用 `record.id`、`event`、`before` 指定审计事件及变更侧。恢复保留当前创建人及创建时间。
 - `enable`、`disable`、`delete`、`ttl`、`owner`、`project`、`expiry` 使用 `ids`，按需携带 `ttl`、`text`、`expires`（0 为永久）或 `days` 和 `anchor`。按天延期从原到期时间和基准时间中的较晚者计算。
 - `replace` 指定 `type`、`from`、`to`，默认仅处理 `ids`，显式 `all=true` 可匹配全部记录。关联常用记录的条目在预览中标记为跳过。
 - `import` 使用 `import` 字段传入域名记录导出文件，按现有记录合并规则处理。批量校验失败时整笔不写入。
+
+## 常用记录管理
+
+`common_records` 中的 `name` 为可选名称，允许重名，留空时界面显示 `value`。关联由 `records[].common_record_id` 指向条目的唯一 `id`。名称、类型、记录值、负责人、项目、备注和状态参与备份与同步，操作员及创建、修改时间由后端维护。
+
+### 查询
+
+`POST /api/common_records/query` 默认查询列表，按 `search`、`filter` 筛选全部结果后按 `sort` 和 `direction` 排序。默认按创建时间降序，页码 `page` 从 1 开始，`size` 可取 25、50、100、200。返回业务版本 `revision`、总数 `total`、匹配数 `matched`、当前页 `page`、统计 `stats` 和 `common_records`。列表行包含 `references` 和 `duplicate`。
+
+- 关键词支持 `name:`、`owner:`、`project:`、`ip:`（含 IPv4、IPv6 和网段）以及 `domain:` 精确反查关联域名。
+- `filter` 支持 `types`、`status`、`linked`、`duplicate`、`minRefs`、`maxRefs`、`owner`、`project`、`createdBy`，以及与域名记录相同的创建和修改时间区间。数量范围含边界。
+- 指定下列 `mode` 时，使用 `expected` 传入已读取的业务版本。过期请求返回 409。
+
+模式 | 用途
+---|---
+`options`、`ids` | 查询筛选候选项或全部匹配 ID
+`detail`、`history` | 按 `id` 查询详情或当前后端保留的审计记录。历史每页 25 条，额外一条用于判断是否还有下一页
+`selection`、`export` | 按 `ids` 读取候选项或导出原始条目。导出时未选记录则导出全部
+`picker` | 按 `type` 查询同类型启用项。`exclude` 可排除原关联目标，`recent` 指定近期 ID，最多返回 5 条有效记录
+`links`、`link_options`、`link_ids`、`link_export` | 按 `id` 分页查询关联域名、筛选候选项、匹配 ID 或导出关联域名。导出优先使用所选 `ids`，否则使用筛选结果，文件保留实际解析值
+
+### 变更
+
+`POST /api/common_records/preview` 接收 `id`（操作 ID）、`actor`、`expected` 和 `action`，返回 `token`、`changed`、`items`、`duplicates`、`warnings`、`blocked` 及影响统计和关联域名明细 `rows`。确认后将原命令和 `token` 提交至 `POST /api/common_records/apply`。主节点重新校验版本、目标和预览范围，整笔提交。受限的删除请求不会部分执行。
+
+操作 | 数据
+---|---
+`create`、`edit` | `record` 包含常用记录的 `id` 和可写字段。新增相同值允许使用不同 ID
+`enable`、`disable`、`delete`、`owner`、`project` | `ids` 为常用记录 ID，负责人和项目用 `text` 传值
+`merge` | `ids` 选中类型及规范化 DNS 值相同的条目，`target` 为其中一个启用项，保留其管理信息
+`unlink`、`relink` | `source` 为原常用记录 ID，`ids` 为关联域名记录 ID。迁移另传同类型且已启用的 `target`
+`restore` | `record.id`、`event`、`before` 指定常用记录、审计事件及变更侧，实际内容从审计库或待转存事件读取。仅更新当前关联集
+`import` | `import` 为 `hmengine-dns-common-records/1` 文件对象。按 ID 覆盖，无 ID 新增，重复 ID 拒绝
+
+仅变更管理信息、解除关联或合并等价解析值时保持解析版本。更改解析值时统一展开到当前关联域名并重新校验，保留域名各自的 TTL、视图、到期时间和强制解析设置。

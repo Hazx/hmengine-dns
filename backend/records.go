@@ -20,6 +20,7 @@ import (
 const weekSeconds = 7 * 86400
 
 type recordFilter struct {
+	ID                                                                     string
 	Types                                                                  []string
 	View, Owner, Project, CreatedBy                                        *string
 	Force, Linked                                                          *bool
@@ -62,7 +63,7 @@ func recordStatus(r model.Record, now int64) string {
 func (f recordFilter) matches(r model.Record, status string) bool {
 	same := func(v *string, s string) bool { return v == nil || *v == s }
 	between := func(t, a, b int64) bool { return (a == 0 && b == 0) || t > 0 && t >= a && (b == 0 || t <= b) }
-	return (len(f.Types) == 0 || slices.Contains(f.Types, r.Type)) && same(f.View, r.View) && same(f.Owner, r.Owner) && same(f.Project, r.Project) && same(f.CreatedBy, r.CreatedBy) &&
+	return (f.ID == "" || f.ID == r.ID) && (len(f.Types) == 0 || slices.Contains(f.Types, r.Type)) && same(f.View, r.View) && same(f.Owner, r.Owner) && same(f.Project, r.Project) && same(f.CreatedBy, r.CreatedBy) &&
 		(f.Force == nil || *f.Force == r.ForceResolve) && (f.Linked == nil || *f.Linked == (r.CommonRecordID != "")) &&
 		(f.Status == "" || status == f.Status || f.Status == "enabled" && status == "soon") &&
 		(f.Expiry != "permanent" || r.ExpiresAt == 0) && between(r.CreatedAt, f.CreatedFrom, f.CreatedTo) && between(r.UpdatedAt, f.UpdatedFrom, f.UpdatedTo) && between(r.ExpiresAt, f.ExpiresFrom, f.ExpiresTo)
@@ -300,7 +301,7 @@ func (b *Backend) recordQuery(w http.ResponseWriter, r *http.Request, s model.St
 		} else {
 			out["views"] = s.Views
 			if q.Mode == "editor" {
-				out["common_records"] = s.CommonRecords
+				out["has_common"] = len(s.CommonRecords) > 0
 			}
 			if row != nil {
 				for _, v := range s.CommonRecords {
