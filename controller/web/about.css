@@ -119,9 +119,6 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
-.about-fields code {
-  font-size: 12px;
-}
 .about-note {
   margin: 16px 0 18px;
   font-size: 12px;
@@ -143,19 +140,9 @@
   font-size: 12px;
   justify-content: flex-end;
 }
-.about-actions > button,
-#about-dialog .about-source-link {
+.about-actions > button {
   padding: 7px 11px;
   font-weight: 500;
-}
-#about-dialog .about-source-link {
-  border-radius: 7px;
-  background: var(--accent);
-  color: #fff;
-  text-decoration: none;
-}
-#about-dialog .about-source-link:hover {
-  background: #4253c7;
 }
 .about-languages {
   gap: 2px;
@@ -242,7 +229,7 @@
   #about-content .search-box { width: 100%; }
   #about-content .about-languages { justify-content: center; width: 100%; }
   #about-content .about-languages button { flex: auto; padding-inline: 4px; }
-  .about-actions > button, #about-dialog .about-source-link { padding: 6px 9px; }
+  .about-actions > button { padding: 6px 9px; }
   .about-results :is(th,td) { font-size: 11px; padding: 8px 4px; }
   .about-results :is(th,td):last-child { width: 52px; }
   .about-results :is(th,td):nth-child(2) { width: 18%; }

@@ -69,24 +69,10 @@ const programInfo = (() => {
   }
 
   function showSource(info) {
-    const url = /[?#]/.test(info.source_url) ? null : link(info.source_url);
-    const entries = [
+    content.append(fields([
       ["组件及版本", labels[info.component] + " " + info.version],
       ["项目仓库", link(info.repository)],
-      ["Git 提交", info.revision && el("code", info.revision)],
-      ["源码归档", info.source_archive],
-      ["归档 SHA-256", info.source_digest && el("code", info.source_digest)],
-    ];
-    if (url) entries.push(["源码地址", url]);
-    content.append(el("h3", "当前构建的源码"), fields(entries));
-    if (url) {
-      const open = link(info.source_url, "打开源码地址 ↗");
-      open.className = "about-source-link";
-      content.append(el("p", "归档摘要用于校验构建时生成的源码包。其他渠道重新打包的文件可能具有不同摘要。", "about-note"),
-        actions(button("复制地址", () => copyNodeField(url)), open));
-    } else {
-      content.append(el("p", "此构建没有指定对应源码地址。请向部署者索取该版本的源码及构建脚本，项目仓库的默认分支可能与运行版本不同。", "about-note"));
-    }
+    ]));
   }
 
   function reader(text) {

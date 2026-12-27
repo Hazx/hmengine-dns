@@ -34,11 +34,11 @@ controller | 提供 Web 管理台，配置解析规则并监控节点 | [控制�
 ---|---
 gateway | `hazx/hmengine-dns:gateway-1.5-r2`
 backend | `hazx/hmengine-dns:backend-1.11-r2`
-controller | `hazx/hmengine-dns:controller-1.24-r4`
+controller | `hazx/hmengine-dns:controller-1.24-r5`
 
 镜像路径和 tag 在各组件的 `build.sh` 前部配置。启动日志显示版本、版权和项目许可。用 `docker run --rm <镜像引用> -about` 可直接查看构建信息，无需挂载配置。
 
-登录页和侧栏的「开源许可」入口可查阅控制器授权材料。登录后，在「节点管理」的详情中可查看对应网关或后端的材料。构建时可用 `--source-url` 指定运行时展示的源码地址。发布时请将镜像与对应源码一起提供，按构建清单中的摘要核对同版本的不同构建。
+登录页和侧栏的「开源许可」入口可查阅控制器授权材料。登录后，在「节点管理」的详情中可查看对应网关或后端的材料。构建时可用 `--source-url` 指定 `-source` 命令和构建信息中的源码地址。发布时请将镜像与对应源码一起提供，按构建清单中的摘要核对同版本的不同构建。
 
 # 开源协议 / License
 
