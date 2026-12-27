@@ -1,4 +1,7 @@
 #!/bin/sh
+# Copyright (c) 2026 Hazx
+# SPDX-License-Identifier: AGPL-3.0-only
+
 set -eu
 
 . /etc/os-release

@@ -1,5 +1,8 @@
+# Copyright (c) 2026 Hazx
+# SPDX-License-Identifier: AGPL-3.0-only
+
 ARG BASE_IMAGE=ubuntu:resolute-20261123
-ARG VERSION=1.11-r0
+ARG VERSION=1.11-r1
 FROM ${BASE_IMAGE} AS build
 RUN --mount=type=bind,source=apt-mirror.sh,target=/tmp/apt-mirror.sh \
     sh /tmp/apt-mirror.sh \

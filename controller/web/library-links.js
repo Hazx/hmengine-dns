@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Hazx
+// SPDX-License-Identifier: AGPL-3.0-only
+
 "use strict";
 
 // 只记住成功保存的引用 ID。展示前由后端按当前对象、类型及启用状态复核。

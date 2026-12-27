@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Hazx
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 .domain-heading,.domain-counts,.domain-selection,.record-types,.expiry-presets,.record-tabs,.record-history-actions {
   display:flex;
   align-items:center;

@@ -32,8 +32,18 @@ controller | 提供 Web 管理台，配置解析规则并监控节点 | [控制�
 
 组件 | 默认镜像
 ---|---
-gateway | `hazx/hmengine-dns:gateway-1.5-r0`
-backend | `hazx/hmengine-dns:backend-1.11-r0`
-controller | `hazx/hmengine-dns:controller-1.24-r2`
+gateway | `hazx/hmengine-dns:gateway-1.5-r1`
+backend | `hazx/hmengine-dns:backend-1.11-r1`
+controller | `hazx/hmengine-dns:controller-1.24-r3`
 
 镜像路径和 tag 在各组件的 `build.sh` 前部配置。程序启动时记录实际版本。
+
+# 开源协议 / License
+
+Copyright © 2026 Hazx
+
+HMengine-DNS 的原创部分采用 [GNU AGPL 第 3 版（仅限第 3 版）](LICENSE)。如需其他许可条款，请联系 [hazx632823367@gmail.com](mailto:hazx632823367@gmail.com)。
+
+Original portions of HMengine-DNS are licensed under [AGPL-3.0-only](LICENSE). Contact the rights holder at the address above for separate commercial terms.
+
+[授权说明 / Licensing](LICENSING.md) · [版权 / Copyright](COPYRIGHT) · [第三方声明 / Third-party notices](THIRD-PARTY-NOTICES.md) · [贡献政策 / Contributing](CONTRIBUTING.md) · [安全反馈 / Security](SECURITY.md)

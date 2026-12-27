@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Hazx
+// SPDX-License-Identifier: AGPL-3.0-only
+
 "use strict";
 
 const libraryDisabledHint = "已停用的常用记录不能新增关联，已关联的域名记录仍然正常解析。";

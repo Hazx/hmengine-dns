@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Hazx
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 .library-panel .library-name-empty { color: #9ba6b8; }
 .library-panel .common-count { font-variant-numeric: tabular-nums; }
 .library-panel .common-count.zero { color: #96a2b6; }

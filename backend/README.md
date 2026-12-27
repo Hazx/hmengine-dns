@@ -8,8 +8,8 @@
 
 # 组件版本
 
-- 本组件版本：`1.11-r0`
-- 默认镜像：`hazx/hmengine-dns:backend-1.11-r0`
+- 本组件版本：`1.11-r1`
+- 默认镜像：`hazx/hmengine-dns:backend-1.11-r1`
 
 - Go 语言基线：1.24；镜像编译阶段使用基础发行版提供的 `golang-go`
 - DNS 协议库：`github.com/miekg/dns v1.1.68`
@@ -50,7 +50,7 @@ docker run -d \
     -v /path/to/hmengine-dns/data-backend:/var/lib/hmengine-dns \
     --network host \
     --restart unless-stopped \
-    hazx/hmengine-dns:backend-1.11-r0
+    hazx/hmengine-dns:backend-1.11-r1
 ```
 
 示例使用宿主机网络。跨主机部署时，使用可访问的后端 API 地址。启用高可用集群时，各后端的 Raft 端口也需互通。
@@ -161,14 +161,14 @@ Raft 使用 TLS 1.3 双向证书认证并加密传输，集群信任根由 `inte
 
 ```shell
 bash build.sh
-bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:backend-1.11-r0
+bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:backend-1.11-r1
 ```
 
 参数 | 功能 | 默认值
 ---|---|---
 `--base-image` / `BASE_IMAGE` | 编译和运行基础镜像 | `ubuntu:resolute-20261123`
 `--image-path` / `IMAGE_PATH` | 镜像路径 | `hazx/hmengine-dns`
-`--image-tag` / `IMAGE_TAG` | 组件与版本 tag | `backend-1.11-r0`
+`--image-tag` / `IMAGE_TAG` | 组件与版本 tag | `backend-1.11-r1`
 `--image` / `IMAGE_REF` | 完整镜像引用，拆分为路径与 tag | 按上述两项组合
 `--output` / `OUTPUT_DIR` | 镜像归档导出目录 | 本组件 `build.sh` 同级的 `output/`
 
@@ -181,14 +181,14 @@ bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengi
 
 ```shell
 IMAGE_PATH=${IMAGE_PATH:-hazx/hmengine-dns}
-IMAGE_TAG=${IMAGE_TAG:-backend-1.11-r0}
+IMAGE_TAG=${IMAGE_TAG:-backend-1.11-r1}
 ```
 
 支持 `--image-path`、`--image-tag`，以及对应环境变量；也可使用 `--image` 或 `IMAGE_REF` 指定包含 tag 的完整镜像引用。命令行按出现顺序覆盖环境中的对应配置。
 
-tag 必须符合 `backend-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-backend-1.11-r0-<架构>.tar.gz`。
+tag 必须符合 `backend-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-backend-1.11-r1-<架构>.tar.gz`。
 
-默认版本保持 `1.11-r0`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-backend -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.11-r0"` 显式指定版本。
+默认版本保持 `1.11-r1`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-backend -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.11-r1"` 显式指定版本。
 
 ## 构建依赖镜像
 
@@ -226,3 +226,13 @@ go build -o /tmp/hmengine-dns-backend .
 ```
 
 race 检测需要对应平台支持及 C 编译器。试编译输出使用本组件及源码交付目录之外的路径，不在源码目录生成二进制。
+
+# 开源协议 / License
+
+Copyright © 2026 Hazx
+
+本组件的原创部分采用 [AGPL-3.0-only](LICENSE)。第三方材料保留各自许可。
+
+Original portions of this component are licensed under [AGPL-3.0-only](LICENSE). Third-party materials retain their own licenses.
+
+[第三方声明 / Third-party notices](THIRD-PARTY-NOTICES.md) · [商业授权咨询 / Commercial licensing](mailto:hazx632823367@gmail.com)

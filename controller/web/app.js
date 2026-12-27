@@ -1,3 +1,7 @@
+/*
+  HMengine-DNS original portions: Copyright (c) 2026 Hazx, AGPL-3.0-only.
+  For the floating message component, see ../WEB-NOTICES.md.
+*/
 "use strict";
 const beijingDate = new Intl.DateTimeFormat("zh-CN", {timeZone: "Asia/Shanghai"});
 const beijingClock = new Intl.DateTimeFormat("zh-CN", {

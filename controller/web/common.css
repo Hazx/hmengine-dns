@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Hazx
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 .common-value-field { display: grid; gap: 5px; min-width: 0; }
 .common-input { position: relative; }
 .common-input input { padding-right: 62px; font-size: 12px; }
