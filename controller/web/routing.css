@@ -1,0 +1,50 @@
+/* Copyright (c) 2026 Hazx
+   SPDX-License-Identifier: AGPL-3.0-only */
+.routing-nav {
+  display:flex;
+  flex-wrap:wrap;
+  gap:0 26px;
+  border-bottom:1px solid #dde3ef;
+  margin:-6px 0 20px;
+}
+.routing-nav button.plain {
+  flex:none;
+  padding:8px 3px 11px;
+  color:#66748e;
+  border-radius:0;
+  border-bottom:2px solid transparent;
+}
+.routing-nav button:hover, .routing-nav button[aria-current=page] {
+  color:var(--accent);
+  border-bottom-color:var(--accent);
+}
+.routing-nav button[aria-current=page] { font-weight:600; }
+.routing-content { min-width:0; }
+.routing-moved { text-align:right; font-size:12px; color:var(--muted); }
+.routing-moved button { font-size:inherit; color:var(--accent); padding:2px 6px; }
+.routing-diff, .routing-history { font-size:13px; overflow-wrap:anywhere; }
+.routing-diff section, .routing-history section {
+  padding:14px 16px;
+  background:#f7f9fd;
+  border:1px solid #e8ecf4;
+  border-radius:8px;
+  margin:12px 0;
+}
+:is(.routing-diff,.routing-history) section > div {
+  display:grid;
+  grid-template-columns:56px minmax(0,1fr) auto;
+  align-items:start;
+  gap:8px;
+  margin-top:10px;
+}
+:is(.routing-diff,.routing-history) section small { font-size:12px; color:var(--muted); }
+:is(.routing-diff,.routing-history) section span { white-space:pre-line; }
+.routing-history section button { padding:4px 9px; font-size:12px; }
+.routing-caution { margin:8px 0; background:#fff5e5; color:#945608; padding:9px 12px; border-radius:6px; }
+.routing-history .dialog-actions { align-items:center; }
+#record-review:has(.routing-diff) .record-hold { padding-left:18px; }
+@media (max-width:650px) {
+  .routing-nav { gap:0 12px; }
+  .routing-nav button.plain { padding:6px 1px; font-size:12px; }
+  .routing-history section button { grid-column:2; justify-self:start; }
+}

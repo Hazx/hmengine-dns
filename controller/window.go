@@ -164,7 +164,7 @@ func (c *Controller) recordMinute(node string, s Sample, hist []Sample, h, last 
 }
 
 // 已结束的分钟不再写入。只在锁内复制当前分钟，统计和排序在锁外进行。
-func (c *Controller) minuteSnapshot(node string, from, to time.Time) ([]*minuteStats, map[pathSource]string) {
+func (c *Controller) minuteSnapshot(node string, from, to time.Time) ([]*minuteStats, map[pathSource]string, string) {
 	c.metricsMu.RLock()
 	defer c.metricsMu.RUnlock()
 	all := c.rollups[node]
@@ -199,10 +199,25 @@ func (c *Controller) minuteSnapshot(node string, from, to time.Time) ([]*minuteS
 			status[src] = "good"
 		}
 	}
-	return rows, status
+	// 主备与 Raft 按集群汇总，独立节点即使都使用 default 也分开显示。
+	scope := ""
+	for i := len(hist) - 1; i >= 0; i-- {
+		if hist[i].Status == nil {
+			continue
+		}
+		mode, _ := hist[i].Status["mode"].(string)
+		cluster, _ := hist[i].Status["cluster_id"].(string)
+		scope = "node/" + node
+		if (mode == "pair" || mode == "raft") && cluster != "" {
+			scope = mode + "/" + cluster
+		}
+		break
+	}
+	return rows, status, scope
 }
 
 type upstreamView struct {
+	Scope string `json:"scope,omitempty"`
 	pathSource
 	totals
 	States map[string]string `json:"states"`
@@ -219,7 +234,11 @@ type qualityMinute struct {
 
 func (c *Controller) windowStats(from, to time.Time, limit int) (windowReport, map[string]chartSeries, map[string][]Sample) {
 	report := windowReport{Nodes: map[string]*totals{}, Upstreams: []*upstreamView{}}
-	sources := map[pathSource]*upstreamView{}
+	type scopedSource struct {
+		scope string
+		pathSource
+	}
+	sources := map[scopedSource]*upstreamView{}
 	quality := map[int64]*qualityMinute{}
 	minutes := map[string][]Sample{}
 	names := []string{}
@@ -231,12 +250,12 @@ func (c *Controller) windowStats(from, to time.Time, limit int) (windowReport, m
 	}
 	for _, name := range names {
 		backend := c.isBackend(name)
-		series, states := c.minuteSnapshot(name, from, to)
+		series, states, scope := c.minuteSnapshot(name, from, to)
 		for src, state := range states {
-			if sources[src] == nil {
-				sources[src] = &upstreamView{pathSource: src, States: map[string]string{}}
+			if sources[scopedSource{scope, src}] == nil {
+				sources[scopedSource{scope, src}] = &upstreamView{Scope: scope, pathSource: src, States: map[string]string{}}
 			}
-			sources[src].States[name] = state
+			sources[scopedSource{scope, src}].States[name] = state
 		}
 		t := &totals{}
 		for _, m := range series {
@@ -260,7 +279,7 @@ func (c *Controller) windowStats(from, to time.Time, limit int) (windowReport, m
 				if _, ok := states[src]; !ok {
 					continue
 				}
-				sources[src].add(v)
+				sources[scopedSource{scope, src}].add(v)
 				q.remote.add(v)
 			}
 			if to.Sub(from) > c.Config.Retention {
@@ -295,6 +314,9 @@ func (c *Controller) windowStats(from, to time.Time, limit int) (windowReport, m
 		}
 		if a.Address != b.Address {
 			return a.Address < b.Address
+		}
+		if a.Scope != b.Scope {
+			return a.Scope < b.Scope
 		}
 		return a.ID < b.ID
 	})

@@ -52,7 +52,7 @@ let refreshSerial = 0, auditNode = "";
 let pageController, refreshPending = false;
 let pageReveal;
 const managementPages = new Set(["records", "common_records", "blocks", "zones", "routing", "views", "policies", "backup"]);
-const managementPaths = new Set(["/api/blocks/query","/api/blocks/match","/api/blocks/preview","/api/blocks/apply","/api/common_records/query","/api/common_records/preview","/api/common_records/apply","/api/records/query","/api/records/preview","/api/records/apply","/api/state", "/api/preview", "/api/backup", "/api/backup/preview", "/api/backup/restore"]);
+const managementPaths = new Set(["/api/routing/query","/api/routing/preview","/api/routing/apply","/api/blocks/query","/api/blocks/match","/api/blocks/preview","/api/blocks/apply","/api/common_records/query","/api/common_records/preview","/api/common_records/apply","/api/records/query","/api/records/preview","/api/records/apply","/api/state", "/api/preview", "/api/backup", "/api/backup/preview", "/api/backup/restore"]);
 const recordPageSizes = [25, 50, 100, 200];
 const recordTypes = ["A", "AAAA", "CNAME", "TXT", "MX", "SRV", "PTR", "SOA", "NS"];
 const recordColumns = [
@@ -127,7 +127,7 @@ async function api(path, options = {}, asFile = false) {
   }
   if (path.startsWith("/api/node?") && options.method && options.method !== "GET") {
     const route = new URLSearchParams(path.split("?")[1]).get("path");
-    if (["/api/blocks/apply", "/api/state", "/api/common_records/apply", "/api/records/apply", "/api/backup/restore", "/api/ha/switch"].includes(route)) {
+    if (["/api/routing/apply", "/api/blocks/apply", "/api/state", "/api/common_records/apply", "/api/records/apply", "/api/backup/restore", "/api/ha/switch"].includes(route)) {
       const command = JSON.parse(options.body || "{}");
       const node = r.headers.get("X-HM-Sync-Node") || current;
       const revision = value.revision || command.revision || command.expected + 1;
@@ -222,7 +222,7 @@ function pauseMessage() {
   messagePopup.classList.remove("leaving");
 }
 function syncMessageSurface() {
-  const parent = $("#about-dialog[open]") || $("#record-review[open]") || $("#record-tools[open]") || $("#common-window[open]") || $("dialog[open]") || document.body;
+  const parent = $("#routing-test[open]") || $("#about-dialog[open]") || $("#record-review[open]") || $("#record-tools[open]") || $("#common-window[open]") || $("dialog[open]") || document.body;
   if (messagePopup.parentElement !== parent) parent.append(messagePopup);
 }
 function notice(text, success = false) {
@@ -477,7 +477,8 @@ async function refresh({background = false, force = false} = {}) {
   try {
     if (managementPages.has(activePage)) {
       try {
-        const next = activePage === "records" ? await requestRecordPage(controller.signal)
+        const next = activePage === "routing" ? await nodeAPI("/api/routing/query", {method:"POST", body:"{}", signal:controller.signal}, target)
+          : activePage === "records" ? await requestRecordPage(controller.signal)
           : activePage === "blocks" ? await requestBlockPage(controller.signal)
           : activePage === "common_records" ? await requestLibraryPage(controller.signal)
           : await nodeAPI("/api/state", {signal: controller.signal}, target);
@@ -485,7 +486,7 @@ async function refresh({background = false, force = false} = {}) {
         state = next;
       } catch (err) {
         if (!valid()) return;
-        if (activePage === "blocks") {
+        if (activePage === "blocks" || activePage === "routing") {
           $("#updated").textContent = "";
           state = {queryError:err.message};
           return render();
@@ -580,7 +581,7 @@ function showPageLoading(message = "") {
   } else if (page === "nodes") {
     loading.append(placeholder("nodes"), placeholder("nodes"));
   } else if (page === "routing") {
-    loading.append(placeholder(), placeholder(), placeholder(), placeholder(), placeholder());
+    loading.append(placeholder("stat"), placeholder("records"));
   } else if (page === "backup") {
     loading.append(placeholder(editable() && !managementReadOnly ? "backup" : "export"));
     if (editable()) loading.append(placeholder("schedule"), placeholder());
@@ -666,6 +667,8 @@ function render() {
       );
       break;
     case "policies":
+      jsonSection("允许查询的来源网段","allowed_cidrs",
+        "请使用 CIDR 格式填写，每行一项，例如 192.168.10.0/24。空列表允许所有来源。保存后由后端执行，网关通过心跳同步。");
       jsonSection(
         "域名访问策略",
         "policies",
@@ -987,14 +990,20 @@ function appendRecordMetadata(grid, record) {
   }
 }
 async function save(next) {
-  const preview = await nodeAPI("/api/preview", {
-    method: "POST",
-    body: JSON.stringify(next),
-  });
-  if (!confirm(`本次将修改 ${preview.changes?.length || 0} 项内容。确认保存？`))
-    return;
-  await submitChanges(next, state.revision);
+  const signal = pageController.signal, original = state, group = managementKey, target = current;
+  const active = () => !signal.aborted && original === state && group === managementKey && target === current;
+  const preview = await nodeAPI("/api/preview", {method:"POST",body:JSON.stringify(next),signal},target);
+  if (!active()) return false;
+  if (!preview.changes?.length) { notice("配置没有变化");return false; }
+  if (preview.changes.every(c => c.kind === "allowed_cidrs")) {
+    preview.dns_changed = true;
+    preview.warnings = [next.allowed_cidrs?.length ? "列表之外的客户端将不能查询。网关在后续心跳时应用变更。" : "空列表将允许所有来源进行 DNS 查询。"];
+    if (!await routingConfirm(preview,{title:"确认来源网段变更"},{signal})) return false;
+  } else if (!confirm(`本次将修改 ${preview.changes.length} 项内容。确认保存？`)) return false;
+  if (!active()) return false;
+  await submitChanges(next, original.revision);
   await refresh();
+  return true;
 }
 async function submitChanges(next, expected) {
   await writeState(next, expected);
@@ -1021,25 +1030,6 @@ function jsonDialog(title, key) {
 }
 function jsonSection(title, key, help) {
   DNSForms.section(title, key, help);
-}
-function routing() {
-  jsonSection(
-    "上游服务器组",
-    "groups",
-    "支持 UDP、TCP、DoT 和 DoH。首选与备用分别轮询，首选失败或阶段超时后使用备用。default 为默认上游组。",
-  );
-  bootstrapSection();
-  upstreamStatsPanel(pageController.signal);
-  jsonSection(
-    "条件转发",
-    "forwards",
-    "按较长域名后缀优先选择上游组，可限制解析视图。",
-  );
-  jsonSection(
-    "允许查询的来源网段",
-    "allowed_cidrs",
-    "请使用 CIDR 格式填写，每行一项，例如 192.168.10.0/24。空列表允许所有来源。保存后由后端执行，网关通过心跳同步。",
-  );
 }
 async function previewHASwitch(node) {
   const preview = await nodeAPI("/api/ha/preview", {method: "POST", body: JSON.stringify({target: node})}, node);

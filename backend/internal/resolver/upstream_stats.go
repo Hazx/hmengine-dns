@@ -4,9 +4,6 @@
 package resolver
 
 import (
-	"context"
-	"errors"
-	"net"
 	"net/url"
 	"sort"
 	"sync"
@@ -31,9 +28,18 @@ type upstreamTotals struct {
 }
 type upstreamMinute struct {
 	minute int64
+	failed *minuteFailures
 	upstreamTotals
 }
+
+// 常见的无失败分钟只分配一套延迟桶。
+type minuteFailures struct {
+	buckets [len(upstreamBounds) + 1]uint64
+	reasons [len(reasonLabels)]uint64
+}
 type upstreamCounter struct {
+	since    int64
+	latest   int64
 	mu       sync.Mutex
 	slots    map[int64]*upstreamMinute
 	details  upstreamDetails
@@ -54,8 +60,7 @@ func (c *upstreamCounter) record(now time.Time, duration time.Duration, err erro
 	var reason string
 	var certificate bool
 	if err != nil {
-		var netErr net.Error
-		timedOut = errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout())
+		timedOut = isTimeout(err)
 		reason, certificate = failureReason(err, timedOut)
 	}
 	bucket := sort.Search(len(upstreamBounds), func(i int) bool { return duration <= time.Duration(upstreamBounds[i])*time.Millisecond })
@@ -68,11 +73,14 @@ func (c *upstreamCounter) record(now time.Time, duration time.Duration, err erro
 		c.slots = make(map[int64]*upstreamMinute)
 	}
 	m := c.slots[slot]
-	if m == nil {
+	c.latest = max(c.latest, minute)
+	if m == nil || m.minute != minute {
 		m = &upstreamMinute{minute: minute}
 		c.slots[slot] = m
-	} else if m.minute != minute {
-		*m = upstreamMinute{minute: minute}
+	} else if minute < c.latest {
+		// 快照会在锁外汇总已结束的分钟。跨分钟迟到的写入不能修改旧指针。
+		m = m.clone()
+		c.slots[slot] = m
 	}
 	m.Requests++
 	c.interval.DurationUS += uint64(duration.Microseconds())
@@ -82,6 +90,11 @@ func (c *upstreamCounter) record(now time.Time, duration time.Duration, err erro
 		m.FallbackUses++
 	}
 	if err != nil {
+		if m.failed == nil {
+			m.failed = new(minuteFailures)
+		}
+		m.failed.buckets[bucket]++
+		m.failed.reasons[failureCategory(err, reason, timedOut, peer)]++
 		c.interval.FailedCounts[bucket]++
 		c.interval.Failures++
 		m.Failures++
@@ -101,6 +114,9 @@ func (e *Engine) MetricsSnapshot() map[string]any {
 	paths := make([]any, 0, len(idx.endpoints)+1)
 	paths = append(paths, map[string]any{"path": "local", "counts": e.localLatency.Counts()})
 	for _, key := range idx.endpoints {
+		if idx.disabled[key] {
+			continue
+		}
 		counter := idx.counters[key]
 		counter.mu.Lock()
 		sample := counter.interval
@@ -122,26 +138,18 @@ func (e *Engine) MetricsSnapshot() map[string]any {
 	return m
 }
 
-func (c *upstreamCounter) snapshot(now time.Time) upstreamSnapshot {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	end := now.Unix() / 60
-	var out upstreamTotals
-	for _, m := range c.slots {
-		if m.minute <= end-windowMinutes || m.minute > end {
-			continue
-		}
-		out.Requests += m.Requests
-		out.Failures += m.Failures
-		out.Timeouts += m.Timeouts
-		out.DurationUS += m.DurationUS
-		out.FallbackUses += m.FallbackUses
-		out.LastFailure = max(out.LastFailure, m.LastFailure)
-		for i, v := range m.Buckets {
-			out.Buckets[i] += v
-		}
+func (m *upstreamMinute) clone() *upstreamMinute {
+	copy := *m
+	if m.failed != nil {
+		failed := *m.failed
+		copy.failed = &failed
 	}
-	return upstreamSnapshot{out, c.details.snapshot((end - windowMinutes + 1) * 60)}
+	return &copy
+}
+
+func (c *upstreamCounter) snapshot(now time.Time) upstreamSnapshot {
+	end := now.Unix() / 60
+	return c.readWindow(end-windowMinutes+1, end, 0).upstreamSnapshot
 }
 
 type endpoint struct {
@@ -151,6 +159,7 @@ type endpoint struct {
 }
 type upstreamRow struct {
 	endpoint
+	Disabled bool `json:"disabled,omitempty"`
 	upstreamSnapshot
 }
 type upstreamSnapshot struct {
@@ -167,7 +176,7 @@ func (e *Engine) UpstreamStats() upstreamReport {
 	now := time.Now()
 	out := upstreamReport{Bounds: upstreamBounds[:]}
 	for _, key := range idx.endpoints {
-		out.Rows = append(out.Rows, upstreamRow{key, idx.counters[key].snapshot(now)})
+		out.Rows = append(out.Rows, upstreamRow{key, idx.disabled[key], idx.counters[key].snapshot(now)})
 	}
 	return out
 }
@@ -182,7 +191,7 @@ func (i *Index) counter(previous *Index, group, tier, address string) *upstreamC
 		counter = previous.counters[key]
 	}
 	if counter == nil {
-		counter = &upstreamCounter{}
+		counter = &upstreamCounter{since: time.Now().Unix()}
 	}
 	i.counters[key] = counter
 	i.endpoints = append(i.endpoints, key)

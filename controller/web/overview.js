@@ -221,8 +221,9 @@ function overviewUpstreamState(item) {
 
 function overviewUpstreams(report) {
   return overviewTable(["上游服务器", "协议", "优先级", "状态", "请求次数", "成功率", "平均延迟", "P95 延迟"], report.upstreams.map(item => {
-    const address = el("div", item.address, "upstream-address");
-    if (item.group) address.append(el("small", item.group));
+    const address = button(item.address, () => routingFromOverview(item), "plain upstream-address overview-node");
+    const group = managementGroups.length > 1 && managementGroups.find(g => g.members.some(n => Object.hasOwn(item.states,n)));
+    address.append(el("small", [group?.label, item.group].filter(Boolean).join(" · ")));
     const [text, tone] = overviewUpstreamState(item);
     const badge = el("span", text, "badge " + tone);
     const states = {good:"无活动告警", missing:"缺少有效采样", bad:"异常", warn:"波动"};
@@ -320,7 +321,7 @@ function createOverview() {
   const grid = el("div", undefined, "overview-charts");
   grid.append(...charts.map(c => c.panel));
   function section(title, target) {
-    const box = panel(title, [button("查看详情", () => navigate(target))]);
+    const box = panel(title, [button("查看详情", () => target === "routing" ? routingFromOverview() : navigate(target))]);
     box.classList.add("overview-table");
     return box;
   }

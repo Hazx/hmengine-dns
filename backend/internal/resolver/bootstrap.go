@@ -10,9 +10,11 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/netip"
 	"net/url"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -28,9 +30,12 @@ const (
 )
 
 type bootstrapAnswer struct {
-	ips     []netip.Addr
-	expires time.Time
-	retry   time.Time
+	ips                      []netip.Addr
+	expires                  time.Time
+	retry                    time.Time
+	server                   string
+	lastSuccess, lastFailure int64
+	reason                   string
 }
 type bootstrapHost struct {
 	answer     atomic.Pointer[bootstrapAnswer]
@@ -51,7 +56,8 @@ func (e *Engine) newBootstrap(idx, old *Index) *bootstrapResolver {
 	for _, raw := range b.servers {
 		b.stats = append(b.stats, idx.counter(old, "", "bootstrap", raw))
 	}
-	for _, group := range idx.State.Groups {
+	for _, configured := range idx.State.Groups {
+		group := configured.Active()
 		for _, tier := range [][]string{group.Servers, group.FallbackServers} {
 			for _, raw := range tier {
 				u, err := url.Parse(raw)
@@ -98,7 +104,14 @@ func (b *bootstrapResolver) dial(ctx context.Context, network, address string) (
 	if err != nil {
 		return nil, err
 	}
+	trace := httptrace.ContextClientTrace(ctx)
+	if trace != nil && trace.DNSStart != nil {
+		trace.DNSStart(httptrace.DNSStartInfo{Host: host})
+	}
 	ips, err := b.lookup(ctx, host)
+	if trace != nil && trace.DNSDone != nil {
+		trace.DNSDone(httptrace.DNSDoneInfo{Err: err})
+	}
 	if err != nil {
 		return nil, bootstrapError{err}
 	}
@@ -117,6 +130,10 @@ func (b *bootstrapResolver) dial(ctx context.Context, network, address string) (
 }
 
 func (b *bootstrapResolver) lookup(ctx context.Context, host string) ([]netip.Addr, error) {
+	return b.lookupMode(ctx, host, false)
+}
+
+func (b *bootstrapResolver) lookupMode(ctx context.Context, host string, force bool) ([]netip.Addr, error) {
 	if ip, err := netip.ParseAddr(host); err == nil {
 		return []netip.Addr{ip}, nil
 	}
@@ -127,10 +144,10 @@ func (b *bootstrapResolver) lookup(ctx context.Context, host string) ([]netip.Ad
 	}
 	cached := target.answer.Load()
 	now := time.Now()
-	if cached != nil && now.Before(cached.expires) {
+	if !force && cached != nil && now.Before(cached.expires) {
 		return cached.ips, nil
 	}
-	if cached != nil && now.Before(cached.retry) {
+	if !force && cached != nil && now.Before(cached.retry) {
 		if len(cached.ips) > 0 && now.Before(cached.expires.Add(bootstrapStale)) {
 			return cached.ips, nil
 		}
@@ -138,22 +155,38 @@ func (b *bootstrapResolver) lookup(ctx context.Context, host string) ([]netip.Ad
 	}
 	// 同一主机并发请求共享一次查询，调用方各自遵守原有的超时。
 	done := b.flights.DoChan(host, func() (any, error) {
-		if current := target.answer.Load(); current != nil && time.Now().Before(current.expires) {
+		if current := target.answer.Load(); !force && current != nil && time.Now().Before(current.expires) {
 			return current.ips, nil
 		}
 		work, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		ips, ttl, err := b.resolve(work, host)
+		resolver := b
+		if force {
+			// 手动刷新共享最终地址，单独执行轮询，避免污染真实请求及告警。
+			resolver = &bootstrapResolver{servers: b.servers}
+			resolver.next.Store(b.next.Load())
+		}
+		ips, ttl, server, err := resolver.resolve(work, host)
 		now := time.Now()
 		previous := target.answer.Load()
 		if err == nil {
-			target.answer.Store(&bootstrapAnswer{ips: ips, expires: now.Add(ttl)})
+			fresh := &bootstrapAnswer{ips: ips, expires: now.Add(ttl), lastSuccess: now.Unix(), server: server}
+			if previous != nil {
+				fresh.lastFailure = previous.lastFailure
+				fresh.reason = previous.reason
+			}
+			target.answer.Store(fresh)
 			if previous != nil && !slices.Equal(previous.ips, ips) {
 				b.http.CloseIdleConnections()
 			}
 			return ips, nil
 		}
-		failed := &bootstrapAnswer{retry: now.Add(5 * time.Second)}
+		reason, _ := failureReason(err, isTimeout(err))
+		failed := &bootstrapAnswer{retry: now.Add(5 * time.Second), reason: reason, lastFailure: now.Unix()}
+		if previous != nil {
+			failed.lastSuccess = previous.lastSuccess
+			failed.server = previous.server
+		}
 		if previous != nil && len(previous.ips) > 0 && now.Before(previous.expires.Add(bootstrapStale)) {
 			failed.ips, failed.expires = previous.ips, previous.expires
 		}
@@ -167,6 +200,11 @@ func (b *bootstrapResolver) lookup(ctx context.Context, host string) ([]netip.Ad
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case result := <-done:
+		if force && result.Err == nil {
+			if a := target.answer.Load(); a != nil && !a.retry.IsZero() {
+				return nil, errors.New("引导 DNS 刷新失败，保留可用的旧地址")
+			}
+		}
 		if result.Err != nil {
 			return nil, result.Err
 		}
@@ -214,15 +252,15 @@ type addressResult struct {
 	err error
 }
 
-func (b *bootstrapResolver) resolve(ctx context.Context, host string) ([]netip.Addr, time.Duration, error) {
+func (b *bootstrapResolver) resolve(ctx context.Context, host string) ([]netip.Addr, time.Duration, string, error) {
 	if len(b.servers) == 0 {
-		return nil, 0, errors.New("缺少引导 DNS")
+		return nil, 0, "", errors.New("缺少引导 DNS")
 	}
 	start := int((b.next.Add(1) - 1) % uint64(len(b.servers)))
 	var last error
 	for offset := range b.servers {
 		if ctx.Err() != nil {
-			return nil, 0, ctx.Err()
+			return nil, 0, "", ctx.Err()
 		}
 		i := (start + offset) % len(b.servers)
 		both := make(chan addressResult, 2)
@@ -244,13 +282,13 @@ func (b *bootstrapResolver) resolve(ctx context.Context, host string) ([]netip.A
 		}
 		if len(ips) > 0 {
 			slices.SortStableFunc(ips, func(a, b netip.Addr) int { return a.BitLen() - b.BitLen() })
-			return ips, time.Duration(ttl) * time.Second, nil
+			return ips, time.Duration(ttl) * time.Second, b.servers[i], nil
 		}
 	}
 	if last == nil {
-		last = errors.New("引导 DNS 没有返回可用地址")
+		last = protocolError("引导 DNS 没有返回可用地址")
 	}
-	return nil, 0, last
+	return nil, 0, "", last
 }
 
 // 只接受问题名称和其 CNAME 链上的地址，TTL 取整条链的最小值。
@@ -329,11 +367,80 @@ func (b *bootstrapResolver) query(ctx context.Context, index int, network, addr 
 		if err == nil && r.Truncated && network == "tcp" {
 			err = protocolError("引导 DNS TCP 应答被截断")
 		}
-		host, _, _ := net.SplitHostPort(addr)
-		b.stats[index].record(time.Now(), time.Since(start), err, false, upstreamPeer{IP: host})
+		if b.stats != nil {
+			host, _, _ := net.SplitHostPort(addr)
+			b.stats[index].record(time.Now(), time.Since(start), err, false, upstreamPeer{IP: host})
+		}
 		if err != nil || !r.Truncated {
 			return r, err
 		}
 		network = "tcp"
 	}
+}
+
+type bootstrapStatus struct {
+	Host        string   `json:"host"`
+	IPs         []string `json:"ips"`
+	ExpiresAt   int64    `json:"expires_at"`
+	LastSuccess int64    `json:"last_success"`
+	LastFailure int64    `json:"last_failure"`
+	Reason      string   `json:"reason"`
+	Server      string   `json:"server"`
+	RetryAt     int64    `json:"retry_at"`
+	Stale       bool     `json:"stale"`
+	Status      string   `json:"status"`
+}
+
+func (b *bootstrapResolver) statuses(now int64) []bootstrapStatus {
+	out := make([]bootstrapStatus, 0, len(b.hosts))
+	for host, v := range b.hosts {
+		s := bootstrapStatus{Host: host, Status: "idle", IPs: []string{}}
+		if a := v.answer.Load(); a != nil {
+			s.LastSuccess, s.LastFailure, s.Reason, s.Server = a.lastSuccess, a.lastFailure, a.reason, a.server
+			if !a.retry.IsZero() {
+				s.RetryAt = a.retry.Unix()
+			}
+			if !a.expires.IsZero() {
+				s.ExpiresAt = a.expires.Unix()
+			}
+			s.Status = "error"
+			if len(a.ips) > 0 && now < a.expires.Add(bootstrapStale).Unix() {
+				for _, ip := range a.ips {
+					s.IPs = append(s.IPs, ip.String())
+				}
+				s.Stale = now >= s.ExpiresAt
+				if s.Stale {
+					s.Status = "stale"
+				} else {
+					s.Status = "ok"
+				}
+			}
+		}
+		out = append(out, s)
+	}
+	sort.Slice(out, func(a, b int) bool { return out[a].Host < out[b].Host })
+	return out
+}
+
+// 手工刷新只接受当前配置中启用的加密上游域名，保留已有地址直至取得新结果。
+func (e *Engine) RefreshRoutingHost(ctx context.Context, host string) error {
+	host = strings.ToLower(strings.TrimSpace(host))
+	i := e.index.Load()
+	if i == nil {
+		return errors.New("解析数据未加载")
+	}
+	b := i.bootstrap
+	if b.hosts[host] == nil {
+		return errors.New("未启用的加密上游域名")
+	}
+	if _, err := b.lookupMode(ctx, host, true); err != nil {
+		if a := b.hosts[host].answer.Load(); a != nil && a.reason != "" {
+			return errors.New("引导 DNS 刷新失败，" + a.reason)
+		}
+		return errors.New("引导 DNS 刷新失败")
+	}
+	if b != e.index.Load().bootstrap {
+		return errors.New("引导 DNS 配置已变更，请重新刷新")
+	}
+	return nil
 }

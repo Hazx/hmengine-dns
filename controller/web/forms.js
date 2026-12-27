@@ -8,19 +8,6 @@ const DNSFormSchemas = {
     ["name", "区域名称"],
     ["view", "解析视图"],
   ],
-  groups: [
-    ["name", "上游组名称"],
-    ["servers", "首选上游 / 每行一项", "lines"],
-    ["fallback_servers", "备用上游 / 每行一项，可留空", "lines"],
-    ["primary_timeout", "首选阶段超时", "duration", "2s"],
-    ["server_timeout", "首选单次超时 / 单层留空跟随总超时", "duration", "1s"],
-    ["fallback_server_timeout", "备用单次超时", "duration", "300ms"],
-  ],
-  forwards: [
-    ["suffix", "匹配域名后缀"],
-    ["group", "上游组名称"],
-    ["view", "解析视图"],
-  ],
   views: [
     ["name", "视图名称"],
     ["cidrs", "来源网段 / 每行一项", "lines"],
@@ -152,8 +139,7 @@ window.DNSForms = {
           if (index === undefined) next[key].push(item);
           else next[key][index] = item;
         }
-        await save(next);
-        $("#editor").close();
+        if (await save(next)) $("#editor").close();
       } catch (err) {
         notice(err.message);
       }

@@ -51,6 +51,7 @@
 !internal/model/model_test.go
 !internal/model/record_import.go
 !internal/model/record_import_test.go
+!internal/model/routing.go
 !internal/model/upstream.go
 !internal/model/upstream_test.go
 !internal/platform/auth.go
@@ -104,6 +105,7 @@
 !record_expiry.go
 !record_expiry_test.go
 !record_import.go
+!routing_test.go
 !synchronization.go
 !synchronization_test.go
 !version.go
@@ -141,9 +143,14 @@
 !web/record-operations.js
 !web/records.css
 !web/records.js
+!web/routing-config.css
+!web/routing-config.js
+!web/routing.css
+!web/routing.js
 !web/style.css
 !web/trend.js
 !web/update.js
+!web/upstreams.css
 !web/upstreams.js
 !web_test.go
 !window.go

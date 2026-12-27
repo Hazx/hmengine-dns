@@ -51,17 +51,29 @@ type View struct {
 	CIDRs []string `json:"cidrs"`
 }
 type Group struct {
-	Name                  string   `json:"name"`
-	Servers               []string `json:"servers"`
-	FallbackServers       []string `json:"fallback_servers,omitempty"`
-	PrimaryTimeout        string   `json:"primary_timeout,omitempty"`
-	ServerTimeout         string   `json:"server_timeout,omitempty"`
-	FallbackServerTimeout string   `json:"fallback_server_timeout,omitempty"`
+	ID                      string   `json:"id,omitempty"`
+	Remark                  string   `json:"remark,omitempty"`
+	Disabled                bool     `json:"disabled,omitempty"`
+	DisabledServers         []string `json:"disabled_servers,omitempty"`
+	DisabledFallbackServers []string `json:"disabled_fallback_servers,omitempty"`
+	Name                    string   `json:"name"`
+	Servers                 []string `json:"servers"`
+	FallbackServers         []string `json:"fallback_servers,omitempty"`
+	PrimaryTimeout          string   `json:"primary_timeout,omitempty"`
+	ServerTimeout           string   `json:"server_timeout,omitempty"`
+	FallbackServerTimeout   string   `json:"fallback_server_timeout,omitempty"`
 }
 type Forward struct {
-	Suffix string `json:"suffix"`
-	View   string `json:"view,omitempty"`
-	Group  string `json:"group"`
+	ID        string `json:"id,omitempty"`
+	Remark    string `json:"remark,omitempty"`
+	Disabled  bool   `json:"disabled,omitempty"`
+	ViewFirst bool   `json:"view_first,omitempty"`
+	CreatedBy string `json:"created_by,omitempty"`
+	CreatedAt int64  `json:"created_at,omitempty"`
+	UpdatedAt int64  `json:"updated_at,omitempty"`
+	Suffix    string `json:"suffix"`
+	View      string `json:"view,omitempty"`
+	Group     string `json:"group"`
 }
 type Policy struct {
 	Suffix string `json:"suffix"`
@@ -169,6 +181,7 @@ func Hash(v any) string {
 	return hex.EncodeToString(s[:])
 }
 func DNSHash(s State) string {
+	s.clearRoutingMetadata()
 	s.PreserveBlockSettings(State{})
 	s.CommonRecycleBin = nil
 	s.CommonRetentionDays = 0
@@ -354,10 +367,16 @@ func Normalize(s *State) error {
 	}
 	for i := range s.Forwards {
 		f := &s.Forwards[i]
+		if strings.TrimSpace(f.Suffix) == "" {
+			return errors.New("条件转发后缀不能为空")
+		}
 		f.Suffix = Name(f.Suffix)
 		if !ValidName(f.Suffix) || !views[f.View] || !groups[f.Group] {
 			return errors.New("条件转发的域名、视图或上游组无效")
 		}
+	}
+	if err := s.validateRoutingFields(); err != nil {
+		return err
 	}
 	zoneKeys := map[string]bool{}
 	for i := range s.Zones {
@@ -526,10 +545,10 @@ func Diff(a, b State) []Change {
 				if r["view"] != nil {
 					key += string(r["view"])
 				}
-				if kind == "block" || kind == "common_record" {
+				if kind == "block" || kind == "common_record" || kind == "group" || kind == "forward" {
 					key = string(r["id"])
 				}
-				if kind == "forward" || kind == "policy" {
+				if kind == "policy" {
 					key = fmt.Sprintf("%d/%s", position, key)
 				}
 				val, _ := json.Marshal(r)
@@ -601,6 +620,8 @@ func Diff(a, b State) []Change {
 	entity("domain", a.Domains, b.Domains)
 	entity("zone", a.Zones, b.Zones)
 	entity("view", a.Views, b.Views)
+	a.RoutingIDs()
+	b.RoutingIDs()
 	entity("group", a.Groups, b.Groups)
 	entity("forward", a.Forwards, b.Forwards)
 	entity("policy", a.Policies, b.Policies)

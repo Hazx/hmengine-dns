@@ -15,7 +15,6 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -45,6 +44,8 @@ type Index struct {
 	bootstrap     *bootstrapResolver
 	endpoints     []endpoint
 	counters      map[endpoint]*upstreamCounter
+	disabled      map[endpoint]bool
+	groupCounters map[string]*forwardCounter
 }
 type Engine struct {
 	index         atomic.Pointer[Index]
@@ -54,6 +55,7 @@ type Engine struct {
 	Timeout       time.Duration
 	HTTP          *http.Client
 	UpstreamSlots chan struct{}
+	pressure      upstreamPressure
 }
 
 func New() *Engine {
@@ -89,27 +91,8 @@ func (e *Engine) Set(s model.State) {
 	idx.BlockVersion = idx.Policy.Version()
 	idx.legacyVersion = legacyBlockPolicy(idx.Policy).Version()
 	idx.Blocks, _ = idx.Policy.Compile() // State 的视图网段已通过 Normalize 校验。
-	idx.upstreams = make(map[string]*upstreamGroup, len(s.Groups))
 	previous := e.index.Load()
-	idx.counters = make(map[endpoint]*upstreamCounter)
-	idx.bootstrap = e.newBootstrap(idx, previous)
-	for _, group := range s.Groups {
-		primary := make([]*upstreamCounter, len(group.Servers))
-		fallback := make([]*upstreamCounter, len(group.FallbackServers))
-		for j, addr := range group.Servers {
-			primary[j] = idx.counter(previous, group.Name, "primary", addr)
-		}
-		for j, addr := range group.FallbackServers {
-			fallback[j] = idx.counter(previous, group.Name, "fallback", addr)
-		}
-		if previous != nil && previous.bootstrap == idx.bootstrap {
-			if existing := previous.upstreams[group.Name]; existing != nil && model.Hash(existing.config) == model.Hash(group) {
-				idx.upstreams[group.Name] = existing
-				continue
-			}
-		}
-		idx.upstreams[group.Name] = &upstreamGroup{config: group, bootstrap: idx.bootstrap, primaryStats: primary, fallbackStats: fallback}
-	}
+	e.buildRouting(idx, previous)
 	now := asOf.Unix()
 	for _, r := range s.Records {
 		if r.Disabled || (r.ExpiresAt > 0 && r.ExpiresAt <= now) {
@@ -239,7 +222,7 @@ func (e *Engine) ResolveDetailed(ctx context.Context, q *dns.Msg, source netip.A
 	}
 	ctx, cancel := context.WithTimeout(ctx, e.Timeout)
 	defer cancel()
-	m, err := e.resolve(ctx, i, q.Copy(), view, &forwarded)
+	m, err := e.resolve(ctx, i, q.Copy(), view, &forwarded, nil)
 	if err != nil {
 		e.Metrics.Errors.Add(1)
 		return Failure(q, dns.RcodeServerFailure), view, i.Version, nil, err
@@ -249,18 +232,15 @@ func (e *Engine) ResolveDetailed(ctx context.Context, q *dns.Msg, source netip.A
 	}
 	return m, view, i.Version, nil, nil
 }
-func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string, forwarded *bool) (*dns.Msg, error) {
+func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string, forwarded *bool, trace *routeMatch) (*dns.Msg, error) {
 	name := model.Name(q.Question[0].Name)
 	typ := q.Question[0].Qtype
-	policies := append([]model.Policy(nil), i.State.Policies...)
-	sort.SliceStable(policies, func(a, b int) bool { return len(policies[a].Suffix) > len(policies[b].Suffix) })
-	for _, p := range policies {
-		if p.View != "" && p.View != view || !model.Under(name, p.Suffix) {
-			continue
+	if p := i.policy(name, view); p != nil {
+		if trace != nil {
+			trace.step("访问策略 %s · %s", p.Suffix, p.Action)
 		}
 		switch p.Action {
-		case "allow":
-			goto answer
+		case "allow": // 继续本地解析及条件转发
 		case "refuse":
 			return Failure(q, dns.RcodeRefused), nil
 		case "nxdomain":
@@ -276,17 +256,17 @@ func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string,
 			}
 			return m, nil
 		}
+	} else if trace != nil {
+		trace.step("未命中访问策略")
 	}
-answer:
 	m := Failure(q, dns.RcodeSuccess)
-	zone := ""
-	for _, z := range i.State.Zones {
-		if (z.View == "" || z.View == view) && model.Under(name, z.Name) && len(z.Name) > len(zone) {
-			zone = z.Name
-		}
-	}
 	original := name
 	for depth := 0; depth < 16; depth++ {
+		// 每一跳都以本次目标判断权威边界，避免跨区别名泄露内网缺失项。
+		zone := i.zone(name, view)
+		if depth == 0 {
+			m.Authoritative = zone != ""
+		}
 		entries, exists := i.lookup(view, name)
 		now := time.Now().Unix()
 		found := false
@@ -314,10 +294,15 @@ answer:
 			}
 		}
 		if found {
-			m.Authoritative = zone != ""
+			if trace != nil {
+				trace.step("命中本地记录 %s", name)
+			}
 			return m, nil
 		}
 		if next != "" {
+			if trace != nil {
+				trace.step("本地 CNAME %s → %s", name, next)
+			}
 			// 保留 CNAME 供外层统一判定，禁止继续查询被屏蔽的目标。
 			if i.Blocks.Match(next, view) != nil {
 				return m, nil
@@ -325,8 +310,10 @@ answer:
 			name = model.Name(next)
 			continue
 		}
-		if zone != "" && model.Under(name, zone) {
-			m.Authoritative = true
+		if zone != "" {
+			if trace != nil {
+				trace.step("命中权威区域 %s，不转发", zone)
+			}
 			if name == zone && typ == dns.TypeSOA {
 				m.Answer = append(m.Answer, soa(zone, i.State.DNSRevision))
 			} else {
@@ -338,11 +325,19 @@ answer:
 			return m, nil
 		}
 		if forceResolve {
+			if trace != nil {
+				trace.step("命中强制解析 %s，无此类型，不转发", name)
+			}
 			// 本地记录已确定该名称存在。未配置的类型返回 NODATA。
 			return m, nil
 		}
 		// 包含外部 CNAME 的查询和 singleflight 等待者都属于转发路径。
 		*forwarded = true
+		if trace != nil {
+			trace.step("%s 未命中有效本地答案、权威区域和强制解析", name)
+			trace.forward(i, name, view)
+			return m, nil
+		}
 		if name != original {
 			up := q.Copy()
 			up.Question[0].Name = name
@@ -402,7 +397,9 @@ func (e *Engine) forward(ctx context.Context, i *Index, q *dns.Msg, view string)
 	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < timeout {
 		timeout = time.Until(deadline)
 	}
+	leader := false
 	ch := e.flights.DoChan(i.Version+"/"+Key(q, view), func() (any, error) {
+		leader = true
 		c, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		return e.forwardOnce(c, i, q.Copy(), view)
@@ -411,6 +408,10 @@ func (e *Engine) forward(ctx context.Context, i *Index, q *dns.Msg, view string)
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case result := <-ch:
+		// singleflight 的发送发生在工作函数返回之后，只有发起方设置了自己的 leader。
+		if !leader {
+			e.pressure.current().merged.Add(1)
+		}
 		if result.Err != nil {
 			return nil, result.Err
 		}
@@ -423,17 +424,12 @@ func (e *Engine) forwardOnce(ctx context.Context, i *Index, q *dns.Msg, view str
 	select {
 	case e.UpstreamSlots <- struct{}{}:
 		defer func() { <-e.UpstreamSlots }()
+		e.pressure.observe(len(e.UpstreamSlots))
 	default:
+		e.pressure.current().rejected.Add(1)
 		return nil, errors.New("上游并发查询已达上限")
 	}
-	group := "default"
-	best := -1
-	for _, f := range i.State.Forwards {
-		if (f.View == "" || f.View == view) && model.Under(model.Name(q.Question[0].Name), f.Suffix) && len(f.Suffix) > best {
-			group = f.Group
-			best = len(f.Suffix)
-		}
-	}
+	group := i.forwardGroup(model.Name(q.Question[0].Name), view)
 	upstream := i.upstreams[group]
 	if upstream == nil || len(upstream.config.Servers) == 0 {
 		return nil, errors.New("没有可用上游配置")
@@ -445,11 +441,19 @@ type upstreamGroup struct {
 	bootstrap                   *bootstrapResolver
 	primaryStats, fallbackStats []*upstreamCounter
 	config                      model.Group
+	monitor                     *forwardCounter
 	primary                     atomic.Uint64
 	fallback                    atomic.Uint64
 }
 
 func (e *Engine) queryGroup(ctx context.Context, group *upstreamGroup, q *dns.Msg) (*dns.Msg, error) {
+	var log forwardingLog
+	start := time.Now()
+	r, err := e.queryGroupLogged(ctx, group, q, &log)
+	group.monitor.observe(start, log, err)
+	return r, err
+}
+func (e *Engine) queryGroupLogged(ctx context.Context, group *upstreamGroup, q *dns.Msg, log *forwardingLog) (*dns.Msg, error) {
 	primaryTimeout, attemptTimeout, fallbackTimeout, err := group.config.Timeouts()
 	if err != nil {
 		return nil, err
@@ -458,7 +462,7 @@ func (e *Engine) queryGroup(ctx context.Context, group *upstreamGroup, q *dns.Ms
 		if group.config.ServerTimeout == "" {
 			attemptTimeout = e.Timeout
 		}
-		return e.queryTier(ctx, group, false, attemptTimeout, q)
+		return e.queryTier(ctx, group, false, attemptTimeout, q, log)
 	}
 	// 首选阶段最多使用剩余时间的三分之二，保障备用查询的时间预算。
 	if deadline, ok := ctx.Deadline(); ok {
@@ -466,7 +470,7 @@ func (e *Engine) queryGroup(ctx context.Context, group *upstreamGroup, q *dns.Ms
 		primaryTimeout = min(primaryTimeout, remaining-remaining/3)
 	}
 	primaryContext, cancel := context.WithTimeout(ctx, primaryTimeout)
-	response, err := e.queryTier(primaryContext, group, false, attemptTimeout, q)
+	response, err := e.queryTier(primaryContext, group, false, attemptTimeout, q, log)
 	cancel()
 	if err == nil {
 		return response, nil
@@ -474,13 +478,16 @@ func (e *Engine) queryGroup(ctx context.Context, group *upstreamGroup, q *dns.Ms
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	return e.queryTier(ctx, group, true, fallbackTimeout, q)
+	return e.queryTier(ctx, group, true, fallbackTimeout, q, log)
 }
 
-func (e *Engine) queryTier(ctx context.Context, group *upstreamGroup, fallback bool, timeout time.Duration, q *dns.Msg) (*dns.Msg, error) {
+func (e *Engine) queryTier(ctx context.Context, group *upstreamGroup, fallback bool, timeout time.Duration, q *dns.Msg, log *forwardingLog) (*dns.Msg, error) {
 	servers, counter, stats := group.config.Servers, &group.primary, group.primaryStats
 	if fallback {
 		servers, counter, stats = group.config.FallbackServers, &group.fallback, group.fallbackStats
+	}
+	if len(servers) == 0 {
+		return nil, errors.New("没有可用上游配置")
 	}
 	start := int((counter.Add(1) - 1) % uint64(len(servers)))
 	var last error
@@ -495,10 +502,10 @@ func (e *Engine) queryTier(ctx context.Context, group *upstreamGroup, fallback b
 		var peer upstreamPeer
 		r, err := e.exchange(attempt, servers[index], q, group.bootstrap, &peer)
 		cancel()
-		if err == nil && (r.Rcode == dns.RcodeServerFailure || r.Rcode == dns.RcodeRefused) {
-			err = protocolError("上游返回 " + dns.RcodeToString[r.Rcode])
-		}
-		stats[index].record(time.Now(), time.Since(began), err, fallback && n == 0, peer)
+		err = checkResponse(r, err)
+		end := time.Now()
+		log.record(servers[index], fallback, r, err, end.Sub(began), peer)
+		stats[index].record(end, end.Sub(began), err, fallback && n == 0, peer)
 		if err == nil {
 			return r, nil
 		}
@@ -576,27 +583,30 @@ func (e *Engine) exchange(ctx context.Context, raw string, q *dns.Msg, boot *boo
 			}
 		}
 		if network == "tcp-tls" && ipErr != nil {
+			t0 := time.Now()
+			peer.stage = "bootstrap"
 			ips, lookupErr := boot.lookup(ctx, u.Hostname())
+			peer.bootstrap = time.Since(t0)
 			if lookupErr != nil {
 				return nil, bootstrapError{lookupErr}
 			}
 			for _, ip := range ips {
 				peer.IP = ip.String()
-				r, _, err = client.ExchangeContext(ctx, q, net.JoinHostPort(ip.String(), u.Port()))
+				r, err = exchangeDNS(ctx, client, q, net.JoinHostPort(ip.String(), u.Port()), peer)
 				if err == nil || ctx.Err() != nil {
 					break
 				}
 			}
 		} else {
 			peer.IP = u.Hostname()
-			r, _, err = client.ExchangeContext(ctx, q, u.Host)
+			r, err = exchangeDNS(ctx, client, q, u.Host, peer)
 		}
 		if err != nil {
 			return nil, err
 		}
 		if r.Truncated && network == "udp" {
 			client.Net = "tcp"
-			r, _, err = client.ExchangeContext(ctx, q, u.Host)
+			r, err = exchangeDNS(ctx, client, q, u.Host, peer)
 			if err != nil {
 				return nil, err
 			}

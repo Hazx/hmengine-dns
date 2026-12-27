@@ -474,6 +474,18 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		}
 	} else {
 		switch {
+		case (path == "/api/routing/query" || path == "/api/routing/preview" || path == "/api/routing/apply") && r.Method == "POST":
+			allowed = c.isBackend(node.Name) && r.URL.Query().Get("scope") == "management" && r.URL.Query().Get("group") != ""
+			if path != "/api/routing/query" {
+				action = "write"
+			}
+		case (path == "/api/routing/stats" || path == "/api/routing/test" || path == "/api/routing/refresh") && r.Method == "POST":
+			// 手动操作要求管理员权限，但只能在所选节点执行，不能由主节点代执行。
+			allowed = c.isBackend(node.Name) && r.URL.Query().Get("scope") == ""
+			if path != "/api/routing/stats" && !platform.Can(s.Role, "write") {
+				http.Error(w, "权限不足", 403)
+				return
+			}
 		case (strings.HasPrefix(path, "/api/blocks/") || strings.HasPrefix(path, "/api/records/") || strings.HasPrefix(path, "/api/common_records/")) && r.Method == "POST":
 			allowed = c.isBackend(node.Name) && r.URL.Query().Get("scope") == "management" && managementPath(path)
 			if !strings.HasSuffix(path, "/query") && path != "/api/blocks/match" && path != "/api/blocks/stats" {
@@ -531,7 +543,7 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		return
 	}
 	blockQuery := path == "/api/blocks/query" || path == "/api/blocks/stats"
-	recordQuery := blockQuery || path == "/api/records/query" || path == "/api/common_records/query"
+	recordQuery := blockQuery || path == "/api/routing/query" || path == "/api/records/query" || path == "/api/common_records/query"
 	if recordQuery {
 		var query struct{ Mode string }
 		if err := json.Unmarshal(body, &query); err != nil {
@@ -564,7 +576,7 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		}
 		body, _ = json.Marshal(cmd)
 	}
-	if recordQuery || path == "/api/blocks/apply" || path == "/api/blocks/preview" || path == "/api/control" || path == "/api/backup/restore" || path == "/api/ha/switch" || path == "/api/records/apply" || path == "/api/records/preview" || path == "/api/common_records/apply" || path == "/api/common_records/preview" {
+	if recordQuery || strings.HasPrefix(path, "/api/routing/") || path == "/api/blocks/apply" || path == "/api/blocks/preview" || path == "/api/control" || path == "/api/backup/restore" || path == "/api/ha/switch" || path == "/api/records/apply" || path == "/api/records/preview" || path == "/api/common_records/apply" || path == "/api/common_records/preview" {
 		var obj map[string]json.RawMessage
 		if e := json.Unmarshal(body, &obj); e != nil || obj == nil {
 			if e == nil {

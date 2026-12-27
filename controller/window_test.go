@@ -29,7 +29,7 @@ func TestWindowAggregatesBeforeQuantiles(t *testing.T) {
 				paths[src] = pathSample{latencyHistogram: latencyHistogram{[]float64{1, 5}, []float64{count - slow - fail, slow, 0}}, timed: true, duration: us, failures: fail, failedCounts: []float64{0, fail, 0}}
 			}
 			hist := c.history[name]
-			s := Sample{Time: now.Add(time.Duration(i) * time.Second), Metrics: map[string]any{"requests": count, "errors": fail, "cache_hits": count / 2, "duration_us": us}}
+			s := Sample{Status: map[string]any{"mode": "pair", "cluster_id": "local-test"}, Time: now.Add(time.Duration(i) * time.Second), Metrics: map[string]any{"requests": count, "errors": fail, "cache_hits": count / 2, "duration_us": us}}
 			h := latencyHistogram{[]float64{1, 5}, []float64{count - slow - fail, slow + fail, 0}}
 			last := c.histograms[name]
 			c.measure(name, &s, hist, h, paths)
@@ -48,6 +48,14 @@ func TestWindowAggregatesBeforeQuantiles(t *testing.T) {
 	}
 	if r.Clients.Hits != 51 || charts["上游平均"].Current == nil || *charts["客户端 P95 上界"].Current != 1 {
 		t.Fatal(r, charts)
+	}
+	// 不同管理对象共享相同地址时不得把一次失败归给另一个对象。
+	for _, name := range []string{"a", "b"} {
+		c.history[name][1].Status = map[string]any{"mode": "standalone"}
+	}
+	isolated, _, _ := c.windowStats(now.Add(-12*time.Hour), now.Add(2*time.Second), 600)
+	if len(isolated.Upstreams) != 2 || isolated.Upstreams[0].Requests != 100 || isolated.Upstreams[1].Failures != 1 {
+		t.Fatal(isolated.Upstreams)
 	}
 	// 已读快照不随下一次采样变化。
 	c.recordMinute("gw-a", Sample{Time: now.Add(2 * time.Second), RateMissing: true}, nil, latencyHistogram{}, latencyHistogram{})

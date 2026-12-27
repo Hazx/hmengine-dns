@@ -67,25 +67,28 @@ type Config struct {
 	MaxUpstream      int                 `yaml:"max_upstream_queries"`
 }
 type Backend struct {
-	blockMu    sync.Mutex
-	blockState *model.State
-	blockInfo  *blockAnalysis
-	libraryMu  sync.Mutex
-	library    *commonIndex
-	Config     Config
-	Store      *store.Store
-	Engine     *resolver.Engine
-	Raft       *raft.Raft
-	raftDB     *store.RaftDB
-	transport  *raft.NetworkTransport
-	paused     atomic.Bool
-	stop       chan struct{}
-	closeOnce  sync.Once
-	workers    sync.WaitGroup
-	controlMu  sync.Mutex
-	writeMu    sync.Mutex
-	pair       *pairRuntime
-	switchMu   sync.Mutex
+	routingMu   sync.Mutex
+	routingNext time.Time
+	routingBusy int
+	blockMu     sync.Mutex
+	blockState  *model.State
+	blockInfo   *blockAnalysis
+	libraryMu   sync.Mutex
+	library     *commonIndex
+	Config      Config
+	Store       *store.Store
+	Engine      *resolver.Engine
+	Raft        *raft.Raft
+	raftDB      *store.RaftDB
+	transport   *raft.NetworkTransport
+	paused      atomic.Bool
+	stop        chan struct{}
+	closeOnce   sync.Once
+	workers     sync.WaitGroup
+	controlMu   sync.Mutex
+	writeMu     sync.Mutex
+	pair        *pairRuntime
+	switchMu    sync.Mutex
 }
 
 func Open(c Config) (b *Backend, err error) {
@@ -339,6 +342,9 @@ func (b *Backend) Handler() http.Handler {
 		mux.HandleFunc("POST /api/blocks/"+path, wrap(b.blockAPI))
 	}
 	mux.HandleFunc("POST /api/diagnose", wrap(b.resolveHTTP))
+	for _, path := range []string{"query", "preview", "apply", "stats", "test", "refresh"} {
+		mux.HandleFunc("POST /api/routing/"+path, wrap(b.routingAPI))
+	}
 	mux.HandleFunc("GET /api/state", wrap(func(w http.ResponseWriter, r *http.Request) {
 		state := *b.Store.State.Load()
 		state.BootstrapDNS = state.EffectiveBootstrap()
@@ -368,6 +374,10 @@ func (b *Backend) Handler() http.Handler {
 		s.CommonRecycleBin, s.CommonRetentionDays = old.CommonRecycleBin, old.CommonRetentionDays
 		s.PreserveBlockSettings(*old)
 		model.MigrateLegacyRemarks(&s)
+		if err := protectRouting(*old, s); err != nil {
+			platform.Error(w, 409, err)
+			return
+		}
 		if e := model.Normalize(&s); e != nil {
 			platform.Error(w, 400, e)
 			return
@@ -477,12 +487,17 @@ func (b *Backend) putState(w http.ResponseWriter, r *http.Request) {
 	c.State.RecycleBin, c.State.RetentionDays = current.RecycleBin, current.RetentionDays
 	c.State.CommonRecycleBin, c.State.CommonRetentionDays = current.CommonRecycleBin, current.CommonRetentionDays
 	c.RecordFingerprint = ""
+	c.Routing = false
 	c.RecycleOmitted = true
 	c.Restore = false
 	c.CommonAction, c.CommonTarget = "", ""
 	// 旧表单可能省略例外、有效期等字段，禁止它通过完整配置覆盖新版规则。
 	if !slices.Equal(current.Blocks, c.State.Blocks) && (hasManagedBlocks(current.Blocks) || hasManagedBlocks(c.State.Blocks)) {
 		platform.Error(w, 409, errors.New("请通过域名屏蔽专用接口预览并提交规则变更"))
+		return
+	}
+	if err := protectRouting(*current, c.State); err != nil {
+		platform.Error(w, 409, err)
 		return
 	}
 	c.State.PreserveBlockSettings(*current)
@@ -660,7 +675,11 @@ func (b *Backend) resolveHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	m, view, version, hit, _ := b.Engine.ResolveDetailed(r.Context(), q, source)
+	resolve := b.Engine.ResolveDetailed
+	if r.URL.Path == "/api/diagnose" {
+		resolve = b.Engine.DiagnoseDetailed
+	}
+	m, view, version, hit, _ := resolve(r.Context(), q, source)
 	data, e := m.Pack()
 	if e != nil {
 		platform.Error(w, 500, e)

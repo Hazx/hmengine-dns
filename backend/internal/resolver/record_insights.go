@@ -121,13 +121,7 @@ func buildRecordGraph(s model.State, now int64, reverse bool) *recordGraph {
 }
 
 func (g *recordGraph) policy(name, view string) string {
-	var chosen *model.Policy
-	for i := range g.index.State.Policies {
-		v := &g.index.State.Policies[i]
-		if (v.View == "" || v.View == view) && model.Under(name, v.Suffix) && (chosen == nil || len(v.Suffix) > len(chosen.Suffix)) {
-			chosen = v
-		}
-	}
+	chosen := g.index.policy(name, view)
 	if chosen == nil || chosen.Action == "allow" {
 		return ""
 	}
@@ -136,23 +130,11 @@ func (g *recordGraph) policy(name, view string) string {
 }
 
 func (g *recordGraph) zone(name, view string) string {
-	zone := ""
-	for _, z := range g.index.State.Zones {
-		if (z.View == "" || z.View == view) && model.Under(name, z.Name) && len(z.Name) > len(zone) {
-			zone = z.Name
-		}
-	}
-	return zone
+	return g.index.zone(name, view)
 }
 
 func (g *recordGraph) upstream(name, view string) string {
-	group, suffix := "default", ""
-	for _, f := range g.index.State.Forwards {
-		if (f.View == "" || f.View == view) && model.Under(name, f.Suffix) && len(f.Suffix) > len(suffix) {
-			group, suffix = f.Group, f.Suffix
-		}
-	}
-	return "上游 DNS（" + group + "）"
+	return "上游 DNS（" + g.index.forwardGroup(name, view) + "）"
 }
 
 func (g *recordGraph) blockedBy(name, view string) *model.BlockRule {
@@ -298,12 +280,8 @@ func (g *recordGraph) trace(out *RecordGraph, record model.Record, now int64) {
 		out.Result = "本地 " + record.Type + " 记录"
 		return
 	}
-	zone := out.Zone
 	// MX、SRV 等的目标主机需要由客户端另行解析，只有 CNAME 由服务端追踪。
 	hostQuery := record.Type != "CNAME"
-	if hostQuery {
-		zone = g.zone(name, view)
-	}
 	seen := make(map[string]bool)
 	for depth := 1; depth < 16; depth++ {
 		if seen[name] {
@@ -336,7 +314,7 @@ func (g *recordGraph) trace(out *RecordGraph, record model.Record, now int64) {
 		if len(out.Chain) > 0 && out.Chain[len(out.Chain)-1].Type != "CNAME" {
 			out.Result = "命中本地地址记录"
 		} else {
-			out.Result = name + " " + g.missing(name, view, zone, rs, exists)
+			out.Result = name + " " + g.missing(name, view, g.zone(name, view), rs, exists)
 		}
 		return
 	}

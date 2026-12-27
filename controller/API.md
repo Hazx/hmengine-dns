@@ -20,11 +20,18 @@
 `GET /api/events` | 按条件查询本控制器 SQLite 事件历史，需读取权限
 `GET /api/history` | 原始样本和内存中最近的事件；兼容完整历史读取，管理页面使用上述轻量接口
 
-## 引导 DNS 和上游统计
+## 上游与转发
 
-通过 `/api/node` 选择 `scope=management` 和管理对象，沿用 `/api/state`、`/api/preview` 读取、预览并提交公共配置中的 `bootstrap_dns`。格式及限制见[后端 API](../backend/API.md)。
+浏览器通过 `POST /api/node?node=<节点名>&path=/api/routing/<操作>` 提交 JSON。控制器从登录会话填写 `actor`，内部请求使用节点认证。字段及统计定义见[后端 API](../backend/API.md#上游配置与诊断)。
 
-使用 `GET /api/node?node=backend-1&path=/api/upstream-stats` 读取指定后端统计，无需管理写权限。该请求发往指定节点，不重定向到主节点。跨节点汇总合并请求计数、耗时和各延迟桶后计算成功率、平均值及 P95 上界。每行的 `details` 由对应后端提供，连接地址、HTTP 协议和失败记录按节点分别查看。
+操作 | 路由与权限
+---|---
+`query` | 附加 `scope=management&group=<管理对象键>`。读取配置、历史或执行不发包的匹配预览。主节点不可用时可只读查看。核对回执的 `mode=result` 仅限管理员且发往主节点
+`preview`、`apply` | 使用同一管理对象键，仅管理员可向主节点预览和提交
+`stats` | 按节点查询，无需管理范围参数，所有登录用户可查看
+`test`、`refresh` | 仅管理员，指定节点直接执行，不重定向主节点
+
+`/api/summary` 提供时间 `now`（Unix 秒）与采集间隔 `interval_ms`。按管理对象汇总端点计数与直方图。转发最终结果与地址尝试分别统计。兼容读取指定后端的 `GET /api/node?node=backend-1&path=/api/upstream-stats`。
 
 ## 分类告警
 
@@ -111,7 +118,7 @@
 
 `GET /api/trend?all=1&points=600&window=6h` 读取节点趋势。响应包含 `from`、`to`、`interval_ms`、`retention_ms`、`window_ms` 和 `charts`。其中 `qps`（次/秒）、`hit`（网关命中率，百分数）、`latency`（各采集间隔的 P95 毫秒上界）均以节点名为索引。
 
-- 增加 `overview=1` 可读取最长 24 小时的总览窗口，只返回 `qps` 和 `quality` 两组曲线。窗口长于原始采样保留期时使用分钟汇总。响应中的 `report.clients` 为网关合计，`report.nodes` 为节点统计，`report.upstreams` 按组、层级和目标合并各后端的请求及延迟桶，不含引导 DNS。状态 `states` 按节点返回。质量曲线 `charts.quality` 含客户端平均延迟、客户端 P95 上界及上游平均延迟（毫秒）。分钟统计使用有效采样之间的增量，按采样结束时间归入分钟，窗口边界精度为一分钟。
+- 增加 `overview=1` 可读取最长 24 小时的总览窗口，只返回 `qps` 和 `quality` 两组曲线。窗口长于原始采样保留期时使用分钟汇总。响应中的 `report.clients` 为网关合计，`report.nodes` 为节点统计，`report.upstreams` 在各管理对象内按组、层级和目标合并各后端的请求及延迟桶，不含引导 DNS。状态 `states` 按节点返回。质量曲线 `charts.quality` 含客户端平均延迟、客户端 P95 上界及上游平均延迟（毫秒）。分钟统计使用有效采样之间的增量，按采样结束时间归入分钟，窗口边界精度为一分钟。
 - 每个序列提供 `points`、`current`、`average`、`peak` 和 `peak_time`。统计使用降采样前的有效样本。速率按时长加权，命中率按请求数加权，延迟平均值为各有效采集间隔 P95 上界的算术平均值。
 - 点的 `t` 和峰值时间均为 Unix 毫秒。点值 `v` 为零时可省略，`missing` 表示无有效值，`break_before` 表示该点前有采集空档。降采样时速率和延迟取峰值，命中率按请求量加权。
 - `/api/summary` 最新样本中的 `rate_missing` 和 `error_rate_missing` 表示对应速率不可用。`p95_ms` 是当前采集间隔的延迟上界，超过最高有限桶时返回 `p95_over_ms` 表示下界。进程重启、首次采集或连续采集失败后需重新建立基线。告警和事件均含 `node`、`kind` 及可选的 `value`，事件另含 `time`。

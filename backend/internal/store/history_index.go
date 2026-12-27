@@ -17,7 +17,7 @@ func ensureHistoryIndex(db *sql.DB, source string) error {
 	if source != "events" && source != "outbox" {
 		return errors.New("无效的审计来源")
 	}
-	for _, name := range []string{"record", "common", "block"} {
+	for _, name := range []string{"record", "common", "block", "routing"} {
 		if err := ensureEventIndex(db, source, name); err != nil {
 			return err
 		}
@@ -58,6 +58,11 @@ func ensureEventIndex(db *sql.DB, source, name string) error {
 		raw := "CAST(" + row + ".data AS TEXT)"
 		fields := `(SELECT 'record' AS kind,'$.before.id' AS path UNION ALL SELECT 'record','$.after.id')`
 		target, extra := "", ""
+		if name == "routing" {
+			fields = `(SELECT 'group' AS kind,'$.before.id' AS path UNION ALL SELECT 'group','$.after.id'
+ UNION ALL SELECT 'forward','$.before.id' UNION ALL SELECT 'forward','$.after.id'
+ UNION ALL SELECT 'bootstrap_dns','$.kind')`
+		}
 		if name == "block" {
 			fields = `(SELECT 'block' AS kind,'$.before.id' AS path UNION ALL SELECT 'block','$.after.id')`
 		}
@@ -157,7 +162,7 @@ func (s *Store) historyPage(ctx context.Context, id string, page int, kind strin
 	defer cancel()
 	query := recordHistoryPage
 	switch kind {
-	case "common", "block":
+	case "common", "block", "routing":
 		query = strings.ReplaceAll(query, "record_events", kind+"_events")
 	case "record":
 	default:

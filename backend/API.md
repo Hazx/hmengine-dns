@@ -137,6 +137,26 @@ UDP、TCP 上游使用 IP 和端口。DoT 支持域名或 IP，须指定端口�
 
 公共配置 `bootstrap_dns` 为 1 至 32 个不重复的 UDP 或 TCP 地址。仅支持数字 IP，IPv6 加方括号，省略端口时补 53。空数组或 `null` 会被拒绝。读取配置和导出备份均返回生效列表。普通写入省略此字段时保留当前配置，恢复不含该字段的旧备份时使用默认列表。
 
+## 上游配置与诊断
+
+以下路径均以 `/api/routing/` 为前缀，使用内部签名的 POST 和 JSON。配置查询、预览和提交只传输上游配置。管理写入通过主节点执行。
+
+操作 | 请求与结果
+---|---
+`query` | 空对象读取 `revision`、`dns_revision`、`views`、`groups`、`forwards`、`bootstrap_dns`、`query_timeout_ms` 和已有配置提示 `legacy_warnings`
+`query` · `mode=match` | 传入 `expected`、`name`、`type`，可选模拟客户端 `source` 和草稿 `config`。不指定来源时使用默认视图并跳过来源限制。返回 `steps`、`candidates`、`group` 和 `result`，不请求上游
+`query` · `mode=history` | 传入 `expected`、`kind`（`group`、`forward` 或 `bootstrap_dns`）、`target`（条目 ID 或 `bootstrap_dns`）、`page`（从 1 开始）。每页最多 25 条，返回 `items` 和 `more`。将选定历史值放入当前草稿后重新预览
+`preview` | 传入操作 `id`、`actor`、当前业务版本 `expected` 和 `config`。返回 `changes`、`warnings`、`dns_changed`、`token` 和 `fingerprint`
+`apply` | 在同一请求上添加预览返回的 `token`。后端复核业务状态、请求与影响，成功返回新业务版本。无变更、版本过期或预览失效时拒绝提交
+`query` · `mode=result` | 用 `id`、`actor`、`fingerprint` 核对主节点回执。同一次重试保留原操作标识和参数
+`stats` | `minutes` 支持 15、30、60、180、360、720、1440，默认 1440。返回 `rows`、`bounds_ms`、`groups`、`pressure`、`bootstrap`。查看趋势与失败明细时另传 `detail: true` 和对应行的 `endpoint`（`id`）
+`test` | 传入 `id`、`actor`、`name`、`type`、`group`、`tier`、`address`。整组用 `tier=group` 且地址留空，单地址用 `primary` 或 `fallback`。引导测试使用空组名、`bootstrap` 和已配置的引导地址，限已启用加密上游域名的 A 或 AAAA。检查 `ok`、`rcode`、`attempts`、`duration_us` 判断结果
+`refresh` | 传入 `id`、`actor`、`host`，刷新指定节点已启用的加密上游域名缓存
+
+`config` 必须包含 `groups`、`forwards` 和 `bootstrap_dns` 三个数组。现有条目沿用读取时的 `id`，新增条目省略 ID。上游组用 `disabled` 停用整组，用 `disabled_servers` 和 `disabled_fallback_servers` 保存各自地址列表中的停用项。转发条目用 `suffix`、`view`、`group` 和 `disabled` 指定行为。组和规则都支持 `remark`。转发规则创建者与时间由服务端维护。新建指定视图规则默认 `view_first=true`。相同视图下后缀不能重复。只有显式的 `.` 代表根域。已由专用接口管理的上游配置不可通过普通全量表单覆盖。
+
+统计中的 `since` 为实际覆盖起点。组统计的 `requests` 表示实际执行的独立转发，`attempts` 包含重试，`fallback_uses` 与 `recovered` 分别表示进入备用和备用成功的次数。地址统计的 `requests` 表示尝试次数。合并等待者和并发拒绝单列在 `pressure`。各窗口按分钟滚动，使用合并后的桶计算分位上界。最近失败明细独立保留 24 小时内最多 10 条。手动测试与刷新共用节点限额，最多并发 3 个，两次发起至少间隔 300 毫秒，超限返回 429。手动测试不会推进正常轮询或写入业务计数。
+
 ## 分类延迟指标
 
 `GET /api/metrics` 的 `latency_paths` 返回进程内累计计数，供控制器对相邻快照做差。计数在进程重新启动或对应上游移除后重新积累。顶层 `duration_us` 为节点请求累计耗时（微秒）。
@@ -180,7 +200,7 @@ UDP、TCP 上游使用 IP 和端口。DoT 支持域名或 IP，须指定端口�
 
 # 备份与审计
 
-备份结构为 `{"format":"hmengine-dns/1","state":配置快照,"sha256":"配置快照的校验值"}`。先调用备份预览接口，再以当前配置版本将恢复内容提交到 `/api/state`。备份不包含节点专属文件、登录会话或完整审计历史。
+备份结构为 `{"format":"hmengine-dns/1","state":配置快照,"sha256":"配置快照的校验值"}`。先调用 `/api/backup/preview`，再将完整备份和当前配置版本提交到 `/api/backup/restore`。备份不包含节点专属文件、登录会话或完整审计历史。
 
 审计库与业务库独立。业务变更的最小事件通过 Raft 与业务事务可靠保存，再转存到各节点审计库；完整历史保留属于各节点本地策略。新节点快照同步不等同于复制其他节点全部历史审计，可分别查询所需节点。
 

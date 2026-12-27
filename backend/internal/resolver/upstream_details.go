@@ -17,22 +17,81 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/miekg/dns"
 )
 
 // 只记录这次请求使用的目标地址，不保存连接、请求或 DNS 报文。
 type upstreamPeer struct {
+	TLSExpiresAt int64 `json:"tls_expires_at,omitempty"`
+	networkTimes
 	IP       string `json:"ip,omitempty"`
 	Protocol string `json:"http_protocol,omitempty"`
+}
+
+// 分段时长只在手动诊断中输出，不进入运行统计历史。
+type networkTimes struct {
+	bootstrap, connect, handshake time.Duration
+	reused                        bool
+	stage                         string
+}
+
+func (peer *upstreamPeer) certificate(state tls.ConnectionState) {
+	if len(state.VerifiedChains) > 0 && len(state.PeerCertificates) > 0 {
+		peer.TLSExpiresAt = state.PeerCertificates[0].NotAfter.Unix()
+	}
 }
 
 func doHRequest(client *http.Client, req *http.Request, peer *upstreamPeer) (*http.Response, error) {
 	// 连接可能来自连接池，也可能在请求取消之后才拨号完成。回调不持有调用方的指针。
 	var mu sync.Mutex
 	var observed upstreamPeer
+	var dialStart, bootstrapStart, tlsStart time.Time
 	trace := &httptrace.ClientTrace{
+		DNSStart: func(_ httptrace.DNSStartInfo) {
+			mu.Lock()
+			observed.stage = "bootstrap"
+			bootstrapStart = time.Now()
+			mu.Unlock()
+		},
+		DNSDone: func(_ httptrace.DNSDoneInfo) {
+			mu.Lock()
+			if !bootstrapStart.IsZero() {
+				observed.bootstrap += time.Since(bootstrapStart)
+				bootstrapStart = time.Time{}
+			}
+			mu.Unlock()
+		},
+		ConnectDone: func(_, _ string, _ error) {
+			mu.Lock()
+			if !dialStart.IsZero() {
+				observed.connect += time.Since(dialStart)
+				dialStart = time.Time{}
+			}
+			mu.Unlock()
+		},
+		TLSHandshakeStart: func() {
+			mu.Lock()
+			observed.stage = "tls"
+			tlsStart = time.Now()
+			mu.Unlock()
+		},
+		TLSHandshakeDone: func(state tls.ConnectionState, err error) {
+			mu.Lock()
+			if !tlsStart.IsZero() {
+				observed.handshake += time.Since(tlsStart)
+				tlsStart = time.Time{}
+			}
+			if err == nil {
+				observed.certificate(state)
+			}
+			mu.Unlock()
+		},
 		ConnectStart: func(_, addr string) {
 			if target, err := netip.ParseAddrPort(addr); err == nil {
 				mu.Lock()
+				observed.stage = "connect"
+				dialStart = time.Now()
 				observed.IP = target.Addr().Unmap().String()
 				mu.Unlock()
 			}
@@ -40,11 +99,15 @@ func doHRequest(client *http.Client, req *http.Request, peer *upstreamPeer) (*ht
 		GotConn: func(info httptrace.GotConnInfo) {
 			mu.Lock()
 			defer mu.Unlock()
+			observed.stage = "read"
+			observed.reused = info.Reused
 			if addr, ok := info.Conn.RemoteAddr().(*net.TCPAddr); ok {
 				observed.IP = addr.IP.String()
 			}
 			if conn, ok := info.Conn.(*tls.Conn); ok {
-				switch conn.ConnectionState().NegotiatedProtocol {
+				state := conn.ConnectionState()
+				observed.certificate(state)
+				switch state.NegotiatedProtocol {
 				case "h2":
 					observed.Protocol = "HTTP/2"
 				case "http/1.1":
@@ -55,6 +118,15 @@ func doHRequest(client *http.Client, req *http.Request, peer *upstreamPeer) (*ht
 	}
 	resp, err := client.Do(req.WithContext(httptrace.WithClientTrace(req.Context(), trace)))
 	mu.Lock()
+	if !bootstrapStart.IsZero() {
+		observed.bootstrap += time.Since(bootstrapStart)
+	}
+	if !dialStart.IsZero() {
+		observed.connect += time.Since(dialStart)
+	}
+	if !tlsStart.IsZero() {
+		observed.handshake += time.Since(tlsStart)
+	}
 	*peer = observed
 	mu.Unlock()
 	if resp != nil {
@@ -139,6 +211,37 @@ func failureReason(err error, timeout bool) (reason string, certificate bool) {
 	return "上游请求或应答处理失败", false
 }
 
+var reasonLabels = [...]string{"引导解析失败", "连接超时", "读取或请求超时", "TLS 握手或证书错误", "HTTP 响应错误", "SERVFAIL", "REFUSED", "无效 DNS 响应", "网络连接或读写失败", "其他错误"}
+
+// 使用固定分类，避免错误文字或响应内容无限扩张统计维度。
+func failureCategory(err error, reason string, timeout bool, peer upstreamPeer) int {
+	var op *net.OpError
+	var proto protocolError
+	switch {
+	case strings.HasPrefix(reason, "引导") || peer.stage == "bootstrap":
+		return 0
+	case strings.HasPrefix(reason, "TLS") || peer.stage == "tls":
+		return 3
+	case timeout:
+		if peer.stage == "connect" || errors.As(err, &op) && op.Op == "dial" {
+			return 1
+		}
+		return 2
+	case strings.Contains(reason, "HTTP") || strings.HasPrefix(reason, "DoH 响应类型"):
+		return 4
+	case reason == "上游返回 SERVFAIL":
+		return 5
+	case reason == "上游返回 REFUSED":
+		return 6
+	case errors.As(err, &proto) || errors.Is(err, dns.ErrId) || errors.Is(err, dns.ErrShortRead):
+		return 7
+	case errors.As(err, &op):
+		return 8
+	default:
+		return 9
+	}
+}
+
 const recentFailureLimit = 10
 
 type upstreamFailure struct {
@@ -149,6 +252,7 @@ type upstreamFailure struct {
 }
 type upstreamDetails struct {
 	upstreamPeer
+	TLSVerifiedAt  int64             `json:"tls_verified_at,omitempty"`
 	LastAttempt    int64             `json:"last_attempt"`
 	LastSuccess    int64             `json:"last_success"`
 	LastTLSFailure int64             `json:"last_tls_failure"`
@@ -160,7 +264,16 @@ type upstreamDetails struct {
 func (d *upstreamDetails) observe(at int64, duration time.Duration, peer upstreamPeer, reason string, certificate bool) {
 	if at >= d.LastAttempt {
 		d.LastAttempt = at
+		previous := d.TLSExpiresAt
 		d.upstreamPeer = peer
+		if peer.TLSExpiresAt > 0 {
+			if !peer.reused {
+				d.TLSVerifiedAt = at
+			}
+		} else {
+			// 保留最近有效校验及其时间。
+			d.TLSExpiresAt = previous
+		}
 	}
 	if reason == "" {
 		d.LastSuccess = max(d.LastSuccess, at)
@@ -186,6 +299,10 @@ func (d *upstreamDetails) observe(at int64, duration time.Duration, peer upstrea
 func (d upstreamDetails) snapshot(since int64) upstreamDetails {
 	if d.LastAttempt < since {
 		return upstreamDetails{}
+	}
+	if d.TLSVerifiedAt > 0 && d.TLSVerifiedAt < since {
+		d.TLSExpiresAt = 0
+		d.TLSVerifiedAt = 0
 	}
 	if d.LastSuccess < since {
 		d.LastSuccess = 0

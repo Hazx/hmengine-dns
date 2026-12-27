@@ -1,0 +1,177 @@
+// Copyright (c) 2026 Hazx
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package resolver
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/netip"
+	"strings"
+	"time"
+
+	"github.com/miekg/dns"
+	"hmengine-dns/backend/internal/model"
+)
+
+func (i *Index) policy(name, view string) *model.Policy {
+	var chosen *model.Policy
+	for n := range i.State.Policies {
+		p := &i.State.Policies[n]
+		if (p.View == "" || p.View == view) && (chosen == nil || len(p.Suffix) > len(chosen.Suffix)) && model.Under(name, p.Suffix) {
+			chosen = p
+		}
+	}
+	return chosen
+}
+
+func (i *Index) zone(name, view string) string {
+	zone := ""
+	for _, z := range i.State.Zones {
+		if (z.View == "" || z.View == view) && len(z.Name) > len(zone) && model.Under(name, z.Name) {
+			zone = z.Name
+		}
+	}
+	return zone
+}
+
+func (i *Index) forwardGroup(name, view string) string {
+	if n := model.MatchForward(i.State.Forwards, name, view); n >= 0 {
+		return i.State.Forwards[n].Group
+	}
+	return "default"
+}
+
+type routeCandidate struct {
+	Suffix   string `json:"suffix"`
+	View     string `json:"view"`
+	Group    string `json:"group"`
+	Selected bool   `json:"selected"`
+}
+type routeMatch struct {
+	Name       string           `json:"name"`
+	Type       string           `json:"type"`
+	Source     string           `json:"source"`
+	View       string           `json:"view"`
+	Steps      []string         `json:"steps"`
+	Candidates []routeCandidate `json:"candidates"`
+	Group      string           `json:"group"`
+	Result     string           `json:"result"`
+}
+
+func (trace *routeMatch) step(format string, args ...any) {
+	trace.Steps = append(trace.Steps, fmt.Sprintf(format, args...))
+}
+func (trace *routeMatch) forward(i *Index, name, view string) {
+	match := model.MatchForward(i.State.Forwards, name, view)
+	trace.Group = "default"
+	for n, f := range i.State.Forwards {
+		if f.Disabled || f.View != "" && f.View != view || !model.Under(name, f.Suffix) {
+			continue
+		}
+		trace.Candidates = append(trace.Candidates, routeCandidate{f.Suffix, f.View, f.Group, n == match})
+	}
+	if match >= 0 {
+		rule := i.State.Forwards[match]
+		trace.Group = rule.Group
+		trace.step("命中条件转发 %s · %s", rule.Suffix, rule.Group)
+	} else {
+		trace.step("未命中条件转发，使用默认上游组")
+	}
+	trace.Result = "转发至上游组 " + trace.Group
+}
+
+func routingQuestion(name, qtype string) (*dns.Msg, error) {
+	// 上游的 DNS 报文与控制器录入的后缀统一使用 ASCII。保留 SRV 下划线标签。
+	input := strings.TrimSpace(name)
+	n, err := model.RoutingSuffix(input)
+	if err != nil || !model.ValidName(n) || len(n) > 254 {
+		return nil, errors.New("请输入有效的查询域名")
+	}
+	typ := strings.ToUpper(strings.TrimSpace(qtype))
+	switch typ {
+	case "A", "AAAA", "TXT", "CNAME", "MX", "SRV", "NS", "SOA", "PTR":
+	default:
+		return nil, errors.New("不支持的查询类型")
+	}
+	q := new(dns.Msg).SetQuestion(n, dns.StringToType[typ])
+	if _, err := q.Pack(); err != nil {
+		return nil, errors.New("查询域名格式无效")
+	}
+	return q, nil
+}
+
+// 预览只调整上游和转发配置。记录、区域和屏蔽规则仍引用同一份不可变切片时，
+// 复用已编译索引。遇到尚未应用到内存的快照时按传入数据构建索引。
+func sameTable[T any](a, b []T) bool { return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0]) }
+
+func (e *Engine) matchIndex(s model.State) *Index {
+	if i := e.index.Load(); i != nil && i.State.Revision == s.Revision &&
+		sameTable(i.State.Records, s.Records) && sameTable(i.State.Zones, s.Zones) &&
+		sameTable(i.State.Blocks, s.Blocks) && sameTable(i.State.Views, s.Views) {
+		return &Index{State: s, Blocks: i.Blocks, records: i.records, names: i.names}
+	}
+	return &buildRecordGraph(s, time.Now().Unix(), false).index
+}
+
+// RoutingMatch 使用传入的业务快照（可含草稿）和真实解析的本地分支，在将要转发时停止。
+// 不接触线上查询的缓存、合并队列、请求计数及轮询位置。
+func (e *Engine) RoutingMatch(s model.State, name, qtype, source string) (any, error) {
+	q, err := routingQuestion(name, qtype)
+	if err != nil {
+		return nil, err
+	}
+	trace := &routeMatch{Name: q.Question[0].Name, Type: dns.TypeToString[q.Question[0].Qtype], Source: strings.TrimSpace(source), Candidates: []routeCandidate{}}
+	if trace.Source != "" {
+		addr, err := netip.ParseAddr(trace.Source)
+		if err != nil || addr.Zone() != "" {
+			return nil, errors.New("模拟来源必须为有效 IP 地址")
+		}
+		if !model.Allowed(s.AllowedCIDRs, addr) {
+			trace.Result = "来源网段拒绝查询（REFUSED）"
+			trace.step("来源 %s 不在允许查询的网段内", trace.Source)
+			return trace, nil
+		}
+		trace.View = model.SelectView(s, addr)
+		trace.step("来源网段允许查询")
+	} else {
+		trace.step("未模拟客户端 IP，跳过来源限制，使用默认视图")
+	}
+	trace.step("查询视图 · %s", displayView(trace.View))
+	i := e.matchIndex(s)
+	if hit := i.Blocks.Match(trace.Name, trace.View); hit != nil {
+		trace.Result = "命中屏蔽规则 " + hit.Name + "（NXDOMAIN）"
+		trace.step("命中域名屏蔽规则 %s", hit.Name)
+		return trace, nil
+	}
+	trace.step("未命中域名屏蔽")
+	var forwarded bool
+	r, err := e.resolve(context.Background(), i, q, trace.View, &forwarded, trace)
+	if err != nil {
+		return nil, err
+	}
+	if forwarded {
+		return trace, nil
+	}
+	if hit := i.Blocks.MatchAliases(r, trace.View); hit != nil {
+		trace.Result = "别名命中屏蔽规则 " + hit.Name + "（NXDOMAIN）"
+		trace.step("命中域名屏蔽规则 %s", hit.Name)
+	} else {
+		kind := dns.RcodeToString[r.Rcode]
+		if r.Rcode == dns.RcodeSuccess {
+			found := false
+			for _, rr := range r.Answer {
+				if rr.Header().Rrtype == q.Question[0].Qtype {
+					found = true
+					break
+				}
+			}
+			if !found {
+				kind += " · NODATA"
+			}
+		}
+		trace.Result = "本地响应 " + kind + "，不转发"
+	}
+	return trace, nil
+}

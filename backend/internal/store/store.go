@@ -24,6 +24,7 @@ import (
 var ErrConflict = errors.New("配置版本冲突，请刷新后重新提交")
 
 type Command struct {
+	Routing            bool        `json:"routing,omitempty"`
 	BlockAction        string      `json:"block_action,omitempty"`
 	BlockImpact        int         `json:"block_impact,omitempty"`
 	RecycleOmitted     bool        `json:"recycle_omitted,omitempty"`
