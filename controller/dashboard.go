@@ -24,7 +24,12 @@ type chartSeries struct {
 
 func (c *Controller) dashboardResponse(w http.ResponseWriter, r *http.Request, to time.Time, duration time.Duration, limit int) {
 	from := to.Add(-duration)
-	charts := map[string]map[string]chartSeries{"qps": {}, "hit": {}, "latency": {}}
+	report, quality, minutes := c.windowStats(from, to, limit)
+	charts := map[string]map[string]chartSeries{"qps": {}}
+	if r.URL.Query().Get("overview") != "1" {
+		charts["hit"] = map[string]chartSeries{}
+		charts["latency"] = map[string]chartSeries{}
+	}
 	for _, group := range [][]platform.Node{c.Config.Backends, c.Config.Gateways} {
 		for _, node := range group {
 			if r.Context().Err() != nil {
@@ -33,17 +38,23 @@ func (c *Controller) dashboardResponse(w http.ResponseWriter, r *http.Request, t
 			c.metricsMu.RLock()
 			samples := c.history[node.Name]
 			c.metricsMu.RUnlock()
+			step := c.Config.Interval
+			if duration > c.Config.Retention {
+				samples = minutes[node.Name]
+				step = max(step, time.Minute)
+			}
 			first := sort.Search(len(samples), func(i int) bool { return !samples[i].Time.Before(from) })
 			last := sort.Search(len(samples), func(i int) bool { return samples[i].Time.After(to) })
 			for kind, series := range charts {
 				if kind == "hit" && c.isBackend(node.Name) {
 					continue
 				}
-				series[node.Name] = chartSamples(samples[first:last], kind, limit, c.Config.Interval)
+				series[node.Name] = chartSamples(samples[first:last], kind, limit, step)
 			}
 		}
 	}
-	platform.JSON(w, 200, map[string]any{"charts": charts, "from": from, "to": to, "window_ms": duration.Milliseconds(), "interval_ms": c.Config.Interval.Milliseconds(), "retention_ms": c.Config.Retention.Milliseconds()})
+	charts["quality"] = quality
+	platform.JSON(w, 200, map[string]any{"report": report, "charts": charts, "from": from, "to": to, "window_ms": duration.Milliseconds(), "interval_ms": c.Config.Interval.Milliseconds(), "retention_ms": c.Config.Retention.Milliseconds()})
 }
 
 // 统计在降采样之前计算。QPS 按时长加权，命中率按请求量加权，延迟取各有效区间 P95 上界的均值。

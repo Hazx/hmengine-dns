@@ -1,0 +1,65 @@
+package main
+
+import (
+	"testing"
+	"time"
+
+	"hmengine-dns/controller/internal/platform"
+)
+
+func TestWindowAggregatesBeforeQuantiles(t *testing.T) {
+	c := &Controller{history: map[string][]Sample{}, Config: Config{Interval: 10 * time.Second, Retention: 6 * time.Hour,
+		Gateways: []platform.Node{{Name: "gw-a"}, {Name: "gw-b"}}, Backends: []platform.Node{{Name: "a"}, {Name: "b"}}}}
+	now := time.Now().Truncate(time.Minute).Add(40 * time.Second)
+	src := pathSource{Path: "upstream", Address: "resolver.test", Protocol: "https", Tier: "primary"}
+	for _, name := range []string{"gw-a", "gw-b", "a", "b"} {
+		for i := 0; i < 2; i++ {
+			count, slow, fail, us := 100., 0., 0., 100000.
+			if name == "gw-b" || name == "b" {
+				count, slow, fail, us = 2, 1, 1, 6000
+			}
+			if i == 0 {
+				count, slow, fail, us = 0, 0, 0, 0
+			}
+			paths := map[pathSource]pathSample{}
+			if c.isBackend(name) {
+				paths[src] = pathSample{latencyHistogram: latencyHistogram{[]float64{1, 5}, []float64{count - slow - fail, slow, 0}}, timed: true, duration: us, failures: fail, failedCounts: []float64{0, fail, 0}}
+			}
+			hist := c.history[name]
+			s := Sample{Time: now.Add(time.Duration(i) * time.Second), Metrics: map[string]any{"requests": count, "errors": fail, "cache_hits": count / 2, "duration_us": us}}
+			h := latencyHistogram{[]float64{1, 5}, []float64{count - slow - fail, slow + fail, 0}}
+			last := c.histograms[name]
+			c.measure(name, &s, hist, h, paths)
+			c.recordMinute(name, s, hist, h, last)
+			c.history[name] = append(hist, s)
+		}
+	}
+	r, charts, minutes := c.windowStats(now.Add(-12*time.Hour), now.Add(2*time.Second), 600)
+	if len(r.Upstreams) != 1 || len(minutes["a"]) != 1 {
+		t.Fatal(r)
+	}
+	for _, v := range []*totals{&r.Clients, &r.Upstreams[0].totals} {
+		if v.Requests != 102 || v.Failures != 1 || v.Completed != 102 || v.Average == nil || *v.Average != 106./102 || v.P95 == nil || *v.P95 != 1 {
+			t.Fatalf("%+v", v)
+		}
+	}
+	if r.Clients.Hits != 51 || charts["上游平均"].Current == nil || *charts["客户端 P95 上界"].Current != 1 {
+		t.Fatal(r, charts)
+	}
+	// 已读快照不随下一次采样变化。
+	c.recordMinute("gw-a", Sample{Time: now.Add(2 * time.Second), RateMissing: true}, nil, latencyHistogram{}, latencyHistogram{})
+	c.recordMinute("gw-a", Sample{Time: now.Add(25 * time.Hour), RateMissing: true}, nil, latencyHistogram{}, latencyHistogram{})
+	if len(c.rollups["gw-a"]) != 1 || r.Clients.Requests != 102 {
+		t.Fatal(c.rollups)
+	}
+}
+func TestWindowRejectsResetsAndSkipsBootstrap(t *testing.T) {
+	c := &Controller{Config: Config{Backends: []platform.Node{{Name: "node"}}}, history: map[string][]Sample{}}
+	now := time.Now()
+	c.observePaths("node", map[pathSource]pathSample{{Path: "upstream", Tier: "bootstrap"}: {}}, &Sample{RateMissing: true})
+	c.recordMinute("node", Sample{Time: now, RateMissing: true}, nil, latencyHistogram{}, latencyHistogram{})
+	r, _, _ := c.windowStats(now.Add(-time.Hour), now, 100)
+	if len(r.Upstreams) != 0 || r.Nodes["node"].Samples != 0 || r.Nodes["node"].Average != nil {
+		t.Fatal(r)
+	}
+}

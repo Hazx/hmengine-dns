@@ -107,6 +107,16 @@ func (c *Controller) linkForwardEvents(round time.Time) {
 			item := maps.Clone(c.events[i])
 			item["incident"] = id
 			c.events[i] = item
+			if j := c.journal; j != nil {
+				// 待写队列还包含停止监测等内部操作，不能按最近事件的下标定位。
+				for at := len(j.pending) - 1; at >= 0; at-- {
+					row := j.pending[at]
+					if row["time"] == item["time"] && row["node"] == item["node"] && row["kind"] == item["kind"] && row["retired"] != true {
+						j.pending[at] = item
+						break
+					}
+				}
+			}
 			src, _ := item["source"].(pathSource)
 			key := alertKey{Node: item["node"].(string), Kind: item["kind"].(string), Source: src}
 			if _, active := c.alerts[key]; active {

@@ -1,0 +1,156 @@
+"use strict";
+
+function eventDuration(item) {
+  if (!item.started) return "—";
+  const seconds = Math.max(0, Math.floor(((item.ended ?? Date.now()) - item.started) / 1000));
+  if (seconds < 60) return seconds + "秒";
+  if (seconds < 3600) return Math.floor(seconds / 60) + "分" + seconds % 60 + "秒";
+  return uptime(seconds);
+}
+
+function eventSummary(item) {
+  const {message, level} = overviewEvent(item);
+  const details = el("details");
+  details.dataset.id = item.id;
+  const title = el("summary", message);
+  details.append(title);
+  if (item.started) details.append(el("div", "触发时间 · " + beijingTime(new Date(item.started))));
+  if (item.ended) details.append(el("div", (item.retired ? "结束监测 · " : "恢复时间 · ") + beijingTime(new Date(item.ended))));
+  const raw = item.value;
+  if (typeof raw === "string" && raw && !message.includes(raw)) details.append(el("div", raw));
+  if (raw?.backends?.length) details.append(el("div", "返回 SERVFAIL 的后端 · " + raw.backends.join("、")));
+  if (item.incident) details.append(el("div", "关联事件 · " + item.incident));
+  const active = item.started && !item.ended;
+  const state = item.retired ? "已停止监测" : item.ended ? "已恢复" : active ? "未恢复" : "—";
+  return [beijingTime(new Date(item.time)), el("span", level[0], "badge " + level[1]), item.category,
+    overviewSource(item), details.childElementCount > 1 ? details : message, eventDuration(item),
+    state === "—" ? state : el("span", state, "badge " + (item.retired ? "neutral" : active ? "warn" : "good"))];
+}
+
+function openEventHistory() {
+  const dialog = $("#event-history");
+  const header = el("div", undefined, "dialog-heading");
+  const title = el("h2", "全部事件");
+  title.id = "event-title";
+  header.append(title, button("关闭", () => dialog.close(), "plain"));
+  const filters = el("div", undefined, "event-filters");
+  const dates = el("div", undefined, "event-filters");
+  const prefix = "hmengine-dns.events.";
+  const list = {key:"events", prefix, size:readRecordPageSize(prefix), page:1};
+  let sort = "time", dir = "desc", timer, request, keyword = "", last = "";
+  const search = searchBox("搜索事件内容、节点或上游地址", "", text => {
+    keyword = text.trim();
+    change(250);
+  });
+  function select(label, items) {
+    const box = el("select");
+    box.setAttribute("aria-label", label);
+    box.add(new Option(label, ""));
+    for (const text of items) box.add(new Option(text, text));
+    box.onchange = () => change();
+    return box;
+  }
+  const level = select("全部级别", ["严重", "异常", "提醒", "恢复", "信息"]);
+  const category = select("全部类型", ["节点连接", "解析错误", "解析延迟", "上游异常", "缓存异常", "数据同步", "存储异常", "定时备份"]);
+  const node = select("全部节点", []);
+  filters.append(search, level, category, node);
+  function date(label) {
+    const field = el("input");
+    field.type = "datetime-local";
+    field.setAttribute("aria-label", label + "（北京时间）");
+    field.onchange = () => change();
+    return field;
+  }
+  const from = date("开始时间"), to = date("结束时间");
+  const only = el("label");
+  const active = el("input");
+  active.type = "checkbox";
+  active.onchange = () => change();
+  only.append(active, "仅显示未恢复的事件");
+  const reset = button("重置", () => {
+    keyword = $("input", search).value = level.value = category.value = node.value = from.value = to.value = "";
+    active.checked = false;
+    sort = "time";
+    dir = "desc";
+    change();
+  });
+  dates.append(el("span", "北京时间"), from, el("span", "至"), to, only, reset);
+  const body = el("div", undefined, "event-results");
+  const total = el("span", "", "help");
+  const pager = recordPager(() => load(true), list);
+  pager.element.prepend(total);
+  const columns = [["time","时间"],["level","级别"],["category","类型"],["node","节点 / 对象"],["message","事件内容"],["duration","持续时间"],["state","状态"]];
+  dialog.replaceChildren(header, filters, dates, body, pager.element);
+  dialog.onclose = () => {
+    clearTimeout(timer);
+    request?.abort();
+    dialog.replaceChildren();
+    if (page === "overview" && user && trendChart && trend) overview();
+  };
+  dialog.showModal();
+  syncMessageSurface();
+  load(true);
+
+  function change(delay = 0) {
+    request?.abort();
+    clearTimeout(timer);
+    list.page = 1;
+    timer = setTimeout(() => load(true), delay);
+  }
+
+  async function load(manual = false) {
+    clearTimeout(timer);
+    request?.abort();
+    const controller = request = new AbortController();
+    if (!dialog.open) return;
+    if (from.value && to.value && from.value > to.value) {
+      total.textContent = "开始时间不能晚于结束时间";
+      body.replaceChildren();
+      last = "";
+      return;
+    }
+    const params = new URLSearchParams({page:list.page, size:list.size, q:keyword, level:level.value,
+      category:category.value, node:node.value, sort, dir});
+    if (active.checked) params.set("active", "1");
+    if (from.value) params.set("from", from.value.slice(0, 16) + ":00+08:00");
+    if (to.value) params.set("to", to.value.slice(0, 16) + ":59.999+08:00");
+    try {
+      if (document.hidden && !manual) return;
+      const data = await api("/api/events?" + params, {signal:controller.signal});
+      if (!dialog.open || controller.signal.aborted) return;
+      const names = [...new Set([...nodes.backends, ...nodes.gateways].map(n => n.name).concat(data.nodes))];
+      if (node.value && !names.includes(node.value)) names.push(node.value);
+      if (node.dataset.names !== JSON.stringify(names)) {
+        const selected = node.value;
+        node.replaceChildren(new Option("全部节点 / 对象",""), ...names.map(n => new Option(n,n)));
+        node.value = selected;
+        node.dataset.names = JSON.stringify(names);
+      }
+      const key = JSON.stringify([sort,dir,data.rows]);
+      list.page = data.page;
+      if (manual || last !== key) {
+        const heads = columns.map(([field, label]) => button(label + (field === sort ? dir === "desc" ? " ↓" : " ↑" : ""), () => {
+          dir = field === sort && dir === "desc" ? "asc" : "desc";
+          sort = field;
+          change();
+        }, "plain"));
+        const wrap = table(heads, data.rows.map(eventSummary));
+        const prev = $(".table-wrap", body);
+        const y = prev?.scrollTop || 0, x = prev?.scrollLeft || 0;
+        const opened = new Set([...body.querySelectorAll("details[open]")].map(d => d.dataset.id));
+        for (const d of wrap.querySelectorAll("details")) d.open = opened.has(d.dataset.id);
+        body.replaceChildren(wrap);
+        if (!manual) { wrap.scrollTop = y; wrap.scrollLeft = x; }
+        last = key;
+      } else {
+        body.querySelectorAll("tbody tr").forEach((row, i) => row.cells[5].textContent = eventDuration(data.rows[i]));
+      }
+      pager.update(Math.max(1, Math.ceil(data.total / list.size)));
+      total.textContent = "共 " + data.total.toLocaleString() + " 条事件";
+    } catch (err) {
+      if (!controller.signal.aborted && dialog.open) total.textContent = err.message;
+    } finally {
+      if (dialog.open && !controller.signal.aborted) timer = setTimeout(load, 10000);
+    }
+  }
+}

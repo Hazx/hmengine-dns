@@ -66,11 +66,14 @@ type pathSource struct {
 type pathSample struct {
 	latencyHistogram
 	failures, timeouts float64
+	duration           float64
+	timed              bool
 	failedCounts       []float64
 	servfailCounts     map[string][]float64
 }
 type pathState struct {
 	previous         pathSample
+	window           *totals
 	latency, failure alertStreak
 	criticalPeriods  int
 }
@@ -121,6 +124,9 @@ func readPaths(m map[string]any) map[pathSource]pathSample {
 				continue
 			}
 			sample.failures, sample.timeouts = failures, timeouts
+			sample.duration, sample.timed = row["duration_us"].(float64)
+			failed, _ := row["failed_counts"].([]any)
+			sample.failedCounts = decodeHistogram(remote, failed, 1).counts
 		default:
 			continue
 		}
@@ -151,6 +157,7 @@ func (c *Controller) observePaths(node string, paths map[pathSource]pathSample, 
 			for _, kind := range []string{state.latency.active, state.failure.active} {
 				if kind != "" {
 					key := alertKey{Node: node, Kind: kind, Source: source}
+					c.endMonitoring(key)
 					delete(c.alerts, key)
 					delete(c.incidents, key)
 				}
@@ -164,6 +171,7 @@ func (c *Controller) observePaths(node string, paths map[pathSource]pathSample, 
 			state = &pathState{}
 			states[source] = state
 		}
+		state.window = nil
 		prev := state.previous
 		state.previous = current
 		if s.RateMissing {
@@ -179,6 +187,9 @@ func (c *Controller) observePaths(node string, paths map[pathSource]pathSample, 
 		if !ok || failed < 0 || timeout < 0 || timeout > failed {
 			state.resetStreaks()
 			continue
+		}
+		if source.Path == "upstream" {
+			state.window = upstreamDelta(current, prev, total, failed)
 		}
 		if source.Path == "upstream" && total+failed > 0 {
 			attempts := total + failed
@@ -245,6 +256,7 @@ func (c *Controller) advance(node string, source pathSource, s *alertStreak, kin
 	s.high = min(s.high+1, c.Config.LatencyConsecutive)
 	if critical {
 		if s.active == kind {
+			c.endMonitoring(key)
 			delete(c.alerts, key)
 		}
 		s.active = kind + "_critical"

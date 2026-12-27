@@ -72,6 +72,14 @@ func TestUpstreamPathCountersDoNotRollOff(t *testing.T) {
 	c.record(now.Add(-25*time.Hour), 800*time.Millisecond, nil, false, upstreamPeer{})
 	c.record(now, 801*time.Millisecond, nil, false, upstreamPeer{})
 	c.record(now, time.Second, context.DeadlineExceeded, false, upstreamPeer{})
+	if c.interval.DurationUS != 2601000 {
+		t.Fatal("累计耗时没有包含失败请求")
+	}
+	for i, b := range upstreamBounds {
+		if b == 1000 && c.interval.FailedCounts[i] != 1 {
+			t.Fatal("超时请求未独立计入失败直方图")
+		}
+	}
 	if c.snapshot(now).Requests != 2 || c.interval.Timeouts != 1 || c.interval.Failures != 1 {
 		t.Fatal("window / lifetime counters")
 	}

@@ -10,7 +10,8 @@
 ---|---
 `GET /api/summary` | 最新样本 `latest`、当前告警 `alerts`、最多 10 条最近事件 `events`，以及缓存滚动窗口汇总 `cache_window`
 `GET /api/trend` | 单个或全部节点的请求速率趋势，不包含每个历史样本的完整指标和节点状态
-`GET /api/history` | 完整保留窗口内的样本及事件；兼容完整历史读取，管理页面使用上述轻量接口
+`GET /api/events` | 按条件查询本控制器 SQLite 事件历史，需读取权限
+`GET /api/history` | 原始样本和内存中最近的事件；兼容完整历史读取，管理页面使用上述轻量接口
 
 ## 引导 DNS 和上游统计
 
@@ -101,8 +102,9 @@
 
 ### 运行总览
 
-`GET /api/trend?all=1&points=600&window=6h` 一次读取三张图。响应包含 `from`、`to`、`interval_ms`、`retention_ms`、`window_ms` 和 `charts`。其中 `qps`（次/秒）、`hit`（网关命中率，百分数）、`latency`（各采集间隔的 P95 毫秒上界）均以节点名为索引。
+`GET /api/trend?all=1&points=600&window=6h` 读取节点趋势。响应包含 `from`、`to`、`interval_ms`、`retention_ms`、`window_ms` 和 `charts`。其中 `qps`（次/秒）、`hit`（网关命中率，百分数）、`latency`（各采集间隔的 P95 毫秒上界）均以节点名为索引。
 
+- 增加 `overview=1` 可读取最长 24 小时的总览窗口，只返回 `qps` 和 `quality` 两组曲线。窗口长于原始采样保留期时使用分钟汇总。响应中的 `report.clients` 为网关合计，`report.nodes` 为节点统计，`report.upstreams` 按组、层级和目标合并各后端的请求及延迟桶，不含引导 DNS。状态 `states` 按节点返回。质量曲线 `charts.quality` 含客户端平均延迟、客户端 P95 上界及上游平均延迟（毫秒）。分钟统计使用有效采样之间的增量，按采样结束时间归入分钟，窗口边界精度为一分钟。
 - 每个序列提供 `points`、`current`、`average`、`peak` 和 `peak_time`。统计使用降采样前的有效样本。速率按时长加权，命中率按请求数加权，延迟平均值为各有效采集间隔 P95 上界的算术平均值。
 - 点的 `t` 和峰值时间均为 Unix 毫秒。点值 `v` 为零时可省略，`missing` 表示无有效值，`break_before` 表示该点前有采集空档。降采样时速率和延迟取峰值，命中率按请求量加权。
 - `/api/summary` 最新样本中的 `rate_missing` 和 `error_rate_missing` 表示对应速率不可用。`p95_ms` 是当前采集间隔的延迟上界，超过最高有限桶时返回 `p95_over_ms` 表示下界。进程重启、首次采集或连续采集失败后需重新建立基线。告警和事件均含 `node`、`kind` 及可选的 `value`，事件另含 `time`。
@@ -132,3 +134,18 @@
 管理员通过公共配置的 `blocks` 字段管理屏蔽规则。`POST /api/blocks/import/preview` 接收 `node`、可选的 `group` 和 `data`。文件对象 `data` 包含 `format`（`hmengine-dns-blocks/1`）和 `blocks` 数组。预览返回合并后的 `state`、`added`、`overwritten`、`changed`。确认时按预览版本提交完整公共状态。
 
 `POST /api/diagnose` 的 `block_supported` 表示所选后端是否提供规则详情。支持时，`view` 为查询匹配的视图，`block` 为命中的规则名和规则视图，未命中时为 null。
+
+## 事件历史
+
+`GET /api/events` 返回 `rows`、`nodes`、`page`、`total`，先筛选与排序，再分页。默认按时间倒序查询全部保留事件。
+
+参数 | 含义
+---|---
+`q` | 匹配事件文字、节点、来源或上游地址
+`node`、`level`、`category` | 对象、级别及分类，可组合精确匹配
+`from`、`to` | RFC3339 起止时间，含边界
+`active=1` | 只返回未恢复的告警
+`sort`、`dir` | 按 `time`、`level`、`category`、`node`、`message`、`duration` 或 `state` 排序，方向为 `asc` 或 `desc`
+`page`、`size` | 页码从 1 开始，每页 25、50、100 或 200 条，默认 25
+
+`started`、`ended` 为告警触发和结束时间（Unix 毫秒）。未结束时省略 `ended`，信息类事件无持续时间。监测目标移除时以 `retired` 标明终止跟踪。

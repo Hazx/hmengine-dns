@@ -1,10 +1,11 @@
 "use strict";
 
 const overviewStorage = "hmengine-dns.overview.window";
-let overviewWindow = 21600000;
+const overviewRanges = [15, 30, 60, 180, 360, 720, 1440].map(minutes => minutes * 60000);
+let overviewWindow = 3600000;
 try {
   const stored = Number(localStorage.getItem(overviewStorage));
-  if (Number.isSafeInteger(stored) && stored > 0 && stored <= 8640000000) overviewWindow = stored;
+  if (overviewRanges.includes(stored)) overviewWindow = stored;
 } catch {}
 
 const overviewMessages = {
@@ -156,22 +157,90 @@ function overviewCards(members) {
   const qps = rates.reduce((sum, s) => sum + s.qps, 0);
   const win = summary.cache_window || {};
   const display = cacheWindowPresentation(win);
-  const coverage = n => !n ? (gateways.length ? "最近24小时 · 数据不可用" : "未纳管网关")
-    : n < gateways.length ? "最近24小时 · 部分网关缺失" : display.subtitle;
-  const count = /^\d+$/.test(win.requests) ? BigInt(win.requests) : null;
-  const hits = /^\d+$/.test(win.matched_hits) ? BigInt(win.matched_hits) : null;
-  const percent = count && hits !== null ? (Number((hits * 10000n + count / 2n) / count) / 100).toFixed(2) + "%" : "—";
-  const period = coverage(win.request_reporting);
-  const detail = hits === null ? display.details :
-    [period, "请求总量 " + count.toLocaleString(), "命中 " + hits.toLocaleString(), "未命中 " + (count - hits).toLocaleString(), display.details].join("\n");
+  const t = trend.report.clients;
+  const requests = t.partial ? 0 : t.completed - t.refused - t.blocked;
+  const available = gateways.filter(g => trend.report.nodes[g.name]?.samples);
+  const covered = Math.min(...available.map(g => trend.report.nodes[g.name].seconds));
+  const period = !available.length ? "暂无有效采样" : available.length < gateways.length ? "部分网关缺失" :
+    covered * 1000 + trend.interval_ms < trend.window_ms ? "已采集 " + uptime(Math.floor(covered)) : overviewRangeLabel(trend.window_ms);
+  const details = [period, "网关请求 " + t.requests.toLocaleString(), "访问拒绝 " + t.refused.toLocaleString(),
+    "屏蔽 " + t.blocked.toLocaleString(), "过期缓存响应 " + t.stale.toLocaleString()].join("\n");
   return [
-    ["节点健康", known ? healthy + " / " + members.length : "—", "网关和后端", "", tone],
+    ["节点健康", known ? healthy + " / " + members.length : "—", healthy === members.length && known ? "全部正常" : "网关和后端", "", tone],
     ["请求速率", rates.length ? trendRate.format(qps) : "—", !gateways.length ? "未纳管网关" : rates.length < gateways.length ? "网关数据不全 · 次/秒" : "网关合计 · 次/秒"],
-    ["请求总量", count?.toLocaleString() ?? "—", period, display.details],
-    ["缓存命中率", percent, hits === null ? period : period + " · 命中 " + hits.toLocaleString() + " 次", detail],
-    ["过期缓存响应", display.stale, display.subtitle, display.details],
-    ["屏蔽请求", display.blocked, coverage(win.blocked_reporting), display.details],
+    ["解析成功率", overviewPercent(requests - t.failures, requests), period + (t.samples ? " · 失败 " + t.failures.toLocaleString() + " 次" : ""), details],
+    ["缓存命中率", overviewPercent(t.hits, t.requests), period + (t.samples ? " · 命中 " + t.hits.toLocaleString() + " 次" : ""), details],
+    ["平均响应时间", overviewAverage(t), "P95 " + overviewLatency(t), details],
+    ["屏蔽请求", display.blocked, win.blocked_reporting ? display.subtitle.replace("已覆盖不足1分钟", "不足1分钟") : "最近24小时 · 数据不可用", display.details],
   ];
+}
+
+function overviewPercent(n, total) {
+  return total > 0 && n >= 0 && n <= total ? (n * 100 / total).toFixed(2) + "%" : "—";
+}
+
+function overviewAverage(t) {
+  return Number.isFinite(t?.average_ms) ? trendRate.format(t.average_ms) + " ms" : "—";
+}
+
+function overviewLatency(t) {
+  if (Number.isFinite(t?.p95_ms)) return "≤ " + trendRate.format(t.p95_ms) + " ms";
+  return Number.isFinite(t?.over_ms) ? "> " + t.over_ms + " ms" : "—";
+}
+
+function overviewRangeLabel(ms) {
+  return "最近 " + (ms < 3600000 ? ms / 60000 + " 分钟" : ms / 3600000 + " 小时");
+}
+
+function overviewTable(columns, rows) {
+  const wrap = table(columns, rows);
+  for (const row of wrap.querySelectorAll("tbody tr")) {
+    [...row.cells].forEach((cell, i) => cell.dataset.label = columns[i]);
+  }
+  return wrap;
+}
+
+function overviewUpstreamState(item) {
+  const states = Object.values(item.states);
+  const bad = states.filter(x => x === "bad").length;
+  const unavailable = states.filter(x => x === "missing").length;
+  if (bad === states.length) return ["异常", "bad"];
+  if (unavailable === states.length) return ["数据不足", "neutral"];
+  if (bad || unavailable) return ["部分异常", "warn"];
+  if (states.includes("warn")) return ["波动", "warn"];
+  if (!item.requests && item.tier === "fallback") return ["待命", "neutral"];
+  if (!item.requests || item.failures === item.requests || item.partial) return ["数据不足", "neutral"];
+  return ["正常", "good"];
+}
+
+function overviewUpstreams(report) {
+  return overviewTable(["上游服务器", "协议", "优先级", "状态", "请求次数", "成功率", "平均延迟", "P95 延迟"], report.upstreams.map(item => {
+    const address = el("div", item.address, "upstream-address");
+    if (item.group) address.append(el("small", item.group));
+    const [text, tone] = overviewUpstreamState(item);
+    const badge = el("span", text, "badge " + tone);
+    const states = {good:"无活动告警", missing:"缺少有效采样", bad:"异常", warn:"波动"};
+    badge.title = Object.entries(item.states).map(([node, state]) => node + " · " + states[state]).join("\n");
+    const protocol = {https:"DoH", tls:"DoT", udp:"UDP", tcp:"TCP"}[item.protocol];
+    return [address, protocol, item.tier === "primary" ? "首选" : "备选", badge,
+      !item.requests && text === "数据不足" ? "—" : item.requests.toLocaleString(),
+      overviewPercent(item.requests - item.failures, item.requests), overviewAverage(item), overviewLatency(item)];
+  }));
+}
+
+function overviewCache(members, report) {
+  return overviewTable(["网关", "缓存用量 / 预算", "使用率", "缓存条数", "命中率", "淘汰次数", "过期缓存响应"],
+    members.filter(m => !m.backend).map(m => {
+      const t = report.nodes[m.name];
+      const usage = el("div", usagePercent(m.ratio), "cache-percent");
+      if (m.ratio !== null) {
+        const progress = el("progress");
+        progress.value = Math.min(m.ratio, 1);
+        usage.append(progress);
+      }
+      return [button(m.name, () => openNodeDetails(m.name, false), "plain overview-node"), m.memory, usage, m.entries,
+        overviewPercent(t.hits, t.requests), t.samples ? t.evictions.toLocaleString() : "—", t.samples ? t.stale.toLocaleString() : "—"];
+    }));
 }
 
 function uptime(seconds) {
@@ -196,13 +265,11 @@ function overviewMember({name, backend}) {
 function overviewRow(row, m) {
   const sample = m.sample;
   const valid = sample && !sample.error && !sample.rate_missing;
-  const latency = !valid ? "—" : Number.isFinite(sample.p95_ms) ? "≤ " + trendRate.format(sample.p95_ms) + " ms"
-    : Number.isFinite(sample.p95_over_ms) ? "> " + sample.p95_over_ms + " ms" : "—";
+  const t = trend.report.nodes[m.name];
   const values = [
     m.status?.version || "—", m.backend ? m.role[0] : "网关", m.state[0],
-    valid ? trendRate.format(sample.qps) : "—", latency,
-    valid && !sample.error_rate_missing && sample.qps > 0 && Number.isFinite(sample.error_rate) ? (sample.error_rate * 100).toFixed(2) + "%" : "—",
-    sample?.error ? "—" : uptime(sample?.metrics?.uptime_seconds),
+    valid ? trendRate.format(sample.qps) : "—", overviewAverage(t), overviewLatency(t),
+    overviewPercent(t.failures, t.requests), sample?.error ? "—" : uptime(sample?.metrics?.uptime_seconds),
   ];
   values.forEach((value, i) => {
     const cell = row.cells[i + 1];
@@ -224,63 +291,54 @@ function createOverview() {
     card.append(el("p"), el("strong"), el("small"));
     cards.append(card);
   }
-  const selector = el("div", undefined, "trend-selector");
-  selector.setAttribute("role", "group");
-  selector.setAttribute("aria-label", "三张趋势图的时间范围");
+  const selector = $("#overview-window");
+  selector.replaceChildren(...overviewRanges.map(ms => new Option(overviewRangeLabel(ms), ms)));
+  selector.onchange = async () => {
+    const ms = Number(selector.value);
+    overviewWindow = ms;
+    try {
+      await refresh({background: true, force: true});
+      if (page === "overview" && trend?.window_ms === ms) {
+        try { localStorage.setItem(overviewStorage, String(ms)); } catch {}
+      }
+    } catch (err) {
+      notice(err.message);
+      if (overviewWindow === ms && trend) selector.value = overviewWindow = trend.window_ms;
+    }
+  };
+  const quality = ["客户端平均", "客户端 P95 上界", "上游平均"].map((name, i) => ({name, colorIndex: [0, 2, 3][i]}));
   const charts = [
-    createTrendChart(all, "qps", "请求速率趋势", "次/秒", selector),
-    createTrendChart(all.filter(n => !n.backend), "hit", "缓存命中率趋势", "%"),
-    createTrendChart(all, "latency", "解析延迟趋势", "P95 上界 · ms"),
+    createTrendChart(all, "qps", "请求速率趋势", "次/秒"),
+    createTrendChart(quality, "quality", "解析质量趋势", "ms"),
   ];
   const grid = el("div", undefined, "overview-charts");
-  grid.append(charts[1].panel, charts[2].panel);
-  const status = panel("节点状态");
-  const columns = ["节点", "版本", "角色", "运行状态", "请求速率（次/秒）", "P95 延迟", "错误率", "运行时间"];
+  grid.append(...charts.map(c => c.panel));
+  function section(title, target) {
+    const box = panel(title, [button("查看详情", () => navigate(target))]);
+    box.classList.add("overview-table");
+    return box;
+  }
+  const upstream = section("上游运行概况", "routing");
+  const cache = section("缓存运行概况", "nodes");
+  const status = section("节点状态", "nodes");
+  const columns = ["节点", "版本", "角色", "运行状态", "请求速率（次/秒）", "平均延迟", "P95 延迟", "错误率", "运行时间"];
   const list = table(columns, all.map(node => [
     button(node.name, () => openNodeDetails(node.name, node.backend), "plain overview-node"),
-    ...Array(7).fill(""),
+    ...Array(8).fill(""),
   ]));
   const rows = list.querySelectorAll("tbody tr");
   rows.forEach(row => [...row.cells].forEach((cell, index) => cell.dataset.label = columns[index]));
   status.classList.add("overview-table");
   status.append(list);
-  const events = panel("最近事件");
+  const events = panel("最近事件", [button("更多事件", openEventHistory)]);
   events.classList.add("overview-events");
   const eventBody = el("div");
   events.append(eventBody);
-  $("#content").append(alerts, cards, charts[0].panel, grid, status, events);
-
-  function ranges(data) {
-    const max = data.retention_ms;
-    if (!selector.childElementCount) {
-      const choices = [900000, 3600000, 10800000, 21600000].filter(t => t <= max);
-      if (!choices.includes(max)) choices.push(max);
-      if (!choices.includes(data.window_ms)) choices.push(data.window_ms);
-      for (const ms of choices.sort((a,b) => a - b)) {
-        const label = ms % 3600000 === 0 ? ms / 3600000 + "小时" : ms % 60000 === 0 ? ms / 60000 + "分钟" : ms / 1000 + "秒";
-        const item = button(label, async () => {
-          if (ms === overviewWindow) return;
-          overviewWindow = ms;
-          try {
-            await refresh({background: true, force: true});
-            if (selector.isConnected && trend.window_ms === ms) {
-              try { localStorage.setItem(overviewStorage, String(ms)); } catch {}
-            }
-          } finally {
-            if (selector.isConnected && overviewWindow === ms) overviewWindow = trend.window_ms;
-          }
-        });
-        item.dataset.ms = ms;
-        selector.append(item);
-      }
-    }
-    overviewWindow = data.window_ms;
-    for (const item of selector.children) item.setAttribute("aria-pressed", String(Number(item.dataset.ms) === data.window_ms));
-  }
+  $("#content").append(alerts, cards, grid, upstream, status, cache, events);
 
   let eventsKey, alertsKey;
   function update(data) {
-    ranges(data);
+    selector.value = data.window_ms;
     const members = all.map(overviewMember);
     const current = summary.alerts || [];
     const key = JSON.stringify(current);
@@ -297,7 +355,16 @@ function createOverview() {
       });
     });
     members.forEach((m, i) => overviewRow(rows[i], m));
-    const recent = summary.events || [];
+    for (const [box, view] of [[upstream, overviewUpstreams(data.report)], [cache, overviewCache(members, data.report)]]) {
+      const old = box.querySelector(".table-wrap");
+      if (old) {
+        const left = old.scrollLeft;
+        old.replaceWith(view);
+        view.scrollLeft = left;
+      } else box.append(view);
+    }
+    const cutoff = Date.parse(data.from);
+    const recent = (summary.events || []).filter(event => Date.parse(event.time) >= cutoff);
     const nextKey = JSON.stringify(recent);
     if (eventsKey !== nextKey) {
       eventsKey = nextKey;
@@ -308,7 +375,7 @@ function createOverview() {
       }));
       preserveIncidentExpansion(eventBody, history);
     }
-    // 三张图使用同一实际采样范围，刚启动时不预留数小时的空白。
+    // 两张图使用同一实际采样范围，刚启动时不预留数小时的空白。
     data.start = Infinity;
     data.end = -Infinity;
     for (const series of Object.values(data.charts)) {

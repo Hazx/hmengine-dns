@@ -108,7 +108,13 @@ func (c *Controller) trendResponse(w http.ResponseWriter, r *http.Request, _ ses
 			http.Error(w, "无效的时间范围", 400)
 			return
 		}
-		c.dashboardResponse(w, r, to, min(duration, c.Config.Retention), limit)
+		// 总览可用分钟汇总扩展到最近一天，原趋势接口保留原始采样窗口。
+		if query.Get("overview") == "1" {
+			duration = min(duration, 24*time.Hour)
+		} else {
+			duration = min(duration, c.Config.Retention)
+		}
+		c.dashboardResponse(w, r, to, duration, limit)
 		return
 	}
 	if all {

@@ -220,6 +220,7 @@ func (c *Controller) executeBackup(ctx context.Context, j *backupJob, auto bool,
 
 // 只对外提供失败状态，不暴露存储路径或原始错误。
 func (c *Controller) backupAlert(key string, failed, success bool) {
+	defer c.flushEvents()
 	c.metricsMu.Lock()
 	defer c.metricsMu.Unlock()
 	node := "控制器 · " + key
@@ -302,6 +303,7 @@ func (c *Controller) runBackups(ctx context.Context) {
 			c.metricsMu.Lock()
 			c.alert("控制器", "schedule_error", err != nil, nil)
 			c.metricsMu.Unlock()
+			c.flushEvents()
 			if err != nil {
 				log.Printf("加载定时备份失败：%v", err)
 				reload = now.Add(time.Minute)

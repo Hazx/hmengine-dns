@@ -46,13 +46,13 @@ function trendSample(points, time, tolerance, interval) {
   return point;
 }
 
-function createTrendChart(nodes, kind, title, unit, selector) {
+function createTrendChart(nodes, kind, title, unit) {
   const preference = trendPreference + (kind === "qps" ? "" : "." + kind);
   const percent = kind === "hit";
   const format = value => !Number.isFinite(value) ? "—" :
     (value > 0 && value < 0.001 ? "<0.001" : trendRate.format(value)) + (percent ? "%" : "");
   const range = el("span", "", "trend-range");
-  const root = panel(title, selector ? [range, selector] : []);
+  const root = panel(title, [range]);
   root.classList.add("trend-panel");
   $("h2", root).append(el("small", unit));
   const plot = el("div", undefined, "trend-plot");
@@ -123,7 +123,7 @@ function createTrendChart(nodes, kind, title, unit, selector) {
   function update(data) {
     start = data.start;
     end = data.end;
-    interval = data.interval_ms;
+    interval = kind === "quality" || data.window_ms > data.retention_ms ? Math.max(60000, data.interval_ms) : data.interval_ms;
     for (const line of lines) {
       line.stats = data.charts[kind][line.name] || {};
       line.points = line.stats.points || [];
@@ -137,7 +137,7 @@ function createTrendChart(nodes, kind, title, unit, selector) {
       const sameDay = beijingDate.format(start) === beijingDate.format(end);
       const stamp = t => sameDay ? beijingClock.format(t).slice(0, end - start < 60000 ? 8 : 5) : beijingTime(new Date(t)).slice(0, -3);
       range.textContent = `${stamp(start)} – ${stamp(end)} · 北京时间`;
-      if (end - start < interval) start = end - interval;
+      if (end - start < data.interval_ms) start = end - data.interval_ms;
     }
     draw();
   }

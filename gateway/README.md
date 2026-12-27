@@ -8,8 +8,8 @@
 
 # 组件版本
 
-- 本组件版本：`1.4-r1`
-- 默认镜像：`hazx/hmengine-dns:gateway-1.4-r1`
+- 本组件版本：`1.5-r0`
+- 默认镜像：`hazx/hmengine-dns:gateway-1.5-r0`
 
 - Go 语言基线：1.24
 - DNS 协议库：`github.com/miekg/dns v1.1.68`
@@ -30,7 +30,7 @@ docker run -d \
     -v /path/to/hmengine-dns/config-gateway.yaml:/etc/hmengine-dns/config.yaml:ro \
     --network host \
     --restart unless-stopped \
-    hazx/hmengine-dns:gateway-1.4-r1
+    hazx/hmengine-dns:gateway-1.5-r0
 ```
 
 路径或端口 | 用途
@@ -80,7 +80,7 @@ POST | `/api/cache/clear` | 清理缓存，JSON 字段为 `backend`、`name`、`
 
 转发路径的 `failed_counts` 单独统计最终失败请求的耗时。`servfail_counts` 按后端名称记录这些失败请求中明确返回 SERVFAIL 的后端，耗时使用网关端到端口径。同一次转发可能经过多个后端，不能将各后端计数相加作为客户端失败数。
 
-指标接口 `/api/metrics` 提供进程启动时间 `started_at` 和运行秒数 `uptime_seconds`。`latency_bounds_us` 是延迟桶上界（微秒），`latency_counts` 为各桶的累计次数，最后一个桶记录超过 10 秒的请求。
+指标接口 `/api/metrics` 提供进程启动时间 `started_at` 和运行秒数 `uptime_seconds`。`duration_us` 为请求累计耗时（微秒），`blocked` 和 `refused` 分别统计域名屏蔽和拒绝查询的响应次数。`latency_bounds_us` 是延迟桶上界（微秒），`latency_counts` 为各桶的累计次数，最后一个桶记录超过 10 秒的请求。
 
 `cache_window` 统计最近 24 小时的客户端请求总量、缓存命中、过期缓存响应和屏蔽请求。网关在固定容量内存环中每 10 秒保存一次计数快照，按经过时长滚动，跨零点不清零，不依赖控制器在线；统计读取不向 DNS 请求路径增加锁。窗口边界以 10 秒采样精度处理，调度延迟时报告实际覆盖时长。网关重启后重新积累，完整指标历史的保留期限不影响此窗口。
 
@@ -100,7 +100,7 @@ POST | `/api/cache/clear` | 清理缓存，JSON 字段为 `backend`、`name`、`
 
 ```shell
 bash build.sh
-bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:gateway-1.4-r1
+bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:gateway-1.5-r0
 ```
 
 `BASE_IMAGE`、`IMAGE_PATH`、`IMAGE_TAG`、`IMAGE_REF`、`OUTPUT_DIR` 也可通过环境变量设置，命令行参数优先。归档默认导出至本组件 `build.sh` 同级的 `output/`。构建上下文仅为本目录，其中排除 `output/`。构建支持 amd64、arm64，继承打包节点的大小写 HTTP 代理变量。基础镜像拉取由 Docker 引擎网络配置负责。
@@ -112,14 +112,14 @@ bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengi
 
 ```shell
 IMAGE_PATH=${IMAGE_PATH:-hazx/hmengine-dns}
-IMAGE_TAG=${IMAGE_TAG:-gateway-1.4-r1}
+IMAGE_TAG=${IMAGE_TAG:-gateway-1.5-r0}
 ```
 
 支持 `--image-path`、`--image-tag`，以及对应环境变量；也可使用 `--image` 或 `IMAGE_REF` 指定包含 tag 的完整镜像引用。命令行按出现顺序覆盖环境中的对应配置。
 
-tag 必须符合 `gateway-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-gateway-1.4-r1-<架构>.tar.gz`。
+tag 必须符合 `gateway-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-gateway-1.5-r0-<架构>.tar.gz`。
 
-默认版本保持 `1.4-r1`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-gateway -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.4-r1"` 显式指定版本。
+默认版本保持 `1.5-r0`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-gateway -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.5-r0"` 显式指定版本。
 
 ## 构建依赖镜像
 

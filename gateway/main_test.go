@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -200,5 +201,21 @@ func TestRecoveryVersionInvalidatesUnexpiredCache(t *testing.T) {
 	g.check(context.Background(), 0)
 	if g.Cache.stats()["cache_entries"] != 0 {
 		t.Fatal("失联期间的数据变更未使旧缓存失效")
+	}
+}
+
+type refusedWriter struct {
+	dns.ResponseWriter
+	response *dns.Msg
+}
+
+func (w *refusedWriter) RemoteAddr() net.Addr      { return &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)} }
+func (w *refusedWriter) WriteMsg(m *dns.Msg) error { w.response = m; return nil }
+func TestRefusedSeparateFromErrors(t *testing.T) {
+	g := &Gateway{health: []health{{Healthy: true}}}
+	w := &refusedWriter{}
+	g.ServeDNS(w, new(dns.Msg).SetQuestion("example.test.", dns.TypeA))
+	if w.response.Rcode != dns.RcodeRefused || g.refused.Load() != 1 || g.blocked.Load() != 0 || g.Metrics.Errors.Load() != 0 {
+		t.Fatal(w.response)
 	}
 }

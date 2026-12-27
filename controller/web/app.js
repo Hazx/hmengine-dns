@@ -487,7 +487,7 @@ async function refresh({background = false, force = false} = {}) {
     } else if (["overview", "nodes"].includes(activePage)) {
       const [next, history] = await Promise.all([
         api("/api/summary", {signal: controller.signal}),
-        activePage === "overview" ? api("/api/trend?all=1&points=600&window=" + overviewWindow + "ms", {signal: controller.signal}) : undefined,
+        activePage === "overview" ? api("/api/trend?all=1&overview=1&points=600&window=" + overviewWindow + "ms", {signal: controller.signal}) : undefined,
       ]);
       if (!valid()) return;
       summary = next;
@@ -521,6 +521,7 @@ function navigate(id) {
   refresh().catch(err => notice(err.message));
 }
 function renderHeader() {
+  $("#overview-window").hidden = page !== "overview";
   updateManagementHeader();
   const item = pages.find((p) => p[0] === page);
   $("#page-title").textContent = item[2];
@@ -552,7 +553,7 @@ function showPageLoading(message = "") {
     for (let index = 0; index < 6; index++) cards.append(placeholder("stat"));
     const charts = el("div", undefined, "overview-charts");
     charts.append(placeholder("chart"), placeholder("chart"));
-    loading.append(cards, placeholder("chart"), charts, placeholder(), placeholder());
+    loading.append(cards, charts, placeholder(), placeholder(), placeholder(), placeholder());
   } else if (page === "nodes") {
     loading.append(placeholder("nodes"), placeholder("nodes"));
   } else if (page === "routing") {
@@ -760,7 +761,7 @@ function resetRecordView() {
 function recordPager(draw, list) {
   const pager = el("div", undefined, "record-pager");
   pager.setAttribute("role", "navigation");
-  const labels = {backups:"备份文件", blocks:"域名屏蔽", common_records:"常用记录", picker:"常用记录选择", references:"关联域名"};
+  const labels = {events:"全部事件", backups:"备份文件", blocks:"域名屏蔽", common_records:"常用记录", picker:"常用记录选择", references:"关联域名"};
   pager.setAttribute("aria-label", (labels[list.key] || "域名记录") + "分页");
 
   const selectAll = el("input", undefined, "record-selection");
@@ -827,7 +828,7 @@ function recordPager(draw, list) {
     selectAll,
     update(pageCount) {
       lastPage = pageCount;
-      target.value = "";
+      if (document.activeElement !== target) target.value = "";
       currentPage.textContent = `当前第 ${list.page} 页`;
       totalPages.textContent = `共 ${pageCount} 页`;
       previous.disabled = list.page <= 1;

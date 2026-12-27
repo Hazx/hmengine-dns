@@ -35,6 +35,8 @@ type User struct {
 	PasswordEnv  string `yaml:"password_env" json:"-"`
 }
 type Config struct {
+	EventDays                  int                 `yaml:"event_retention_days"`
+	EventLimit                 int                 `yaml:"event_max_entries"`
 	BackupDir                  string              `yaml:"backup_dir"`
 	AdminPassword              string              `yaml:"admin_password" json:"-"`
 	InternalPassword           string              `yaml:"internal_password" json:"-"`
@@ -99,6 +101,8 @@ type attempt struct {
 	Start time.Time
 }
 type Controller struct {
+	journal            *eventJournal
+	rollups            map[string][]*minuteStats
 	backups            backupManager
 	managementMu       sync.Mutex
 	managementKnown    map[string]managementGroup
@@ -124,6 +128,15 @@ type Controller struct {
 }
 
 func New(c Config) (*Controller, error) {
+	if c.EventDays == 0 {
+		c.EventDays = 30
+	}
+	if c.EventLimit == 0 {
+		c.EventLimit = 100000
+	}
+	if c.EventDays < 1 || c.EventDays > 3650 || c.EventLimit < 1 || c.EventLimit > 1000000 {
+		return nil, errors.New("事件保留天数应为 1 至 3650，事件条数应为 1 至 1000000")
+	}
 	if c.BackupDir == "" {
 		c.BackupDir = "/var/lib/hmengine-dns/backup"
 	} else if !filepath.IsAbs(c.BackupDir) && c.BackupDir != "/var/lib/hmengine-dns/backup" {
@@ -292,6 +305,7 @@ func (c *Controller) Handler() http.Handler {
 	mux.HandleFunc("GET /api/nodes", c.auth("read", func(w http.ResponseWriter, r *http.Request, s session) {
 		platform.JSON(w, 200, map[string]any{"backends": c.Config.Backends, "gateways": c.Config.Gateways})
 	}))
+	mux.HandleFunc("GET /api/events", c.auth("read", c.eventResponse))
 	mux.HandleFunc("GET /api/history", c.auth("read", c.historyResponse))
 	mux.HandleFunc("GET /api/summary", c.auth("read", c.summaryResponse))
 	mux.HandleFunc("GET /api/trend", c.auth("read", c.trendResponse))
@@ -656,6 +670,11 @@ func (c *Controller) diagnose(w http.ResponseWriter, r *http.Request, s session)
 }
 func (c *Controller) CollectOnce(ctx context.Context) {
 	round := time.Now()
+	if c.journal != nil {
+		c.metricsMu.Lock()
+		c.journal.collecting = true
+		c.metricsMu.Unlock()
+	}
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 16)
 	for _, group := range [][]platform.Node{c.Config.Backends, c.Config.Gateways} {
@@ -697,7 +716,9 @@ func (c *Controller) CollectOnce(ctx context.Context) {
 				c.metricsMu.Lock()
 				defer c.metricsMu.Unlock()
 				hist := c.history[n.Name]
+				previous := c.histograms[n.Name]
 				c.measure(n.Name, &sample, hist, histogram, paths)
+				c.recordMinute(n.Name, sample, hist, histogram, previous)
 				cut := sample.Time.Add(-c.Config.Retention)
 				start := 0
 				for start < len(hist) && hist[start].Time.Before(cut) {
@@ -714,9 +735,13 @@ func (c *Controller) CollectOnce(ctx context.Context) {
 	}
 	wg.Wait()
 	c.metricsMu.Lock()
-	defer c.metricsMu.Unlock()
 	c.clusterAlerts()
 	c.linkForwardEvents(round)
+	if c.journal != nil {
+		c.journal.collecting = false
+	}
+	c.metricsMu.Unlock()
+	c.flushEvents()
 }
 func (c *Controller) event(node, kind string, value any) {
 	c.signalEvent(alertKey{Node: node, Kind: kind}, value)
@@ -726,9 +751,16 @@ func (c *Controller) signalEvent(key alertKey, value any) {
 	if key.Source.Path != "" {
 		event["source"] = key.Source
 	}
+	if c.journal != nil {
+		c.journal.pending = append(c.journal.pending, event)
+	}
 	c.events = append(c.events, event)
-	if len(c.events) > 1000 {
-		c.events = c.events[len(c.events)-1000:]
+	limit := 1000
+	if c.Config.EventLimit > 0 {
+		limit = min(limit, c.Config.EventLimit)
+	}
+	if len(c.events) > limit {
+		c.events = c.events[len(c.events)-limit:]
 	}
 }
 func (c *Controller) Collect(ctx context.Context) {
@@ -748,6 +780,8 @@ func (c *Controller) Collect(ctx context.Context) {
 func init() {
 	time.Local = time.FixedZone("Asia/Shanghai", 8*60*60)
 }
+
+var eventDatabase = "/var/lib/hmengine-dns/events.db"
 
 func main() {
 	path := flag.String("config", "config.yaml", "控制器配置文件")
@@ -780,7 +814,13 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	go c.Collect(ctx)
+	if e = c.openJournal(eventDatabase); e != nil {
+		log.Fatal(e)
+	}
+	defer c.journal.db.Close()
+	defer c.flushEvents()
+	collectDone := make(chan struct{})
+	go func() { defer close(collectDone); c.Collect(ctx) }()
 	backupDone := make(chan struct{})
 	go func() {
 		defer close(backupDone)
@@ -795,6 +835,10 @@ func main() {
 	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	srv.Shutdown(shutdown)
+	select {
+	case <-collectDone:
+	case <-shutdown.Done():
+	}
 	select {
 	case <-backupDone:
 	case <-shutdown.Done():

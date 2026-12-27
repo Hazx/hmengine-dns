@@ -68,6 +68,7 @@ type Gateway struct {
 	flights         singleflight.Group
 	blockLoads      singleflight.Group
 	blocked         atomic.Uint64
+	refused         atomic.Uint64
 	slots           chan struct{}
 	prefetching     sync.Map
 }
@@ -493,6 +494,9 @@ func (g *Gateway) ServeDNS(w dns.ResponseWriter, q *dns.Msg) {
 	defer g.Metrics.Observe(start)
 	source := platform.IP(w.RemoteAddr().String())
 	m, e := g.query(context.Background(), q, source.String(), start)
+	if m != nil && m.Rcode == dns.RcodeRefused {
+		g.refused.Add(1)
+	}
 	if e != nil {
 		g.Metrics.Errors.Add(1)
 	}
@@ -530,6 +534,8 @@ func (g *Gateway) Handler() http.Handler {
 	}))
 	mux.HandleFunc("GET /api/metrics", wrap(func(w http.ResponseWriter, r *http.Request) {
 		metrics := g.Metrics.Snapshot()
+		metrics["blocked"] = g.blocked.Load()
+		metrics["refused"] = g.refused.Load()
 		metrics["cache_window"] = g.cacheWindowSnapshot()
 		metrics["latency_paths"] = []map[string]any{
 			{"path": "cache", "counts": g.cacheLatency.Counts()},

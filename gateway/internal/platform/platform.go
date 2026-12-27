@@ -204,16 +204,17 @@ func (m *Metrics) Snapshot() map[string]any {
 		}
 		return nil
 	}
+	micros := m.micros.Load()
 	var average float64
 	if n > 0 {
-		average = float64(m.micros.Load()) / float64(n) / 1000
+		average = float64(micros) / float64(n) / 1000
 	}
 	return map[string]any{
 		"requests": m.Requests.Load(), "errors": m.Errors.Load(), "forwarded": m.Forwarded.Load(),
 		"cache_hits": m.Hits.Load(), "stale": m.Stale.Load(), "inflight": m.Inflight.Load(),
 		"latency_buckets": b, "latency_upper_bounds_ms": []any{1, 5, 10, 25, 50, 100, 500, nil},
 		"latency_counts": detail, "latency_bounds_us": latencyMicros,
-		"average_ms": average, "p95_ms_upper_bound": q(.95), "p99_ms_upper_bound": q(.99),
+		"duration_us": micros, "average_ms": average, "p95_ms_upper_bound": q(.95), "p99_ms_upper_bound": q(.99),
 		"started_at": processStart, "uptime_seconds": int64(time.Since(processStart) / time.Second),
 	}
 }

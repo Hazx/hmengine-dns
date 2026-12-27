@@ -125,10 +125,10 @@ UDP、TCP 上游使用 IP 和端口。DoT 支持域名或 IP，须指定端口�
 
 ## 分类延迟指标
 
-`GET /api/metrics` 的 `latency_paths` 返回进程内累计计数，供控制器对相邻快照做差。计数在进程重新启动或对应上游移除后重新积累。
+`GET /api/metrics` 的 `latency_paths` 返回进程内累计计数，供控制器对相邻快照做差。计数在进程重新启动或对应上游移除后重新积累。顶层 `duration_us` 为节点请求累计耗时（微秒）。
 
 - `path=local` 的 `counts` 使用 `latency_bounds_us`，只包含无需转发的本地解析。CNAME 链需要访问上游时不计入此类。
-- `path=upstream` 的 `counts` 使用 `upstream_bounds_ms`，只包含成功的上游请求。每行带 `id`、`group`、`tier`、`protocol`、`address`，按上游组、层级和地址区分。失败次数 `failures` 包含超时次数 `timeouts`。总尝试次数为各桶计数之和加失败次数。
+- `path=upstream` 的 `counts` 使用 `upstream_bounds_ms`，只包含成功的上游请求。每行带 `id`、`group`、`tier`、`protocol`、`address`，按上游组、层级和地址区分。失败次数 `failures` 包含超时次数 `timeouts`。总尝试次数为成功桶计数之和加失败次数。`failed_counts` 按相同边界单独统计失败，`duration_us` 为所有尝试的累计耗时（微秒）。运行总览将成功桶与失败桶合并计算上游 P95，延迟告警只使用成功桶。
 
 ## 上游运行统计
 

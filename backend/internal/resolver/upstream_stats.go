@@ -39,9 +39,11 @@ type upstreamCounter struct {
 
 // 按进程累加，避免 24 小时统计淘汰旧槽时影响控制器的相邻采样差值。
 type upstreamBaseline struct {
-	Counts   [len(upstreamBounds) + 1]uint64 `json:"counts"`
-	Failures uint64                          `json:"failures"`
-	Timeouts uint64                          `json:"timeouts"`
+	DurationUS   uint64
+	FailedCounts [len(upstreamBounds) + 1]uint64
+	Counts       [len(upstreamBounds) + 1]uint64 `json:"counts"`
+	Failures     uint64                          `json:"failures"`
+	Timeouts     uint64                          `json:"timeouts"`
 }
 
 func (c *upstreamCounter) record(now time.Time, duration time.Duration, err error, fallback bool, peer upstreamPeer) {
@@ -70,12 +72,14 @@ func (c *upstreamCounter) record(now time.Time, duration time.Duration, err erro
 		*m = upstreamMinute{minute: minute}
 	}
 	m.Requests++
+	c.interval.DurationUS += uint64(duration.Microseconds())
 	m.DurationUS += uint64(duration.Microseconds())
 	m.Buckets[bucket]++
 	if fallback {
 		m.FallbackUses++
 	}
 	if err != nil {
+		c.interval.FailedCounts[bucket]++
 		c.interval.Failures++
 		m.Failures++
 		m.LastFailure = max(m.LastFailure, now.Unix())
@@ -106,6 +110,7 @@ func (e *Engine) MetricsSnapshot() map[string]any {
 		paths = append(paths, map[string]any{
 			"path": "upstream", "group": key.Group, "tier": key.Tier, "protocol": u.Scheme,
 			"address": u.Host, "id": model.Hash(key), "counts": sample.Counts,
+			"duration_us": sample.DurationUS, "failed_counts": sample.FailedCounts,
 			"failures": sample.Failures, "timeouts": sample.Timeouts,
 		})
 	}
