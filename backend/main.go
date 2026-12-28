@@ -286,14 +286,18 @@ func (b *Backend) Handler() http.Handler {
 		if !healthy {
 			status = 503
 		}
-		state, version, blockVersion, cacheVersion := b.Engine.HeartbeatSnapshot(r.URL.Query().Get("blocks") == "2")
+		state, version, blockVersion, cacheVersion, policyVersion := b.Engine.AccessHeartbeat(r.URL.Query().Get("blocks") == "2")
 		platform.JSON(w, status, map[string]any{
 			"healthy": healthy, "name": b.Config.Name, "cluster_id": b.Config.ClusterID,
-			"version": version, "program_version": Version, "block_version": blockVersion, "cache_version": cacheVersion,
+			"version": version, "program_version": Version, "block_version": blockVersion, "cache_version": cacheVersion, "policy_version": policyVersion, "policy_schema": 1,
 			"query_acl": map[string]any{
 				"revision": state.DNSRevision, "allowed_cidrs": append([]string{}, state.AllowedCIDRs...),
 			},
 		})
+	}))
+	mux.HandleFunc("GET /api/policies/snapshot", wrap(func(w http.ResponseWriter, r *http.Request) {
+		snapshot, version, rev := b.Engine.AccessPolicy()
+		platform.JSON(w, 200, map[string]any{"cluster_id": b.Config.ClusterID, "version": version, "revision": rev, "snapshot": snapshot})
 	}))
 	mux.HandleFunc("GET /api/blocks", wrap(func(w http.ResponseWriter, r *http.Request) {
 		state, token, policy := b.Engine.GatewayPolicy(r.URL.Query().Get("blocks") == "2")
@@ -306,6 +310,9 @@ func (b *Backend) Handler() http.Handler {
 		state := b.Store.State.Load()
 		out := map[string]any{"name": b.Config.Name, "version": Version, "cluster_id": b.Config.ClusterID, "master": id, "master_api": api, "paused": b.paused.Load(), "storage_healthy": b.Store.Healthy.Load(), "revision": state.Revision, "dns_version": b.Engine.Version()}
 		out["mode"] = b.Config.Cluster.Mode
+		_, policyVersion, _ := b.Engine.AccessPolicy()
+		out["policy_schema"] = 1
+		out["policy_version"] = policyVersion
 		out["data_hash"] = model.Hash(*state)
 		out["ha"] = b.haStatus()
 		members := []string{b.Config.Name}
@@ -350,6 +357,7 @@ func (b *Backend) Handler() http.Handler {
 	}
 	for _, op := range []string{"query", "match", "compare", "check", "preview", "apply"} {
 		mux.HandleFunc("POST /api/views/"+op, wrap(b.viewsAPI))
+		mux.HandleFunc("POST /api/policies/"+op, wrap(b.policiesAPI))
 	}
 	mux.HandleFunc("GET /api/state", wrap(func(w http.ResponseWriter, r *http.Request) {
 		state := *b.Store.State.Load()
@@ -380,6 +388,10 @@ func (b *Backend) Handler() http.Handler {
 		s.CommonRecycleBin, s.CommonRetentionDays = old.CommonRecycleBin, old.CommonRetentionDays
 		s.PreserveBlockSettings(*old)
 		model.MigrateLegacyRemarks(&s)
+		if err := protectPolicies(*old, s); err != nil {
+			platform.Error(w, 400, err)
+			return
+		}
 		if err := protectViews(*old, s); err != nil {
 			platform.Error(w, 409, err)
 			return
@@ -504,12 +516,17 @@ func (b *Backend) putState(w http.ResponseWriter, r *http.Request) {
 	c.Routing = false
 	c.ZoneAction = ""
 	c.ViewAction = ""
+	c.PolicyAction = ""
 	c.RecycleOmitted = true
 	c.Restore = false
 	c.CommonAction, c.CommonTarget = "", ""
 	// 旧表单可能省略例外、有效期等字段，禁止它通过完整配置覆盖新版规则。
 	if !slices.Equal(current.Blocks, c.State.Blocks) && (hasManagedBlocks(current.Blocks) || hasManagedBlocks(c.State.Blocks)) {
 		platform.Error(w, 409, errors.New("请通过域名屏蔽专用接口预览并提交规则变更"))
+		return
+	}
+	if err := protectPolicies(*current, c.State); err != nil {
+		platform.Error(w, 400, err)
 		return
 	}
 	if err := protectViews(*current, c.State); err != nil {
@@ -706,11 +723,15 @@ func (b *Backend) resolveHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	resolve := b.Engine.ResolveDetailed
+	var receipt model.AccessReceipt
+	var m *dns.Msg
+	var view, version string
+	var hit *model.BlockRule
 	if r.URL.Path == "/api/diagnose" {
-		resolve = b.Engine.DiagnoseDetailed
+		m, view, version, hit, _ = b.Engine.DiagnoseDetailed(r.Context(), q, source)
+	} else {
+		m, view, version, hit, _ = b.Engine.ResolveAccess(r.Context(), q, source, &receipt)
 	}
-	m, view, version, hit, _ := resolve(r.Context(), q, source)
 	data, e := m.Pack()
 	if e != nil {
 		platform.Error(w, 500, e)
@@ -728,6 +749,10 @@ func (b *Backend) resolveHTTP(w http.ResponseWriter, r *http.Request) {
 			info, _ := json.Marshal(hit)
 			contentType += "; rule=" + base64.RawURLEncoding.EncodeToString(info)
 		}
+	}
+	if r.URL.Query().Get("policies") == "1" && receipt.Version != "" {
+		raw, _ := json.Marshal(receipt)
+		contentType += "; access=" + base64.RawURLEncoding.EncodeToString(raw)
 	}
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("X-DNS-View", view)

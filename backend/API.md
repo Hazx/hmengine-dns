@@ -6,6 +6,9 @@
 
 方法 | 路径 | 接口类型 | 用途
 ---|---|---|---
+GET | `/api/policies/snapshot` | 解析 | 当前组访问策略快照
+POST | `/api/policies/query`、`match`、`compare`、`check` | 读取 | 列表、关联、历史、导出、离线匹配与策略检查
+POST | `/api/policies/preview`、`/api/policies/apply` | 写入 | 范围预览和原子提交
 GET | `/api/blocks` | 解析 | 已启用的域名屏蔽规则和视图快照
 POST | `/api/blocks/query`、`/api/blocks/match`、`/api/blocks/stats` | 读取 | 列表、历史、本地匹配与网关统计汇总
 POST | `/api/blocks/preview`、`/api/blocks/apply` | 写入 | 变更预览和原子提交
@@ -83,7 +86,7 @@ POST | `/api/ha/switch` | 主备管理 | 提交预览参数、唯一 `id` 及 `a
 
 后端间的 `/api/ha/probe`、`/api/ha/sync`、`/api/ha/catchup`、`/api/ha/snapshot`、`/api/ha/snapshot/start`、`/api/ha/snapshot/chunk`、`/api/ha/prepare`、`/api/ha/install` 和 `/api/ha/finish` 使用统一内部认证，供节点探测、复制和恢复交接使用。快照采用摘要校验和分块传输，完整快照上限为 256MB。
 
-心跳的 `query_acl` 包含 `revision`（DNS 数据修订号）和 `allowed_cidrs`（允许发起查询的客户端 CIDR 列表）。这两个字段与心跳中的解析数据版本来自同一份已应用的快照。`allowed_cidrs: []` 表示允许所有来源。网关通过签名心跳读取规则，并按所属集群应用最新已知修订号。
+心跳通过 `query_acl.revision` 提供解析修订号，`policy_schema` 和 `policy_version` 指示访问策略协议与快照版本。网关按组应用最新策略，`GET /api/policies/snapshot` 返回 `cluster_id`、`version`、`revision` 和 `snapshot`。快照只包含解析需要的规则、默认动作和启用的视图。未提供策略版本的后端使用原有 `query_acl.allowed_cidrs`，空列表允许所有来源。
 
 程序版本与配置、DNS 数据版本分别管理。`/api/status` 的 `version` 返回程序版本；`/heartbeat` 的 `program_version` 返回程序版本，而 `version` 保持为解析数据版本，供网关判断缓存是否需要失效。
 
@@ -136,6 +139,23 @@ DoH 上游 | `https://dns.alidns.com/dns-query`
 UDP、TCP 上游使用 IP 和端口。DoT 支持域名或 IP，须指定端口，可以通过 `server_name` 指定证书名称。DoH 和 DoT 的目标域名由后端独立解析，直接使用 IP 的连接跳过引导查询。
 
 公共配置 `bootstrap_dns` 为 1 至 32 个不重复的 UDP 或 TCP 地址。仅支持数字 IP，IPv6 加方括号，省略端口时补 53。空数组或 `null` 会被拒绝。读取配置和导出备份均返回生效列表。普通写入省略此字段时保留当前配置，恢复不含该字段的旧备份时使用默认列表。
+
+## 访问策略
+
+管理接口统一使用 `POST /api/policies/<操作>`。先以空对象调用 `query`，取得业务 `revision`、策略 `version`、`source_default`、`sources`、`rules`、`ranges`、`views` 和 `groups`。后续请求以 `expected` 指定业务版本。
+
+- `query` 指定 `mode=detail` 和 `target` 查看关联。使用 `mode=history` 按 ID 分页查看历史，`target=@deleted` 查询已删除规则，`target=source-default` 查询来源默认动作变更。`mode=export` 按 `kind`、`ids` 导出规则。
+- `match` 接收 `ips`、`names`、`types` 数组，`compare` 可附加 `views`，空字符串代表默认视图。最多 100 个组合。可传入 `draft` 对比拟修改规则。仅推演到上游组选择，不发送查询。`check` 返回当前配置或草稿的检查项。
+- `preview` 请求包含 `id`、`actor`、`expected`、`kind` 和 `action`。`save`、`import` 使用 `rules`，编辑时保留规则 ID。导入按来源前缀，或域名、匹配方式、视图和类型集合合并。重叠的非空类型集合不能重复定义同一范围。`source_default` 使用 `default` 修改来源默认动作。`enable`、`disable`、`delete`、`modify`、`expire` 使用 `ids`，`expire` 的 `expires` 为 Unix 秒，0 表示永久。`restore` 按 `event`、`target`、`before` 选择历史版本。
+- 核对 `changes`、`ranges`、`impact`、`warnings` 和 `high_risk` 后，给同一请求添加预览返回的 `token` 调用 `apply`。结果不确定时用 `query` 的 `mode=result`、操作 ID 和预览 `fingerprint` 核对回执。版本冲突应读取最新配置并重新预览。
+
+规则类别 | 参数
+---|---
+`source` | `cidr` 接受 IP 或网段，`action` 为 `allow` 或 `refuse`。最长有效前缀优先。
+`domain` | `suffix` 为名称，`match` 使用 `exact`、`sub`、`suffix` 或 `default`。域名长度优先，同名时精确或仅子域规则优先于覆盖自身及子域的规则，再比较指定视图和指定类型。空 `view` 覆盖全部视图，空 `types` 覆盖全部类型。旧同范围规则保留原顺序。
+通用字段 | `disabled`、`expires_at`（Unix 秒）、`owner`、`project`、`remark`。到期后跳过该规则，继续匹配。
+
+域名动作包括 `allow`、`refuse`、`nxdomain`（全部类型）、`nodata`、`address`、`forward`。默认动作可取前三种。指定地址时 `addresses` 为 1 至 32 个 IPv4 或 IPv6 地址，`other` 为无匹配地址时的动作，默认 `nodata`，也可用 `allow` 或 `refuse`。地址响应默认 TTL 为 60 秒，否定响应默认 30 秒，`ttl` 范围为 0 至 86400 秒。`forward` 的 `value` 为启用的上游组，仅实际转发时优先于条件转发。
 
 ## 解析视图
 

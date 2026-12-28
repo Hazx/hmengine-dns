@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"time"
 
 	"hmengine-dns/backend/internal/model"
 )
@@ -51,8 +52,8 @@ func viewReferences(s model.State) map[string][]viewRef {
 	for _, f := range s.Forwards {
 		add("条件转发", f.View, f.Suffix, f.Group, f.Group)
 	}
-	for _, p := range s.Policies {
-		add("访问策略", p.View, p.Suffix, p.Action, "")
+	for _, p := range model.AccessIDs(s.Policies) {
+		add("访问策略", p.View, p.Suffix, p.Action, p.ID)
 	}
 	return refs
 }
@@ -288,7 +289,7 @@ func (b *Backend) viewMatch(s model.State, q viewRequest) (any, error) {
 		return nil, errors.New("每次请输入 1 至 4096 个客户端 IP")
 	}
 	idx, _ := model.CompileViews(model.ActiveViews(s.Views))
-	acl, _ := model.CompileViews([]model.View{{Name: "允许", CIDRs: s.AllowedCIDRs}})
+	acl, _ := s.AccessSnapshot().Compile()
 	networks := map[string][]netip.Prefix{}
 	for _, v := range s.Views {
 		for _, item := range v.CIDRs {
@@ -305,7 +306,8 @@ func (b *Backend) viewMatch(s model.State, q viewRequest) (any, error) {
 			return nil, fmt.Errorf("第 %d 行客户端 IP 无效", i+1)
 		}
 		ip = ip.Unmap()
-		x := ipViewResult{IP: ip.String(), Allowed: len(s.AllowedCIDRs) == 0 || acl.Match(ip) != ""}
+		ok, _ := acl.Source(ip, time.Now().Unix())
+		x := ipViewResult{IP: ip.String(), Allowed: ok}
 		if x.Allowed {
 			x.View = idx.Match(ip)
 		}

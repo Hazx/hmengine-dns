@@ -31,6 +31,9 @@ type entry struct {
 	forceResolve bool
 }
 type Index struct {
+	access        *model.AccessIndex
+	snapshot      model.AccessSnapshot
+	accessVersion string
 	views         *model.ViewIndex
 	zones         model.ZoneIndex
 	Blocks        *model.BlockIndex
@@ -85,6 +88,9 @@ func (e *Engine) Set(s model.State) {
 	asOf := time.Now()
 	idx := &Index{State: s, Version: model.ExpiryVersion(s, asOf), records: map[string][]entry{}, names: map[string]bool{}}
 	idx.views, _ = model.CompileViews(model.ActiveViews(s.Views))
+	idx.snapshot = s.AccessSnapshot()
+	idx.access, _ = idx.snapshot.Compile()
+	idx.accessVersion = idx.snapshot.Version()
 	idx.Policy = model.NewBlockPolicy(s)
 	// 缓存中仅保存未被屏蔽的答案。屏蔽快照单独演进，变更后逐次复核命中的名称和别名。
 	answers := s
@@ -161,6 +167,18 @@ func (e *Engine) HeartbeatSnapshot(v2 bool) (model.State, string, string, string
 	}
 	return i.State, i.Version, version, i.CacheVersion
 }
+func (e *Engine) AccessPolicy() (model.AccessSnapshot, string, uint64) {
+	i := e.index.Load()
+	return i.snapshot, i.accessVersion, i.State.DNSRevision
+}
+func (e *Engine) AccessHeartbeat(v2 bool) (model.State, string, string, string, string) {
+	i := e.index.Load()
+	block := i.BlockVersion
+	if !v2 {
+		block = i.legacyVersion
+	}
+	return i.State, i.Version, block, i.CacheVersion, i.accessVersion
+}
 func (e *Engine) GatewayPolicy(v2 bool) (model.State, string, model.BlockPolicy) {
 	i := e.index.Load()
 	if !v2 {
@@ -193,6 +211,9 @@ func (e *Engine) ResolveVersion(ctx context.Context, q *dns.Msg, source netip.Ad
 	return m, view, version, err
 }
 func (e *Engine) ResolveDetailed(ctx context.Context, q *dns.Msg, source netip.Addr) (*dns.Msg, string, string, *model.BlockRule, error) {
+	return e.ResolveAccess(ctx, q, source, &model.AccessReceipt{})
+}
+func (e *Engine) ResolveAccess(ctx context.Context, q *dns.Msg, source netip.Addr, receipt *model.AccessReceipt) (*dns.Msg, string, string, *model.BlockRule, error) {
 	i := e.index.Load()
 	start := time.Now()
 	e.Metrics.Requests.Add(1)
@@ -203,7 +224,9 @@ func (e *Engine) ResolveDetailed(ctx context.Context, q *dns.Msg, source netip.A
 		return Failure(q, dns.RcodeServerFailure), "", "", nil, errors.New("解析数据未加载")
 	}
 	view := i.views.Match(source)
-	if !model.Allowed(i.State.AllowedCIDRs, source) {
+	*receipt = model.AccessReceipt{Version: i.accessVersion}
+	receipt.Epoch = i.access.Epoch(start.Unix())
+	if allowed, _ := i.access.Source(source, start.Unix()); !allowed {
 		return Failure(q, dns.RcodeRefused), view, i.Version, nil, nil
 	}
 	if q.Response || len(q.Question) != 1 || q.Opcode != dns.OpcodeQuery {
@@ -223,7 +246,7 @@ func (e *Engine) ResolveDetailed(ctx context.Context, q *dns.Msg, source netip.A
 	}
 	ctx, cancel := context.WithTimeout(ctx, e.Timeout)
 	defer cancel()
-	m, err := e.resolve(ctx, i, q.Copy(), view, &forwarded, nil)
+	m, err := e.resolve(ctx, i, q.Copy(), view, &forwarded, nil, &receipt.Hit)
 	if err != nil {
 		e.Metrics.Errors.Add(1)
 		return Failure(q, dns.RcodeServerFailure), view, i.Version, nil, err
@@ -231,39 +254,47 @@ func (e *Engine) ResolveDetailed(ctx context.Context, q *dns.Msg, source netip.A
 	if hit := i.Blocks.MatchAliases(m, view); hit != nil {
 		return model.BlockedReply(q), view, i.Version, hit, nil
 	}
+	if !forwarded && receipt.Hit.Action == "forward" {
+		receipt.Hit = model.AccessMark{}
+	}
+	now := time.Now().Unix()
+	if p := i.access.Alias(q, m, view, now); p != nil {
+		receipt.Hit = p.Mark(p.Effect(q.Question[0].Qtype))
+		m = p.Reply(q, i.State.DNSRevision, now)
+	}
+	i.access.CapTTL(m, now)
 	return m, view, i.Version, nil, nil
 }
-func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string, forwarded *bool, trace *routeMatch) (*dns.Msg, error) {
+func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string, forwarded *bool, trace *routeMatch, mark *model.AccessMark) (*dns.Msg, error) {
 	name := model.Name(q.Question[0].Name)
 	typ := q.Question[0].Qtype
-	if p := i.policy(name, view); p != nil {
-		if trace != nil {
-			trace.Policy = p.Suffix + " · " + p.Action
-			trace.step("访问策略 %s · %s", p.Suffix, p.Action)
-		}
-		switch p.Action {
-		case "allow": // 继续本地解析及条件转发
-		case "refuse":
-			return Failure(q, dns.RcodeRefused), nil
-		case "nxdomain":
-			m := Failure(q, dns.RcodeNameError)
-			m.Ns = []dns.RR{soa(p.Suffix, i.State.DNSRevision)}
-			return m, nil
-		case "address":
-			m := Failure(q, dns.RcodeSuccess)
-			ip, _ := netip.ParseAddr(p.Value)
-			if (typ == dns.TypeA && ip.Is4()) || (typ == dns.TypeAAAA && ip.Is6()) {
-				rr, _ := dns.NewRR(fmt.Sprintf("%s 60 IN %s %s", name, dns.TypeToString[typ], p.Value))
-				m.Answer = []dns.RR{rr}
-			}
-			return m, nil
-		}
-	} else if trace != nil {
-		trace.step("未命中访问策略")
-	}
+	group := ""
 	m := Failure(q, dns.RcodeSuccess)
 	original := name
 	for depth := 0; depth < 16; depth++ {
+		// 每跳先检查屏蔽，再执行访问策略；指定上游只在正常解析确实需要转发时使用。
+		now := time.Now().Unix()
+		if p := i.access.Domain(name, view, typ, now); p != nil {
+			effect := p.Effect(typ)
+			if trace != nil {
+				trace.Policy = p.Label() + " · " + effect
+				trace.step("访问策略 %s · %s", p.Label(), effect)
+			}
+			switch effect {
+			case "forward":
+				group = p.Value
+				*mark = p.Mark("forward")
+			case "allow":
+				if group == "" {
+					*mark = p.Mark(effect)
+				}
+			default:
+				*mark = p.Mark(effect)
+				return p.Reply(q, i.State.DNSRevision, now), nil
+			}
+		} else if trace != nil {
+			trace.step("%s 未命中访问策略", name)
+		}
 		// 每一跳都以本次目标判断权威边界，避免跨区别名泄露内网缺失项。
 		authority := i.zones.Match(name, view)
 		zone := ""
@@ -298,7 +329,6 @@ func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string,
 				trace.step("%s · %s", name, origin)
 			}
 		}
-		now := time.Now().Unix()
 		found := false
 		forceResolve := false
 		next := ""
@@ -375,13 +405,19 @@ func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string,
 		*forwarded = true
 		if trace != nil {
 			trace.step("%s 未命中有效本地答案、权威区域和强制解析", name)
-			trace.forward(i, name, view)
+			if group != "" {
+				trace.Group = group
+				trace.step("策略指定上游组 %s", group)
+				trace.Result = "转发至上游组 " + group
+			} else {
+				trace.forward(i, name, view)
+			}
 			return m, nil
 		}
 		if name != original {
 			up := q.Copy()
 			up.Question[0].Name = name
-			r, err := e.forward(ctx, i, up, view)
+			r, err := e.forward(ctx, i, up, view, group)
 			if err != nil {
 				return nil, err
 			}
@@ -391,7 +427,7 @@ func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string,
 			m.Rcode = r.Rcode
 			return m, nil
 		}
-		return e.forward(ctx, i, q, view)
+		return e.forward(ctx, i, q, view, group)
 	}
 	return nil, errors.New("CNAME 链过长或存在循环")
 }
@@ -432,17 +468,17 @@ func soa(zone string, revision uint64) dns.RR {
 	rr, _ := dns.NewRR(fmt.Sprintf("%s 30 IN SOA ns.invalid. hostmaster.invalid. %d 3600 600 86400 30", zone, uint32(revision)))
 	return rr
 }
-func (e *Engine) forward(ctx context.Context, i *Index, q *dns.Msg, view string) (*dns.Msg, error) {
+func (e *Engine) forward(ctx context.Context, i *Index, q *dns.Msg, view, group string) (*dns.Msg, error) {
 	timeout := e.Timeout
 	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < timeout {
 		timeout = time.Until(deadline)
 	}
 	leader := false
-	ch := e.flights.DoChan(i.Version+"/"+Key(q, view), func() (any, error) {
+	ch := e.flights.DoChan(i.Version+"/"+group+"/"+Key(q, view), func() (any, error) {
 		leader = true
 		c, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
-		return e.forwardOnce(c, i, q.Copy(), view)
+		return e.forwardOnce(c, i, q.Copy(), view, group)
 	})
 	select {
 	case <-ctx.Done():
@@ -460,7 +496,7 @@ func (e *Engine) forward(ctx context.Context, i *Index, q *dns.Msg, view string)
 		return m, nil
 	}
 }
-func (e *Engine) forwardOnce(ctx context.Context, i *Index, q *dns.Msg, view string) (*dns.Msg, error) {
+func (e *Engine) forwardOnce(ctx context.Context, i *Index, q *dns.Msg, view, group string) (*dns.Msg, error) {
 	select {
 	case e.UpstreamSlots <- struct{}{}:
 		defer func() { <-e.UpstreamSlots }()
@@ -469,7 +505,9 @@ func (e *Engine) forwardOnce(ctx context.Context, i *Index, q *dns.Msg, view str
 		e.pressure.current().rejected.Add(1)
 		return nil, errors.New("上游并发查询已达上限")
 	}
-	group := i.forwardGroup(model.Name(q.Question[0].Name), view)
+	if group == "" {
+		group = i.forwardGroup(model.Name(q.Question[0].Name), view)
+	}
 	upstream := i.upstreams[group]
 	if upstream == nil || len(upstream.config.Servers) == 0 {
 		return nil, errors.New("没有可用上游配置")

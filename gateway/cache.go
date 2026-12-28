@@ -53,6 +53,7 @@ type cacheEntry struct {
 }
 
 type cachedReply struct {
+	mark model.AccessMark
 	cacheEntry
 	key      string
 	wire     []byte
@@ -90,7 +91,7 @@ func (c *Cache) slot(k string) *shard {
 	return &c.Shards[h%cacheShards]
 }
 
-func (c *Cache) Get(key string, stale bool) (*dns.Msg, bool, bool) {
+func (c *Cache) Get(key string, stale bool, marks ...*model.AccessMark) (*dns.Msg, bool, bool) {
 	s := c.slot(key)
 	s.Lock()
 	item := s.items[key]
@@ -114,6 +115,9 @@ func (c *Cache) Get(key string, stale bool) (*dns.Msg, bool, bool) {
 		return nil, false, false
 	}
 	resolver.Age(message, uint32(now.Sub(reply.Created)/time.Second), expired)
+	if len(marks) > 0 {
+		*marks[0] = reply.mark
+	}
 	return message, true, expired
 }
 
@@ -125,12 +129,17 @@ func (c *Cache) remove(s *shard, item *list.Element) {
 	c.entries--
 }
 
-func (c *Cache) Put(key string, message *dns.Msg, entry cacheEntry) {
+func (c *Cache) Put(key string, message *dns.Msg, entry cacheEntry, marks ...model.AccessMark) {
 	wire, err := message.Pack()
 	if err != nil {
 		return
 	}
 	size := int64(cap(wire)) + int64(len(key)+len(entry.Backend)+len(entry.Name)+len(entry.Type)+len(entry.Version)) + cacheEntryOverhead
+	var mark model.AccessMark
+	if len(marks) > 0 {
+		mark = marks[0]
+		size += int64(len(mark.ID) + len(mark.Action))
+	}
 	if size > c.budget {
 		return
 	}
@@ -160,7 +169,7 @@ func (c *Cache) Put(key string, message *dns.Msg, entry cacheEntry) {
 		c.remove(s, old)
 	}
 	c.evict(size)
-	reply := &cachedReply{cacheEntry: entry, key: key, wire: wire, bytes: size, lastUsed: time.Now()}
+	reply := &cachedReply{mark: mark, cacheEntry: entry, key: key, wire: wire, bytes: size, lastUsed: time.Now()}
 	s.items[key] = s.lru.PushFront(reply)
 	c.used += size
 	c.entries++

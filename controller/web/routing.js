@@ -67,7 +67,7 @@ function routing() {
   if (["status","bootstrap"].includes(routingView)) routingStatus(routingView,container,signal,focus);
   if (routingView === "forwards") {
     const note = el("div",undefined,"routing-moved");
-    note.append("允许查询的来源网段已移至",button("访问策略",()=>navigate("policies"),"plain"));
+    note.append("允许查询的来源网段已移至",button("访问策略",()=>{policyPage.focus();navigate("policies");},"plain"));
     container.append(note);
   }
 }

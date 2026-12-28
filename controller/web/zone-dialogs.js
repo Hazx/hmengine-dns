@@ -198,20 +198,10 @@ const zoneDialogs=(()=>{
       blockList.search=ref.name;blockList.page=1;blockList.filters={};blockList.selected.clear();
     }
     if(destination==="routing"){routingView="forwards";routingFocus={group:ref.id};}
-    if(destination==="policies")zonePolicyFocus=ref;
+    if(destination==="policies")policyPage.focus(ref);
     navigate(destination);
   }
-  let zonePolicyFocus;
-  function showPolicy(){
-    if(!zonePolicyFocus)return;
-    const ref=zonePolicyFocus;zonePolicyFocus=null;
-    const row=state.policies?.findIndex(v=>v.suffix===ref.name&&(v.view||"")===ref.view);
-    if(row>=0){
-      const tr=document.querySelectorAll("#content .settings-panel tbody tr")[row];
-      if(tr){tr.classList.add("zone-highlight");tr.scrollIntoView({block:"center"});}
-    }
-  }
-  async function relations(body,z){
+    async function relations(body,z){
     const result=await query("relations",{target:z.id});
     if(!body.isConnected)return;
     const rows=result.items||[],tree=el("div",undefined,"zone-tree");
@@ -307,5 +297,5 @@ const zoneDialogs=(()=>{
     d.append(el("p","根据当前配置离线检查。检查不会更改记录或发起外部查询。","help"),bar,area);
     draw("");
   }
-  return {editor,details,check,history,showPolicy};
+  return {editor,details,check,history};
 })();

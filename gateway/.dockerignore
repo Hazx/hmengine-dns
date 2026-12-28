@@ -10,6 +10,9 @@
 !THIRD-PARTY-NOTICES.md
 !about.go
 !about_test.go
+!access.go
+!access_stats.go
+!access_test.go
 !apt-mirror.sh
 !block_stats.go
 !block_stats_test.go
@@ -24,6 +27,7 @@
 !config_test.go
 !go.mod
 !go.sum
+!internal/model/access.go
 !internal/model/block_index.go
 !internal/model/model.go
 !internal/model/view_index.go

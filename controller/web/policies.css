@@ -1,0 +1,66 @@
+/* Copyright (c) 2026 Hazx
+   SPDX-License-Identifier: AGPL-3.0-only */
+.ap-nav,.ap-tabs,.ap-sync,.ap-period {
+  display:flex; flex-wrap:wrap; align-items:center; gap:10px;
+}
+.ap-nav {justify-content:space-between; margin-bottom:16px}
+.ap-tabs {gap:4px; padding:4px; background:#e9edfa; border-radius:9px}
+.ap-tabs button {padding:9px 16px; color:#536587; font-weight:500}
+.ap-tabs button[aria-pressed=true] {background:#fff; color:#4558dd; box-shadow:0 1px 4px #3c4f9521}
+.ap-sync,.ap-context,.ap-period {font-size:12px; color:#526680}
+.ap-body {display:grid;gap:18px;grid-template-columns:minmax(0,1fr)}
+.ap-body>.panel {margin:0;min-width:0}
+.ap-body .ap-context>:first-child {margin-right:0}
+.ap-context .help {margin-right:auto}
+.ap-period {flex-wrap:nowrap; gap:8px; white-space:nowrap}
+.ap-period select {margin:0; width:auto; padding:6px 9px; font-size:12px}
+.ap-list .toolbar .actions {width:auto;max-width:100%;justify-content:flex-end}
+.ap-list .record-table td {max-width:300px;overflow-wrap:anywhere}
+.ap-list .record-table .zone-link {text-align:left;white-space:normal;overflow-wrap:anywhere}
+.ap-action {display:grid;gap:3px;justify-items:start}
+.ap-action small {margin:0;overflow-wrap:anywhere;max-width:200px}
+.badge.ap-allow {background:#e1f6ec;color:#046745}
+.badge.ap-refuse {background:#ffebea;color:#bb2935}
+.badge.ap-nxdomain {background:#ffefdc;color:#945013}
+.badge.ap-nodata {background:#ebf0f7;color:#536582}
+.badge.ap-forward {background:#f2eaff;color:#6946ac}
+.ap-edit [hidden] {display:none!important}
+.ap-edit textarea {min-height:65px; resize:vertical}
+.ap-edit .record-metadata-field textarea {min-height:39px}
+.ap-edit small.help {margin:0}
+.ap-edit .record-help {margin-left:6px}
+.ap-types {font-size:12px;gap:12px}
+.ap-types .vp-flag {display:inline-flex;gap:5px}
+.ap-tools,.ap-results,.ap-edit:not(:empty)+.ap-results {margin-top:18px}
+.ap-review,.ap-results {min-width:0;overflow-wrap:anywhere}
+.ap-results td,.ap-review td {white-space:normal;overflow-wrap:anywhere;vertical-align:top}
+.ap-results summary {cursor:pointer;color:#495fd8;white-space:nowrap}
+.ap-results details[open] {min-width:min(385px,64vw)}
+.ap-results ol {padding-left:20px;line-height:1.9}
+.ap-cards {display:grid;grid-template-columns:repeat(auto-fit,minmax(122px,1fr));gap:15px}
+.ap-cards>div {display:grid;gap:8px;padding:14px;background:#f6f8fc;border-radius:8px;font-size:12px;color:#597091}
+.ap-cards strong {font-size:23px;font-weight:550;font-variant-numeric:tabular-nums;color:#233450}
+@media(max-width:980px){
+ .ap-tabs {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%}
+ .ap-tabs button {font-size:13px;padding:8px 3px}
+ .ap-list .toolbar .actions {justify-content:flex-start}
+ .ap-list .record-table td {max-width:none}
+ .ap-sync {margin-left:auto}
+}
+
+.ap-caption {display:flex;align-items:center;line-height:18px;height:18px}
+.ap-edit .record-help-button {height:17px;width:17px}
+.ap-edit.form-grid>label {align-content:start}
+
+@media (max-width:660px) {
+  .ap-rank table,.ap-rank tbody {display:block;width:100%}
+  .ap-rank thead {display:none}
+  .ap-rank tbody tr {display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:7px 12px;padding:12px 0;border-bottom:1px solid #e8edf7}
+  .ap-rank tbody td {padding:0;border:none;min-width:0;white-space:normal}
+  .ap-rank td:first-child,.ap-rank td:last-child {grid-column:1/-1;text-align:left}
+  .ap-rank td:last-child {font-size:12px;color:#7384a0}
+  .ap-rank td:nth-child(4)::after {content:" 次"}
+  .ap-rank td:nth-child(5)::before {content:"最后命中  "}
+  .ap-rank .zone-link {text-align:left;overflow-wrap:anywhere;white-space:normal}
+  .ap-list .toolbar .actions .search-box {width:100%}
+}

@@ -65,6 +65,7 @@ func buildRecordGraph(s model.State, now int64, reverse bool) *recordGraph {
 	bp := model.NewBlockPolicy(s)
 	g.index.Blocks, _ = bp.Compile()
 	g.index.installZones(s.Zones)
+	g.index.access, _ = s.AccessSnapshot().Compile()
 	if reverse {
 		for _, v := range s.Records {
 			if strings.HasPrefix(v.Name, "*.") && isActiveRecord(v, now) {
@@ -118,12 +119,12 @@ func buildRecordGraph(s model.State, now int64, reverse bool) *recordGraph {
 	return g
 }
 
-func (g *recordGraph) policy(name, view string) string {
-	chosen := g.index.policy(name, view)
-	if chosen == nil || chosen.Action == "allow" {
+func (g *recordGraph) policy(name, view string, typ uint16) string {
+	chosen := g.index.access.Domain(name, view, typ, g.asOf)
+	if chosen == nil || chosen.Effect(typ) == "allow" || chosen.Action == "forward" {
 		return ""
 	}
-	effect := map[string]string{"refuse": "拒绝", "nxdomain": "返回 NXDOMAIN", "address": "指定地址 " + chosen.Value}[chosen.Action]
+	effect := map[string]string{"refuse": "拒绝", "nxdomain": "返回 NXDOMAIN", "address": "指定地址 " + strings.Join(chosen.IPs(), "、"), "nodata": "空答案"}[chosen.Effect(typ)]
 	return "访问策略 " + chosen.Suffix + " · " + effect
 }
 
@@ -132,6 +133,9 @@ func (g *recordGraph) zone(name, view string) string {
 }
 
 func (g *recordGraph) upstream(name, view string) string {
+	if r := g.index.access.Domain(name, view, dns.TypeA, g.asOf); r != nil && r.Action == "forward" {
+		return "策略指定上游组 " + r.Value
+	}
 	return "上游 DNS（" + g.index.forwardGroup(name, view) + "）"
 }
 
@@ -142,7 +146,7 @@ func (g *recordGraph) blockedBy(name, view string) *model.BlockRule {
 	return nil
 }
 
-func (g *recordGraph) restriction(name, view string, checkPolicy bool) string {
+func (g *recordGraph) restriction(name, view string, typ uint16) string {
 	if b := g.blockedBy(name, view); b != nil {
 		scope := b.View
 		if scope == "" {
@@ -150,8 +154,8 @@ func (g *recordGraph) restriction(name, view string, checkPolicy bool) string {
 		}
 		return "命中屏蔽规则 " + b.Name + "（" + scope + "）"
 	}
-	if checkPolicy {
-		return g.policy(name, view)
+	if typ != 0 {
+		return g.policy(name, view, typ)
 	}
 	return ""
 }
@@ -196,7 +200,7 @@ func (g *recordGraph) references(name, view, scope string) []*model.Record {
 				}
 				sourceView = scope
 			}
-			if g.blockedBy(r.Name, sourceView) != nil || g.policy(r.Name, sourceView) != "" {
+			if g.blockedBy(r.Name, sourceView) != nil || g.policy(r.Name, sourceView, dns.StringToType[r.Type]) != "" {
 				continue
 			}
 			target := name
@@ -279,7 +283,7 @@ func (g *recordGraph) trace(out *RecordGraph, record model.Record, now int64) {
 		return
 	}
 	// MX、SRV 等的目标主机需要由客户端另行解析，只有 CNAME 由服务端追踪。
-	hostQuery := record.Type != "CNAME"
+
 	seen := make(map[string]bool)
 	for depth := 1; depth < 16; depth++ {
 		if seen[name] {
@@ -287,7 +291,7 @@ func (g *recordGraph) trace(out *RecordGraph, record model.Record, now int64) {
 			return
 		}
 		seen[name] = true
-		if rule := g.restriction(name, view, hostQuery && depth == 1); rule != "" {
+		if rule := g.restriction(name, view, dns.TypeA); rule != "" {
 			out.Result = name + " " + rule
 			return
 		}
@@ -324,7 +328,7 @@ func RecordRelations(s model.State, record model.Record, now int64) RecordGraph 
 	out := RecordGraph{
 		Current: relationRow(record, now),
 		Zone:    g.zone(record.Name, record.View),
-		Rule:    g.restriction(record.Name, record.View, true),
+		Rule:    g.restriction(record.Name, record.View, dns.StringToType[record.Type]),
 	}
 	rs, _ := g.index.lookup(record.View, record.Name)
 	out.Force = forced(rs)
@@ -452,7 +456,7 @@ func RecordImpacts(old, next model.State, now int64) []string {
 			after = buildRecordGraph(next, now, false)
 		}
 		prior := before.index.records[r.View+"/"+r.Name]
-		if len(prior) == 0 || before.restriction(r.Name, r.View, true) != "" {
+		if len(prior) == 0 || before.restriction(r.Name, r.View, dns.StringToType[r.Type]) != "" {
 			continue
 		}
 		remaining := after.index.records[r.View+"/"+r.Name]

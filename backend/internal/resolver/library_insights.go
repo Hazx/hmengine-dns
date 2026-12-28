@@ -4,6 +4,7 @@
 package resolver
 
 import (
+	"github.com/miekg/dns"
 	"strings"
 
 	"hmengine-dns/backend/internal/model"
@@ -53,7 +54,7 @@ func CommonRelations(s model.State, id string, now int64) CommonGraph {
 		direct[r.ID] = true
 		entries, _ := g.index.lookup(r.View, r.Name)
 		row := LibraryDirect{ID: r.ID, Name: r.Name, View: r.View, Project: r.Project, Force: r.ForceResolve,
-			State: relationRow(r, now).State, Rule: g.restriction(r.Name, r.View, true)}
+			State: relationRow(r, now).State, Rule: g.restriction(r.Name, r.View, dns.StringToType[r.Type])}
 		if isActiveRecord(r, now) && r.ExpiresAt > 0 && r.ExpiresAt <= now+7*86400 {
 			row.State = "即将到期"
 		}

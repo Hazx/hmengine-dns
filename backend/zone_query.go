@@ -102,9 +102,13 @@ func zoneRelations(s model.State, z model.Zone, now int64) zoneLinks {
 			out.add("条件转发", r.Suffix, r.View, desc, r.Group, "routing")
 		}
 	}
-	for _, p := range s.Policies {
-		if overlapsZone(p.Suffix, p.View, z) {
-			out.add("访问策略", p.Suffix, p.View, p.Action, "", "policies")
+	for _, p := range model.AccessIDs(s.Policies) {
+		if overlapsZone(p.Suffix, p.View, z) && (p.Mode() != "exact" || model.Under(p.Suffix, z.Name)) {
+			desc := p.Action
+			if !p.Active(now) {
+				desc += " · 未生效"
+			}
+			out.add("访问策略", p.Suffix, p.View, desc, p.ID, "policies")
 		}
 	}
 	for _, b := range s.Blocks {
@@ -300,9 +304,13 @@ func zoneImpact(old, next model.State, changes []model.Change, now int64) zoneLi
 		}
 		out.add("条件转发", f.Suffix, f.View, desc, f.Group, "routing")
 	}
-	for _, p := range old.Policies {
-		if hit(p.Suffix, p.View) || above(p.Suffix, p.View) {
-			out.add("访问策略", p.Suffix, p.View, p.Action, "", "policies")
+	for _, p := range model.AccessIDs(old.Policies) {
+		if p.Active(now) && (hit(p.Suffix, p.View) || p.Mode() != "exact" && above(p.Suffix, p.View)) {
+			desc := p.Action
+			if !p.Active(now) {
+				desc += " · 未生效"
+			}
+			out.add("访问策略", p.Suffix, p.View, desc, p.ID, "policies")
 		}
 	}
 	for _, r := range old.Blocks {

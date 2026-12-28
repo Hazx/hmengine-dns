@@ -38,6 +38,8 @@
 !go.sum
 !history.go
 !history_test.go
+!internal/model/access.go
+!internal/model/access_state.go
 !internal/model/block_import.go
 !internal/model/block_import_test.go
 !internal/model/block_stats.go
@@ -105,6 +107,8 @@
 !management_test.go
 !monitoring.go
 !monitoring_test.go
+!policy_stats.go
+!policy_test.go
 !record_expiry.go
 !record_expiry_test.go
 !record_import.go
@@ -140,6 +144,11 @@
 !web/nodes.css
 !web/nodes.js
 !web/overview.js
+!web/policies.css
+!web/policies.js
+!web/policy-edit.js
+!web/policy-stats.js
+!web/policy-tools.js
 !web/record-editor.css
 !web/record-editor.js
 !web/record-insights.css

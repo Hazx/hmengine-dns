@@ -474,7 +474,7 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		}
 	} else {
 		switch {
-		case (strings.HasPrefix(path, "/api/views/") || strings.HasPrefix(path, "/api/zones/")) && r.Method == "POST":
+		case (strings.HasPrefix(path, "/api/policies/") || strings.HasPrefix(path, "/api/views/") || strings.HasPrefix(path, "/api/zones/")) && r.Method == "POST":
 			allowed = c.isBackend(node.Name) && r.URL.Query().Get("scope") == "management" && r.URL.Query().Get("group") != "" && managementPath(path)
 			if strings.HasSuffix(path, "/preview") || strings.HasSuffix(path, "/apply") {
 				action = "write"
@@ -548,7 +548,7 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		return
 	}
 	blockQuery := path == "/api/blocks/query" || path == "/api/blocks/stats"
-	recordQuery := blockQuery || path == "/api/views/query" || path == "/api/zones/query" || path == "/api/routing/query" || path == "/api/records/query" || path == "/api/common_records/query"
+	recordQuery := blockQuery || path == "/api/policies/query" || path == "/api/views/query" || path == "/api/zones/query" || path == "/api/routing/query" || path == "/api/records/query" || path == "/api/common_records/query"
 	if recordQuery {
 		var query struct{ Mode string }
 		if err := json.Unmarshal(body, &query); err != nil {
@@ -581,7 +581,7 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		}
 		body, _ = json.Marshal(cmd)
 	}
-	if recordQuery || strings.HasPrefix(path, "/api/views/") || strings.HasPrefix(path, "/api/zones/") || strings.HasPrefix(path, "/api/routing/") || path == "/api/blocks/apply" || path == "/api/blocks/preview" || path == "/api/control" || path == "/api/backup/restore" || path == "/api/ha/switch" || path == "/api/records/apply" || path == "/api/records/preview" || path == "/api/common_records/apply" || path == "/api/common_records/preview" {
+	if recordQuery || strings.HasPrefix(path, "/api/policies/") || strings.HasPrefix(path, "/api/views/") || strings.HasPrefix(path, "/api/zones/") || strings.HasPrefix(path, "/api/routing/") || path == "/api/blocks/apply" || path == "/api/blocks/preview" || path == "/api/control" || path == "/api/backup/restore" || path == "/api/ha/switch" || path == "/api/records/apply" || path == "/api/records/preview" || path == "/api/common_records/apply" || path == "/api/common_records/preview" {
 		var obj map[string]json.RawMessage
 		if e := json.Unmarshal(body, &obj); e != nil || obj == nil {
 			if e == nil {
@@ -611,6 +611,10 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		body, _ = json.Marshal(obj)
 	}
 	anchor := node.Name
+	if !managed && needsPolicySchema(path, body) {
+		platform.Error(w, 400, errors.New("包含访问策略的恢复必须选择管理对象"))
+		return
+	}
 	if managed {
 		group, target, err := c.managementTarget(r.Context(), anchor, action == "write", r.URL.Query().Get("group"))
 		if err != nil {
@@ -618,6 +622,20 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 			return
 		}
 		node = target
+		if path == "/api/policies/stats" {
+			var q policyProbe
+			if json.Unmarshal(body, &q) != nil || len(q.ID) > 128 {
+				platform.Error(w, 400, errors.New("统计条件无效"))
+				return
+			}
+			setManagementHeaders(w, group)
+			platform.JSON(w, 200, c.policyReport(r.Context(), group, q, false))
+			return
+		}
+		if needsPolicySchema(path, body) && !c.policyReport(r.Context(), group, policyProbe{Sync: true}, true).Ready {
+			platform.Error(w, 409, errors.New("无法确认所有纳管网关及当前组后端支持新版访问策略，请检查节点版本和连接"))
+			return
+		}
 		if blockQuery {
 			body, err = c.blockMetrics(r.Context(), group.Cluster, body)
 			if err != nil {

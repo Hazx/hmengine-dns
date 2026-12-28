@@ -18,7 +18,7 @@ controller | 提供 Web 管理台，配置解析规则并监控节点 | [控制�
 
 先部署后端，再部署网关和控制器。将客户端的 DNS 服务器地址指向网关，网关默认监听 `53/TCP` 和 `53/UDP`。网关及控制器填写可访问的后端 API 地址，控制器也可纳管网关。相互连接的组件使用相同的 `internal_password`，内置 `admin` 的登录密码由控制器的 `admin_password` 设置。
 
-客户端 DNS 查询的来源网段在控制器集中设置。新部署时列表为空，允许所有来源。控制器离线期间，网关和后端继续提供 DNS 解析。
+在控制器的「访问策略」中设置客户端来源、域名匹配规则和默认动作。新部署默认允许所有来源。控制器离线期间，网关和后端继续使用已生效的配置提供解析。
 
 各组件默认基于 `ubuntu:resolute-20261123` 构建 Docker 镜像，基础镜像可由对应 `build.sh` 配置。镜像名称通过 `--image` 指定，构建及部署方法见各模块说明。
 
@@ -32,9 +32,9 @@ controller | 提供 Web 管理台，配置解析规则并监控节点 | [控制�
 
 组件 | 默认镜像
 ---|---
-gateway | `hazx/hmengine-dns:gateway-1.7-r0`
-backend | `hazx/hmengine-dns:backend-1.17-r0`
-controller | `hazx/hmengine-dns:controller-1.31-r0`
+gateway | `hazx/hmengine-dns:gateway-1.8-r0`
+backend | `hazx/hmengine-dns:backend-1.18-r0`
+controller | `hazx/hmengine-dns:controller-1.32-r0`
 
 镜像路径和 tag 在各组件的 `build.sh` 前部配置。启动日志显示版本、版权和项目许可。用 `docker run --rm <镜像引用> -about` 可直接查看构建信息，无需挂载配置。
 

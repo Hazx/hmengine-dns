@@ -141,9 +141,12 @@ func moveReferences(s *model.State, from, to, sourceID, targetID string) {
 			}
 		}
 	}
+	ids := model.AccessIDs(s.Policies)
 	for i := range s.Policies {
 		r := &s.Policies[i]
 		if r.View == from {
+			*r = ids[i]
+			r.Generation = s.Revision + 1
 			r.View = to
 		}
 	}
@@ -492,15 +495,14 @@ func migrationConflicts(s model.State, from, to string) error {
 			return fmt.Errorf("条件转发 %s 在目标范围已存在", f.Suffix)
 		}
 	}
-	clear(targets)
 	for _, p := range s.Policies {
-		if p.View == to {
-			targets[p.Suffix] = true
+		if p.View != from {
+			continue
 		}
-	}
-	for _, p := range s.Policies {
-		if p.View == from && targets[p.Suffix] {
-			return fmt.Errorf("访问策略 %s 在目标范围已存在", p.Suffix)
+		for _, v := range s.Policies {
+			if v.View == to && p.Suffix == v.Suffix && p.Mode() == v.Mode() && policyTypesOverlap(p, v) {
+				return fmt.Errorf("访问策略 %s 在目标范围已存在", p.Suffix)
+			}
 		}
 	}
 	return nil

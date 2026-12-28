@@ -15,17 +15,6 @@ import (
 	"hmengine-dns/backend/internal/model"
 )
 
-func (i *Index) policy(name, view string) *model.Policy {
-	var chosen *model.Policy
-	for n := range i.State.Policies {
-		p := &i.State.Policies[n]
-		if (p.View == "" || p.View == view) && (chosen == nil || len(p.Suffix) > len(chosen.Suffix)) && model.Under(name, p.Suffix) {
-			chosen = p
-		}
-	}
-	return chosen
-}
-
 func (i *Index) installZones(zones []model.Zone) {
 	i.zones = model.IndexZones(zones)
 	for _, z := range zones {
@@ -70,6 +59,8 @@ type routeCandidate struct {
 	Selected bool   `json:"selected"`
 }
 type routeMatch struct {
+	Access     model.AccessMark `json:"access"`
+	TTL        *uint32          `json:"ttl,omitempty"`
 	Answers    []string         `json:"answers,omitempty"`
 	Origin     string           `json:"origin,omitempty"`
 	Zone       string           `json:"zone,omitempty"`
@@ -136,7 +127,8 @@ func (e *Engine) matchIndex(s model.State) *Index {
 	if i := e.index.Load(); i != nil && i.State.Revision == s.Revision &&
 		sameTable(i.State.Records, s.Records) && sameTable(i.State.Zones, s.Zones) &&
 		sameTable(i.State.Blocks, s.Blocks) && sameTable(i.State.Views, s.Views) {
-		return &Index{State: s, Blocks: i.Blocks, records: i.records, names: i.names, zones: i.zones}
+		acl, _ := s.AccessSnapshot().Compile()
+		return &Index{State: s, Blocks: i.Blocks, records: i.records, names: i.names, zones: i.zones, access: acl}
 	}
 	return &buildRecordGraph(s, time.Now().Unix(), false).index
 }
@@ -154,7 +146,8 @@ func (e *Engine) RoutingMatch(s model.State, name, qtype, source string) (any, e
 		if err != nil || addr.Zone() != "" {
 			return nil, errors.New("模拟来源必须为有效 IP 地址")
 		}
-		if !model.Allowed(s.AllowedCIDRs, addr) {
+		acl, _ := s.AccessSnapshot().Compile()
+		if allowed, _ := acl.Source(addr, time.Now().Unix()); !allowed {
 			trace.Result = "来源网段拒绝查询（REFUSED）"
 			trace.step("来源 %s 不在允许查询的网段内", trace.Source)
 			return trace, nil
@@ -196,9 +189,13 @@ func (e *Engine) traceView(i *Index, q *dns.Msg, trace *routeMatch) (any, error)
 	}
 	trace.step("未命中域名屏蔽")
 	var forwarded bool
-	r, err := e.resolve(context.Background(), i, q, trace.View, &forwarded, trace)
+	r, err := e.resolve(context.Background(), i, q, trace.View, &forwarded, trace, &trace.Access)
 	if err != nil {
 		return nil, err
+	}
+	if !forwarded && trace.Access.Action == "forward" {
+		trace.Access = model.AccessMark{}
+		trace.step("本地已确定结果，不转发")
 	}
 	if forwarded {
 		return trace, nil
@@ -208,6 +205,17 @@ func (e *Engine) traceView(i *Index, q *dns.Msg, trace *routeMatch) (any, error)
 		trace.Result = "别名命中屏蔽规则 " + hit.Name + "（NXDOMAIN）"
 		trace.step("命中域名屏蔽规则 %s", hit.Name)
 	} else {
+		now := time.Now().Unix()
+		if alias := i.access.Alias(q, r, trace.View, now); alias != nil {
+			trace.Access = alias.Mark(alias.Effect(q.Question[0].Qtype))
+			trace.step("别名命中访问策略 %s", alias.Label())
+			r = alias.Reply(q, i.State.DNSRevision, now)
+		}
+		i.access.CapTTL(r, now)
+		if len(r.Answer)+len(r.Ns) > 0 {
+			ttl := TTL(r)
+			trace.TTL = &ttl
+		}
 		for _, rr := range r.Answer {
 			fields := strings.SplitN(rr.String(), "\t", 5)
 			value := rr.String()

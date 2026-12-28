@@ -94,12 +94,6 @@ type Forward struct {
 	View      string `json:"view,omitempty"`
 	Group     string `json:"group"`
 }
-type Policy struct {
-	Suffix string `json:"suffix"`
-	View   string `json:"view,omitempty"`
-	Action string `json:"action"`
-	Value  string `json:"value,omitempty"`
-}
 
 // DeletedRecord 保留删除时的记录快照，常用记录变更不改写回收站。
 type DeletedRecord struct {
@@ -135,6 +129,8 @@ func (s State) RecordRetention() int {
 }
 
 type State struct {
+	SourceDefault       string                `json:"source_default,omitempty"`
+	SourceRules         []Policy              `json:"source_rules,omitempty"`
 	BlockCategories     []BlockOption         `json:"block_categories,omitempty"`
 	BlockSources        []BlockOption         `json:"block_sources,omitempty"`
 	BlockBatches        []BlockBatch          `json:"block_batches,omitempty"`
@@ -203,6 +199,7 @@ func Hash(v any) string {
 func DNSHash(s State) string {
 	s.clearRoutingMetadata()
 	s.clearZoneMetadata()
+	s.clearAccessMetadata()
 	s.Views = ActiveViews(s.Views)
 	s.PreserveBlockSettings(State{})
 	s.CommonRecycleBin = nil
@@ -506,21 +503,10 @@ func Normalize(s *State) error {
 		}
 		domains[d.Name] = true
 	}
-	for i := range s.Policies {
-		p := &s.Policies[i]
-		p.Suffix = Name(p.Suffix)
-		if !ValidName(p.Suffix) || !views[p.View] {
-			return errors.New("策略域名或视图无效")
-		}
-		switch p.Action {
-		case "allow", "refuse", "nxdomain":
-		case "address":
-			if _, e := netip.ParseAddr(p.Value); e != nil {
-				return e
-			}
-		default:
-			return errors.New("策略动作必须为 allow、refuse、nxdomain 或 address")
-		}
+	s.Policies = slices.Clone(s.Policies)
+	s.SourceRules = slices.Clone(s.SourceRules)
+	if err := s.validateAccess(views); err != nil {
+		return err
 	}
 	return nil
 }
@@ -568,7 +554,7 @@ func Diff(a, b State) []Change {
 			raw, _ := json.Marshal(v)
 			var rows []map[string]json.RawMessage
 			_ = json.Unmarshal(raw, &rows)
-			for position, r := range rows {
+			for _, r := range rows {
 				key := ""
 				for _, k := range []string{"id", "name", "suffix"} {
 					if r[k] != nil {
@@ -578,11 +564,8 @@ func Diff(a, b State) []Change {
 				if r["view"] != nil {
 					key += string(r["view"])
 				}
-				if kind == "block" || kind == "common_record" || kind == "group" || kind == "forward" || kind == "zone" || kind == "view" {
+				if kind == "block" || kind == "common_record" || kind == "group" || kind == "forward" || kind == "zone" || kind == "view" || kind == "policy" || kind == "source_rule" {
 					key = string(r["id"])
-				}
-				if kind == "policy" {
-					key = fmt.Sprintf("%d/%s", position, key)
 				}
 				val, _ := json.Marshal(r)
 				m[key] = val
@@ -657,14 +640,18 @@ func Diff(a, b State) []Change {
 	b.RoutingIDs()
 	entity("group", a.Groups, b.Groups)
 	entity("forward", a.Forwards, b.Forwards)
-	entity("policy", a.Policies, b.Policies)
+	entity("policy", AccessIDs(a.Policies), AccessIDs(b.Policies))
+	entity("source_rule", a.Sources(), b.Sources())
+	if a.SourceAction() != b.SourceAction() {
+		out = append(out, Change{"source_default", "source-default", Policy{ID: "source-default", Action: a.SourceAction()}, Policy{ID: "source-default", Action: b.SourceAction()}})
+	}
 	if Hash(a.TagTypes) != Hash(b.TagTypes) {
 		out = append(out, Change{"tag_types", "", a.TagTypes, b.TagTypes})
 	}
 	if !slices.Equal(a.EffectiveBootstrap(), b.EffectiveBootstrap()) {
 		out = append(out, Change{"bootstrap_dns", "", a.EffectiveBootstrap(), b.EffectiveBootstrap()})
 	}
-	if Hash(a.AllowedCIDRs) != Hash(b.AllowedCIDRs) {
+	if a.SourceDefault == "" && b.SourceDefault == "" && Hash(a.AllowedCIDRs) != Hash(b.AllowedCIDRs) {
 		out = append(out, Change{"allowed_cidrs", "", a.AllowedCIDRs, b.AllowedCIDRs})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Kind+out[i].ID < out[j].Kind+out[j].ID })

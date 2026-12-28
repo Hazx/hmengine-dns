@@ -52,7 +52,7 @@ let refreshSerial = 0, auditNode = "";
 let pageController, refreshPending = false;
 let pageReveal;
 const managementPages = new Set(["records", "common_records", "blocks", "zones", "routing", "views", "policies", "backup"]);
-const managementPaths = new Set(["/api/views/query","/api/views/preview","/api/views/apply","/api/views/match","/api/views/compare","/api/views/check","/api/zones/query","/api/zones/preview","/api/zones/apply","/api/zones/match","/api/zones/check","/api/routing/query","/api/routing/preview","/api/routing/apply","/api/blocks/query","/api/blocks/match","/api/blocks/preview","/api/blocks/apply","/api/common_records/query","/api/common_records/preview","/api/common_records/apply","/api/records/query","/api/records/preview","/api/records/apply","/api/state", "/api/preview", "/api/backup", "/api/backup/preview", "/api/backup/restore"]);
+const managementPaths = new Set(["/api/policies/query","/api/policies/match","/api/policies/compare","/api/policies/check","/api/policies/preview","/api/policies/apply","/api/policies/stats","/api/views/query","/api/views/preview","/api/views/apply","/api/views/match","/api/views/compare","/api/views/check","/api/zones/query","/api/zones/preview","/api/zones/apply","/api/zones/match","/api/zones/check","/api/routing/query","/api/routing/preview","/api/routing/apply","/api/blocks/query","/api/blocks/match","/api/blocks/preview","/api/blocks/apply","/api/common_records/query","/api/common_records/preview","/api/common_records/apply","/api/records/query","/api/records/preview","/api/records/apply","/api/state", "/api/preview", "/api/backup", "/api/backup/preview", "/api/backup/restore"]);
 const recordPageSizes = [25, 50, 100, 200];
 const recordTypes = ["A", "AAAA", "CNAME", "TXT", "MX", "SRV", "PTR", "SOA", "NS"];
 const recordColumns = [
@@ -127,7 +127,7 @@ async function api(path, options = {}, asFile = false) {
   }
   if (path.startsWith("/api/node?") && options.method && options.method !== "GET") {
     const route = new URLSearchParams(path.split("?")[1]).get("path");
-    if (["/api/views/apply","/api/zones/apply","/api/routing/apply", "/api/blocks/apply", "/api/state", "/api/common_records/apply", "/api/records/apply", "/api/backup/restore", "/api/ha/switch"].includes(route)) {
+    if (["/api/policies/apply","/api/views/apply","/api/zones/apply","/api/routing/apply", "/api/blocks/apply", "/api/state", "/api/common_records/apply", "/api/records/apply", "/api/backup/restore", "/api/ha/switch"].includes(route)) {
       const command = JSON.parse(options.body || "{}");
       const node = r.headers.get("X-HM-Sync-Node") || current;
       const revision = value.revision || command.revision || command.expected + 1;
@@ -477,7 +477,7 @@ async function refresh({background = false, force = false} = {}) {
   try {
     if (managementPages.has(activePage)) {
       try {
-        const next = activePage === "views" ? await viewPage.call("query",{},controller.signal) : activePage === "zones" ? await zonePage.call("query",{},controller.signal)
+        const next = activePage === "policies" ? await policyPage.call("query",{},controller.signal) : activePage === "views" ? await viewPage.call("query",{},controller.signal) : activePage === "zones" ? await zonePage.call("query",{},controller.signal)
           : activePage === "routing" ? await nodeAPI("/api/routing/query", {method:"POST", body:"{}", signal:controller.signal}, target)
           : activePage === "records" ? await requestRecordPage(controller.signal)
           : activePage === "blocks" ? await requestBlockPage(controller.signal)
@@ -487,7 +487,7 @@ async function refresh({background = false, force = false} = {}) {
         state = next;
       } catch (err) {
         if (!valid()) return;
-        if (activePage === "blocks" || activePage === "routing" || activePage === "zones" || activePage==="views") {
+        if (activePage === "blocks" || activePage === "routing" || activePage === "zones" || activePage==="views"|| activePage==="policies") {
           $("#updated").textContent = "";
           state = {queryError:err.message};
           return render();
@@ -581,7 +581,7 @@ function showPageLoading(message = "") {
     loading.append(cards, charts, placeholder(), placeholder(), placeholder(), placeholder());
   } else if (page === "nodes") {
     loading.append(placeholder("nodes"), placeholder("nodes"));
-  } else if (page === "routing") {
+  } else if (page === "routing" || page === "policies") {
     loading.append(placeholder("stat"), placeholder("records"));
   } else if (page === "backup") {
     loading.append(placeholder(editable() && !managementReadOnly ? "backup" : "export"));
@@ -660,15 +660,7 @@ function render() {
       viewPage.show();
       break;
     case "policies":
-      jsonSection("允许查询的来源网段","allowed_cidrs",
-        "请使用 CIDR 格式填写，每行一项，例如 192.168.10.0/24。空列表允许所有来源。保存后由后端执行，网关通过心跳同步。");
-      jsonSection(
-        "域名访问策略",
-        "policies",
-        "支持 allow、refuse、nxdomain、address。较长域名后缀优先，同长度按列表顺序匹配。",
-      );
-      zoneDialogs.showPolicy();
-      viewPage.showPolicy();
+      policyPage.show();
       break;
     case "nodes":
       nodePage();
@@ -824,7 +816,7 @@ function recordPager(draw, list) {
   const pageButtons = el("div", undefined, "record-page-buttons");
   pageButtons.append(previous, next);
   controls.append(size, jump, pageStatus, pageButtons);
-  if (["records","blocks","common_records","links","zones","views"].includes(list.key)) pager.append(selectLabel);
+  if (["records","blocks","common_records","links","zones","views","policy-source","policy-domain"].includes(list.key)) pager.append(selectLabel);
   pager.append(controls);
   return {
     element: pager,
@@ -983,48 +975,6 @@ function appendRecordMetadata(grid, record) {
     $("textarea", label).rows = 1;
     grid.append(label);
   }
-}
-async function save(next) {
-  const signal = pageController.signal, original = state, group = managementKey, target = current;
-  const active = () => !signal.aborted && original === state && group === managementKey && target === current;
-  const preview = await nodeAPI("/api/preview", {method:"POST",body:JSON.stringify(next),signal},target);
-  if (!active()) return false;
-  if (!preview.changes?.length) { notice("配置没有变化");return false; }
-  if (preview.changes.every(c => c.kind === "allowed_cidrs")) {
-    preview.dns_changed = true;
-    preview.warnings = [next.allowed_cidrs?.length ? "列表之外的客户端将不能查询。网关在后续心跳时应用变更。" : "空列表将允许所有来源进行 DNS 查询。"];
-    if (!await routingConfirm(preview,{title:"确认来源网段变更"},{signal})) return false;
-  } else if (!confirm(`本次将修改 ${preview.changes.length} 项内容。确认保存？`)) return false;
-  if (!active()) return false;
-  await submitChanges(next, original.revision);
-  await refresh();
-  return true;
-}
-async function submitChanges(next, expected) {
-  await writeState(next, expected);
-  notice("配置已提交，后端会同步更新解析数据。", true);
-}
-async function writeState(next, expected, node) {
-  requireBusinessWrite();
-  await nodeAPI(
-    "/api/state",
-    {
-      method: "PUT",
-      body: JSON.stringify({
-        id: newID(),
-        expected,
-        time: Math.floor(Date.now() / 1000),
-        state: next,
-      }),
-    },
-    node,
-  );
-}
-function jsonDialog(title, key) {
-  DNSForms.dialog(title, key);
-}
-function jsonSection(title, key, help) {
-  DNSForms.section(title, key, help);
 }
 async function previewHASwitch(node) {
   const preview = await nodeAPI("/api/ha/preview", {method: "POST", body: JSON.stringify({target: node})}, node);
@@ -1317,6 +1267,7 @@ function backupChanges(changes, target) {
     el("p", `确认后将用备份覆盖「${managementGroups.find(group => group.members.includes(target))?.label || target}」的公共配置、域名记录、常用记录及其关联、屏蔽规则、三个回收站及各自保留期限。备份缺少某个回收站时会清空其中现有数据，未指定期限时使用 30 天。`, "backup-help"),
   );
   viewPage.backup(contents,changes);
+  policyPage.backup(contents,changes);
   const zones=changes.filter(c=>c.kind==="zone");
   if(zones.length){
     const detail=el("details",undefined,"zone-preview");

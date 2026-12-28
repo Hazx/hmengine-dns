@@ -17,7 +17,7 @@ func ensureHistoryIndex(db *sql.DB, source string) error {
 	if source != "events" && source != "outbox" {
 		return errors.New("无效的审计来源")
 	}
-	for _, name := range []string{"record", "common", "block", "routing", "zone", "view"} {
+	for _, name := range []string{"record", "common", "block", "routing", "zone", "view", "policy"} {
 		if err := ensureEventIndex(db, source, name); err != nil {
 			return err
 		}
@@ -67,6 +67,11 @@ func ensureEventIndex(db *sql.DB, source, name string) error {
 			fields = `(SELECT 'view' AS kind,'$.before.id' AS path UNION ALL SELECT 'view','$.after.id')`
 			extra = ` UNION SELECT meta.event_id,'@deleted',meta.time,meta.revision FROM meta` + join + ` CROSS JOIN json_each(` + raw + `,'$.changes') AS change
  WHERE json_extract(change.value,'$.kind')='view' AND json_extract(change.value,'$.before.id') IS NOT NULL AND json_extract(change.value,'$.after') IS NULL`
+		}
+		if name == "policy" {
+			fields = `(SELECT 'source_rule' AS kind,'$.before.id' AS path UNION ALL SELECT 'source_rule' AS kind,'$.after.id' AS path UNION ALL SELECT 'policy' AS kind,'$.before.id' AS path UNION ALL SELECT 'policy' AS kind,'$.after.id' AS path UNION ALL SELECT 'source_default' AS kind,'$.before.id' AS path UNION ALL SELECT 'source_default' AS kind,'$.after.id' AS path)`
+			extra = ` UNION SELECT meta.event_id,'@deleted',meta.time,meta.revision FROM meta` + join + ` CROSS JOIN json_each(` + raw + `,'$.changes') AS change
+ WHERE json_extract(change.value,'$.kind') IN ('source_rule','policy','source_default') AND json_extract(change.value,'$.before.id') IS NOT NULL AND json_extract(change.value,'$.after') IS NULL`
 		}
 		if name == "routing" {
 			fields = `(SELECT 'group' AS kind,'$.before.id' AS path UNION ALL SELECT 'group','$.after.id'
@@ -172,7 +177,7 @@ func (s *Store) historyPage(ctx context.Context, id string, page int, kind strin
 	defer cancel()
 	query := recordHistoryPage
 	switch kind {
-	case "common", "block", "routing", "zone", "view":
+	case "common", "block", "routing", "zone", "view", "policy":
 		query = strings.ReplaceAll(query, "record_events", kind+"_events")
 	case "record":
 	default:

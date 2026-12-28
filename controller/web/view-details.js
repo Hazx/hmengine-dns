@@ -28,7 +28,7 @@ const viewTools=(()=>{
     if(target==="zones")return zonePage.open({id:r.target});
     if(target==="routing"){routingView="forwards";routingFocus={group:r.target};}
     if(target==="blocks"){blockList.filters={view:r.view||"@default"};blockList.search=r.name;blockList.page=1;blockList.selected.clear();}
-    if(target==="policies")viewPage.focusPolicy(r);
+    if(target==="policies")policyPage.focus(r);
     navigate(target);
   }
   function traceBox(trace){

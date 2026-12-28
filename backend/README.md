@@ -8,8 +8,8 @@
 
 # 组件版本
 
-- 本组件版本：`1.17-r0`
-- 默认镜像：`hazx/hmengine-dns:backend-1.17-r0`
+- 本组件版本：`1.18-r0`
+- 默认镜像：`hazx/hmengine-dns:backend-1.18-r0`
 
 - Go 语言基线：1.24；镜像编译阶段使用基础发行版提供的 `golang-go`
 - DNS 协议库：`github.com/miekg/dns v1.1.68`
@@ -50,7 +50,7 @@ docker run -d \
     -v /path/to/hmengine-dns/data-backend:/var/lib/hmengine-dns \
     --network host \
     --restart unless-stopped \
-    hazx/hmengine-dns:backend-1.17-r0
+    hazx/hmengine-dns:backend-1.18-r0
 ```
 
 示例使用宿主机网络。跨主机部署时，使用可访问的后端 API 地址。启用高可用集群时，各后端的 Raft 端口也需互通。
@@ -139,6 +139,8 @@ Raft 使用 TLS 1.3 双向证书认证并加密传输，集群信任根由 `inte
 
 域名屏蔽在来源检查后执行。优先采用更具体的名称，同一名称下精确匹配或仅子域名优先于本域及子域名，相同模式优先采用指定视图。命中屏蔽时返回 `NXDOMAIN`，负缓存 TTL 为 30 秒。精确放行只豁免当前名称，访问策略和 CNAME 目标仍单独检查。规则、分类、来源、导入批次及回收站参与集群同步和全局备份。使用放行和到期功能前，请确保所有节点都支持这些规则。
 
+[访问策略](API.md#访问策略)在来源检查、视图选择和域名屏蔽之后匹配域名规则。允许时继续正常解析，指定上游组只影响需要转发的查询。规则与来源默认动作保存在业务库中。请将所有接入的网关和同组后端升级至支持策略快照的版本后再启用新规则。
+
 每个上游组可设置首选与备用列表，两级分别轮询。首选全部失败或达到阶段超时后查询备用，下一次查询重新优先首选。上游组参数通过控制器或管理 API 配置，随公共业务数据同步。
 
 参数 | 用途 | 默认值
@@ -185,14 +187,14 @@ Raft 使用 TLS 1.3 双向证书认证并加密传输，集群信任根由 `inte
 
 ```shell
 bash build.sh
-bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:backend-1.17-r0
+bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:backend-1.18-r0
 ```
 
 参数 | 功能 | 默认值
 ---|---|---
 `--base-image` / `BASE_IMAGE` | 编译和运行基础镜像 | `ubuntu:resolute-20261123`
 `--image-path` / `IMAGE_PATH` | 镜像路径 | `hazx/hmengine-dns`
-`--image-tag` / `IMAGE_TAG` | 组件与版本 tag | `backend-1.17-r0`
+`--image-tag` / `IMAGE_TAG` | 组件与版本 tag | `backend-1.18-r0`
 `--image` / `IMAGE_REF` | 完整镜像引用，拆分为路径与 tag | 按上述两项组合
 `--source-url` / `SOURCE_URL` | 本次构建的公开源码地址 | 空，按 Git 状态判断
 `--output` / `OUTPUT_DIR` | 镜像、源码及清单导出目录 | 本组件 `build.sh` 同级的 `output/`
@@ -206,14 +208,14 @@ bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengi
 
 ```shell
 IMAGE_PATH=${IMAGE_PATH:-hazx/hmengine-dns}
-IMAGE_TAG=${IMAGE_TAG:-backend-1.17-r0}
+IMAGE_TAG=${IMAGE_TAG:-backend-1.18-r0}
 ```
 
 支持 `--image-path`、`--image-tag`，以及对应环境变量；也可使用 `--image` 或 `IMAGE_REF` 指定包含 tag 的完整镜像引用。命令行按出现顺序覆盖环境中的对应配置。
 
-tag 必须符合 `backend-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-backend-1.17-r0-<架构>.tar.gz`。
+tag 必须符合 `backend-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-backend-1.18-r0-<架构>.tar.gz`。
 
-默认版本保持 `1.17-r0`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-backend -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.17-r0"` 显式指定版本。
+默认版本保持 `1.18-r0`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-backend -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.18-r0"` 显式指定版本。
 
 ## 源码归档与构建清单
 
@@ -221,14 +223,14 @@ tag 必须符合 `backend-大版本号.小版本号-r修订版本号`。程序�
 
 每次构建在输出目录生成以下配套文件。
 
-- `hmengine-dns-backend-1.17-r0-<架构>.tar.gz` 为 Docker 镜像，可交给 `docker load`。
-- `hmengine-dns-backend-1.17-r0-source-<SHA256>.tar.gz` 为组件源码，解压后可在该目录运行 `bash build.sh`。
-- `hmengine-dns-backend-1.17-r0-<架构>-build.json` 记录镜像 ID、源码信息、构建时间和两份归档的 SHA-256。重新构建相同 tag 会更新镜像归档和清单，可按 `source_digest` 区分源码。
+- `hmengine-dns-backend-1.18-r0-<架构>.tar.gz` 为 Docker 镜像，可交给 `docker load`。
+- `hmengine-dns-backend-1.18-r0-source-<SHA256>.tar.gz` 为组件源码，解压后可在该目录运行 `bash build.sh`。
+- `hmengine-dns-backend-1.18-r0-<架构>-build.json` 记录镜像 ID、源码信息、构建时间和两份归档的 SHA-256。重新构建相同 tag 会更新镜像归档和清单，可按 `source_digest` 区分源码。
 
 `SOURCE_URL` 默认留空，也可在构建时指定用户可访问的 HTTP(S) 源码地址，命令行参数优先。该地址会公开显示，请使用固定版本的地址，不含账号、密码、查询参数或片段。
 
 ```shell
-bash build.sh --source-url https://example.org/releases/backend-1.17-r0/source/
+bash build.sh --source-url https://example.org/releases/backend-1.18-r0/source/
 ```
 
 在官方仓库中构建时，脚本核对工作区、远端跟踪引用和快照内容。能确认提交且未指定地址时使用该提交的 GitHub 目录。独立目录或存在本地修改时仍可构建，无法确认的提交号留空。脚本不会上传文件。分发前请核对实际源码获取渠道及第三方材料，`source_digest` 仅校验本次生成的源码包。
@@ -262,7 +264,7 @@ bash build.sh
 # 离线查询
 
 ```shell
-docker run --rm hazx/hmengine-dns:backend-1.17-r0 -about
+docker run --rm hazx/hmengine-dns:backend-1.18-r0 -about
 ```
 
 用 `-version` 仅查看版本，`-build-info` 输出构建信息 JSON，`-license` 输出许可正文，`-notices` 输出第三方声明和许可材料，`-source` 查看源码获取方式。以上命令均支持双连字符，无需配置文件，不启动服务。

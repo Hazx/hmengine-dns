@@ -11,7 +11,7 @@ const viewPage=(()=>{
     ["project","项目",false,false],["remark","备注"],["created_by","操作员",false,false],
     ["disabled","状态",true],["created_at","创建时间",false,false],["updated_at","修改时间",false,false],
   ].map(([key,label,required=false,initial=true])=>({key,label,required,initial}));
-  let list,scope,account,pending,policyFocus;
+  let list,scope,account,pending;
   const nameOf=name=>name||"默认视图";
   const defaultRow=()=>({...state.default,id:"@default",name:"",cidrs:[]});
   const call=(op,body,signal=pageController.signal)=>nodeAPI("/api/views/"+op,{method:"POST",body:JSON.stringify(body),signal});
@@ -334,12 +334,6 @@ const viewPage=(()=>{
     if(fileMode)d.append(label);
     d.append(actions);
   }
-  function showPolicy(){
-    const ref=policyFocus;policyFocus=undefined;
-    if(!ref)return;
-    const index=state.policies?.findIndex(p=>p.suffix===ref.name&&(p.view||"")===ref.view);
-    if(index>=0){const row=document.querySelectorAll("#content .settings-panel tbody tr")[index];row?.classList.add("zone-highlight");row?.scrollIntoView({block:"center"});}
-  }
   function show(){
     if(state?.queryError){
       const box=panel("视图读取失败",[button("重新读取",()=>refresh())]);
@@ -475,5 +469,5 @@ const viewPage=(()=>{
     }
     draw();
   }
-  return {show,editor,migrate,query,call,save,parts,defaultRow,nameOf,lines,status,backup,showPolicy,focusPolicy(ref){policyFocus=ref;}};
+  return {show,editor,migrate,query,call,save,parts,defaultRow,nameOf,lines,status,backup,addressRange};
 })();

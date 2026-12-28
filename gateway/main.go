@@ -45,6 +45,13 @@ type Config struct {
 	Prefetch         time.Duration       `yaml:"prefetch_before"`
 }
 type health struct {
+	access        *policySnapshot
+	PolicyVersion string `json:"policy_version,omitempty"`
+	PolicyApplied string `json:"policy_applied,omitempty"`
+	PolicyPending bool   `json:"policy_pending,omitempty"`
+	PolicyError   string `json:"policy_error,omitempty"`
+	PolicyUpdated int64  `json:"policy_updated,omitempty"`
+
 	CacheVersion          string    `json:"cache_version,omitempty"`
 	Healthy               bool      `json:"healthy"`
 	Cluster               string    `json:"cluster_id"`
@@ -59,6 +66,8 @@ type health struct {
 	BlockPending          bool `json:"block_pending,omitempty"`
 }
 type Gateway struct {
+	policyStats     accessStats
+	policyLoads     singleflight.Group
 	Config          Config
 	Client          *http.Client
 	Cache           *Cache
@@ -117,6 +126,7 @@ func New(c Config) (*Gateway, error) {
 		seen[n.Name] = true
 	}
 	g := &Gateway{Config: c, Client: &http.Client{Timeout: c.QueryTimeout, Transport: platform.NewTransport(c.InternalPassword, &http.Transport{MaxIdleConns: 256, MaxIdleConnsPerHost: 128, IdleConnTimeout: 60 * time.Second}), CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return errors.New("不跟随后端重定向") }}, Cache: NewCache(cacheBudget, c.CacheEntries), health: make([]health, len(c.Backends)), slots: make(chan struct{}, c.MaxInflight)}
+	g.policyStats.since = time.Now().Unix()
 	g.cacheWindow = newCacheWindow(time.Now())
 	g.blockStats = newBlockStats(c.BlockTopDomains, time.Now())
 	g.failedVia = make([]platform.Latency, len(c.Backends))
@@ -149,8 +159,10 @@ func (g *Gateway) check(ctx context.Context, n int) {
 		}
 	}
 	var snapshot *blockSnapshot
+	var access *policySnapshot
 	if e == nil {
 		snapshot = g.loadBlocks(ctx, node.URL, report.Cluster, report.BlockVersion, reportedACL.revision)
+		access = g.loadAccess(ctx, node.URL, report.Cluster, report.PolicyVersion, reportedACL.revision)
 	}
 	h := report.health
 	h.reportedBlockVersion = report.BlockVersion
@@ -160,7 +172,11 @@ func (g *Gateway) check(ctx context.Context, n int) {
 	defer g.mu.Unlock()
 	old := g.health[n]
 	if e == nil {
-		h.acl, e = g.installACL(h.Cluster, reportedACL)
+		if h.PolicyVersion != "" {
+			h.acl = reportedACL
+		} else {
+			h.acl, e = g.installACL(h.Cluster, reportedACL)
+		}
 	}
 	if e != nil {
 		h.Healthy = false
@@ -172,9 +188,12 @@ func (g *Gateway) check(ctx context.Context, n int) {
 		h.reportedBlockRevision = old.reportedBlockRevision
 		h.acl = old.acl
 		h.blocks = old.blocks
+		h.PolicyVersion = old.PolicyVersion
+		h.assignAccess(old.access)
 	} else {
 		h.reportedBlockRevision = reportedACL.revision
 		h.blocks = g.installBlocks(h.Cluster, snapshot)
+		h.assignAccess(g.installAccess(h.Cluster, access))
 	}
 	h.BlockPending = h.blocks != nil && h.blocks.pending
 	if h.Healthy && old.Version != "" && (old.cacheGeneration() != h.cacheGeneration() || old.Cluster != h.Cluster) {
@@ -205,23 +224,30 @@ func (g *Gateway) statuses() []health {
 	return append([]health(nil), g.health...)
 }
 
-func (g *Gateway) cached(n int, key string, source netip.Addr, stale bool, q *dns.Msg) (message *dns.Msg, expired, denied bool) {
+func (g *Gateway) cached(n int, key string, source netip.Addr, stale bool, q *dns.Msg, meter *accessMeter) (message *dns.Msg, expired, denied bool) {
 	g.mu.RLock()
 	h := g.health[n]
-	if h.Healthy == stale || !h.acl.allows(source) {
+	meter.selectNode(h, n)
+	if h.Healthy == stale || !h.allows(source) || !h.readyAccess(stale) || !strings.HasPrefix(key, g.Config.Backends[n].Name+"/"+h.accessKey()) {
 		g.mu.RUnlock()
 		return nil, false, false
 	}
 	hit := h.blockDecision(q, nil, source)
 	if isDenied(hit) {
 		g.mu.RUnlock()
+		meter.blocked = true
 		return g.finalDecision(q, nil, h.Cluster, hit), false, true
 	}
 	if h.BlockPending && (!stale || h.blocks.appliedVersion == "") {
 		g.mu.RUnlock()
 		return nil, false, false
 	}
-	m, ok, expired := g.Cache.Get(key, stale)
+	if reply, mark := h.accessDecision(q, nil, source); reply != nil {
+		g.mu.RUnlock()
+		meter.mark = mark
+		return reply, false, true
+	}
+	m, ok, expired := g.Cache.Get(key, stale, &meter.mark)
 	if !ok {
 		g.mu.RUnlock()
 		return nil, false, false
@@ -232,10 +258,18 @@ func (g *Gateway) cached(n int, key string, source netip.Addr, stale bool, q *dn
 		}
 	}
 	g.mu.RUnlock()
+	meter.blocked = isDenied(hit)
+	if !meter.blocked {
+		if reply, mark := h.accessDecision(q, m, source); reply != nil {
+			meter.mark = mark
+			return reply, false, true
+		}
+	}
 	return g.finalDecision(q, m, h.Cluster, hit), expired, isDenied(hit)
 }
 
 type forwardedReply struct {
+	receipt model.AccessReceipt
 	hit     *model.BlockRule
 	message *dns.Msg
 	backend int
@@ -259,27 +293,37 @@ func (g *Gateway) query(ctx context.Context, q *dns.Msg, source string, began ti
 	}
 	clientIP = clientIP.Unmap()
 	hs := g.statuses()
+	var meter accessMeter
+	defer func() { g.finishAccess(meter, q, clientIP, &response, &queryErr) }()
+	for n, h := range hs {
+		if h.Cluster != "" && (meter.h.Cluster == "" || h.Healthy) {
+			meter.selectNode(h, n)
+			if h.Healthy {
+				break
+			}
+		}
+	}
 	healthy := []int{}
 	hasHealthy := false
 	for n, h := range hs {
 		if h.Healthy {
 			hasHealthy = true
-			if h.acl.allows(clientIP) {
+			if h.allows(clientIP) {
 				healthy = append(healthy, n)
 			}
 		}
 	}
 	prefix := source + "/" + resolver.Key(q, "")
-	keyFor := func(n int) string { return g.Config.Backends[n].Name + "/" + prefix }
+	keyFor := func(n int) string { return g.Config.Backends[n].Name + "/" + hs[n].accessKey() + prefix }
 	if !hasHealthy {
 		hasRules, allowed := false, false
 		for n, h := range hs {
 			hasRules = hasRules || h.acl != nil
-			if !h.acl.allows(clientIP) {
+			if !h.allows(clientIP) {
 				continue
 			}
 			allowed = true
-			if m, stale, denied := g.cached(n, keyFor(n), clientIP, true, q); denied {
+			if m, stale, denied := g.cached(n, keyFor(n), clientIP, true, q, &meter); denied {
 				return m, nil
 			} else if m != nil {
 				g.Metrics.Hits.Add(1)
@@ -303,7 +347,7 @@ func (g *Gateway) query(ctx context.Context, q *dns.Msg, source string, began ti
 	for offset := range healthy {
 		n := healthy[(start+offset)%len(healthy)]
 		key := keyFor(n)
-		if m, _, denied := g.cached(n, key, clientIP, false, q); denied {
+		if m, _, denied := g.cached(n, key, clientIP, false, q, &meter); denied {
 			return m, nil
 		} else if m != nil {
 			g.Metrics.Hits.Add(1)
@@ -346,11 +390,11 @@ func (g *Gateway) query(ctx context.Context, q *dns.Msg, source string, began ti
 			g.mu.RLock()
 			current := g.health[n]
 			g.mu.RUnlock()
-			if !current.Healthy {
+			if !current.Healthy || !current.readyAccess(false) {
 				last = errors.New("后端心跳不健康")
 				continue
 			}
-			if !current.acl.allows(clientIP) {
+			if !current.allows(clientIP) {
 				continue
 			}
 			if current.behindBlockPolicy() {
@@ -360,7 +404,8 @@ func (g *Gateway) query(ctx context.Context, q *dns.Msg, source string, began ti
 			if hit := current.blockDecision(q, nil, clientIP); isDenied(hit) {
 				return forwardedReply{hit: hit, backend: n, cluster: current.Cluster}, nil
 			}
-			m, version, cluster, hit, e := g.forward(ctx, n, q, source)
+			var receipt model.AccessReceipt
+			m, version, cluster, hit, e := g.forward(ctx, n, q, source, &receipt)
 			if e != nil {
 				if errors.Is(e, errBackendServfail) {
 					refusedBy = append(refusedBy, n)
@@ -371,12 +416,12 @@ func (g *Gateway) query(ctx context.Context, q *dns.Msg, source string, began ti
 			ttl := resolver.TTL(m)
 			g.mu.RLock()
 			current = g.health[n]
-			if current.Cluster != cluster {
+			if current.Cluster != cluster || !current.accepts(receipt) {
 				g.mu.RUnlock()
 				last = errors.New("后端解析数据归属已变化")
 				continue
 			}
-			if !current.acl.allows(clientIP) {
+			if !current.allows(clientIP) {
 				g.mu.RUnlock()
 				continue
 			}
@@ -397,12 +442,12 @@ func (g *Gateway) query(ctx context.Context, q *dns.Msg, source string, began ti
 					continue
 				}
 			}
-			if !isDenied(hit) && !current.BlockPending && ttl > 0 && current.Healthy && current.Version == version && current.Cluster == cluster {
+			if current.accessKey() == hs[n].accessKey() && cacheableAccess(receipt) && !isDenied(hit) && !current.BlockPending && ttl > 0 && current.Healthy && current.Version == version && current.Cluster == cluster {
 				now := time.Now()
-				g.Cache.Put(keyFor(n), m.Copy(), cacheEntry{now, now.Add(time.Duration(ttl) * time.Second), g.Config.Backends[n].Name, model.Name(q.Question[0].Name), dns.TypeToString[q.Question[0].Qtype], version})
+				g.Cache.Put(keyFor(n), m.Copy(), cacheEntry{now, now.Add(time.Duration(ttl) * time.Second), g.Config.Backends[n].Name, model.Name(q.Question[0].Name), dns.TypeToString[q.Question[0].Qtype], version}, receipt.Hit)
 			}
 			g.mu.RUnlock()
-			return forwardedReply{hit: hit, message: m, backend: n, cluster: cluster}, nil
+			return forwardedReply{receipt: receipt, hit: hit, message: m, backend: n, cluster: cluster}, nil
 		}
 		if last == nil {
 			last = errSourceRefused
@@ -424,10 +469,12 @@ func (g *Gateway) query(ctx context.Context, q *dns.Msg, source string, began ti
 		g.mu.RLock()
 		current := g.health[reply.backend]
 		g.mu.RUnlock()
-		if current.Cluster != reply.cluster {
+		meter.selectNode(current, reply.backend)
+		meter.mark = reply.receipt.Hit
+		if current.Cluster != reply.cluster || reply.message != nil && !current.accepts(reply.receipt) {
 			return resolver.Failure(q, dns.RcodeServerFailure), errors.New("后端解析数据归属已变化")
 		}
-		if !current.acl.allows(clientIP) {
+		if !current.allows(clientIP) {
 			return resolver.Failure(q, dns.RcodeRefused), nil
 		}
 		if current.behindBlockPolicy() {
@@ -438,7 +485,12 @@ func (g *Gateway) query(ctx context.Context, q *dns.Msg, source string, began ti
 			hit = local
 		}
 		if isDenied(hit) {
+			meter.blocked = true
 			return g.finalDecision(q, nil, current.Cluster, hit), nil
+		}
+		if policy, mark := current.accessDecision(q, reply.message, clientIP); policy != nil {
+			meter.mark = mark
+			return policy, nil
 		}
 		m := reply.message.Copy()
 		m.Id = q.Id
@@ -464,10 +516,11 @@ func (g *Gateway) prefetch(n int, q *dns.Msg, source, key string) {
 		g.mu.RLock()
 		current := g.health[n]
 		g.mu.RUnlock()
-		if !current.Healthy || current.BlockPending || current.blocked(q, nil, clientIP) || !current.acl.allows(clientIP) {
+		if !current.Healthy || !current.readyAccess(false) || current.BlockPending || current.blocked(q, nil, clientIP) || !current.allows(clientIP) {
 			return
 		}
-		m, version, cluster, hit, e := g.forward(ctx, n, q, source)
+		var receipt model.AccessReceipt
+		m, version, cluster, hit, e := g.forward(ctx, n, q, source, &receipt)
 		if e != nil {
 			return
 		}
@@ -478,21 +531,24 @@ func (g *Gateway) prefetch(n int, q *dns.Msg, source, key string) {
 		g.mu.RLock()
 		defer g.mu.RUnlock()
 		current = g.health[n]
-		if isDenied(hit) || current.BlockPending || current.blocked(q, m, clientIP) || !current.Healthy || current.Version != version || current.Cluster != cluster || !current.acl.allows(clientIP) {
+		if !current.accepts(receipt) || !cacheableAccess(receipt) || !strings.HasPrefix(key, g.Config.Backends[n].Name+"/"+current.accessKey()) || isDenied(hit) || current.BlockPending || current.blocked(q, m, clientIP) || !current.Healthy || current.Version != version || current.Cluster != cluster || !current.allows(clientIP) {
 			return
 		}
 		now := time.Now()
-		g.Cache.Put(key, m, cacheEntry{now, now.Add(time.Duration(ttl) * time.Second), g.Config.Backends[n].Name, model.Name(q.Question[0].Name), dns.TypeToString[q.Question[0].Qtype], version})
+		g.Cache.Put(key, m, cacheEntry{now, now.Add(time.Duration(ttl) * time.Second), g.Config.Backends[n].Name, model.Name(q.Question[0].Name), dns.TypeToString[q.Question[0].Qtype], version}, receipt.Hit)
 	}()
 }
 
-func (g *Gateway) forward(ctx context.Context, n int, q *dns.Msg, source string) (*dns.Msg, string, string, *model.BlockRule, error) {
+func cacheableAccess(r model.AccessReceipt) bool {
+	return r.Hit.Action == "" || r.Hit.Action == "allow" || r.Hit.Action == "forward"
+}
+func (g *Gateway) forward(ctx context.Context, n int, q *dns.Msg, source string, receipt *model.AccessReceipt) (*dns.Msg, string, string, *model.BlockRule, error) {
 	node := g.Config.Backends[n]
 	raw, e := q.Pack()
 	if e != nil {
 		return nil, "", "", nil, e
 	}
-	req, _ := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(node.URL, "/")+"/api/resolve?details=1&blocks=2", bytes.NewReader(raw))
+	req, _ := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(node.URL, "/")+"/api/resolve?details=1&blocks=2&policies=1", bytes.NewReader(raw))
 	req.Header.Set("Content-Type", "application/dns-message")
 	req.Header.Set("X-DNS-Client-IP", source)
 	g.Metrics.Forwarded.Add(1)
@@ -518,7 +574,8 @@ func (g *Gateway) forward(ctx context.Context, n int, q *dns.Msg, source string)
 	if m.Rcode == dns.RcodeServerFailure {
 		return nil, "", "", nil, errBackendServfail
 	}
-	return m, resp.Header.Get("X-DNS-Version"), resp.Header.Get("X-DNS-Cluster"), backendBlock(resp.Header.Get("Content-Type")), nil
+	content, err := extractPolicy(resp.Header.Get("Content-Type"), receipt)
+	return m, resp.Header.Get("X-DNS-Version"), resp.Header.Get("X-DNS-Cluster"), backendBlock(content), err
 }
 func (g *Gateway) ServeDNS(w dns.ResponseWriter, q *dns.Msg) {
 	start := time.Now()
@@ -565,6 +622,7 @@ func (g *Gateway) Handler() http.Handler {
 		status := g.Cache.stats()
 		status["name"] = g.Config.Name
 		status["version"] = Version
+		status["policy_schema"] = 1
 		status["backends"] = g.statuses()
 		platform.JSON(w, 200, status)
 	}))
@@ -582,6 +640,7 @@ func (g *Gateway) Handler() http.Handler {
 		}
 		platform.JSON(w, 200, metrics)
 	}))
+	mux.HandleFunc("GET /api/policies/stats", wrap(g.accessReport))
 	mux.HandleFunc("GET /api/blocks/stats", wrap(g.serveBlockStats))
 	mux.HandleFunc("GET /api/cache", wrap(func(w http.ResponseWriter, r *http.Request) {
 		platform.JSON(w, 200, g.Cache.List(r.URL.Query().Get("name")))

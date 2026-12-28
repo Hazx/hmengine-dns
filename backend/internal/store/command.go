@@ -127,6 +127,9 @@ func (s *Store) prepareChange(old *model.State, c *Command, fingerprint string) 
 		c.State.DNSRevision++
 	}
 	action := "state.replace"
+	if c.PolicyAction != "" {
+		action = "policy." + c.PolicyAction
+	}
 	if c.ViewAction != "" {
 		action = "view." + c.ViewAction
 	}

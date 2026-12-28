@@ -38,6 +38,8 @@
 !config_test.go
 !go.mod
 !go.sum
+!internal/model/access.go
+!internal/model/access_state.go
 !internal/model/block_index.go
 !internal/model/block_stats.go
 !internal/model/blocks.go
@@ -60,6 +62,7 @@
 !internal/platform/auth_test.go
 !internal/platform/metrics_test.go
 !internal/platform/platform.go
+!internal/resolver/access_test.go
 !internal/resolver/block_local.go
 !internal/resolver/block_policy_test.go
 !internal/resolver/blocks_test.go
@@ -91,6 +94,7 @@
 !internal/store/common_index_test.go
 !internal/store/common_test.go
 !internal/store/history_index.go
+!internal/store/policy_history.go
 !internal/store/record_history.go
 !internal/store/records_upgrade_test.go
 !internal/store/replica.go
@@ -150,6 +154,10 @@
 !pair.go
 !pair_test.go
 !pair_transfer.go
+!policy_api.go
+!policy_api_test.go
+!policy_plan.go
+!policy_query.go
 !raft_auth.go
 !raft_auth_test.go
 !record_insights.go

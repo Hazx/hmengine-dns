@@ -172,7 +172,9 @@ func routingIntersections(rules []model.Forward, touched map[string]bool, old mo
 		add(zones, z.Name, z.View, z.Name, true)
 	}
 	for _, p := range old.Policies {
-		add(policies, p.Suffix, p.View, p.Suffix, true)
+		if p.Active(now) {
+			add(policies, p.Suffix, p.View, p.Label(), p.Mode() != "exact")
+		}
 	}
 	for _, b := range old.Blocks {
 		if b.Disabled || b.ExpiresAt > 0 && b.ExpiresAt <= now {
@@ -360,6 +362,23 @@ func routingPlan(old model.State, q routingRequest, now int64, listen string) (m
 	if slices.Equal(prior.BootstrapDNS, cfg.BootstrapDNS) {
 		next.BootstrapDNS = old.BootstrapDNS
 	}
+	next.Policies = slices.Clone(old.Policies)
+	for i, p := range next.Policies {
+		if p.Action != "forward" {
+			continue
+		}
+		if to, ok := renamed[p.Value]; ok {
+			p.Value = to
+			p.UpdatedAt = now
+			p.Generation = old.Revision + 1
+			next.Policies[i] = p
+			warnings = append(warnings, "同步调整访问策略 "+p.Label()+" 的上游组为 "+to)
+		}
+		if !slices.ContainsFunc(next.Groups, func(g model.Group) bool { return g.Name == p.Value && (p.Disabled || !g.Disabled) }) {
+			return fail(fmt.Errorf("访问策略 %s 仍引用上游组 %s，请先调整策略", p.Label(), p.Value))
+		}
+	}
+	changes = append(changes, model.Diff(model.State{Policies: old.Policies}, model.State{Policies: next.Policies})...)
 	return next, changes, warnings, nil
 }
 

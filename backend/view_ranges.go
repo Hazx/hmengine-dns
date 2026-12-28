@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"time"
 
 	"hmengine-dns/backend/internal/model"
 )
@@ -70,9 +71,16 @@ func (s segment) row() viewRange {
 func viewSegments(old, next model.State) []segment {
 	prev, _ := model.CompileViews(model.ActiveViews(old.Views))
 	curr, _ := model.CompileViews(model.ActiveViews(next.Views))
-	allowed, _ := model.CompileViews([]model.View{{Name: "allow", CIDRs: next.AllowedCIDRs}})
+	allowed, _ := next.AccessSnapshot().Compile()
+	now := time.Now().Unix()
+	var accessNets []string
+	for _, p := range next.Sources() {
+		if p.Active(now) {
+			accessNets = append(accessNets, p.CIDR)
+		}
+	}
 	var cuts []netip.Addr
-	for _, views := range [][]model.View{old.Views, next.Views, {{CIDRs: next.AllowedCIDRs}}} {
+	for _, views := range [][]model.View{old.Views, next.Views, {{CIDRs: accessNets}}} {
 		for _, v := range views {
 			for _, raw := range v.CIDRs {
 				p, e := netip.ParsePrefix(raw)
@@ -95,7 +103,8 @@ func viewSegments(old, next model.State) []segment {
 		if j+1 < len(cuts) && cuts[j+1].BitLen() == lo.BitLen() {
 			hi = cuts[j+1].Prev()
 		}
-		part := segment{lo, hi, prev.Match(lo), curr.Match(lo), len(next.AllowedCIDRs) == 0 || allowed.Match(lo) != ""}
+		ok, _ := allowed.Source(lo, now)
+		part := segment{lo, hi, prev.Match(lo), curr.Match(lo), ok}
 		if len(result) > 0 {
 			last := &result[len(result)-1]
 			if last.last.Next() == lo && last.allowed == part.allowed && last.before == part.before && last.after == part.after {

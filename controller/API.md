@@ -20,6 +20,12 @@
 `GET /api/events` | 按条件查询本控制器 SQLite 事件历史，需读取权限
 `GET /api/history` | 原始样本和内存中最近的事件；兼容完整历史读取，管理页面使用上述轻量接口
 
+## 访问策略
+
+使用 `POST /api/node?scope=management&node=<节点名>&group=<管理对象键>&path=/api/policies/<操作>` 访问[后端策略接口](../backend/API.md#访问策略)。控制器从会话填写操作员。普通查询、匹配、对比和检查使用读取权限。预览、提交、导出和回执核对要求管理员权限。提交前检查纳管网关和当前组后端的协议支持情况。
+
+`stats` 由控制器汇集后端与网关数据。请求可指定 `minutes`（15、30、60、180、360、720 或 1440）、规则 `id`，或 `sync=true` 仅查看同步进度。响应包含 `backends`、`gateways`、`ready`，核对实际同步时还需比较版本、连接状态与 `pending`。
+
 ## 解析视图
 
 使用 `POST /api/node?scope=management&node=<节点名>&group=<管理对象键>&path=/api/views/<操作>` 访问[后端视图接口](../backend/API.md#解析视图)。控制器从会话填入操作者。普通查询、检查、匹配与对比使用读取权限。导出、变更预览、提交和回执核对要求管理员权限。写入和回执核对路由到当前管理对象的可写主节点。
