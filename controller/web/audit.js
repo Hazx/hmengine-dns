@@ -30,11 +30,11 @@ const auditPage=(()=>{
     if(account===user&&list)return;
     clear();account=user;scope=managementKey||managementGroups[0]?.key||"";
     list=createList("audit",columns.filter(v=>editable()||v.key!=="ip"));
-    try{const choice=localStorage.getItem(list.prefix+"tab");if(Object.hasOwn(tabs,choice))tab=choice;}catch{}
+    try{const choice=desk.prefs.getItem(list.prefix+"tab");if(Object.hasOwn(tabs,choice))tab=choice;}catch{}
   }
-  function go(name="",id=""){
+  function go(name="",id="",searchOnly=false){
     setup();node=name;scope=managementGroups.find(x=>x.members.includes(name))?.key||managementKey||"";
-    focus=id;filter={};period=id?"all":"86400";list.search=id;list.page=1;
+    focus=searchOnly?"":id;filter={};period=id?"all":"86400";list.search=id;list.page=1;
     tab=id||nodes.backends.some(n=>n.name===name)?"all":"node";
     for(const dlg of document.querySelectorAll("dialog[open]"))dlg.close();
     navigate("audit");
@@ -143,7 +143,7 @@ const auditPage=(()=>{
     const tools=el("div",undefined,"au-bar"),meta=el("div",undefined,"au-meta"),area=el("div",undefined,"au-data");
     let seq=0,request,timer,rows=[],total=0;
     const active=()=>!signal.aborted&&root.isConnected&&page==="audit"&&account===user;
-    const rememberTab=()=>{try{localStorage.setItem(list.prefix+"tab",tab);}catch{}};
+    const rememberTab=()=>{try{desk.prefs.setItem(list.prefix+"tab",tab);}catch{}};
     const reset=()=>{list.page=1;load(true);};
     const changeTab=k=>{tab=k;rememberTab();list.page=1;delete filter.category;delete filter.action;render();};
     for(const [k,label] of Object.entries(tabs)){
@@ -186,7 +186,7 @@ const auditPage=(()=>{
     }
     function sort(k){
       list.sort={key:k,direction:list.sort.key===k&&list.sort.direction==="desc"?"asc":"desc"};
-      try{localStorage.setItem(list.prefix+"sort",JSON.stringify(list.sort));}catch{}
+      try{desk.prefs.setItem(list.prefix+"sort",JSON.stringify(list.sort));}catch{}
       reset();
     }
     function draw(){

@@ -148,7 +148,7 @@ const nodeTools=(()=>{
         if(to==="audit")return auditPage.go(name);
         if(to==="policies"){
           const groups=managementGroups.filter(g=>backend?g.members.includes(name):nodeInfo(name,false).peers.some(x=>x.cluster_id===g.cluster_id&&g.members.includes(x.name)));
-          if(groups.length===1){managementKey=groups[0].key;updateManagement(managementGroups);}
+          if(groups.length===1){desk.select(groups[0]);}
           else if(!backend&&managementGroups.length>1){notice("该网关对应多个管理对象或归属不明确，请在访问策略中选择管理对象。");}
         }
         d.close();navigate(to);

@@ -252,3 +252,21 @@
 通过 `POST /api/node?scope=management&node=<节点>&group=<管理对象>&path=<路径>` 调用[后端记录管理接口](../backend/API.md#域名记录管理)。普通列表、详情、历史及解析关系使用读取权限。`/api/records/query` 的 `ids`、`selection`、`export`、`recycle`、`result` 模式及 `/api/records/preview`、`/api/records/apply` 仅管理员可用。控制器以登录会话确定操作人。提交响应不明确时，可用原操作 ID 和预览摘要向主节点查询 `result`。完整备份地址 `/api/backup` 仅供管理员读取。
 
 控制器每分钟按管理对象查询到期情况。`record_expiring` 和 `record_expired` 是“记录到期”类提醒，不计为未恢复的运行故障。同一管理对象、记录 ID 和到期时间的每个阶段只记录一次。事件和去重记录保存在控制器本地事件库。
+
+## 控制器公共操作
+
+浏览器请求 `POST /api/console`，使用已有登录 Cookie 和 JSON 请求体。网页为已登录请求附加 `X-HM-Session`，值取自当前会话返回的 `diagnostic_session`。该字段仅核对页面身份，不能替代 Cookie。身份变化后返回 401，重新读取会话再继续。自动轮询不延长登录时间。
+
+`op` | 权限 | 说明
+---|---|---
+`account` | 已登录 | 当前会话、角色、登录和活动时间、剩余时间
+`sessions`、`revoke` | 管理员 | 查看有效会话和登录失败摘要。按 `target` 注销指定会话，或使用 `action=others` 与 `user` 注销某账号除当前会话以外的会话
+`pulse`、`health` | 已登录 | 活动告警、在途任务数和按角色展示的控制器状态
+`alert` | 管理员 | `id` 为当前告警标识。`action` 为 `ack`、`mute` 或 `resume`。静默时 `minutes` 可取 15、60、240、1440
+`search`、`links`、`detail` | 已登录 | `group` 和 `node` 分别为管理对象标识和锚点。查询字段见[联合查询](../backend/API.md#联合查询)
+`check` | 管理员 | 读取选定管理对象的配置检查摘要和问题列表。网页另行合并节点及计划备份检查
+`tasks` | 管理员、运维 | 返回本控制器在途任务及最近 500 条操作中的可见记录。运维仅看本人任务
+`receipt` | 管理员 | `id` 为本人管理记录的 `key`。浏览器在提交时用 `X-HM-Receipt` 传递预览指纹以便核对。节点及恢复操作分别使用原有回执接口
+`report` | 管理员 | `hours` 为 1、6、24、72、168。`parts` 可选 `health`、`nodes`、`events`、`backup`、`checks`。配置检查需选定管理对象。返回 ZIP，部分内容缺失时见 `notice.json`
+
+本控制器的数据与其他控制器独立。告警标记保存在本地事件库，恢复后再次触发或升级为严重告警时重新提示。报告中的节点使用代号，资源和业务状态采自生成时刻，事件最多保留所选时间内最近 2000 条，指标仅统计当前保留范围。

@@ -38,7 +38,7 @@ const dnsDiagnostic=(()=>{
     try{
       const saved=JSON.parse(sessionStorage.getItem(sessionKey));
       if(owner&&saved?.owner===owner&&Array.isArray(saved.items))history=saved.items.slice(0,20);
-      const choice=localStorage.getItem(modeKey);
+      const choice=desk.prefs.getItem(modeKey);
       if(Object.hasOwn(modes,choice))mode=choice;
     }catch{}
     model=blank(mode);
@@ -108,7 +108,7 @@ const dnsDiagnostic=(()=>{
         if(!gateway&&key!=="gateway")next.nodes=m.nodes;
         if(m.sourceMode==="ip"){next.sourceMode="ip";next.source=lines(m.source)[0]||"";}
         for(const field of ["rd","edns","do","size"])next[field]=m[field];
-        model=next;last=null;try{localStorage.setItem(modeKey,key);}catch{}
+        model=next;last=null;try{desk.prefs.setItem(modeKey,key);}catch{}
         render();
       },"plain");
       if(mode===key)b.setAttribute("aria-current","page");nav.append(b);
@@ -287,7 +287,7 @@ const dnsDiagnostic=(()=>{
       const group=managementGroups.find(g=>g.members.includes(name)&&(!cluster||!g.cluster_id||g.cluster_id===cluster));
       if(!group)throw Error("无法确认诊断节点对应的管理对象");
       if(group.key!==managementKey){
-        managementKey=group.key;current=group.anchor;updateManagement(managementGroups);
+        desk.select(group);
       }
     }
     jump={...ref,row,key:managementKey,once:true};

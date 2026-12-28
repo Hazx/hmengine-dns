@@ -100,7 +100,7 @@ const zoneDialogs=(()=>{
       }catch(err){if(active())notice(err.message);}
       finally{busy=grid.inert=preview.disabled=false;if(active())submit.disabled=!businessEditable();}
     };
-    openEditor(true);update();
+    openEditor(true,copy?"":z?.id);update();
     if(copy)(base.network?address:raw).select();
   }
   function matchPopup(change){
@@ -252,6 +252,7 @@ const zoneDialogs=(()=>{
   }
   function details(z,initial=0){
     const d=recordModal("区域详情"),tabs=el("div",undefined,"record-tabs zone-tabs"),area=el("div",undefined,"zone-details");
+    workspace.addLinks(d,"zones",z.id);
     d.append(el("p",z.name+" · "+(z.view||"所有视图"),"zone-subtitle"),tabs,area);
     function show(index){
       for(const [i,b] of [...tabs.children].entries())b.classList.toggle("primary",i===index);

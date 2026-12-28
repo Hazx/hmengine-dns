@@ -330,6 +330,7 @@ func (c *Controller) makeBackup(ctx context.Context, j *backupJob, auto bool, ac
 	if auto {
 		kind = "auto"
 	}
+	defer c.trackTask(consoleTask{Key: taskID, ID: taskID, Actor: actor, Action: "backup." + kind, Group: key, Target: "controller", At: start.UnixMilli(), Result: "running"})()
 	var backup model.Backup
 	j.mu.Lock()
 	err := j.indexHealth()
@@ -477,12 +478,14 @@ func (c *Controller) runBackups(ctx context.Context) {
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
 	reload := time.Now()
+	c.console.scheduler.Store(reload.UnixMilli())
 	var workers sync.WaitGroup
 	defer workers.Wait()
 	slots := make(chan struct{}, 4)
 	verify := make(chan struct{}, max(1, c.Config.VerifyWorkers))
 	for {
 		now := time.Now()
+		c.console.scheduler.Store(now.UnixMilli())
 		c.vault.mu.Lock()
 		c.vault.expire()
 		c.vault.mu.Unlock()

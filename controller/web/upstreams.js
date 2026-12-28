@@ -230,7 +230,7 @@ function upstreamEndpointList(box, focus, open, test) {
   function resetPage() { selectedEndpoint = null; list.page = 1; draw(); }
   function sort(key) {
     list.sort = {key, direction: list.sort.key === key && list.sort.direction === "asc" ? "desc" : "asc"};
-    try { localStorage.setItem(list.prefix + "sort", JSON.stringify(list.sort)); } catch {}
+    try { desk.prefs.setItem(list.prefix + "sort", JSON.stringify(list.sort)); } catch {}
     list.page = 1;
     draw();
   }
@@ -809,7 +809,7 @@ function routingStatus(tab, container, signal, focus) {
   const storage = "hmengine-dns.upstreams.minutes";
   let minutes = 1440;
   try {
-    const saved = Number(localStorage.getItem(storage));
+    const saved = Number(desk.prefs.getItem(storage));
     if (overviewRanges.includes(saved*60000)) minutes = saved;
   } catch {}
   const selector = upstreamSelect("统计后端",[["","全部后端"],...members.map(name => [name,name])]);
@@ -910,7 +910,7 @@ function routingStatus(tab, container, signal, focus) {
   }
   period.onchange = selector.onchange = () => {
     minutes = Number(period.value);
-    try { localStorage.setItem(storage,minutes); } catch {}
+    try { desk.prefs.setItem(storage,minutes); } catch {}
     root.classList.add("us-pending");
     box.append(loading);
     refreshStats();

@@ -263,6 +263,7 @@ const viewTools=(()=>{
   function details(v,initial=0){
     const system=v.id==="@default";
     const d=recordModal("视图详情"),tabs=el("div",undefined,"record-tabs zone-tabs"),panel=el("div",undefined,"view-details");
+    workspace.addLinks(d,"views",system?"":v.id);
     d.append(el("p",label(v)+(system?" · 系统内置":" · 优先级 "+v.priority),"zone-subtitle"),tabs,panel);
     function show(i){
       [...tabs.children].forEach((b,n)=>b.classList.toggle("primary",n===i));

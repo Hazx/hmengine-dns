@@ -9,8 +9,8 @@ const policyPage=(()=>{
   const modes={exact:"精确匹配",sub:"仅子域名",suffix:"自身及子域名",default:"默认动作"};
   const types=["A","AAAA","CNAME","TXT","MX","SRV","PTR","NS","SOA"];
   const tabs={source:"来源访问控制",domain:"域名访问策略",match:"策略匹配检查",stats:"运行统计"};
-  const read=(key,fallback)=>{try{return localStorage.getItem("hmengine-dns.policy."+key)||fallback;}catch{return fallback;}};
-  const remember=(key,v)=>{try{localStorage.setItem("hmengine-dns.policy."+key,v);}catch{}};
+  const read=(key,fallback)=>{try{return desk.prefs.getItem("hmengine-dns.policy."+key)||fallback;}catch{return fallback;}};
+  const remember=(key,v)=>{try{desk.prefs.setItem("hmengine-dns.policy."+key,v);}catch{}};
   let tab=read("tab","source"), minutes=Number(read("minutes","1440")), scope,account,lists={},report,focus,pending,timer,changedAt;
   if(![15,30,60,180,360,720,1440].includes(minutes))minutes=1440;
   if(!Object.hasOwn(tabs,tab))tab="source";
@@ -70,7 +70,7 @@ const policyPage=(()=>{
     const cmd={...structuredClone(change),id:newID(),expected:state.revision};
     pending=signal;
     try{
-      const p=await call("preview",cmd,signal);
+      const p=await collaboration.preview(call,cmd,signal,state);
       if(!valid()||(parent?!parent.open||!origin?.isConnected:$("dialog[open]")))return;
       if(!p.changes?.length)return notice("策略配置没有变化");
       if(!await review(p,hold,title,signal)||!valid())return;
@@ -88,7 +88,7 @@ const policyPage=(()=>{
   function show(){
     clearTimeout(timer);
     if(state?.queryError){const box=panel("访问策略读取失败",[button("重新读取",()=>refresh())]);box.append(el("p",state.queryError,"zone-warning"));$("#content").append(box);return;}
-    if(scope!==managementKey||account!==user){scope=managementKey;account=user;lists={};report=null;}
+    if(scope!==managementKey||account!==user){scope=managementKey;account=user;lists={};report=null;if(!focus){tab=read("tab","source");minutes=Number(read("minutes","1440"))}}
     if(!state.clientTime)state.clientTime=Date.now();
     changedAt=state.clientTime;
     state.sources??=[];state.rules??=[];state.views??=[];state.groups??=[];
@@ -130,7 +130,7 @@ const policyPage=(()=>{
       ["action","动作",true],["owner","负责人",false,false],["project","项目",false,false],["remark","备注"],["created_by","操作员",false,false],
       ["hits","命中次数"],["last","最后命中",false,false],["disabled","状态",true],["expires_at","到期时间",false,false],["created_at","创建时间",false,false],["updated_at","修改时间",false,false]
     ].map(([key,label,required=false,initial=true])=>({key,label,required,initial}));
-    const list=lists[kind]??=createList("policy-"+kind,columns);
+    const list=lists[kind]??=desk.scopedList("policy-"+kind,()=>createList("policy-"+kind,columns));
     if(list.revision!==state.revision){list.revision=state.revision;list.selected.clear();}
     const box=panel(src?"来源规则":"域名规则"),counts=el("div",undefined,"domain-counts");
     box.classList.add("records-panel","zone-panel","vp-panel","ap-list");
@@ -190,7 +190,7 @@ const policyPage=(()=>{
     }
     function sort(key){
       list.sort={key,direction:list.sort.key===key&&list.sort.direction==="asc"?"desc":"asc"};
-      try{localStorage.setItem(list.prefix+"sort",JSON.stringify(list.sort));}catch{}
+      try{desk.prefs.setItem(list.prefix+"sort",JSON.stringify(list.sort));}catch{}
       reset();
     }
     function reset(){list.page=1;draw();}

@@ -98,6 +98,7 @@ type Sample struct {
 	ErrorRate        float64 `json:"error_rate"`
 }
 type session struct {
+	SignedIn, Active  time.Time
 	Remote            string
 	DiagnosticSession string
 	User              string
@@ -107,7 +108,7 @@ type session struct {
 
 func (s session) status() map[string]any {
 	return map[string]any{
-		"diagnostic_session": s.DiagnosticSession, "name": s.User, "role": s.Role, "idle_remaining_ms": max(0, time.Until(s.Expires).Milliseconds()),
+		"signed_in": s.SignedIn.UnixMilli(), "last_active": s.Active.UnixMilli(), "diagnostic_session": s.DiagnosticSession, "name": s.User, "role": s.Role, "idle_remaining_ms": max(0, time.Until(s.Expires).Milliseconds()),
 	}
 }
 
@@ -116,6 +117,8 @@ type attempt struct {
 	Start time.Time
 }
 type Controller struct {
+	console            consoleState
+	syncFlight         *syncSample
 	vault              backupVault
 	auditing           auditManager
 	diagnosticBusy     atomic.Int32
@@ -252,7 +255,8 @@ func New(c Config) (*Controller, error) {
 		}
 	}
 	return &Controller{
-		Config: c,
+		Config:  c,
+		console: consoleState{started: time.Now()},
 		Client: &http.Client{
 			Timeout: 5 * time.Second,
 			Transport: platform.NewTransport(c.InternalPassword, &http.Transport{
@@ -296,7 +300,11 @@ func (c *Controller) call(ctx context.Context, node platform.Node, method, path 
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	resp, e := c.Client.Do(req)
+	client := c.Client
+	if strings.HasPrefix(path, "/api/workspace") || strings.HasPrefix(path, "/api/backup/restore") {
+		client = &http.Client{Transport: c.Client.Transport, Timeout: 20 * time.Second, CheckRedirect: c.Client.CheckRedirect}
+	}
+	resp, e := client.Do(req)
 	if e != nil {
 		return 0, nil, e
 	}
@@ -341,6 +349,7 @@ func (c *Controller) Handler() http.Handler {
 	mux.HandleFunc("GET /api/trend", c.auth("read", c.trendResponse))
 	mux.HandleFunc("GET /api/sync-status", c.auth("read", c.synchronization))
 	c.registerBackups(mux)
+	mux.HandleFunc("POST /api/console", c.auth("read", c.consoleAPI))
 	mux.HandleFunc("/api/node", c.auth("read", c.proxy))
 	mux.HandleFunc("POST /api/blocks/import/preview", c.auth("write", c.previewRecordImport))
 	mux.HandleFunc("POST /api/common_records/import/preview", c.auth("write", c.previewRecordImport))
@@ -403,6 +412,11 @@ func (c *Controller) withSession(action string, renew bool, h func(http.Response
 			http.Error(w, "长时间未操作，请重新登录", 401)
 			return
 		}
+		if sid := r.Header.Get("X-HM-Session"); sid != "" && sid != s.DiagnosticSession {
+			c.mu.Unlock()
+			http.Error(w, "登录身份已改变，请重新进入", 401)
+			return
+		}
 		if !platform.Can(s.Role, action) {
 			c.mu.Unlock()
 			c.accessLog(r, s, "permission", "denied", "权限不足")
@@ -410,6 +424,7 @@ func (c *Controller) withSession(action string, renew bool, h func(http.Response
 			return
 		}
 		if renew {
+			s.Active = now
 			s.Expires = now.Add(c.sessionIdleTimeout)
 			c.sessions[cookie.Value] = s
 		}
@@ -417,6 +432,12 @@ func (c *Controller) withSession(action string, renew bool, h func(http.Response
 		if renew {
 			c.setSessionCookie(w, r, cookie.Value)
 		}
+		w.Header().Set("X-HM-Session", s.DiagnosticSession)
+		if !c.console.admit(s.User, r) {
+			http.Error(w, "操作过于频繁，请稍后重试", 429)
+			return
+		}
+		defer c.console.leave(s.User, r)
 		s.Remote = platform.IP(r.RemoteAddr).String()
 		aw := &auditWriter{ResponseWriter: w}
 		h(aw, r, s)
@@ -481,7 +502,7 @@ func (c *Controller) login(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "会话数量已达上限", 503)
 				return
 			}
-			s := session{Remote: ip, DiagnosticSession: operationID(), User: u.Name, Role: u.Role, Expires: now.Add(c.sessionIdleTimeout)}
+			s := session{SignedIn: now, Active: now, Remote: ip, DiagnosticSession: operationID(), User: u.Name, Role: u.Role, Expires: now.Add(c.sessionIdleTimeout)}
 			c.sessions[token] = s
 			c.mu.Unlock()
 			c.setSessionCookie(w, r, token)
@@ -785,6 +806,7 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 	_, _ = w.Write(raw)
 }
 func (c *Controller) CollectOnce(ctx context.Context) {
+	defer func() { c.console.collect.Store(time.Now().UnixMilli()) }()
 	c.expireAuditSessions()
 	c.collectControllerResources()
 	round := time.Now()
@@ -945,7 +967,10 @@ func main() {
 		defer close(collectDone)
 		expiryDone := make(chan struct{})
 		go func() { defer close(expiryDone); c.watchExpiry(ctx) }()
+		watchDone := make(chan struct{})
+		go func() { defer close(watchDone); c.watchConsole(ctx) }()
 		c.Collect(ctx)
+		<-watchDone
 		<-expiryDone
 	}()
 	backupDone := make(chan struct{})

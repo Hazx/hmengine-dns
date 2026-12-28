@@ -6,6 +6,7 @@ package main
 import (
 	"fmt"
 	"slices"
+	"time"
 )
 
 // 只保存每个节点上一次采集的细分直方图，不把它复制到整段历史中。
@@ -224,8 +225,21 @@ func (c *Controller) setAlert(key alertKey, on bool, value any) {
 		c.alerts = make(map[alertKey]any)
 	}
 	_, active := c.alerts[key]
+	if on {
+		if c.console.repeats == nil {
+			c.console.repeats = map[alertKey]int{}
+		}
+		if !active {
+			c.console.repeats[key] = 0
+		}
+		c.console.repeats[key]++
+	} else {
+		delete(c.console.repeats, key)
+		delete(c.console.starts, key)
+	}
 	if on && !active {
 		c.signalEvent(key, value)
+		c.alertStart(key, c.events[len(c.events)-1]["time"].(time.Time))
 	}
 	if !on && active {
 		recovery := key

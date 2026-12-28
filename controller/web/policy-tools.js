@@ -120,6 +120,7 @@ const policyTools=(()=>{
   }
   function details(r,initial=0){
     const d=recordModal("策略详情"),tabs=el("div",undefined,"record-tabs zone-tabs"),panel=el("div",undefined,"ap-results");
+    workspace.addLinks(d,r.cidr?"source_rules":"policies",r.id);
     d.append(el("p",label(r),"zone-subtitle"),tabs,panel);
     async function show(i){
       [...tabs.children].forEach((b,n)=>b.classList.toggle("primary",n===i));

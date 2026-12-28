@@ -13,6 +13,10 @@ const webUpdate = (() => {
   const signIn = dialog.querySelector("#update-login");
   const reload = dialog.querySelector("#update-reload");
   const editor = document.querySelector("#editor");
+  const keep=document.createElement("button");
+  keep.hidden=true;keep.textContent="暂存普通字段并刷新";keep.type="button";
+  keep.onclick=()=>{try{desk.rememberDraft(draft);desk.saved();refresh()}catch{note.textContent="无法在本标签页暂存，请复制需要保留的内容。"}};
+  actions.prepend(keep);
   const marker = "_hm_update";
   // 在 URL 中传递刷新时间，即使浏览器禁用站点存储也能阻止刷新循环。
   const address = new URL(location.href);
@@ -33,7 +37,9 @@ const webUpdate = (() => {
 
   // 仅在本页内存保留有改动的业务字段，不保存登录表单或自动重放写入。
   function captureDraft() {
-    if (!account || !editor.open || !baseline || draft) return;
+    if(!account||draft)return;
+    if(typeof desk!=="undefined"&&desk.dirty()){draft=desk.draft();return}
+    if(!editor.open||!baseline)return;
     const changes = fields().filter((field, i) => field.value !== baseline[i]?.value);
     if (changes.length) {
       draft = { account, text: changes.map(field => field.name + "：" + field.value).join("\n") };
@@ -55,6 +61,7 @@ const webUpdate = (() => {
 
   function showUpdate() {
     if (reloading || awaitingLogin) return;
+    if(typeof desk!=="undefined"&&desk.pending()){setTimeout(showUpdate,500);return}
     captureDraft();
     if (!dialog.open) dialog.showModal();
     if (!draft && Math.abs(Date.now() - lastReload) >= 30000) {
@@ -64,12 +71,13 @@ const webUpdate = (() => {
     dialog.querySelector(".sync-spinner").hidden = true;
     actions.hidden = false;
     signIn.hidden = !draft || !!account;
+    keep.hidden=!account||!draft?.values?.length;
     preview.hidden = !draft || !account;
     preview.value = preview.hidden ? "" : draft.text;
     reload.textContent = draft ? "放弃更改并刷新" : "重新加载";
     if (draft) {
       note.textContent = account
-        ? "有未保存的更改，请先复制下方内容。刷新后需重新填写。"
+        ? "有未保存的更改。可复制内容，或仅在本标签页暂存普通字段 30 分钟。密码、文件和特殊字段不会暂存。"
         : "有未保存的更改。请使用原账号登录后查看并复制，或放弃更改。";
     } else {
       note.textContent = "控制器返回的版本仍不一致，已暂停自动刷新。请稍后重试。";
@@ -112,7 +120,7 @@ const webUpdate = (() => {
   }
 
   dialog.oncancel = event => event.preventDefault();
-  reload.onclick = refresh;
+  reload.onclick = ()=>{desk.saved();refresh()};
   signIn.onclick = () => {
     awaitingLogin = true;
     dialog.close();

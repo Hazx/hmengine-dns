@@ -84,7 +84,7 @@ const zonePage = (() => {
     pending=signal;
     try{
       const cmd={...change,id:newID(),expected:old.revision};
-      const p=await call("preview",cmd,signal);
+      const p=await collaboration.preview(call,cmd,signal,state);
       if(!valid()||(parent?!parent.open||!origin?.isConnected:$("dialog[open]")))return;
       if(!p.changes?.length)return notice("区域配置没有变化");
       const dialog=recordModal("确认区域变更",true);
@@ -200,7 +200,7 @@ const zonePage = (() => {
       error.append(el("p",state.queryError,"zone-warning"));$("#content").append(error);return;
     }
     if(scope!==managementKey||account!==user||!list){
-      scope=managementKey;account=user;list=createList("zones",columns);list.filters={};
+      scope=managementKey;account=user;list=desk.scopedList("zones",()=>createList("zones",columns));list.filters??={};
     }
     if(list.revision!==state.revision){list.selected.clear();list.revision=state.revision;}
     const can=businessEditable(),rows=state.zones||[],selected=list.selected;
@@ -246,7 +246,7 @@ const zonePage = (() => {
     function resetPage(){list.page=1;draw();}
     function sort(key){
       list.sort={key,direction:list.sort.key===key&&list.sort.direction==="asc"?"desc":"asc"};
-      try{localStorage.setItem(list.prefix+"sort",JSON.stringify(list.sort));}catch{}
+      try{desk.prefs.setItem(list.prefix+"sort",JSON.stringify(list.sort));}catch{}
       resetPage();
     }
     function value(z,k){

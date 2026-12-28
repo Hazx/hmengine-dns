@@ -67,6 +67,9 @@ func (c *Controller) openJournal(file string) error {
 	c.journal = &eventJournal{db: db}
 	if err = c.pruneEvents(time.Now()); err == nil {
 		err = c.loadEvents()
+		if err == nil {
+			err = c.restoreMarks()
+		}
 	}
 	if err != nil {
 		db.Close()
@@ -101,6 +104,7 @@ func (c *Controller) pruneEvents(now time.Time) error {
 		return err
 	}
 	j.lastCleanup = now
+	c.console.cleaned.Store(now.UnixMilli())
 	return nil
 }
 
@@ -144,11 +148,12 @@ func (c *Controller) loadEvents() error {
 		if !active {
 			continue
 		}
-		if _, exists := c.node(e.Node); !exists && !strings.HasPrefix(e.Kind, "backup_") && e.Kind != "schedule_error" && e.Kind != "no_master" && e.Kind != "cluster_sync" {
+		if _, exists := c.node(e.Node); !exists && !strings.HasPrefix(e.Kind, "controller_") && !strings.HasPrefix(e.Kind, "backup_") && e.Kind != "schedule_error" && e.Kind != "no_master" && e.Kind != "cluster_sync" {
 			c.endMonitoring(e.alertKey)
 			continue
 		}
 		c.alerts[e.alertKey] = e.Value
+		c.alertStart(e.alertKey, e.Time)
 		if e.Incident != "" {
 			c.incidents[e.alertKey] = e.Incident
 		}
@@ -201,6 +206,7 @@ func (c *Controller) flushEvents() {
 	c.metricsMu.Unlock()
 	if len(batch) > 0 {
 		if err := saveEvents(j.db, batch); err != nil {
+			c.console.failed.Store(true)
 			log.Printf("事件写入失败，保留队列重试：%v", err)
 			c.metricsMu.Lock()
 			j.pending = append(batch, j.pending...)
@@ -212,8 +218,13 @@ func (c *Controller) flushEvents() {
 			return
 		}
 	}
+	if len(batch) > 0 {
+		c.console.failed.Store(false)
+		c.console.stored.Store(time.Now().UnixMilli())
+	}
 	if len(batch) > 0 || time.Since(j.lastCleanup) >= time.Hour {
 		if err := c.pruneEvents(time.Now()); err != nil {
+			c.console.failed.Store(true)
 			log.Printf("清理事件失败：%v", err)
 		}
 	}
@@ -252,6 +263,10 @@ func eventLabels(kind string, source pathSource) (level, category, message strin
 	}
 	if strings.HasPrefix(base, "backup_") {
 		category = "定时备份"
+	}
+	if strings.HasPrefix(base, "controller_") {
+		category = "控制器"
+		level = "严重"
 	}
 	if recovered {
 		level = "恢复"
@@ -544,6 +559,12 @@ var eventMessages = map[string][2]string{
 	"backup_index":         {"备份清单或索引异常", "备份索引恢复正常"},
 	"backup_space":         {"备份磁盘空间提醒", "备份磁盘空间提醒解除"},
 	"backup_full":          {"备份磁盘可用空间严重不足", "备份磁盘容量告警解除"},
+	"controller_collect":   {"指标采集长时间未更新", "指标采集恢复"},
+	"controller_scheduler": {"备份调度器未更新", "备份调度器恢复"},
+	"controller_events":    {"事件数据库读写异常", "事件数据库恢复"},
+	"controller_audit":     {"控制器审计异常", "控制器审计恢复"},
+	"controller_disk":      {"控制器磁盘空间不足或不可用", "控制器磁盘恢复"},
+	"controller_backends":  {"控制器无法采集任何后端", "控制器后端连接恢复"},
 	"backup_cleanup":       {"备份清理或清单修复需要处理", "备份清理恢复正常"},
 	"backup_uncertain":     {"备份恢复结果待核对", "备份恢复结果已核对"},
 	"backup_restored":      {"全局备份恢复已提交", ""},

@@ -5,17 +5,6 @@
 
 const libraryDisabledHint = "停用后禁止新增关联，已有域名继续解析，并仍会跟随该常用记录的值发生变化。";
 
-function libraryColumns() {
-  return [
-    ["name", "名称"], ["type", "类型"], ["value", "记录"], ["owner", "负责人"],
-    ["project", "项目"], ["remark", "备注"], ["references", "关联数量"],
-    ["created_by", "操作员"], ["status", "状态"], ["created_at", "创建时间"], ["updated_at", "修改时间"],
-  ].map(([key, label]) => ({
-    key, label,
-    required: ["type", "value", "references", "status"].includes(key),
-    initial: ["name", "owner", "project"].includes(key),
-  }));
-}
 
 function requestLibraryPage(signal) {
   const {search, filters, sort, page, size, selected} = commonList;
@@ -332,7 +321,7 @@ function libraryPage() {
 
   function sort(key) {
     list.sort = {key, direction: list.sort.key === key && list.sort.direction === "asc" ? "desc" : "asc"};
-    try { localStorage.setItem(list.prefix + "sort", JSON.stringify(list.sort)); } catch {}
+    try { desk.prefs.setItem(list.prefix + "sort", JSON.stringify(list.sort)); } catch {}
     list.page = 1;
     load();
   }
@@ -712,7 +701,7 @@ async function editLibrary(id = "", copy = false) {
       if (!submit.disabled) void save(true);
     };
     if (!editor.open) {
-      openEditor(true);
+      openEditor(true,existing?id:"");
       if (copy) $("input",name).select();
     }
     preview();

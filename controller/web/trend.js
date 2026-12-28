@@ -97,7 +97,7 @@ function createTrendChart(nodes, kind, title, unit) {
 
   let hidden = new Set();
   try {
-    const saved = JSON.parse(localStorage.getItem(preference));
+    const saved = JSON.parse(desk.prefs.getItem(preference));
     if (Array.isArray(saved)) hidden = new Set(saved);
   } catch {}
   const lines = nodes.map(({name, colorIndex: index}) => {
@@ -106,7 +106,7 @@ function createTrendChart(nodes, kind, title, unit) {
       if (hidden.has(name)) hidden.delete(name);
       else hidden.add(name);
       item.setAttribute("aria-pressed", String(!hidden.has(name)));
-      try { localStorage.setItem(preference, JSON.stringify([...hidden])); } catch {}
+      try { desk.prefs.setItem(preference, JSON.stringify([...hidden])); } catch {}
       draw();
     }, "plain");
     item.style.setProperty("--line", color);

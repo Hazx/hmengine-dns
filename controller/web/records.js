@@ -268,7 +268,7 @@ function domainRecords() {
   },{capture:true,signal});
   function changeSort(key) {
     list.sort={key,direction:list.sort.key===key&&list.sort.direction==="asc"?"desc":"asc"};
-    try{localStorage.setItem(list.prefix+"sort",JSON.stringify(list.sort));}catch{}
+    try{desk.prefs.setItem(list.prefix+"sort",JSON.stringify(list.sort));}catch{}
     resetResults();
   }
   function selectState(){
@@ -489,6 +489,7 @@ async function domainDetails(id){
   if(page!=="records"||state.revision!==data.revision)return;
   const r=data.record;
   const dialog=recordModal("记录详情");
+    workspace.addLinks(dialog,"records",id);
   const tabs=el("div",undefined,"record-tabs");
   const body=el("div",undefined,"domain-details");
   let pageNumber=1,request=0;

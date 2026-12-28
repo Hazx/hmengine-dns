@@ -506,7 +506,7 @@ const recordEditor = (() => {
       };
       submit.disabled = !businessEditable();
       if (!editor.open) {
-        openEditor(true);
+        openEditor(true,create?"":id);
         if (copy) hostname.select();
       }
       schedule();

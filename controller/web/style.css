@@ -235,7 +235,7 @@ nav {
   gap: 5px;
   overflow: auto;
 }
-nav button {
+nav :is(button,a) {
   text-align: left;
   border: 0;
   background: transparent;
@@ -245,12 +245,12 @@ nav button {
   gap: 13px;
   align-items: center;
 }
-nav button.active {
+nav :is(button,a).active {
   background: #edf0ff;
   color: var(--accent);
   font-weight: 600;
 }
-nav button span:first-child {
+nav :is(button,a) span:first-child {
   width: 17px;
   text-align: center;
 }
@@ -1625,7 +1625,7 @@ canvas {
   nav {
     display: flex;
   }
-  nav button {
+  nav :is(button,a) {
     white-space: nowrap;
     padding: 8px 12px;
   }

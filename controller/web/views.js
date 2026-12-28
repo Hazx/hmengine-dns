@@ -108,7 +108,7 @@ const viewPage=(()=>{
     const cmd={...structuredClone(change),id:newID(),expected:state.revision};
     pending=signal;
     try{
-      const p=await call("preview",cmd,signal);
+      const p=await collaboration.preview(call,cmd,signal,state);
       if(!valid()||(parent?!parent.open||!origin?.isConnected:$("dialog[open]")))return;
       if(!p.changes?.length)return notice("视图配置没有变化");
       if(!await review(p,hold,title,signal)||!valid())return;
@@ -201,7 +201,7 @@ const viewPage=(()=>{
       catch(e){notice(e.message);}
       finally{grid.inert=test.disabled=check.disabled=false;submit.disabled=!businessEditable();}
     };
-    openEditor(true);input.focus();if(copy)input.select();
+    openEditor(true,existing?v.id:"");input.focus();if(copy)input.select();
   }
 
   function addressRange(text){
@@ -340,8 +340,8 @@ const viewPage=(()=>{
       box.append(el("p",state.queryError,"zone-warning"));$("#content").append(box);return;
     }
     if(!list||scope!==managementKey||account!==user){
-      list=createList("views",columns);scope=managementKey;account=user;
-      try{if(!localStorage.getItem(list.prefix+"sort"))list.sort={key:"priority",direction:"asc"};}
+      list=desk.scopedList("views",()=>createList("views",columns));scope=managementKey;account=user;
+      try{if(!desk.prefs.getItem(list.prefix+"sort"))list.sort={key:"priority",direction:"asc"};}
       catch{list.sort={key:"priority",direction:"asc"};}
     }
     if(list.revision!==state.revision){list.revision=state.revision;list.selected.clear();}
@@ -397,7 +397,7 @@ const viewPage=(()=>{
     function value(v,k){return k==="disabled"?Number(!!v.disabled):k==="cidrs"?(v.cidrs||[]).join("、"):v[k]??"";}
     function sort(key){
       list.sort={key,direction:list.sort.key===key&&list.sort.direction==="asc"?"desc":"asc"};
-      try{localStorage.setItem(list.prefix+"sort",JSON.stringify(list.sort));}catch{}
+      try{desk.prefs.setItem(list.prefix+"sort",JSON.stringify(list.sort));}catch{}
       reset();
     }
     function reset(){list.page=1;draw();}

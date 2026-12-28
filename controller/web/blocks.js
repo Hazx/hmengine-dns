@@ -12,17 +12,6 @@ const blockLabels = {
   import:"导入规则", update_source:"更新来源名单", category:"管理分类", source:"管理来源", batch_undo:"撤销导入",
   batch_enable:"启用批次规则",batch_disable:"停用批次规则",batch_purge:"清理批次历史",
 };
-function blockColumns() {
-  return [
-    ["name","域名"],["match","匹配方式"],["action","动作"],["view","视图"],["category","分类"],
-    ["source","来源"],["source_id","来源编号"],["owner","负责人"],["remark","备注"],["hits","24h 命中"],
-    ["last_hit","最近命中"],["coverage","覆盖关系"],["batch","导入批次"],["created_by","操作员"],
-    ["status","状态"],["expires_at","到期时间"],["created_at","创建时间"],["updated_at","修改时间"],
-  ].map(([key,label])=>({
-    key,label,required:["name","action","status"].includes(key),
-    initial:["match","view","category","remark","hits"].includes(key),
-  }));
-}
 function blockCall(path, body, signal = pageController.signal) {
   return nodeAPI("/api/blocks/" + path, {method:"POST",body:JSON.stringify(body),signal});
 }
@@ -256,7 +245,7 @@ function blockPage() {
   document.addEventListener("close",()=>{if (deferred) recheck();},{capture:true,signal});
   function sort(key) {
     list.sort={key,direction:list.sort.key===key && list.sort.direction==="asc"?"desc":"asc"};
-    try {localStorage.setItem(list.prefix+"sort",JSON.stringify(list.sort));} catch {}
+    try {desk.prefs.setItem(list.prefix+"sort",JSON.stringify(list.sort));} catch {}
     list.page=1;
     load();
   }
@@ -642,7 +631,7 @@ function blockEditor(rule={}) {
     try {
       const change={action:"save",rule:read()};
       grid.inert=true;
-      await blockChange(change,{parent:editor,revision,rebase:v=>{revision=v;}});
+      await blockChange(change,{parent:editor,revision,priorRule:rule,rebase:v=>{revision=v;}});
     } catch(err) {
       if (active()) show("error",err.message);
     } finally {
@@ -653,7 +642,7 @@ function blockEditor(rule={}) {
   editor.addEventListener("close",cancel,{once:true});
   signal.addEventListener("abort",cancel,{once:true});
   editor.addEventListener("close",()=>signal.removeEventListener("abort",cancel),{once:true});
-  openEditor(true);
+  openEditor(true,rule.id);
   check();
   input.focus();
 }
@@ -739,7 +728,7 @@ function blockReviewRows(host,preview,outside) {
 // 每次正式提交只使用当前预览的版本、范围、操作 ID 与校验码。新版本须显式重新预览。
 let blockReviewSerial=0;
 async function blockChange(change,{
-  parent,parents=[],revision=state.revision,hold=false,outsideIDs=[],render,rebase,
+  parent,parents=[],revision=state.revision,hold=false,outsideIDs=[],render,rebase,priorRule,
 }={}) {
   requireBusinessWrite();
   if ($("#record-review").open) return;
@@ -771,10 +760,10 @@ async function blockChange(change,{
     dialog.append(section,actions);
   }
   let preview;
-  try {preview=await blockCall("preview",command,signal);}
+  try {preview=await collaboration.preview(blockCall,command,signal,priorRule);revision=command.expected;}
   catch(err) {
     if (!valid()) return;
-    if (err.status===409) return conflict(err);
+    if (err.status===409&&!priorRule?.id) return conflict(err);
     throw err;
   }
   if (!valid() || (!parent && $("dialog[open]"))) return;
@@ -931,6 +920,7 @@ function blockCheck() {
 
 function blockDetails(id,tab="facts") {
   const dialog=recordModal("屏蔽规则详情");
+    workspace.addLinks(dialog,"blocks",id);
   const signal=libraryLifetime(dialog), tabs=el("div",undefined,"record-tabs");
   const body=el("div",undefined,"block-detail");
   const revision=state.revision;

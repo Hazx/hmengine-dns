@@ -97,7 +97,7 @@ const routingConfig = (() => {
         if (active()) submit.disabled = !businessEditable();
       }
     };
-    openEditor(true);
+    openEditor(true,title+"|"+(grid.querySelector("input")?.value||""));
   }
 
   // 只计算匹配路径，不发起 DNS 请求。
@@ -265,6 +265,7 @@ const routingConfig = (() => {
   function groupDetails(index,tier) {
     const g = state.groups[index];
     const dialog = recordModal("上游组详情");
+    workspace.addLinks(dialog,"groups",g.id);
     const body = el("div",undefined,"rc-group-detail");
     const hasBackup = (g.fallback_servers || []).some(raw => !g.disabled_fallback_servers?.includes(raw));
     const facts = [["组名称",g.name],["状态",status(g.disabled)],["备注",g.remark,true]];
@@ -711,6 +712,7 @@ const routingConfig = (() => {
 
   function forwardDetails(f,index) {
     const dialog = recordModal("条件转发详情");
+    workspace.addLinks(dialog,"forwards",f.id);
     const body = el("div",undefined,"rc-forward-detail");
     const group = link(f.group,()=>{dialog.close();routingTab("groups",{group:f.group});});
     const order = !f.view ? "适用所有视图" : f.view_first ? "同后缀本视图优先" : "沿用原有顺序";
@@ -891,7 +893,7 @@ const routingConfig = (() => {
     }
     function sort(key) {
       list.sort = {key,direction:list.sort.key===key && list.sort.direction==="asc" ? "desc" : "asc"};
-      try {localStorage.setItem(list.prefix+"sort",JSON.stringify(list.sort));} catch {}
+      try {desk.prefs.setItem(list.prefix+"sort",JSON.stringify(list.sort));} catch {}
       list.page = 1;
       draw();
     }

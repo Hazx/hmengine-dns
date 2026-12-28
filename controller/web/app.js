@@ -38,8 +38,7 @@ let user,
   page = "overview",
   summary = { latest: {}, events: [] },
   trend, trendChart,
-  current = "",
-  timer;
+  current = "";
 let sessionDeadline = 0,
   sessionTimer,
   activityTimer,
@@ -70,6 +69,28 @@ const recordColumns = [
   { key: "created_at", label: "创建时间", value: (r) => recordTime(r.created_at) },
   { key: "updated_at", label: "修改时间", value: (r) => recordTime(r.updated_at) },
 ];
+function libraryColumns() {
+  return [
+    ["name", "名称"], ["type", "类型"], ["value", "记录"], ["owner", "负责人"],
+    ["project", "项目"], ["remark", "备注"], ["references", "关联数量"],
+    ["created_by", "操作员"], ["status", "状态"], ["created_at", "创建时间"], ["updated_at", "修改时间"],
+  ].map(([key, label]) => ({
+    key, label,
+    required: ["type", "value", "references", "status"].includes(key),
+    initial: ["name", "owner", "project"].includes(key),
+  }));
+}
+function blockColumns() {
+  return [
+    ["name","域名"],["match","匹配方式"],["action","动作"],["view","视图"],["category","分类"],
+    ["source","来源"],["source_id","来源编号"],["owner","负责人"],["remark","备注"],["hits","24h 命中"],
+    ["last_hit","最近命中"],["coverage","覆盖关系"],["batch","导入批次"],["created_by","操作员"],
+    ["status","状态"],["expires_at","到期时间"],["created_at","创建时间"],["updated_at","修改时间"],
+  ].map(([key,label])=>({
+    key,label,required:["name","action","status"].includes(key),
+    initial:["match","view","category","remark","hits"].includes(key),
+  }));
+}
 const recordList = createList("records", recordColumns);
 const commonList = createList("common_records", libraryColumns());
 commonList.filters = {};
@@ -90,13 +111,21 @@ const pages = [
   ["backup", "↓", "备份与恢复"],
 ];
 async function api(path, options = {}, asFile = false) {
+  return workspace.request(path,options,asFile,apiFetch);
+}
+async function apiFetch(path, options = {}, asFile = false) {
   const requestingUser = user;
   const r = await fetch(path, {
     ...options,
-    headers: { "Content-Type": "application/json", ...options.headers },
+    headers: { "Content-Type": "application/json", ...options.headers, ...(user&&path!=="/api/login"?{"X-HM-Session":user.diagnostic_session}:{}) },
   });
-  if (asFile && r.ok) return r.blob();
+  if(requestingUser!==user)throw new DOMException("登录身份已改变","AbortError");
+  if (asFile && r.ok) {
+    if(r.headers.get("X-HM-Partial")==="true")notice("部分报告内容不可用，请查看归档中的 notice.json");
+    return r.blob();
+  }
   const text = await r.text();
+  if(requestingUser!==user)throw new DOMException("登录身份已改变","AbortError");
   let value;
   try {
     value = JSON.parse(text);
@@ -143,7 +172,7 @@ function showSyncStatus(status, details = "") {
   const popup = $("#sync-status");
   if (!popup) return;
   const labels = { syncing: "正在同步", checking: "正在核对数据", offline: "节点失联", conflict: "数据不一致", error: "同步异常", unknown: "同步状态未知" };
-  popup.hidden = status === "synced";
+  popup.hidden = status === "synced";workspace.syncing(!popup.hidden);
   popup.dataset.state = ["syncing", "checking"].includes(status) ? "pending" : "error";
   $("#sync-status-text").textContent = labels[status] || "同步状态未知";
   popup.title = details;
@@ -172,12 +201,13 @@ async function updateSynchronization() {
       const priority = ["conflict", "offline", "error", "unknown", "checking", "syncing"];
       const status = priority.find(status => states.includes(status)) || "synced";
       showSyncStatus(status, data.groups.filter(group => group.state !== "synced").map(group => `${group.id} · ${group.nodes.join("、")}`).join("\n"));
+      desk.revisions(data);
       if (page === "nodes"&&!document.hidden) updateNodeStatuses();
     } catch {
       if (user === account) {showSyncStatus("unknown");if(page==="nodes"&&!document.hidden)updateNodeStatuses();}
     } finally {
       syncRequest = undefined;
-      if (user === account) syncTimer = setTimeout(updateSynchronization, Math.max(1000, interval || 2000));
+      if (user === account) syncTimer = setTimeout(updateSynchronization, Math.max(1000, (document.hidden&&!syncTargets.size?Math.max(10000,interval):interval) || 2000));
       else if (user) syncTimer = setTimeout(updateSynchronization, 0);
     }
   })();
@@ -239,7 +269,8 @@ function notice(text, success = false) {
 function nodeAPI(path, options = {}, node = current) {
   const query = new URLSearchParams({node, path});
   if (managementPaths.has(path)) {
-    const group = managementGroups.find(group => group.key === managementKey && group.members.includes(node)) || managementGroups.find(group => group.members.includes(node));
+    const group = managementGroups.find(group => group.key === managementKey && group.members.includes(node));
+    if (!group) throw Error("当前管理对象不可用，请核对节点归属");
     query.set("scope", "management");
     if (group) query.set("group", group.key);
   }
@@ -249,9 +280,17 @@ function businessEditable() { return editable() && !managementReadOnly && !!stat
 function requireBusinessWrite() { if (!businessEditable()) throw Error(managementReason || "当前管理对象只读，请刷新后重试"); }
 
 function updateManagement(groups) {
+  const prior=managementGroups.find(x=>x.key===managementKey);
   managementGroups = groups;
+  if(prior?.mode==="unknown"&&!groups.some(x=>x.key===managementKey)){
+    const candidates=groups.filter(x=>x.members.includes(prior.anchor));
+    if(candidates.length===1&&!desk.dirty()&&!desk.pending()&&!$("dialog[open]")){
+      desk.select(candidates[0]);
+      if(managementPages.has(page))queueMicrotask(()=>refresh().catch(e=>notice(e.message)));
+    }
+  }
   const previous = managementReadOnly;
-  const selected = groups.find(group => group.key === managementKey) || groups.find(group => group.members.includes(current)) || (!managementKey ? groups[0] : null);
+  const selected = groups.find(group => group.key === managementKey) || (!managementKey ? groups[0] : null);
   if (selected) {
     managementKey = selected.key;
     if (!selected.members.includes(current)) current = selected.anchor;
@@ -259,11 +298,17 @@ function updateManagement(groups) {
     managementReason = selected.reason;
   } else { managementReadOnly = true; managementReason = "管理对象不可用，请检查后端连接"; }
   const select = $("#backend");
-  select.replaceChildren(...groups.map(group => { const option = new Option(group.label, group.key); return option; }));
+  const options=JSON.stringify(groups.map(g=>[g.key,g.label]));
+  if(select.dataset.options!==options||!selected){
+    select.replaceChildren(...groups.map(g=>new Option(g.label,g.key)));
+    select.dataset.options=selected?options:"";
+  }
+  if (!selected && managementKey)select.add(new Option("原管理对象不可用",managementKey));
   select.value = managementKey;
   updateManagementHeader();
   if (previous !== managementReadOnly && managementPages.has(page) && state && !refreshPending && !$("dialog[open]")) {
     if (page === "backup" && $(".backup-panel")) updateBackupAccess();
+    else if (desk.dirty()||desk.pending())return;
     else render();
   }
   const submit = $("#editor [type=submit]");
@@ -272,7 +317,7 @@ function updateManagement(groups) {
 function updateManagementHeader() {
   const relevant = managementPages.has(page);
   const group = managementGroups.find(group => group.key === managementKey);
-  $("#management-picker").hidden = !relevant || managementGroups.length < 2;
+  $("#management-picker").hidden = !relevant || managementGroups.length < 2 && !!group;
   $("#management-status").hidden = !relevant;
   $("#management-status").textContent = group?.master ? `主节点 ${group.master}${managementReadOnly ? " · 只读" : ""}` : "当前无可写主节点";
   const warning = $("#management-warning");
@@ -353,19 +398,20 @@ function badge(text, good) {
   );
 }
 function showLogin(message = "") {
-  dnsDiagnostic.clear();
-  auditPage.clear();auditNode="";
+  if(typeof dnsDiagnostic!=="undefined")dnsDiagnostic.clear();
+  if(typeof auditPage!=="undefined")auditPage.clear();auditNode="";
   ++refreshSerial;
   pageController?.abort();
   disposeTrend();
   cancelPageReveal();
   summary = { latest: {}, events: [] }; trend = undefined;
+  webUpdate.signedOut();desk.logout();
   managementGroups = []; managementKey = ""; current = ""; state = null;
   managementReadOnly = true; managementReason = "正在确认主节点";
   clearTimeout(syncTimer);
   syncTargets.clear();
   synchronization = { nodes: [], groups: [] };
-  nodeReport=null;nodeAccount=null;nodeLists={};
+  if(typeof nodeReport!=="undefined"){nodeReport=null;nodeAccount=null;nodeLists={};}
   showSyncStatus("synced");
   user = undefined;
   sessionDeadline = 0;
@@ -373,14 +419,16 @@ function showLogin(message = "") {
   clearTimeout(sessionTimer);
   clearTimeout(activityTimer);
   activityTimer = undefined;
-  webUpdate.signedOut();
   document.querySelectorAll("dialog[open]:not(#web-update)").forEach((dialog) => dialog.close());
   resetRecordView();
   if (!$("#app").hidden) loginMemory.reset();
   $("#login").hidden = false;
   $("#app").hidden = true;
   loginMemory.restore();
-  clearInterval(timer);
+  $("#content").replaceChildren();
+  $("#edit-fields").replaceChildren();
+  $("#identity").textContent="";$("#nav").replaceChildren();
+  nodes={backends:[],gateways:[]};
   if (message) notice(message);
 }
 function scheduleSessionCheck(delay) {
@@ -400,7 +448,7 @@ async function checkSession() {
   }
   try {
     const info = await api("/api/me");
-    if (user === currentUser) updateSessionDeadline(info);
+    if(user===currentUser){if(!desk.matches(info))return showLogin("登录身份已改变，请重新登录");updateSessionDeadline(info);}
   } catch {
     if (user === currentUser) scheduleSessionCheck(5000);
   }
@@ -412,7 +460,7 @@ async function sendActivity() {
   lastActivityRequest = Date.now();
   try {
     const info = await api("/api/session/activity", { method: "POST" });
-    if (user === currentUser) updateSessionDeadline(info);
+    if(user===currentUser){if(!desk.matches(info))return showLogin("登录身份已改变，请重新登录");updateSessionDeadline(info);}
   } catch {
     // 网络错误时，下次实际操作会重新报告活动。
   }
@@ -444,13 +492,19 @@ async function boot() {
 async function start() {
   updateSessionDeadline(user);
   if (webUpdate.signedIn(user.name)) return;
+  const signed=user;
+  await desk.load("base");
+  if(user!==signed)return;
   nodes = await api("/api/nodes");
   nodes.gateways ||= [];
   await updateSynchronization();
+  if(user!==signed)return;
+  desk.start();workspace.bind();
   $("#identity").textContent = user.name;
   $("#nav").replaceChildren(
-    ...pages.map(([id, icon, title]) => {
-      const b = button("", () => navigate(id));
+    ...pages.filter(p=>p[0]!=="backup"||editable()).map(([id, icon, title]) => {
+      const b = el("a");b.href="#/"+id;
+      b.onclick=e=>{if(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;e.preventDefault();navigate(id)};
       b.dataset.page = id;
       b.append(el("span", icon), el("span", title));
       return b;
@@ -459,14 +513,6 @@ async function start() {
   $("#login").hidden = true;
   $("#app").hidden = false;
   await refresh();
-  clearInterval(timer);
-  timer = setInterval(async () => {
-    try {
-      if ((page === "nodes" || page === "overview") && !document.hidden) await refresh({background: true});
-    } catch (e) {
-      notice(e.message);
-    }
-  }, 10000);
 }
 async function refresh({background = false, force = false} = {}) {
   if (background && refreshPending && !force) return;
@@ -474,10 +520,12 @@ async function refresh({background = false, force = false} = {}) {
   const controller = new AbortController();
   pageController = controller;
   refreshPending = true;
-  const serial = ++refreshSerial, activePage = page, target = current, account = user;
-  const valid = () => !controller.signal.aborted && serial === refreshSerial && activePage === page && target === current && account === user;
+  const serial = ++refreshSerial, activePage = page, target = current, account = user,groupID=managementKey;
+  const valid = () => !controller.signal.aborted && serial === refreshSerial && activePage === page && target === current && groupID===managementKey && account === user;
   if (!background && !$("dialog[open]")) showPageLoading();
   try {
+    await desk.load(activePage);
+    if(!valid())return;
     if (managementPages.has(activePage)) {
       try {
         const next = activePage === "backup" ? {} : activePage === "policies" ? await policyPage.call("query",{},controller.signal) : activePage === "views" ? await viewPage.call("query",{},controller.signal) : activePage === "zones" ? await zonePage.call("query",{},controller.signal)
@@ -487,7 +535,8 @@ async function refresh({background = false, force = false} = {}) {
           : activePage === "common_records" ? await requestLibraryPage(controller.signal)
           : await nodeAPI("/api/state", {signal: controller.signal}, target);
         if (!valid()) return;
-        state = next;
+        if(background&&($("dialog[open]")||desk.dirty()||$(".record-selection:checked")||document.activeElement?.matches("input,select,textarea")))return;
+        state = next;desk.clearChange();
       } catch (err) {
         if (!valid()) return;
         if (activePage === "blocks" || activePage === "routing" || activePage === "zones" || activePage==="views"|| activePage==="policies") {
@@ -521,10 +570,11 @@ async function refresh({background = false, force = false} = {}) {
       trend = history;
     }
     if (!valid()) return;
-    markUpdated();
+    if(!["backup","audit","diagnose"].includes(activePage)&&!(background&&activePage==="overview"&&$("dialog[open]")))markUpdated();
+    if(background&&managementPages.has(activePage)&&($("dialog[open]")||desk.dirty()))return;
     if (background && activePage === "nodes" && $(".nm-summary")) updateNodeStatuses();
     else if (background && activePage === "overview" && !$("dialog[open]") && trendChart) overview();
-    else if (!background || !$("dialog[open]")) await render();
+    else if (!background || !$("dialog[open]")) {await render();if(valid())workspace.entered(activePage,background);}
   } catch (err) {
     if (!valid() || err.name === "AbortError") return;
     if(activePage==="nodes"&&background)updateNodeStatuses();
@@ -542,15 +592,17 @@ function disposeTrend() {
   trendChart = undefined;
 }
 function markUpdated() {
-  const time=page==="nodes"&&summary.now?new Date(summary.live_at||summary.now*1000):new Date();
+  const time=page==="nodes"&&summary.now?new Date(summary.live_at||summary.now*1000):page==="overview"&&summary.now?new Date(summary.now*1000):new Date();
   $("#updated").textContent="更新于 "+beijingClock.format(time);
   $("#updated").title=page==="nodes"?"节点摘要获取时间，最近成功采样见节点详情":"";
 }
 function navigate(id) {
-  dnsDiagnostic.navigating(id);
-  libraryNavigation(id);
-  page = id;
-  refresh().catch(err => notice(err.message));
+  return desk.guard(()=>{
+    dnsDiagnostic.navigating(id);
+    libraryNavigation(id);
+    desk.route(id);
+    refresh().catch(err => notice(err.message));
+  });
 }
 function renderHeader() {
   $("#overview-window").hidden = page !== "overview";
@@ -558,16 +610,21 @@ function renderHeader() {
   const item = pages.find((p) => p[0] === page);
   $("#page-title").textContent = item[2];
   document
-    .querySelectorAll("#nav button")
-    .forEach((n) => n.classList.toggle("active", n.dataset.page === page));
+    .querySelectorAll("#nav [data-page]")
+    .forEach(n=>{
+      const selected=n.dataset.page===page;
+      n.classList.toggle("active",selected);
+      if(selected)n.setAttribute("aria-current","page");else n.removeAttribute("aria-current");
+    });
 }
 function showPageLoading(message = "") {
   disposeTrend();
   cancelPageReveal();
   renderHeader();
+  $("#updated").textContent="";
   if (message) {
     const error = el("p", message, "help"); error.setAttribute("role", "alert");
-    $("#content").replaceChildren(error);
+    $("#content").replaceChildren(error,button("重试",()=>refresh()));
     $("#content").removeAttribute("aria-busy");
     return;
   }
@@ -717,7 +774,7 @@ function createList(key, columns) {
 }
 function readRecordPageSize(prefix) {
   try {
-    const saved = Number(localStorage.getItem(prefix + "pageSize"));
+    const saved = Number(desk.prefs.getItem(prefix + "pageSize"));
     if (recordPageSizes.includes(saved)) return saved;
   } catch {
     // 浏览器禁用存储时使用默认条数。
@@ -726,7 +783,7 @@ function readRecordPageSize(prefix) {
 }
 function readRecordSort(prefix, columns) {
   try {
-    const saved = JSON.parse(localStorage.getItem(prefix + "sort"));
+    const saved = JSON.parse(desk.prefs.getItem(prefix + "sort"));
     if (saved && columns.some(column => column.key === saved.key) && ["asc", "desc"].includes(saved.direction)) {
       return {key: saved.key, direction: saved.direction};
     }
@@ -752,7 +809,7 @@ function recordSortHeader(column, change, recordSort) {
   return header;
 }
 function resetRecordView() {
-  libraryNavigation("reset");
+  if(typeof libraryNavigation!=="undefined")libraryNavigation("reset");
   commonList.filters = {};
   commonList.revision = undefined;
   blockList.filters = {};
@@ -785,7 +842,7 @@ function recordPager(draw, list) {
     list.size = Number(size.value);
     list.page = 1;
     try {
-      localStorage.setItem(list.prefix + "pageSize", size.value);
+      desk.prefs.setItem(list.prefix + "pageSize", size.value);
     } catch {
       // 浏览器禁用存储时仍可调整当前的每页条数。
     }
@@ -861,7 +918,7 @@ function searchBox(placeholder, value, onSearch) {
 }
 function readRecordColumns(prefix, columns) {
   try {
-    const saved = JSON.parse(localStorage.getItem(prefix + "columns"));
+    const saved = JSON.parse(desk.prefs.getItem(prefix + "columns"));
     if (Array.isArray(saved)) {
       return new Set(columns
         .filter((column) => column.required || saved.includes(column.key))
@@ -888,7 +945,7 @@ function chooseRecordColumns(draw, list) {
       if (checkbox.checked) list.visible.add(column.key);
       else list.visible.delete(column.key);
       try {
-        localStorage.setItem(list.prefix + "columns", JSON.stringify([...list.visible]));
+        desk.prefs.setItem(list.prefix + "columns", JSON.stringify([...list.visible]));
       } catch {
         // 浏览器禁用存储时仍可调整当前显示。
       }
@@ -897,6 +954,10 @@ function chooseRecordColumns(draw, list) {
     label.append(checkbox, el("span", column.label));
     return label;
   }));
+  choices.append(button("恢复默认列",()=>{
+    try{desk.prefs.removeItem(list.prefix+"columns")}catch{}
+    list.visible=readRecordColumns(list.prefix,list.columns);draw();dialog.close();
+  },"plain"));
   $("#record-columns-close").onclick = () => dialog.close();
   dialog.showModal();
   syncMessageSurface();
@@ -925,9 +986,9 @@ function field(label, name, value = "", type = "text", full = false) {
   l.append(input);
   return l;
 }
-function openEditor(recordLayout = false) {
+function openEditor(recordLayout = false, identity="") {
   const editor = $("#editor");
-  webUpdate.beginEdit();
+  webUpdate.beginEdit();desk.begin(identity);
   editor.querySelector("[type=submit]").disabled = !businessEditable();
   editor.classList.toggle("record-dialog", recordLayout);
   editor.showModal();
@@ -1009,7 +1070,7 @@ $("#login-form").onsubmit = async (e) => {
       method: "POST",
       body: JSON.stringify(credentials),
     });
-    closeMessage();
+    desk.signal();closeMessage();
     await loginMemory.save(credentials, remember);
     loginMemory.reset();
     await start();
@@ -1020,28 +1081,25 @@ $("#login-form").onsubmit = async (e) => {
     loginMemory.end();
   }
 };
-$("#logout").onclick = async () => {
+$("#logout").onclick = () => desk.guard(async () => {
   clearTimeout(activityTimer);
   activityTimer = undefined;
   try {
     await api("/api/logout", { method: "POST", body: "{}" });
-    showLogin();
+    desk.saved();desk.forget();desk.signal();showLogin();
   } catch (err) {
     notice(err.message);
   }
+});
+$("#reload").onclick = () => desk.guard(()=>refresh(page==="nodes"?{background:true,force:true}:{}).catch(e=>notice(e.message)));
+$("#backend").onchange=()=>{
+  const g=managementGroups.find(group=>group.key===$("#backend").value);
+  $("#backend").value=managementKey;
+  if(!g||$("dialog[open]"))return;
+  desk.guard(()=>{desk.select(g);refresh().catch(e=>notice(e.message))});
 };
-$("#reload").onclick = () => refresh(page==="nodes"?{background:true,force:true}:{}).catch((e) => notice(e.message));
-$("#backend").onchange = () => {
-  if ($("dialog[open]")) { $("#backend").value = managementKey; notice("请先关闭当前窗口再切换管理对象。"); return; }
-  const group = managementGroups.find(group => group.key === $("#backend").value);
-  if (!group) return;
-  resetRecordView();
-  managementKey = group.key; current = group.anchor; state = null;
-  managementReadOnly = group.read_only; managementReason = group.reason;
-  refresh().catch((e) => notice(e.message));
-};
-$("#close-dialog").onclick = $("#cancel-dialog").onclick = () =>
-  $("#editor").close();
+$("#close-dialog").onclick=$("#cancel-dialog").onclick=()=>desk.guard(()=>$("#editor").close());
+$("#editor").addEventListener("cancel",e=>{e.preventDefault();desk.guard(()=>$("#editor").close())});
 document.querySelectorAll("dialog").forEach((dialog) => {
   dialog.addEventListener("close", syncMessageSurface);
 });

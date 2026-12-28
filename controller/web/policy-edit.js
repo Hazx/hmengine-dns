@@ -113,7 +113,7 @@ const policyEdit=(()=>{
       catch(err){notice(err.message);}
       finally{grid.inert=test.disabled=check.disabled=false;submit.disabled=!businessEditable();}
     };
-    openEditor(true);if(!isDefault)input.focus();if(copy)input.select();
+    openEditor(true,existing?v.id:"");if(!isDefault)input.focus();if(copy)input.select();
   }
   function batch(kind,ids){
     const d=recordModal("批量操作 "+ids.length+" 条策略"),bar=el("div",undefined,"zone-buttons"),grid=el("div",undefined,"form-grid ap-edit");

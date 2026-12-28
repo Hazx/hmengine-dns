@@ -191,10 +191,10 @@ function nodePage(){
   const header=el("div",undefined,"nm-summary"),bar=el("div",undefined,"nm-totals");
   const filters=button("仅看异常",()=>{nodeFaults=!nodeFaults;filters.setAttribute("aria-pressed",String(nodeFaults));for(const x of nodeGrids)x.reset();});
   filters.setAttribute("aria-pressed",String(nodeFaults));
-  header.append(bar,filters,nodeLink("版本核对",nodeTools.versions),nodeLink("控制器资源",()=>nodeTools.controller()),nodeLink("操作历史",()=>nodeCommands.history()));
+  header.append(bar,filters,nodeLink("版本核对",nodeTools.versions),nodeLink("操作历史",()=>nodeCommands.history()));
   const report=el("div");report.id="node-results";report.hidden=true;
   $("#content").append(header,report);nodeCommands.results();
-  nodeGrids=[nodeSection(true),nodeSection(false)];
+  nodeGrids=[nodeSection(true),nodeSection(false)];workspace.controllerPanel();
   updateNodeStatuses();
 }
 function nodeSection(backend){
@@ -228,7 +228,7 @@ function nodeSection(backend){
   function reset(){list.page=1;draw();}
   function sort(k){
     list.sort={key:k,direction:list.sort.key===k&&list.sort.direction==="asc"?"desc":"asc"};
-    try{localStorage.setItem(list.prefix+"sort",JSON.stringify(list.sort));}catch{}
+    try{desk.prefs.setItem(list.prefix+"sort",JSON.stringify(list.sort));}catch{}
     reset();
   }
   function selection(){

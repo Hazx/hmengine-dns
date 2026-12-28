@@ -7,11 +7,11 @@ const overviewStorage = "hmengine-dns.overview.window";
 const overviewRanges = [15, 30, 60, 180, 360, 720, 1440].map(minutes => minutes * 60000);
 let overviewWindow = 3600000;
 try {
-  const stored = Number(localStorage.getItem(overviewStorage));
+  const stored = Number(desk.prefs.getItem(overviewStorage));
   if (overviewRanges.includes(stored)) overviewWindow = stored;
 } catch {}
 
-const overviewMessages = {
+const overviewMessages = {"controller_collect":["指标采集长时间未更新","指标采集恢复"],"controller_scheduler":["备份调度器未更新","备份调度器恢复"],"controller_events":["事件数据库读写异常","事件数据库恢复"],"controller_audit":["控制器审计异常","控制器审计恢复"],"controller_disk":["控制器磁盘空间不足或不可用","控制器磁盘恢复"],"controller_backends":["控制器无法采集任何后端","控制器后端连接恢复"],
   collect_error: ["节点状态或指标采集失败", "采集恢复正常"],
   dns_error_rate: ["解析错误率超过阈值", "解析错误率恢复正常"],
   dns_latency_critical: ["P95 延迟严重超限", "严重延迟告警解除"],
@@ -74,6 +74,10 @@ function pathEvent({source, value}, kind, recovered) {
 }
 
 function overviewEvent(event) {
+  if(event.kind.startsWith("controller_")){
+    const k=event.kind.replace(/_recovered$/,""),done=k!==event.kind;
+    return {message:overviewMessages[k]?.[done?1:0]||"控制器状态变化",level:done?["恢复","good"]:["严重","bad"]};
+  }
   if(event.kind==="audit_risk")return {level:["信息",""],message:"高风险管理操作 · 查看审计详情"};
   if (["record_expiring","record_expired"].includes(event.kind)) return {
     level:["提醒","warn"], message:(event.kind === "record_expired" ? "域名记录已到期" : "域名记录即将到期") + " · " + event.value,
@@ -314,7 +318,7 @@ function createOverview() {
     try {
       await refresh({background: true, force: true});
       if (page === "overview" && trend?.window_ms === ms) {
-        try { localStorage.setItem(overviewStorage, String(ms)); } catch {}
+        try { desk.prefs.setItem(overviewStorage, String(ms)); } catch {}
       }
     } catch (err) {
       notice(err.message);

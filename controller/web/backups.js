@@ -58,11 +58,11 @@ const backupCenter=(()=>{
     const nav=el("nav",undefined,"routing-nav"),body=el("div"),warning=el("div",undefined,"bk-warning");
     root.append(cards,main,warning,nav,body);
     for(let i=0;i<4;i++)cards.append(el("div",undefined,"dx-shimmer"));
-    const list=createList("backups",fields);list.filters={};
+    const list=desk.scopedList("backups",()=>createList("backups",fields));list.filters??={};
     if(list.sort.key==="created_at")list.sort.key="created";
-    const jobs=createList("backup-log",[]);jobs.filters={};
+    const jobs=desk.scopedList("backup-log",()=>createList("backup-log",[]));jobs.filters??={};
     let tab="files",data,pending=false,timer,seq=0,scope,draw,update,dirty=false;
-    try{const saved=localStorage.getItem("hmengine-dns.backup.tab");if(Object.hasOwn(tabs,saved))tab=saved;}catch{}
+    try{const saved=desk.prefs.getItem("hmengine-dns.backup.tab");if(Object.hasOwn(tabs,saved))tab=saved;}catch{}
     const call=(op,params={},asFile=false)=>api(endpoint("/manage"),{method:"POST",body:JSON.stringify({op,...params}),signal},asFile);
     const write=async(path,obj)=>{
       if(pending||!active())throw Error("正在处理其他请求");
@@ -86,7 +86,7 @@ const backupCenter=(()=>{
     for(const [k,name] of Object.entries(tabs))nav.append(button(name,()=>choose(k),"plain"));
     function choose(k){
       if(k!==tab&&dirty){notice("请先保存设置或放弃修改");return;}
-      tab=k;try{localStorage.setItem("hmengine-dns.backup.tab",k);}catch{}
+      tab=k;try{desk.prefs.setItem("hmengine-dns.backup.tab",k);}catch{}
       for(const [i,b] of [...nav.children].entries())b.setAttribute("aria-current",Object.keys(tabs)[i]===tab?"page":"false");
       scope?.abort();body.replaceChildren();draw=update=null;scope=new AbortController();
       if(tab==="files")fileList();
@@ -163,7 +163,7 @@ const backupCenter=(()=>{
       pager.selectAll.onchange=()=>{for(const f of data.files)pager.selectAll.checked?sel.add(f.name):sel.delete(f.name);draw();};
       function sort(key){
         list.sort={key,direction:list.sort.key===key&&list.sort.direction==="desc"?"asc":"desc"};
-        try{localStorage.setItem(list.prefix+"sort",JSON.stringify(list.sort));}catch{}
+        try{desk.prefs.setItem(list.prefix+"sort",JSON.stringify(list.sort));}catch{}
         list.page=1;load();
       }
       draw=()=>{
@@ -191,7 +191,7 @@ const backupCenter=(()=>{
     function schedule(){
       const p=panel("定时备份"),form=el("form"),grid=el("div",undefined,"schedule-fields"),facts=el("div",undefined,"bk-facts"),next=el("div",undefined,"bk-times"),bar=el("div",undefined,"dialog-actions");
       form.id="backup-settings";
-      let revision,delay,seq=0;
+      let revision,baseSettings,delay,seq=0;
       function toggle(key,title){
         const l=el("label",undefined,"backup-switch"),c=el("input",undefined,"record-force-switch");c.type="checkbox";c.setAttribute("role","switch");c.name=key;l.append(el("span",title),c);return l;
       }
@@ -238,12 +238,32 @@ const backupCenter=(()=>{
           }catch(e){if(seq===id)next.textContent=e.message;}
         },280);
       }
+      desk.plan({root:form,version:()=>revision,read,fill:values=>{
+        for(const v of values){
+         if(v.name==="weekdays"){for(const x of week.querySelectorAll("input"))x.checked=v.value.split(",").includes(x.value);continue}
+         const x=fields.namedItem(v.name);if(!x)continue;
+         if(x.type==="checkbox")x.checked=v.value;else x.value=v.value;
+        }edit();
+      },changed:()=>dirty,text:()=>[...p.querySelectorAll("input,select")].map(x=>(x.name||"星期"+x.value)+" · "+(x.type==="checkbox"?x.checked:x.value)).join("\n")});
       function edit(){dirty=true;abandon.hidden=false;times();save.disabled=false;}
       form.oninput=edit;form.onchange=edit;enabled.onchange=edit;
       form.onsubmit=async e=>{
         e.preventDefault();if(save.disabled||pending)return;
-        const settings=read();
-        try{await write("/settings",{settings,revision});}catch(err){notice(err.message);}
+        let settings=read();
+        try{
+          if(revision!==data.job.revision){
+            const actual=data.job;
+            settings=await collaboration.choose(baseSettings,actual.settings,settings,Object.keys(settings),signal);
+            for(const [k,v] of Object.entries(settings)){
+              const x=fields.namedItem(k);if(!x)continue;
+              if(x.type==="checkbox")x.checked=v;else x.value=v;
+            }
+            for(const x of week.querySelectorAll("input"))x.checked=settings.weekdays.split(",").includes(x.value);
+            baseSettings=structuredClone(actual.settings);revision=actual.revision;edit();
+            return notice("选择已应用，请核对并再次保存");
+          }
+          await write("/settings",{settings,revision})
+        }catch(err){if(!signal.aborted&&err.name!=="AbortError")notice(err.message)}
       };
       update=()=>{
         const s=data.job;
@@ -254,11 +274,11 @@ const backupCenter=(()=>{
             if(x.type==="checkbox")x.checked=v;else x.value=v;
           }
           for(const c of week.querySelectorAll("input"))c.checked=(s.settings.weekdays||"1").split(",").includes(c.value);
-          revision=s.revision;times();
+          baseSettings=structuredClone(s.settings);revision=s.revision;times();desk.offer();
         }
         save.disabled=!dirty||pending||data.running||data.checking||!!data.problem;
         abandon.hidden=!dirty;
-        warn.hidden=!dirty||revision===s.revision;warn.textContent="其他管理员已更新计划，请放弃旧草稿或重新核对。";
+        warn.hidden=!dirty||revision===s.revision;warn.textContent="其他管理员已更新计划，点击保存设置对比最新值。";
         const info=(v,name)=>[[name+"上次执行",recordTime(v.time)],[name+"最近成功",recordTime(v.success)],[name+"耗时",v.time?v.duration+" ms":"—"],[name+"结果",v.error||(v.time?"成功":"—")]];
         facts.replaceChildren(detailFacts([["下次计划",recordTime(s.next)],["下次重试",recordTime(s.retry_at)],["连续失败",String(s.failures)],["本轮重试",String(s.retries)]],info(s.automatic,"自动"),info(s.manual,"手动")));
       };

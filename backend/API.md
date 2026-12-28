@@ -376,3 +376,17 @@ UDP、TCP 上游使用 IP 和端口。DoT 支持域名或 IP，须指定端口�
 - 按请求顺序返回数组。`source`、`view`、`origin`、`steps` 和 `links` 说明解析过程和管理对象，`wire` 为实际或本地推演生成的 DNS 响应。`duration_us` 记录单项处理微秒数。`revision`、`version`、`policy_version`、`block_version` 来自该批次读取的内存快照。`block` 包含命中的屏蔽规则，`reason` 为失败原因。
 - `group` 标识需要访问的上游组。推演在转发前结束，不生成上游应答。真实查询的 `attempts` 逐项说明目标、层级、分段耗时、响应码及失败原因，`tcp_retry` 表示收到截断 UDP 应答后转用 TCP。
 - 每个节点的诊断请求并发上限为 3，包含旧接口。超额返回 429。暂停或存储异常时拒绝真实查询。推演仍可查看已加载的配置。
+
+## 联合查询
+
+`POST /api/workspace` 要求内部认证。`GET /api/status` 的 `workspace_schema=1` 表示支持此接口。查询不发送 DNS 请求，不更新业务数据。
+
+模式 | 输入 | 返回
+---|---|---
+`search` | `search` 为非空关键字，`page` 可限定栏目。IP 地址也匹配视图和来源规则网段 | `revision`、`dns_revision`、分栏目 `counts` 和 `items`
+`links` | `kind`、`id`，可按 `page` 限定结果 | 对象摘要、配置内容与相关项。策略和转发按名称与类型分别计算
+`detail` | `kind`、`id` | 指定对象及版本
+`check` | 可选 `revision` | 检查时间、版本、对象数、按严重程度计数及最多 1500 条明细，严重问题优先
+`receipt` | `actor`、原操作 `id`、`fingerprint` | `committed` 和已提交的业务版本。查询不重放更新
+
+`kind` 可选 `records`、`common_records`、`blocks`、`views`、`zones`、`groups`、`forwards`、`source_rules` 或 `policies`。`offset` 从 0 开始，`limit` 每类默认 6 条，最大 100 条。指定非零 `revision` 时，快照变化返回 409。每节点同时处理最多 8 个联合读取，配置检查最多 1 个，繁忙时返回 429。

@@ -121,6 +121,8 @@ const auditDetails=(()=>{
                 if(x.before!=null)item.append(diff(x.before,x.current,showAll,["操作前","当前配置"]));
               }else item.append(diff(x.before,x.after,i===2||showAll));
               const controls=el("div",undefined,"au-tools");
+              const kind=({record:"records",common_record:"common_records",block:"blocks",zone:"zones",view:"views",source_rule:"source_rules",policy:"policies",group:"groups",forward:"forwards"})[x.kind];
+              if(kind&&x.id&&x.current!=null)controls.append(button("定位当前对象",()=>workspace.jump({scope:api.group,kind,id:x.id,title:x.current.name||x.object,page:kind==="source_rules"?"policies":["groups","forwards"].includes(kind)?"routing":kind})));
               if(x.current!=null)controls.append(button("查看当前配置",()=>{
                 const current=recordModal("当前配置",true);current.append(diff(null,x.current,true,["","当前配置"]));
               }));

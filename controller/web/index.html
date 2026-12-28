@@ -9,66 +9,70 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>HMengine-DNS</title>
     <link rel="stylesheet" href="/style.css?v={{.BuildID}}" />
-    <link rel="stylesheet" href="/nodes.css?v={{.BuildID}}" />
-    <link rel="stylesheet" href="/audit.css?v={{.BuildID}}" />
-    <link rel="stylesheet" href="/diagnostics.css?v={{.BuildID}}" />
-    <link rel="stylesheet" href="/backups.css?v={{.BuildID}}" />
-    <link rel="stylesheet" href="/records.css?v={{.BuildID}}" />
-    <link rel="stylesheet" href="/common.css?v={{.BuildID}}" />
-    <link rel="stylesheet" href="/library.css?v={{.BuildID}}" />
-    <link rel="stylesheet" href="/library-links.css?v={{.BuildID}}" />
+    <meta data-asset="nodes.css" data-src="/nodes.css?v={{.BuildID}}" />
+    <meta data-asset="audit.css" data-src="/audit.css?v={{.BuildID}}" />
+    <meta data-asset="diagnostics.css" data-src="/diagnostics.css?v={{.BuildID}}" />
+    <meta data-asset="backups.css" data-src="/backups.css?v={{.BuildID}}" />
+    <meta data-asset="records.css" data-src="/records.css?v={{.BuildID}}" />
+    <meta data-asset="common.css" data-src="/common.css?v={{.BuildID}}" />
+    <meta data-asset="library.css" data-src="/library.css?v={{.BuildID}}" />
+    <meta data-asset="library-links.css" data-src="/library-links.css?v={{.BuildID}}" />
     <link rel="stylesheet" href="/about.css?v={{.BuildID}}" />
-    <link rel="stylesheet" href="/record-editor.css?v={{.BuildID}}" />
-    <link rel="stylesheet" href="/record-insights.css?v={{.BuildID}}" />
-    <link rel="stylesheet" href="/library-tools.css?v={{.BuildID}}" />
-    <link rel="stylesheet" href="/library-impact.css?v={{.BuildID}}" />
-    <link rel="stylesheet" href="/blocks.css?v={{.BuildID}}" />
-    <link rel="stylesheet" href="/block-tools.css?v={{.BuildID}}" />
-    <link rel="stylesheet" href="/routing.css?v={{.BuildID}}" />
-    <link rel="stylesheet" href="/routing-config.css?v={{.BuildID}}" />
-    <link rel="stylesheet" href="/upstreams.css?v={{.BuildID}}" />
-    <link rel="stylesheet" href="/zones.css?v={{.BuildID}}" />
-    <link rel="stylesheet" href="/views.css?v={{.BuildID}}" />
-    <link rel="stylesheet" href="/policies.css?v={{.BuildID}}" />
+    <meta data-asset="record-editor.css" data-src="/record-editor.css?v={{.BuildID}}" />
+    <meta data-asset="record-insights.css" data-src="/record-insights.css?v={{.BuildID}}" />
+    <meta data-asset="library-tools.css" data-src="/library-tools.css?v={{.BuildID}}" />
+    <meta data-asset="library-impact.css" data-src="/library-impact.css?v={{.BuildID}}" />
+    <meta data-asset="blocks.css" data-src="/blocks.css?v={{.BuildID}}" />
+    <meta data-asset="block-tools.css" data-src="/block-tools.css?v={{.BuildID}}" />
+    <meta data-asset="routing.css" data-src="/routing.css?v={{.BuildID}}" />
+    <meta data-asset="routing-config.css" data-src="/routing-config.css?v={{.BuildID}}" />
+    <meta data-asset="upstreams.css" data-src="/upstreams.css?v={{.BuildID}}" />
+    <meta data-asset="zones.css" data-src="/zones.css?v={{.BuildID}}" />
+    <meta data-asset="views.css" data-src="/views.css?v={{.BuildID}}" />
+    <meta data-asset="policies.css" data-src="/policies.css?v={{.BuildID}}" />
     <script defer src="/update.js?v={{.BuildID}}"></script>
     <script defer src="/forms.js?v={{.BuildID}}"></script>
     <script defer src="/login.js?v={{.BuildID}}"></script>
-    <script defer src="/nodes.js?v={{.BuildID}}"></script>
-    <script defer src="/audit-details.js?v={{.BuildID}}"></script>
-    <script defer src="/audit.js?v={{.BuildID}}"></script>
-    <script defer src="/diagnostic-report.js?v={{.BuildID}}"></script>
-    <script defer src="/diagnostics.js?v={{.BuildID}}"></script>
-    <script defer src="/node-commands.js?v={{.BuildID}}"></script>
-    <script defer src="/node-tools.js?v={{.BuildID}}"></script>
-    <script defer src="/node-cache.js?v={{.BuildID}}"></script>
-    <script defer src="/backups.js?v={{.BuildID}}"></script>
-    <script defer src="/backup-dialogs.js?v={{.BuildID}}"></script>
-    <script defer src="/common.js?v={{.BuildID}}"></script>
-    <script defer src="/trend.js?v={{.BuildID}}"></script>
-    <script defer src="/events.js?v={{.BuildID}}"></script>
-    <script defer src="/overview.js?v={{.BuildID}}"></script>
-    <script defer src="/routing.js?v={{.BuildID}}"></script>
-    <script defer src="/routing-config.js?v={{.BuildID}}"></script>
-    <script defer src="/upstreams.js?v={{.BuildID}}"></script>
-    <script defer src="/record-editor.js?v={{.BuildID}}"></script>
-    <script defer src="/record-insights.js?v={{.BuildID}}"></script>
-    <script defer src="/record-operations.js?v={{.BuildID}}"></script>
-    <script defer src="/records.js?v={{.BuildID}}"></script>
-    <script defer src="/library.js?v={{.BuildID}}"></script>
-    <script defer src="/library-links.js?v={{.BuildID}}"></script>
-    <script defer src="/library-tools.js?v={{.BuildID}}"></script>
-    <script defer src="/library-impact.js?v={{.BuildID}}"></script>
-    <script defer src="/blocks.js?v={{.BuildID}}"></script>
-    <script defer src="/block-tools.js?v={{.BuildID}}"></script>
-    <script defer src="/zones.js?v={{.BuildID}}"></script>
-    <script defer src="/zone-dialogs.js?v={{.BuildID}}"></script>
-    <script defer src="/zone-ptr.js?v={{.BuildID}}"></script>
-    <script defer src="/views.js?v={{.BuildID}}"></script>
-    <script defer src="/policies.js?v={{.BuildID}}"></script>
-    <script defer src="/policy-edit.js?v={{.BuildID}}"></script>
-    <script defer src="/policy-tools.js?v={{.BuildID}}"></script>
-    <script defer src="/policy-stats.js?v={{.BuildID}}"></script>
-    <script defer src="/view-details.js?v={{.BuildID}}"></script>
+    <meta data-asset="nodes.js" data-src="/nodes.js?v={{.BuildID}}" />
+    <meta data-asset="audit-details.js" data-src="/audit-details.js?v={{.BuildID}}" />
+    <meta data-asset="audit.js" data-src="/audit.js?v={{.BuildID}}" />
+    <meta data-asset="diagnostic-report.js" data-src="/diagnostic-report.js?v={{.BuildID}}" />
+    <meta data-asset="diagnostics.js" data-src="/diagnostics.js?v={{.BuildID}}" />
+    <meta data-asset="node-commands.js" data-src="/node-commands.js?v={{.BuildID}}" />
+    <meta data-asset="node-tools.js" data-src="/node-tools.js?v={{.BuildID}}" />
+    <meta data-asset="node-cache.js" data-src="/node-cache.js?v={{.BuildID}}" />
+    <meta data-asset="backups.js" data-src="/backups.js?v={{.BuildID}}" />
+    <meta data-asset="backup-dialogs.js" data-src="/backup-dialogs.js?v={{.BuildID}}" />
+    <meta data-asset="common.js" data-src="/common.js?v={{.BuildID}}" />
+    <meta data-asset="trend.js" data-src="/trend.js?v={{.BuildID}}" />
+    <meta data-asset="events.js" data-src="/events.js?v={{.BuildID}}" />
+    <meta data-asset="overview.js" data-src="/overview.js?v={{.BuildID}}" />
+    <meta data-asset="routing.js" data-src="/routing.js?v={{.BuildID}}" />
+    <meta data-asset="routing-config.js" data-src="/routing-config.js?v={{.BuildID}}" />
+    <meta data-asset="upstreams.js" data-src="/upstreams.js?v={{.BuildID}}" />
+    <meta data-asset="record-editor.js" data-src="/record-editor.js?v={{.BuildID}}" />
+    <meta data-asset="record-insights.js" data-src="/record-insights.js?v={{.BuildID}}" />
+    <meta data-asset="record-operations.js" data-src="/record-operations.js?v={{.BuildID}}" />
+    <meta data-asset="records.js" data-src="/records.js?v={{.BuildID}}" />
+    <meta data-asset="library.js" data-src="/library.js?v={{.BuildID}}" />
+    <meta data-asset="library-links.js" data-src="/library-links.js?v={{.BuildID}}" />
+    <meta data-asset="library-tools.js" data-src="/library-tools.js?v={{.BuildID}}" />
+    <meta data-asset="library-impact.js" data-src="/library-impact.js?v={{.BuildID}}" />
+    <meta data-asset="blocks.js" data-src="/blocks.js?v={{.BuildID}}" />
+    <meta data-asset="block-tools.js" data-src="/block-tools.js?v={{.BuildID}}" />
+    <meta data-asset="zones.js" data-src="/zones.js?v={{.BuildID}}" />
+    <meta data-asset="zone-dialogs.js" data-src="/zone-dialogs.js?v={{.BuildID}}" />
+    <meta data-asset="zone-ptr.js" data-src="/zone-ptr.js?v={{.BuildID}}" />
+    <meta data-asset="views.js" data-src="/views.js?v={{.BuildID}}" />
+    <meta data-asset="policies.js" data-src="/policies.js?v={{.BuildID}}" />
+    <meta data-asset="policy-edit.js" data-src="/policy-edit.js?v={{.BuildID}}" />
+    <meta data-asset="policy-tools.js" data-src="/policy-tools.js?v={{.BuildID}}" />
+    <meta data-asset="policy-stats.js" data-src="/policy-stats.js?v={{.BuildID}}" />
+    <meta data-asset="view-details.js" data-src="/view-details.js?v={{.BuildID}}" />
+    <link rel="stylesheet" href="/console.css?v={{.BuildID}}" />
+    <script defer src="/desk.js?v={{.BuildID}}"></script>
+    <script defer src="/collaboration.js?v={{.BuildID}}"></script>
+    <script defer src="/console.js?v={{.BuildID}}"></script>
     <script defer src="/app.js?v={{.BuildID}}"></script>
     <script defer src="/about.js?v={{.BuildID}}"></script>
   </head>
@@ -104,11 +108,12 @@
           <strong>HMengine-DNS</strong>
           <small id="sidebar-subtitle">网络基础设施</small>
         </div>
-        <nav id="nav"></nav>
+        <button id="quick" type="button" aria-label="全局搜索"><span aria-hidden="true">⌕</span> 全局搜索 <kbd>Ctrl K</kbd></button>
+        <nav id="nav" aria-label="栏目"></nav>
         <div class="sidebar-bottom">
           <div class="sidebar-account">
             <span class="dot"></span>
-            <span id="identity"></span>
+            <button id="identity" type="button" class="plain" title="账号与会话"></button>
             <button id="logout" class="plain">退出</button>
           </div>
           <span id="platform-version"></span>
@@ -119,6 +124,11 @@
         <header>
           <h1 id="page-title">运行总览</h1>
           <div class="header-actions">
+            <div class="desk-tools">
+              <button id="attention" class="plain" hidden></button>
+              <button id="jobs" class="plain" title="查看任务与回执">任务</button>
+              <button id="console-tools" class="plain" title="配置检查、控制器状态、诊断报告">工具</button>
+            </div>
             <label id="management-picker" hidden>
               <span>管理对象</span>
               <select id="backend"></select>
@@ -132,6 +142,8 @@
           </div>
         </header>
         <p id="management-warning" class="help" hidden></p>
+        <div id="desk-info" hidden></div>
+        <div id="desk-back" hidden></div>
         <section id="content"></section>
       </main>
     </div>
@@ -212,7 +224,7 @@
         <button type="button" id="update-reload" class="primary">重新加载</button>
       </div>
     </dialog>
-    <div id="sync-status" role="status" aria-live="polite" hidden>
+    <div tabindex="0" id="sync-status" role="status" aria-live="polite" hidden>
       <span class="sync-spinner" aria-hidden="true"></span>
       <span id="sync-status-text">正在同步</span>
     </div>

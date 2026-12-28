@@ -6,7 +6,7 @@
 const routingPages = {status:"运行状态", groups:"上游服务器组", forwards:"条件转发", bootstrap:"引导 DNS"};
 let routingView = "status", routingFocus, routingController, routingPending;
 try {
-  const saved = localStorage.getItem("dns.routing.view");
+  const saved = desk.prefs.getItem("dns.routing.view");
   if (Object.hasOwn(routingPages,saved)) routingView = saved;
 } catch {}
 
@@ -20,11 +20,7 @@ function routingFromOverview(item) {
     const group = managementGroups.find(g => g.key === managementKey && g.members.some(n => members.includes(n)))
       || managementGroups.find(g => g.members.some(n => members.includes(n)));
     if (group && group.key !== managementKey) {
-      current = group.anchor;
-      managementKey = group.key;
-      managementReadOnly = group.read_only;
-      managementReason = group.reason;
-      $("#backend").value = group.key;
+      desk.select(group);
     }
   }
   routingView = "status";
@@ -37,7 +33,7 @@ function routingTab(tab, focus) {
   if ($("dialog[open]")) return notice("请先关闭当前窗口");
   routingView = tab;
   routingFocus = focus;
-  try { localStorage.setItem("dns.routing.view", tab); } catch {}
+  try { desk.prefs.setItem("dns.routing.view", tab); } catch {}
   render();
 }
 
@@ -175,7 +171,7 @@ async function routingSave(config, options={}) {
   const initiator = parent?.querySelector("#edit-fields > *") || parent?.firstElementChild;
   const command = {id:newID(),expected:ctx.expected,config:structuredClone(config)};
   try {
-    const preview = await ctx.call("preview",command);
+    const preview = await collaboration.preview(ctx.call,command,ctx.signal,state);
     if (parent ? !parent.open || !initiator?.isConnected : $("dialog[open]")) return false;
     if (!preview.changes?.length) { notice("配置没有变化");return false; }
     if (!await routingConfirm(preview,options,ctx)) return false;

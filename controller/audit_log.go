@@ -30,8 +30,9 @@ type auditManager struct {
 	failures          map[string]*localAudit
 }
 type localAudit struct {
-	Bytes   int64 `json:"bytes,omitempty"`
-	Attempt int   `json:"attempt,omitempty"`
+	Receipt string `json:"receipt,omitempty"`
+	Bytes   int64  `json:"bytes,omitempty"`
+	Attempt int    `json:"attempt,omitempty"`
 	flushed int
 	audit.Row
 	Group   string         `json:"scope,omitempty"`
@@ -112,6 +113,9 @@ func (c *Controller) initAudit(db *sql.DB, path string) error {
 	return nil
 }
 func (c *Controller) pruneAudit(now time.Time) (err error) {
+	if c.journal != nil {
+		_, _ = c.journal.db.Exec("DELETE FROM alert_marks WHERE id IN (SELECT id FROM alert_marks ORDER BY at DESC LIMIT 500 OFFSET 4096)")
+	}
 	defer func() {
 		if err != nil {
 			v := err.Error()
@@ -167,6 +171,7 @@ func (c *Controller) recordLocal(a localAudit) error {
 		return e
 	}
 	c.auditing.problem.Store(nil)
+	c.console.stored.Store(time.Now().UnixMilli())
 	if a.Risk == "high" && a.Result == "success" && a.Category != "login" {
 		ref := a.ID
 		if a.Request != "" {
@@ -352,13 +357,22 @@ func (c *Controller) trackProxy(r *http.Request, s session, path string, body []
 	a := newLocal(s, category, category+"."+op, path)
 	a.Group = r.URL.Query().Get("group")
 	a.Request = audit.Short(request, 128)
+	if value := r.Header.Get("X-HM-Receipt"); len(value) == 64 && strings.HasSuffix(path, "/apply") {
+		a.Receipt = value
+	}
 
 	if path == "/api/control" {
 		a.Action = op
 	}
 	a.Count = len(v.IDs)
 	start := time.Now()
+	tid := request
+	if tid == "" {
+		tid = a.ID
+	}
+	done := c.trackTask(consoleTask{Key: a.ID, ID: tid, At: a.At, Actor: a.Actor, Action: a.Action, Group: a.Group, Target: r.URL.Query().Get("node"), Result: "running"})
 	return func(w http.ResponseWriter, node string) {
+		defer done()
 		a.Node = node
 		code := statusOf(w)
 		a.Result = auditResult(code)

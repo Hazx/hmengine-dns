@@ -67,6 +67,7 @@ type Config struct {
 	MaxUpstream      int                 `yaml:"max_upstream_queries"`
 }
 type Backend struct {
+	workspace                   workCatalog
 	restores                    restoreStaging
 	auditBusy                   atomic.Int32
 	diagnosticBusy              atomic.Int32
@@ -332,6 +333,7 @@ func (b *Backend) Handler() http.Handler {
 		out["diagnostic_schema"] = 1
 		out["audit_schema"] = 1
 		out["backup_schema"] = 2
+		out["workspace_schema"] = 1
 		out["policy_schema"] = 1
 		out["policy_version"] = policyVersion
 		out["data_hash"] = b.Store.Digest(state)
@@ -390,6 +392,7 @@ func (b *Backend) Handler() http.Handler {
 		mux.HandleFunc("POST /api/views/"+op, wrap(b.viewsAPI))
 		mux.HandleFunc("POST /api/policies/"+op, wrap(b.policiesAPI))
 	}
+	mux.HandleFunc("POST /api/workspace", wrap(b.workspaceRead))
 	mux.HandleFunc("GET /api/state", wrap(func(w http.ResponseWriter, r *http.Request) {
 		state := *b.Store.State.Load()
 		state.BootstrapDNS = state.EffectiveBootstrap()

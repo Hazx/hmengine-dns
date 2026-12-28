@@ -197,6 +197,9 @@
 !view_plan.go
 !view_query.go
 !view_ranges.go
+!workspace.go
+!workspace_checks.go
+!workspace_test.go
 !zone_api.go
 !zone_api_test.go
 !zone_checks.go

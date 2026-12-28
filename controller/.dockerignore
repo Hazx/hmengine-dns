@@ -41,6 +41,11 @@
 !cache_window_test.go
 !config.example.yaml
 !config_test.go
+!console.go
+!console_health.go
+!console_report.go
+!console_tasks.go
+!console_test.go
 !dashboard.go
 !diagnostics.go
 !diagnostics_test.go
@@ -155,8 +160,12 @@
 !web/block-tools.js
 !web/blocks.css
 !web/blocks.js
+!web/collaboration.js
 !web/common.css
 !web/common.js
+!web/console.css
+!web/console.js
+!web/desk.js
 !web/diagnostic-report.js
 !web/diagnostics.css
 !web/diagnostics.js

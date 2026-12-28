@@ -9,7 +9,7 @@ function libraryRecentKey(type) {
 }
 function libraryRecentIDs(type) {
   try {
-    const ids = JSON.parse(localStorage.getItem(libraryRecentKey(type)));
+    const ids = JSON.parse(desk.prefs.getItem(libraryRecentKey(type)));
     if (Array.isArray(ids)) return [...new Set(ids.filter(id => typeof id === "string" && id))].slice(0, 5);
   } catch {}
   return [];
@@ -17,7 +17,7 @@ function libraryRecentIDs(type) {
 function rememberLibraryUse(type, id) {
   if (!user || !id || !type) return;
   const ids = [id, ...libraryRecentIDs(type).filter(saved => saved !== id)].slice(0, 5);
-  try { localStorage.setItem(libraryRecentKey(type), JSON.stringify(ids)); } catch {}
+  try { desk.prefs.setItem(libraryRecentKey(type), JSON.stringify(ids)); } catch {}
 }
 
 function linkedRecordValue(record, links) {
@@ -171,7 +171,7 @@ function libraryBrowser(host, {key, mode, columns, signal, fields, render, toolb
   }
   function changeSort(key) {
     list.sort = {key, direction:list.sort.key === key && list.sort.direction === "asc" ? "desc" : "asc"};
-    try { localStorage.setItem(prefix + "sort", JSON.stringify(list.sort)); } catch {}
+    try { desk.prefs.setItem(prefix + "sort", JSON.stringify(list.sort)); } catch {}
     load(true);
   }
   function search(text) {
@@ -255,6 +255,7 @@ async function libraryDetails(id, initial = "info", saved) {
   if (state?.revision !== revision || data.revision !== revision || $("dialog[open]")) return;
   const item = data.record;
   const dialog = commonWindow("常用记录详情", "library");
+    workspace.addLinks(dialog,"common_records",id);
   dialog.dataset.libraryId = item.id;
   const lifetime = libraryLifetime(dialog);
   const tabs = el("div", undefined, "record-tabs");

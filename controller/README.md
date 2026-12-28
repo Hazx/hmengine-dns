@@ -8,8 +8,8 @@
 
 # 组件版本
 
-- 本组件版本：`1.36-r0`
-- 默认镜像：`hazx/hmengine-dns:controller-1.36-r0`
+- 本组件版本：`1.37-r0`
+- 默认镜像：`hazx/hmengine-dns:controller-1.37-r0`
 
 - Go 语言基线：1.24
 - DNS 协议库：`github.com/miekg/dns v1.1.68`，用于解析诊断
@@ -32,7 +32,7 @@ docker run -d \
     -v /path/to/hmengine-dns/data-controller:/var/lib/hmengine-dns \
     --network host \
     --restart unless-stopped \
-    hazx/hmengine-dns:controller-1.36-r0
+    hazx/hmengine-dns:controller-1.37-r0
 ```
 
 默认通过 `http://服务器地址:8080` 登录。需要 HTTPS 时配置 `http.cert`、`http.key` 并挂载相应文件。
@@ -141,7 +141,7 @@ users: []
 ```shell
 docker run --rm \
     -e HM_DNS_PASSWORD=替换为至少12字符的密码 \
-    hazx/hmengine-dns:controller-1.36-r0 -hash-password
+    hazx/hmengine-dns:controller-1.37-r0 -hash-password
 ```
 
 将结果填入用户的 `password_hash`，不同时设置 `password_env`。登录使用 HttpOnly、SameSite=Strict 会话 Cookie，HTTPS 下增加 Secure。服务端检查角色，修改请求执行来源和内容类型检查。
@@ -200,6 +200,16 @@ docker run --rm \
 - 「域名屏蔽」支持精确域名、仅子域名（`*.example.com`）及本域与所有子域名（`**.example.com`）。精确例外只放行该名称，其他访问策略与 CNAME 目标仍单独检查。可用「匹配检查」按客户端 IP 核对本地规则。
 - 在「导入规则」选择 JSON、CSV、纯域名、Hosts 或 dnsmasq 文件，也可直接粘贴名单。默认保留同一视图、同一模式的本地设置。通过「更多 → 更新来源名单」比较完整名单，默认保留新版移除项。按批次撤销时，后续修改过的规则需要单独处理。
 - 规则到期由网关和后端自行判断。命中统计取自网关内存，重启后重新积累。屏蔽规则回收站默认保留 30 天，可单独设置 1 至 3650 天。
+
+## 跨栏目管理
+
+使用侧栏搜索或 `Ctrl + K`（macOS 为 `Command + K`）查找当前管理对象的记录、IP、网段和相关配置。进入详情后可查看关联信息。页面地址如 `#/records` 可收藏，链接只定位栏目。切换管理对象时请核对当前主节点，提交前以最新预览为准。
+
+在「工具」中查看同步情况、控制器状态，管理员可执行只读配置检查、导出检查结果及脱敏运维报告。检查结果按业务版本生成，规则覆盖和潜在循环等提示需要结合实际网络核对。检查文件可含内部配置名称，请妥善保管。诊断 ZIP 仅包含勾选的运行摘要。
+
+点击用户名查看账号和活动会话。管理员可以注销其他会话，账户和密码仍由控制器配置维护。页面更新时，按需选择在本标签页暂存普通字段，30 分钟内以原账号和管理对象打开相同表单，核对版本后恢复。文件、密码及特殊字段需另行处理。重置界面偏好不会清除登录记忆。
+
+管理操作返回不明确时，可在「任务」查看本控制器的近期操作并核对可用回执。未确认提交结果前不要重复执行。告警确认与静默按本控制器和当前告警周期生效，不影响采集、审计和真实状态。
 
 ## 节点管理
 
@@ -273,10 +283,10 @@ CSV、HTML 导出摘要，JSON 支持完整变更。脱敏导出会去除来源�
 
 ```shell
 bash build.sh
-bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:controller-1.36-r0
+bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:controller-1.37-r0
 ```
 
-支持 `--base-image`、`--image-path`、`--image-tag`、`--image`、`--output`、`--source-url`，以及对应的 `BASE_IMAGE`、`IMAGE_PATH`、`IMAGE_TAG`、`IMAGE_REF`、`OUTPUT_DIR`、`SOURCE_URL` 环境变量。默认镜像为 `hazx/hmengine-dns:controller-1.36-r0`，归档默认导出至本组件 `build.sh` 同级的 `output/`。Docker 上下文只使用本目录，其中排除 `output/`。
+支持 `--base-image`、`--image-path`、`--image-tag`、`--image`、`--output`、`--source-url`，以及对应的 `BASE_IMAGE`、`IMAGE_PATH`、`IMAGE_TAG`、`IMAGE_REF`、`OUTPUT_DIR`、`SOURCE_URL` 环境变量。默认镜像为 `hazx/hmengine-dns:controller-1.37-r0`，归档默认导出至本组件 `build.sh` 同级的 `output/`。Docker 上下文只使用本目录，其中排除 `output/`。
 
 构建阶段继承打包节点的大小写 HTTP 代理环境变量；基础镜像拉取由 Docker daemon/BuildKit 配置控制，构建代理不自动进入运行容器。
 
@@ -287,14 +297,14 @@ bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengi
 
 ```shell
 IMAGE_PATH=${IMAGE_PATH:-hazx/hmengine-dns}
-IMAGE_TAG=${IMAGE_TAG:-controller-1.36-r0}
+IMAGE_TAG=${IMAGE_TAG:-controller-1.37-r0}
 ```
 
 支持 `--image-path`、`--image-tag`，以及对应环境变量；也可使用 `--image` 或 `IMAGE_REF` 指定包含 tag 的完整镜像引用。命令行按出现顺序覆盖环境中的对应配置。
 
-tag 必须符合 `controller-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-controller-1.36-r0-<架构>.tar.gz`。
+tag 必须符合 `controller-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-controller-1.37-r0-<架构>.tar.gz`。
 
-默认版本保持 `1.36-r0`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-controller -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.36-r0"` 显式指定版本。
+默认版本保持 `1.37-r0`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-controller -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.37-r0"` 显式指定版本。
 
 ## 源码归档与构建清单
 
@@ -302,14 +312,14 @@ tag 必须符合 `controller-大版本号.小版本号-r修订版本号`。程�
 
 每次构建在输出目录生成以下配套文件。
 
-- `hmengine-dns-controller-1.36-r0-<架构>.tar.gz` 为 Docker 镜像，可交给 `docker load`。
-- `hmengine-dns-controller-1.36-r0-source-<SHA256>.tar.gz` 为组件源码，解压后可在该目录运行 `bash build.sh`。
-- `hmengine-dns-controller-1.36-r0-<架构>-build.json` 记录镜像 ID、源码信息、构建时间和两份归档的 SHA-256。重新构建相同 tag 会更新镜像归档和清单，可按 `source_digest` 区分源码。
+- `hmengine-dns-controller-1.37-r0-<架构>.tar.gz` 为 Docker 镜像，可交给 `docker load`。
+- `hmengine-dns-controller-1.37-r0-source-<SHA256>.tar.gz` 为组件源码，解压后可在该目录运行 `bash build.sh`。
+- `hmengine-dns-controller-1.37-r0-<架构>-build.json` 记录镜像 ID、源码信息、构建时间和两份归档的 SHA-256。重新构建相同 tag 会更新镜像归档和清单，可按 `source_digest` 区分源码。
 
 `SOURCE_URL` 默认留空，也可在构建时指定用户可访问的 HTTP(S) 源码地址，命令行参数优先。该地址可通过 `-source` 和公开的 `/api/about` 查询，请使用固定版本的地址，不含账号、密码、查询参数或片段。
 
 ```shell
-bash build.sh --source-url https://example.org/releases/controller-1.36-r0/source/
+bash build.sh --source-url https://example.org/releases/controller-1.37-r0/source/
 ```
 
 在官方仓库中构建时，脚本核对工作区、远端跟踪引用和快照内容。能确认提交且未指定地址时使用该提交的 GitHub 目录。独立目录或存在本地修改时仍可构建，无法确认的提交号留空。脚本不会上传文件。分发前请核对实际源码获取渠道及第三方材料，`source_digest` 仅校验本次生成的源码包。
@@ -343,7 +353,7 @@ bash build.sh
 # 离线查询
 
 ```shell
-docker run --rm hazx/hmengine-dns:controller-1.36-r0 -about
+docker run --rm hazx/hmengine-dns:controller-1.37-r0 -about
 ```
 
 用 `-version` 仅查看版本，`-build-info` 输出构建信息 JSON，`-license` 输出许可正文，`-notices` 输出第三方声明和许可材料，`-source` 查看源码获取方式。以上命令均支持双连字符，无需配置文件，不启动服务。
