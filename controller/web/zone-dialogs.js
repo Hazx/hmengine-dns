@@ -269,7 +269,7 @@ const zoneDialogs=(()=>{
           ]));
         }).catch(e=>{if(authority.isConnected)notice(e.message);});
         const actions=el("div",undefined,"dialog-actions");
-        actions.append(button("查看域名记录",()=>jumpRecords(z)));
+        actions.append(dnsDiagnostic.buttonTo(d,{name:z.name,view:z.view||undefined,type:"SOA"}),button("查看域名记录",()=>jumpRecords(z)));
         if(businessEditable())actions.append(button("编辑",()=>{d.close();editor(z);},"primary"));
         body.append(actions);
       }else if(index===1)records(body,z);

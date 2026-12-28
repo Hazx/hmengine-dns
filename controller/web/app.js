@@ -353,6 +353,7 @@ function badge(text, good) {
   );
 }
 function showLogin(message = "") {
+  dnsDiagnostic.clear();
   ++refreshSerial;
   pageController?.abort();
   disposeTrend();
@@ -545,6 +546,7 @@ function markUpdated() {
   $("#updated").title=page==="nodes"?"节点摘要获取时间，最近成功采样见节点详情":"";
 }
 function navigate(id) {
+  dnsDiagnostic.navigating(id);
   libraryNavigation(id);
   page = id;
   refresh().catch(err => notice(err.message));
@@ -670,12 +672,13 @@ function render() {
       nodePage();
       break;
     case "diagnose":
-      diagnose();
+      dnsDiagnostic.show();
       break;
     case "backup":
       backup();
       break;
   }
+  dnsDiagnostic.after();
   revealPageContent(skeleton);
 }
 function cacheWindowPresentation(window = summary.cache_window) {
@@ -981,45 +984,6 @@ function appendRecordMetadata(grid, record) {
   }
 }
 async function previewHASwitch(node){return nodeCommands.switchPreview(node);}
-function diagnose() {
-  const draft = diagnosisDraft;
-  diagnosisDraft = null;
-  const p = panel("解析诊断"),
-    f = el("form", undefined, "inline-form");
-  appendLibraryReturn(p);
-  f.append(
-    nodeSelect(draft?.node || ""),
-    field("域名", "name", draft?.name || ""),
-    field("记录类型", "type", draft?.type || "A"),
-    field("模拟客户端 IP / 可选", "source", draft?.source || ""),
-  );
-  const submit = el("button", "执行查询", "primary");
-  submit.type = "submit";
-  f.append(submit);
-  const out = el("pre", "输入查询条件，检查目标后端的解析结果。");
-  f.onsubmit = async (e) => {
-    e.preventDefault();
-    try {
-      const values = Object.fromEntries(new FormData(f));
-      const result = await api("/api/diagnose", {
-        method: "POST",
-        body: JSON.stringify(values),
-      });
-      const match = result.block
-        ? "命中域名屏蔽规则 " + result.block.name + " · 规则视图 " + (result.block.view || "所有视图")
-        : result.block_supported ? "未命中域名屏蔽规则" : "后端未提供屏蔽诊断信息";
-      const view = result.block_supported ? " · 查询视图 " + (result.view || "默认") : "";
-      out.textContent = match + view + "\n" + `耗时 ${result.elapsed_ms.toFixed(2)} ms · ${result.rcode}\n\n${result.response}`;
-    } catch (err) {
-      notice(err.message);
-    }
-  };
-  if (draft) p.append(el("p", "记录视图 · "+(draft.view||"默认")+
-    (draft.view&&!draft.source?"。未找到可命中的来源，请核对停用状态、优先级或来源限制。":"。实际视图由来源 IP 决定。"),"help"));
-  p.append(el("p","此处执行真实查询。模拟 IP 留空时使用后端看到的连接来源，离线核对请前往「解析视图 → 匹配预览」。","help"));
-  p.append(f, out);
-  $("#content").append(p);
-}
 async function audit() {
   const signal = pageController?.signal, account = user, pageSerial = refreshSerial;
   const picker = nodeSelect(auditNode, value => { auditNode = value; load(); });

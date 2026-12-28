@@ -67,6 +67,7 @@ type Config struct {
 	MaxUpstream      int                 `yaml:"max_upstream_queries"`
 }
 type Backend struct {
+	diagnosticBusy              atomic.Int32
 	publishMu                   sync.Mutex
 	maintenance                 atomic.Pointer[maintenance]
 	maintenanceError, loadError atomic.Value
@@ -314,6 +315,8 @@ func (b *Backend) Handler() http.Handler {
 		state, token, policy := b.Engine.GatewayPolicy(r.URL.Query().Get("blocks") == "2")
 		platform.JSON(w, 200, map[string]any{"cluster_id": b.Config.ClusterID, "revision": state.DNSRevision, "block_version": token, "policy": policy})
 	}))
+	mux.HandleFunc("GET /api/diagnostics", wrap(b.diagnosticViews))
+	mux.HandleFunc("POST /api/diagnostics", wrap(b.diagnostics))
 	mux.HandleFunc("GET /api/about", wrap(aboutHTTP))
 	mux.HandleFunc("GET /api/notices", wrap(noticesHTTP))
 	mux.HandleFunc("GET /api/status", wrap(func(w http.ResponseWriter, r *http.Request) {
@@ -322,6 +325,7 @@ func (b *Backend) Handler() http.Handler {
 		out := map[string]any{"name": b.Config.Name, "version": Version, "cluster_id": b.Config.ClusterID, "master": id, "master_api": api, "paused": b.paused.Load(), "storage_healthy": b.Store.Healthy.Load(), "revision": state.Revision, "dns_version": b.Engine.Version()}
 		out["mode"] = b.Config.Cluster.Mode
 		_, policyVersion, _ := b.Engine.AccessPolicy()
+		out["diagnostic_schema"] = 1
 		out["policy_schema"] = 1
 		out["policy_version"] = policyVersion
 		out["data_hash"] = b.Store.Digest(state)
@@ -735,6 +739,12 @@ func (b *Backend) resolveHTTP(w http.ResponseWriter, r *http.Request) {
 	var view, version string
 	var hit *model.BlockRule
 	if r.URL.Path == "/api/diagnose" {
+		if b.diagnosticBusy.Add(1) > 3 {
+			b.diagnosticBusy.Add(-1)
+			http.Error(w, "诊断并发已达上限", 429)
+			return
+		}
+		defer b.diagnosticBusy.Add(-1)
 		m, view, version, hit, _ = b.Engine.DiagnoseDetailed(r.Context(), q, source)
 	} else {
 		m, view, version, hit, _ = b.Engine.ResolveAccess(r.Context(), q, source, &receipt)

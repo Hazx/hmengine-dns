@@ -275,7 +275,7 @@ const viewTools=(()=>{
           ["负责人",v.owner],["项目",v.project],["备注",v.remark,true]
         ],[["操作员",v.created_by],["创建时间",recordTime(v.created_at)],["修改时间",recordTime(v.updated_at)]]));
         const actions=el("div",undefined,"dialog-actions");
-        actions.append(button("视图对比",()=>compare()));
+        actions.append(dnsDiagnostic.buttonTo(d,{view:v.name,mode:"preview"}),button("视图对比",()=>compare()));
         if(businessEditable()&&!system)actions.append(button("迁移关联",()=>viewPage.migrate(v)),button("编辑",()=>{d.close();viewPage.editor(v);},"primary"));
         body.append(actions);
       }else if(i===1)networks(body,v).catch(error);

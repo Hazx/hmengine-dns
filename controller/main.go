@@ -25,7 +25,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/miekg/dns"
 	"golang.org/x/crypto/bcrypt"
 	"hmengine-dns/controller/internal/model"
 	"hmengine-dns/controller/internal/platform"
@@ -88,14 +87,15 @@ type Sample struct {
 	ErrorRate        float64 `json:"error_rate"`
 }
 type session struct {
-	User    string
-	Role    string
-	Expires time.Time
+	DiagnosticSession string
+	User              string
+	Role              string
+	Expires           time.Time
 }
 
 func (s session) status() map[string]any {
 	return map[string]any{
-		"name": s.User, "role": s.Role, "idle_remaining_ms": max(0, time.Until(s.Expires).Milliseconds()),
+		"diagnostic_session": s.DiagnosticSession, "name": s.User, "role": s.Role, "idle_remaining_ms": max(0, time.Until(s.Expires).Milliseconds()),
 	}
 }
 
@@ -104,6 +104,7 @@ type attempt struct {
 	Start time.Time
 }
 type Controller struct {
+	diagnosticBusy     atomic.Int32
 	nodeOps            nodeManager
 	journal            *eventJournal
 	rollups            map[string][]*minuteStats
@@ -322,7 +323,9 @@ func (c *Controller) Handler() http.Handler {
 	mux.HandleFunc("POST /api/blocks/import/preview", c.auth("write", c.previewRecordImport))
 	mux.HandleFunc("POST /api/common_records/import/preview", c.auth("write", c.previewRecordImport))
 	mux.HandleFunc("POST /api/records/import/preview", c.auth("write", c.previewRecordImport))
-	mux.HandleFunc("POST /api/diagnose", c.auth("read", c.diagnose))
+	mux.HandleFunc("POST /api/diagnose", c.auth("read", c.diagnostics))
+	mux.HandleFunc("POST /api/diagnostics", c.auth("read", c.diagnostics))
+	mux.HandleFunc("GET /api/diagnostics/views", c.auth("read", c.diagnosticViews))
 	mux.HandleFunc("GET /api/about", aboutHTTP)
 	mux.HandleFunc("GET /api/notices", noticesHTTP)
 	registerWeb(mux)
@@ -450,7 +453,7 @@ func (c *Controller) login(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "会话数量已达上限", 503)
 				return
 			}
-			s := session{User: u.Name, Role: u.Role, Expires: now.Add(c.sessionIdleTimeout)}
+			s := session{DiagnosticSession: operationID(), User: u.Name, Role: u.Role, Expires: now.Add(c.sessionIdleTimeout)}
 			c.sessions[token] = s
 			c.mu.Unlock()
 			c.setSessionCookie(w, r, token)
@@ -735,67 +738,6 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 	}
 	w.WriteHeader(code)
 	_, _ = w.Write(raw)
-}
-func (c *Controller) diagnose(w http.ResponseWriter, r *http.Request, s session) {
-	var v struct {
-		Node   string `json:"node"`
-		Name   string `json:"name"`
-		Type   string `json:"type"`
-		Source string `json:"source"`
-	}
-	if e := platform.Decode(w, r, &v); e != nil {
-		platform.Error(w, 400, e)
-		return
-	}
-	node, ok := c.node(v.Node)
-	if !ok || !c.isBackend(v.Node) {
-		http.Error(w, "请选择后端节点", 400)
-		return
-	}
-	typ := dns.StringToType[strings.ToUpper(v.Type)]
-	if typ == 0 || !model.ValidName(model.Name(v.Name)) {
-		http.Error(w, "域名或类型无效", 400)
-		return
-	}
-	q := new(dns.Msg)
-	name := model.Name(v.Name)
-	if ascii, err := model.BlockName(v.Name); err == nil {
-		name = ascii
-	}
-	q.SetQuestion(name, typ)
-	q.SetEdns0(1232, true)
-	raw, _ := q.Pack()
-	headers := map[string]string{"Content-Type": "application/dns-message"}
-	if v.Source != "" {
-		headers["X-DNS-Client-IP"] = v.Source
-	}
-	start := time.Now()
-	code, raw, e := c.call(r.Context(), node, "POST", "/api/diagnose?details=1", raw, headers)
-	if e != nil || code != 200 {
-		if e == nil {
-			e = fmt.Errorf("后端 HTTP %d", code)
-		}
-		platform.Error(w, 502, e)
-		return
-	}
-	var detail struct {
-		Wire  []byte
-		View  string
-		Block *struct {
-			Name string `json:"name"`
-			View string `json:"view,omitempty"`
-		}
-	}
-	// 旧后端直接返回 DNS 报文。
-	if json.Unmarshal(raw, &detail) == nil && len(detail.Wire) > 0 {
-		raw = detail.Wire
-	}
-	m := new(dns.Msg)
-	if e = m.Unpack(raw); e != nil {
-		platform.Error(w, 502, e)
-		return
-	}
-	platform.JSON(w, 200, map[string]any{"elapsed_ms": float64(time.Since(start).Microseconds()) / 1000, "response": m.String(), "rcode": dns.RcodeToString[m.Rcode], "authoritative": m.Authoritative, "block": detail.Block, "view": detail.View, "block_supported": len(detail.Wire) > 0})
 }
 func (c *Controller) CollectOnce(ctx context.Context) {
 	c.collectControllerResources()

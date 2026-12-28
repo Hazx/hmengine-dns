@@ -144,7 +144,7 @@ const nodeTools=(()=>{
       else update();
       const nav=el("div",undefined,"nm-toolbar nm-node-jumps");
       function jump(to){
-        if(to==="diagnose")diagnosisDraft={node:name};
+        if(to==="diagnose")diagnosisDraft={node:name,mode:backend?"query":"gateway"};
         if(to==="audit"&&backend)auditNode=name;
         if(to==="policies"){
           const groups=managementGroups.filter(g=>backend?g.members.includes(name):nodeInfo(name,false).peers.some(x=>x.cluster_id===g.cluster_id&&g.members.includes(x.name)));
@@ -156,7 +156,7 @@ const nodeTools=(()=>{
       if(key==="basic"){
         if(backend&&control()){const b=button("维护模式",()=>nodeCommands.maintenance([name]));b.disabled=nodeInfo(name,true).unsafe||!!nodeReport?.running;nav.append(b);}
         if(backend)nav.append(nodeLink("解析诊断",()=>jump("diagnose")),nodeLink("操作审计",()=>jump("audit")));
-        else nav.append(nodeLink("操作审计",()=>nodeCommands.history(name)));
+        else nav.append(nodeLink("解析诊断",()=>jump("diagnose")),nodeLink("操作审计",()=>nodeCommands.history(name)));
         nav.append(nodeLink("运行总览",()=>jump("overview")),nodeLink("访问策略",()=>jump("policies")));
       }else if(key==="cache")nav.append(button("查看缓存",()=>nodeCache.open(name)));
       body.append(nav);

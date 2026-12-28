@@ -89,7 +89,7 @@ const nodeCommands=(()=>{
     if(["running","unknown","timeout"].includes(row.result))notice("尚未取得最终回执，请核对节点状态及原操作 ID");
   }
   function checkButton(x,draw){
-    return ["running","timeout","unknown"].includes(x.result)&&control()&&(editable()||x.actor===user.name)?nodeLink("核对结果",()=>receipt(x,draw)):"—";
+    return x.action!=="diagnose"&&["running","timeout","unknown"].includes(x.result)&&control()&&(editable()||x.actor===user.name)?nodeLink("核对结果",()=>receipt(x,draw)):"—";
   }
   function results(){
     const host=$("#node-results"),rep=nodeReport;if(!host||!rep||rep.owner!==user)return;

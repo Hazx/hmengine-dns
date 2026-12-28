@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/miekg/dns"
+	"hmengine-dns/backend/internal/diagnostic"
 	"hmengine-dns/backend/internal/model"
 )
 
@@ -170,6 +171,10 @@ func TestForwardTruncationFallsBackTCP(t *testing.T) {
 	r, _, err := engine(t, s).Resolve(context.Background(), question("remote.example.", dns.TypeA), netip.MustParseAddr("127.0.0.1"))
 	if err != nil || len(r.Answer) != 1 {
 		t.Fatalf("%v %s", err, r)
+	}
+	rows, err := engine(t, s).Diagnostics(context.Background(), diagnostic.Request{Mode: "query", Items: []diagnostic.Question{traceItem(t, "remote.example.", dns.TypeA)}}, netip.MustParseAddr("127.0.0.1"))
+	if err != nil || !rows[0].Attempts.([]routingAttempt)[0].TCPRetry {
+		t.Fatal(rows, err)
 	}
 }
 func TestNegativeTTLAndAging(t *testing.T) {

@@ -272,6 +272,7 @@ const routingConfig = (() => {
     if (hasBackup) timing.push(["首选阶段超时",g.primary_timeout || "2s"],["备用单次超时",g.fallback_server_timeout || "300ms"]);
     body.append(detailFacts(facts,timing));
     const actions = el("div",undefined,"dialog-actions");
+    actions.append(dnsDiagnostic.buttonTo(dialog,{group:g.name}));
     const refs = references(g);
     if (refs.length) actions.append(button("转发规则 "+refs.length,() => {
       dialog.close();
@@ -717,7 +718,7 @@ const routingConfig = (() => {
       ["上游组",group],["状态",status(f.disabled)],["备注",f.remark,true]],
       [["操作员",f.created_by,true],["创建时间",recordTime(f.created_at)],["修改时间",recordTime(f.updated_at)]]));
     const actions = el("div",undefined,"dialog-actions");
-    actions.append(button("匹配预览",()=>{dialog.close();showMatch(null,f.suffix==="."?"":f.suffix);}),
+    actions.append(dnsDiagnostic.buttonTo(dialog,{name:f.suffix,view:f.view||undefined,group:f.group}),button("匹配预览",()=>{dialog.close();showMatch(null,f.suffix==="."?"":f.suffix);}),
       button("变更历史",()=>{dialog.close();return routingHistory("forward",index);}));
     if (businessEditable()) actions.append(button("编辑",()=>{dialog.close();editForward(index);},"primary"));
     dialog.append(body,actions);
@@ -991,6 +992,13 @@ const routingConfig = (() => {
     }
     if (tab==="groups") showGroups(container,signal,focus);
     if (tab==="forwards") showForwards(container,signal,focus);
+    if(focus?.diagnosis){
+      const f=focus.diagnosis;
+      const idx=f.id?state.forwards?.findIndex(v=>v.id===f.id):state.groups?.findIndex(v=>v.name===f.label);
+      if(!(idx>=0))notice("配置已变化，未找到关联项");
+      else if(f.id)forwardDetails(state.forwards[idx],idx);
+      else groupDetails(idx);
+    }
     if (tab==="bootstrap") showBootstrap(container);
   };
 })();

@@ -75,6 +75,7 @@ type health struct {
 	BlockPending          bool `json:"block_pending,omitempty"`
 }
 type Gateway struct {
+	diagnosticBusy  atomic.Int32
 	cacheAdmin      cacheManager
 	policyStats     accessStats
 	policyLoads     singleflight.Group
@@ -649,12 +650,14 @@ func (g *Gateway) forwardSnapshot() map[string]any {
 func (g *Gateway) Handler() http.Handler {
 	mux := http.NewServeMux()
 	wrap := platform.NewAuth(g.Config.InternalPassword, g.Config.HTTP.AllowedCIDRs).Wrap
+	mux.HandleFunc("POST /api/diagnostics", wrap(g.diagnostics))
 	mux.HandleFunc("GET /api/about", wrap(aboutHTTP))
 	mux.HandleFunc("GET /api/notices", wrap(noticesHTTP))
 	mux.HandleFunc("GET /api/status", wrap(func(w http.ResponseWriter, r *http.Request) {
 		status := g.Cache.stats()
 		status["name"] = g.Config.Name
 		status["version"] = Version
+		status["diagnostic_schema"] = 1
 		status["policy_schema"] = 1
 		status["node_schema"] = 1
 		status["build_id"] = platform.ProgramDigest()

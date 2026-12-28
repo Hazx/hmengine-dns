@@ -23,6 +23,7 @@ import (
 
 // 只记录这次请求使用的目标地址，不保存连接、请求或 DNS 报文。
 type upstreamPeer struct {
+	TCPRetry     bool  `json:"tcp_retry,omitempty"`
 	TLSExpiresAt int64 `json:"tls_expires_at,omitempty"`
 	networkTimes
 	IP       string `json:"ip,omitempty"`

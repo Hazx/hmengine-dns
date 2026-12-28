@@ -26,11 +26,13 @@ import (
 )
 
 type entry struct {
+	row          int
 	rr           dns.RR
 	expires      int64
 	forceResolve bool
 }
 type Index struct {
+	inactive      map[string][]int
 	nodeSnapshot  map[string]any
 	access        *model.AccessIndex
 	snapshot      model.AccessSnapshot
@@ -104,8 +106,15 @@ func (e *Engine) Set(s model.State) {
 	previous := e.index.Load()
 	e.buildRouting(idx, previous)
 	now := asOf.Unix()
-	for _, r := range s.Records {
+	for row, r := range s.Records {
 		if r.Disabled || (r.ExpiresAt > 0 && r.ExpiresAt <= now) {
+			// 诊断按名称解释跳过的配置，不能将其加入业务查询索引。
+			if idx.inactive == nil {
+				idx.inactive = map[string][]int{}
+			}
+			if len(idx.inactive[r.Name]) < 8 {
+				idx.inactive[r.Name] = append(idx.inactive[r.Name], row)
+			}
 			continue
 		}
 		rr, err := model.RR(r)
@@ -113,7 +122,7 @@ func (e *Engine) Set(s model.State) {
 			continue
 		}
 		key := r.View + "/" + r.Name
-		idx.records[key] = append(idx.records[key], entry{rr: rr, expires: r.ExpiresAt, forceResolve: r.ForceResolve})
+		idx.records[key] = append(idx.records[key], entry{row: row, rr: rr, expires: r.ExpiresAt, forceResolve: r.ForceResolve})
 		for n := r.Name; ; {
 			idx.names[r.View+"/"+n] = true
 			if n == "." {
@@ -283,6 +292,7 @@ func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string,
 		if p := i.access.Domain(name, view, typ, now); p != nil {
 			effect := p.Effect(typ)
 			if trace != nil {
+				trace.detail.Link("policies", p.ID, p.Label())
 				trace.Policy = p.Label() + " · " + effect
 				trace.step("访问策略 %s · %s", p.Label(), effect)
 			}
@@ -313,6 +323,9 @@ func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string,
 		entries, exists := i.lookup(view, name)
 		if trace != nil {
 			if zone != "" {
+				if trace.detail != nil {
+					trace.detail.Link("zones", model.ZoneKey(*authority), zone)
+				}
 				trace.Zone = zone
 				trace.step("权威区域 %s", zone)
 			}
@@ -332,7 +345,13 @@ func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string,
 				if depth == 0 {
 					trace.Origin = origin
 				}
+				if trace.detail != nil && owner == name {
+					origin += " · 精确匹配"
+				}
 				trace.step("%s · %s", name, origin)
+			} else if trace.detail != nil {
+				trace.step("%s 未命中本地记录", name)
+				trace.explainMissing(i, name, view, now)
 			}
 		}
 		found := false
@@ -340,7 +359,17 @@ func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string,
 		next := ""
 		for _, x := range entries {
 			if x.expires > 0 && x.expires <= now {
+				if trace != nil {
+					trace.step("%s 临时记录已到期", name)
+				}
 				continue
+			}
+			if trace != nil && trace.detail != nil && x.row < len(i.State.Records) {
+				rec := i.State.Records[x.row]
+				trace.detail.Link("records", rec.ID, rec.Name+" "+rec.Type)
+				if rec.CommonRecordID != "" {
+					trace.detail.Link("common_records", rec.CommonRecordID, "关联常用记录")
+				}
 			}
 			forceResolve = forceResolve || x.forceResolve
 			rr := dns.Copy(x.rr)
@@ -349,6 +378,9 @@ func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string,
 				left := uint32(x.expires - now)
 				if rr.Header().Ttl > left {
 					rr.Header().Ttl = left
+					if trace != nil {
+						trace.step("临时记录剩余有效期限制 TTL 为 %d 秒", left)
+					}
 				}
 			}
 			if rr.Header().Rrtype == typ || typ == dns.TypeANY {
@@ -358,6 +390,9 @@ func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string,
 				m.Answer = append(m.Answer, c)
 				next = c.Target
 			}
+		}
+		if trace != nil && trace.detail != nil && !found && next == "" && len(entries) > 0 {
+			trace.step("当前记录集没有 %s 类型的有效记录", dns.TypeToString[typ])
 		}
 		if trace != nil && forceResolve {
 			trace.Force = true
@@ -378,6 +413,14 @@ func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string,
 		if next != "" {
 			if trace != nil {
 				trace.step("本地 CNAME %s → %s", name, next)
+				if trace.detail != nil {
+					for _, seen := range m.Answer {
+						if strings.EqualFold(seen.Header().Name, next) {
+							trace.step("CNAME 目标重复 · %s", next)
+							break
+						}
+					}
+				}
 			}
 			// 保留 CNAME 供外层统一判定，禁止继续查询被屏蔽的目标。
 			if i.Blocks.Match(next, view) != nil {
@@ -389,6 +432,13 @@ func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string,
 		if zone != "" {
 			if trace != nil {
 				trace.step("命中权威区域 %s，不转发", zone)
+				if trace.detail != nil && !(name == zone && typ == dns.TypeSOA) {
+					if exists {
+						trace.step("名称存在，指定类型无数据")
+					} else {
+						trace.step("权威区域内名称不存在")
+					}
+				}
 			}
 			if name == zone && typ == dns.TypeSOA {
 				m.Answer = append(m.Answer, authority.Authority(i.State.DNSRevision))
@@ -417,6 +467,23 @@ func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string,
 				trace.Result = "转发至上游组 " + group
 			} else {
 				trace.forward(i, name, view)
+			}
+			if trace.detail != nil {
+				trace.detail.Group = trace.Group
+				trace.detail.Link("routing", "", trace.Group)
+				trace.detail.LocalAnswers = len(m.Answer)
+			}
+			if trace.live {
+				up := q.Copy()
+				if name != original {
+					up.Question[0].Name = name
+				}
+				r, err := e.traceUpstream(ctx, i, up, trace)
+				if err != nil || name == original {
+					return r, err
+				}
+				m.Answer = append(m.Answer, r.Answer...)
+				m.Ns, m.Extra, m.Rcode = r.Ns, r.Extra, r.Rcode
 			}
 			return m, nil
 		}
@@ -689,6 +756,7 @@ func (e *Engine) exchange(ctx context.Context, raw string, q *dns.Msg, boot *boo
 			return nil, err
 		}
 		if r.Truncated && network == "udp" {
+			peer.TCPRetry = true
 			client.Net = "tcp"
 			r, err = exchangeDNS(ctx, client, q, u.Host, peer)
 			if err != nil {

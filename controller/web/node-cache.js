@@ -26,7 +26,7 @@ const nodeCache=(()=>{
   function clear(names,initial={}){
     const d=recordModal("清理网关缓存"),box=el("div",undefined,"form-grid nm-cache-form");
     const mode=recordSelect("清理范围","scope",[["filter","按条件清理"],["expired","所有过期缓存"],["all","全部缓存"]]);
-    const advanced=el("div",undefined,"form-grid full"),exact=field("精确域名","name"),zone=field("域名区域（含子域名）","zone");
+    const advanced=el("div",undefined,"form-grid full"),exact=field("精确域名","name",initial.name||""),zone=field("域名区域（含子域名）","zone");
     advanced.append(exact,zone);
     const read=filters(advanced,initial,names.flatMap(x=>nodeInfo(x,false).peers.map(p=>p.name)));
     mode.onchange=()=>{advanced.hidden=$("select",mode).value!=="filter";};
@@ -43,26 +43,27 @@ const nodeCache=(()=>{
     },"primary"));
     d.append(el("p","目标网关 · "+names.join("、"),"help"),box,el("p","多项条件同时生效。已过期条目仍可用于故障缓存，清理后无法恢复。","zone-warning"),footer);
   }
-  function open(name){
+  function open(name,initial={}){
     const dialog=recordModal(name+" · 缓存管理"),host=el("div",undefined,"nm-cache");
     const prefix="hmengine-dns.node-cache.";
     const list={key:"node-cache",prefix,page:1,size:readRecordPageSize(prefix)},pager=recordPager(()=>load(),list);
     const cards=el("div",undefined,"nm-cache-cards"),bar=el("div",undefined,"nm-toolbar"),advanced=el("details"),grid=el("div",undefined,"form-grid nm-cache-form"),area=el("div",undefined,"nm-data");
     advanced.append(el("summary","筛选条件"),grid);
     pager.element.setAttribute("aria-label","缓存分页");
-    const info=nodeInfo(name,false),read=filters(grid,{},info.peers.map(x=>x.name));
+    const info=nodeInfo(name,false),read=filters(grid,initial,info.peers.map(x=>x.name));
     let revision=0,delay;
     const restart=()=>{list.page=1;clearTimeout(delay);delay=setTimeout(load,310);};
     const search=searchBox("搜索域名、应答地址或来源 IP","",restart);
+    if(initial.name){advanced.open=true;const exact=field("精确域名","name",initial.name);grid.prepend(exact);}
     grid.oninput=restart;
     bar.append(search,button("刷新缓存列表",load));
-    if(control())bar.append(button("清理缓存",()=>clear([name],read())));
+    if(control())bar.append(button("清理缓存",()=>clear([name],{...read(),name:$("input[name=name]",grid)?.value.trim()||""})));
     const note=el("p",undefined,"help");host.append(cards,bar,advanced,note,area,pager.element);dialog.append(host);
     dialog.addEventListener("close",()=>{revision++;clearTimeout(delay);},{once:true});
     async function load(){
       if(!host.isConnected)return;
       const seq=++revision;
-      const f={...read(),search:$("input",search).value.trim()};
+      const f={...read(),name:$("input[name=name]",grid)?.value.trim()||"",search:$("input",search).value.trim()};
       try{
         const result=await nodeOp("cache",{node:name,filter:f,page:list.page,size:list.size});
         if(!host.isConnected||seq!==revision)return;

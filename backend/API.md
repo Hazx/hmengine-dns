@@ -346,3 +346,13 @@ UDP、TCP 上游使用 IP 和端口。DoT 支持域名或 IP，须指定端口�
 `import` | `import` 为 `hmengine-dns-common-records/1` 文件对象。按 ID 覆盖，无 ID 新增，重复 ID 拒绝
 
 仅变更管理信息、解除关联或合并等价解析值时保持解析版本。更改解析值时统一展开到当前关联域名并重新校验，保留域名各自的 TTL、视图、到期时间和强制解析设置。
+
+## 解析诊断
+
+`GET /api/status` 的 `diagnostic_schema` 为 `1` 时，控制器可用以下内部签名接口。原 `POST /api/diagnose` 继续提供 DNS 报文兼容接口。
+
+- `GET /api/diagnostics` 返回 `views`，每项包含视图名称 `name` 及可用时的有效来源示例 `sample`。空名称为默认视图。
+- `POST /api/diagnostics` 接收 JSON，`mode=query` 只接受单个实际查询，`mode=preview` 接受 1 至 100 个推演项。`items` 每项必填 Base64 编码的单问题 DNS 查询 `wire`，可填 `source` 指定来源。仅推演可用 `view` 显式选择视图并跳过来源检查，空串表示默认，不能同时指定来源。未提供两者时按连接来源检查。
+- 按请求顺序返回数组。`source`、`view`、`origin`、`steps` 和 `links` 说明解析过程和管理对象，`wire` 为实际或本地推演生成的 DNS 响应。`duration_us` 记录单项处理微秒数。`revision`、`version`、`policy_version`、`block_version` 来自该批次读取的内存快照。`block` 包含命中的屏蔽规则，`reason` 为失败原因。
+- `group` 标识需要访问的上游组。推演在转发前结束，不生成上游应答。真实查询的 `attempts` 逐项说明目标、层级、分段耗时、响应码及失败原因，`tcp_retry` 表示收到截断 UDP 应答后转用 TCP。
+- 每个节点的诊断请求并发上限为 3，包含旧接口。超额返回 429。暂停或存储异常时拒绝真实查询。推演仍可查看已加载的配置。

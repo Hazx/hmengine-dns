@@ -36,8 +36,10 @@
 !common_recycle_test.go
 !config.example.yaml
 !config_test.go
+!diagnostics.go
 !go.mod
 !go.sum
+!internal/diagnostic/diagnostic.go
 !internal/model/access.go
 !internal/model/access_state.go
 !internal/model/block_index.go
@@ -72,6 +74,8 @@
 !internal/resolver/bootstrap.go
 !internal/resolver/bootstrap_test.go
 !internal/resolver/common_test.go
+!internal/resolver/diagnostic.go
+!internal/resolver/diagnostic_test.go
 !internal/resolver/http_protocol_test.go
 !internal/resolver/latency_paths_test.go
 !internal/resolver/library_insights.go

@@ -30,6 +30,8 @@
 !config.example.yaml
 !config_test.go
 !dashboard.go
+!diagnostics.go
+!diagnostics_test.go
 !events.go
 !events_test.go
 !forward_alerts.go
@@ -38,6 +40,7 @@
 !go.sum
 !history.go
 !history_test.go
+!internal/diagnostic/diagnostic.go
 !internal/model/access.go
 !internal/model/access_state.go
 !internal/model/block_import.go
@@ -135,6 +138,9 @@
 !web/blocks.js
 !web/common.css
 !web/common.js
+!web/diagnostic-report.js
+!web/diagnostics.css
+!web/diagnostics.js
 !web/events.js
 !web/forms.js
 !web/index.html

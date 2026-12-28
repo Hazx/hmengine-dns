@@ -614,6 +614,7 @@ function upstreamTestResult(result) {
     name.append(el("span", String(i+1) + " · " + upstreamLabels[tier], "badge " + tier),
       el("strong", address));
     const facts = [["目标 IP", attempt.ip], ["耗时", upstreamMS(attempt.duration_us)]];
+    if (attempt.tcp_retry) facts.push(["UDP 截断","已改用 TCP 重试"]);
     if (attempt.bootstrap_us) facts.push(["引导解析",upstreamMS(attempt.bootstrap_us)]);
     if (!/^udp:/i.test(address) || attempt.connect_us) facts.push(["连接", reused ? "复用连接" : upstreamMS(attempt.connect_us)]);
     if (/^(https|tls):/i.test(address)) {

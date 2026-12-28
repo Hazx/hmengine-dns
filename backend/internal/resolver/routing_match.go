@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/miekg/dns"
+	"hmengine-dns/backend/internal/diagnostic"
 	"hmengine-dns/backend/internal/model"
 )
 
@@ -59,6 +60,8 @@ type routeCandidate struct {
 	Selected bool   `json:"selected"`
 }
 type routeMatch struct {
+	detail     *diagnostic.Result
+	live       bool
 	Access     model.AccessMark `json:"access"`
 	TTL        *uint32          `json:"ttl,omitempty"`
 	Answers    []string         `json:"answers,omitempty"`
@@ -83,15 +86,25 @@ func (trace *routeMatch) step(format string, args ...any) {
 func (trace *routeMatch) forward(i *Index, name, view string) {
 	match := model.MatchForward(i.State.Forwards, name, view)
 	trace.Group = "default"
-	for n, f := range i.State.Forwards {
-		if f.Disabled || f.View != "" && f.View != view || !model.Under(name, f.Suffix) {
-			continue
+	if trace.detail == nil {
+		for n, f := range i.State.Forwards {
+			if f.Disabled || f.View != "" && f.View != view || !model.Under(name, f.Suffix) {
+				continue
+			}
+			trace.Candidates = append(trace.Candidates, routeCandidate{f.Suffix, f.View, f.Group, n == match})
 		}
-		trace.Candidates = append(trace.Candidates, routeCandidate{f.Suffix, f.View, f.Group, n == match})
 	}
 	if match >= 0 {
 		rule := i.State.Forwards[match]
 		trace.Group = rule.Group
+		if trace.detail != nil {
+			if rule.ID == "" {
+				state := i.State
+				state.RoutingIDs()
+				rule.ID = state.Forwards[match].ID
+			}
+			trace.detail.Link("routing", rule.ID, rule.Suffix)
+		}
 		trace.step("命中条件转发 %s · %s", rule.Suffix, rule.Group)
 	} else {
 		trace.step("未命中条件转发，使用默认上游组")

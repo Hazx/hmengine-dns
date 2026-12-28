@@ -56,7 +56,7 @@ async function copyNodeField(value) {
 const backendColumns=[["name","节点"],["version","版本"],["mode","运行模式"],["role","角色"],["state","状态"],["revision","数据版本"],["sync","同步状态"],["last","最后同步"],["actions","操作"]];
 const gatewayColumns=[["name","节点"],["version","版本"],["state","状态"],["links","后端连接"],["rules","规则同步"],["memory","缓存用量"],["entries","缓存条数"],["evictions","淘汰次数"],["actions","操作"]];
 let nodeLists={},nodeAccount,nodeFaults=false,nodeGrids=[],nodeReport;
-const nodeActionNames={refresh:"重载",pause:"暂停",resume:"恢复",maintenance:"维护模式",clear:"清理缓存",switch:"主备切换"};
+const nodeActionNames={diagnose:"解析诊断",refresh:"重载",pause:"暂停",resume:"恢复",maintenance:"维护模式",clear:"清理缓存",switch:"主备切换"};
 const nodeResults={running:"执行中",success:"成功",failed:"失败",skipped:"未执行",timeout:"超时",unknown:"结果不确定",pending:"等待执行"};
 const nodeOp=(op,data={})=>api("/api/node-ops",{method:"POST",body:JSON.stringify({op,...data})});
 const nodeFlag=(text,color)=>el("span",text,"badge node-"+color);

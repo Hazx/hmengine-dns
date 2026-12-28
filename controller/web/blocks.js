@@ -966,7 +966,7 @@ function blockDetails(id,tab="facts") {
         data=result;
       }
       if (section==="facts") {
-        body.append(blockFacts(data.rule));
+        body.append(blockFacts(data.rule),dnsDiagnostic.buttonTo(dialog,{name:data.rule.name,view:data.rule.view||undefined}));
         if (businessEditable()) {
           const actions=el("div",undefined,"dialog-actions");
           actions.append(button("编辑",()=>{dialog.close();blockEditor(data.rule);},"primary"));

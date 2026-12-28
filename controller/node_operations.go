@@ -337,7 +337,7 @@ func (c *Controller) checkOperation(ctx context.Context, id string, user session
 	if running {
 		return row, nil
 	}
-	if row.Result != "unknown" && row.Result != "timeout" && row.Result != "running" {
+	if row.Action == "diagnose" || row.Result != "unknown" && row.Result != "timeout" && row.Result != "running" {
 		return row, nil
 	}
 	n, ok := c.node(row.Name)

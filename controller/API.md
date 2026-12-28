@@ -175,6 +175,33 @@
 
 导出文件包含 `format`（`hmengine-dns-blocks/2`）与 `blocks`，显式保存启停状态。网页可读取版本 1 和 2，在本地解析文件后将条目发送给预览接口。`POST /api/blocks/import/preview` 保留旧版文件预览。
 
+## 解析诊断
+
+登录用户均可执行诊断。目标必须是当前控制器已纳管的对应组件。指定上游组或地址的手动测试在「上游与转发」单独授权。
+
+`GET /api/diagnostics/views?node=backend-1` 返回启用视图以及后端可确定的有效来源示例。`POST /api/diagnostics` 接收以下 JSON。
+
+```json
+{
+  "mode": "preview",
+  "nodes": ["backend-1"],
+  "names": ["app.example.com"],
+  "types": ["A", "AAAA"],
+  "sources": ["192.0.2.20"],
+  "rd": true,
+  "edns": true,
+  "size": 1232,
+  "do": true
+}
+```
+
+- `query` 为后端真实查询，`gateway` 为网关只读检查，`preview` 为后端离线推演。每次 1 至 8 个同类节点，单个域名和来源，可选择一种类型或联合 A 与 AAAA。推演可使用多个域名、来源或 `views` 数组，全部节点的组合数总计不超过 100。`sources` 和 `views` 互斥。两者省略时按目标节点看到的连接 IP 处理。`views` 中空串表示默认视图，指定视图不验证客户端访问权限。
+- 域名按 IDNA 规范化，允许 SRV 标签。PTR 可填 IPv4 或 IPv6。根域使用 `.`。`rd` 请求递归，`edns` 启用扩展，`size` 为 512 至 4096 字节，`do` 需开启 EDNS，仅表示请求 DNSSEC 信息。
+- 返回 `time` 和 `rows`。按节点、名称、类型、来源或视图的顺序展开。每行含 `node`、`name`、`type`、`source`、`view`、`rcode`、`origin`、`steps`、`links`，以及适用的 `records`、`response`、`attempts`、`gateway` 和版本。`elapsed_ms` 为控制器诊断调用往返时间，批量推演按每节点整批计时。`duration_us` 为节点单项处理时间。`ttl` 是应答记录中最短 TTL，`negative_ttl` 是负应答 SOA 的有效 TTL。网关剩余 TTL 另见 `gateway.remaining`。
+- 节点失败保留其他结果。`reason` 说明原因，`skipped` 表示未执行，`legacy` 表示旧接口。旧版后端仅在明确选择真实查询时调用。离线推演和网关检查不回退至实际 DNS 查询。
+- 真实查询写入本控制器节点操作历史，仅记录操作者、时间、节点、查询类型、耗时及结果。当前标签页保留本次登录的最近 20 次诊断，超长结果刷新后仅保留条件。退出登录清除。完整报告包含原始信息，选择脱敏导出可省略报文和处理明细并替换名称及地址。
+
+
 `POST /api/diagnose` 的 `block_supported` 表示所选后端是否提供规则详情。支持时，`view` 为查询匹配的视图，`block` 为命中的规则名和规则视图，未命中时为 null。
 
 ## 事件历史

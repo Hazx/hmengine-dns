@@ -2,6 +2,7 @@
 **
 !.dockerignore
 !.gitignore
+!API.md
 !COPYRIGHT
 !Dockerfile
 !LICENSE
@@ -25,8 +26,11 @@
 !cache_window_test.go
 !config.example.yaml
 !config_test.go
+!diagnostics.go
+!diagnostics_test.go
 !go.mod
 !go.sum
+!internal/diagnostic/diagnostic.go
 !internal/model/access.go
 !internal/model/block_index.go
 !internal/model/model.go

@@ -131,6 +131,7 @@ const policyTools=(()=>{
         if(r.action==="address")facts.push(["其他类型",actions[r.other||"nodata"]]);
         if(["address","nxdomain","nodata"].includes(r.action))facts.push(["TTL（秒）",String(r.ttl??(r.action==="address"?60:30))]);
         body.append(detailFacts(facts,[["负责人",r.owner],["项目",r.project],["备注",r.remark,true]],[["操作员",r.created_by],["创建时间",recordTime(r.created_at)],["修改时间",recordTime(r.updated_at)]]));
+        body.append(dnsDiagnostic.buttonTo(d,{source:r.cidr?.split("/")[0],name:r.match==="sub"?"test."+r.suffix:r.suffix,view:r.view||undefined,type:r.types?.[0]}));
         if(businessEditable()){
           const bar=el("div",undefined,"dialog-actions");
           if(r.match!=="default")bar.append(button("调整有效期",()=>{d.close();policyEdit.batch(kind(r),[r.id]);}));
