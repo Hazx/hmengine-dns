@@ -31,6 +31,7 @@ type entry struct {
 	forceResolve bool
 }
 type Index struct {
+	zones         model.ZoneIndex
 	Blocks        *model.BlockIndex
 	Policy        model.BlockPolicy
 	BlockVersion  string
@@ -117,9 +118,7 @@ func (e *Engine) Set(s model.State) {
 			}
 		}
 	}
-	for _, z := range s.Zones {
-		idx.names[z.View+"/"+z.Name] = true
-	}
+	idx.installZones(s.Zones)
 	e.index.Store(idx)
 	if previous != nil && previous.bootstrap != idx.bootstrap {
 		previous.bootstrap.http.CloseIdleConnections()
@@ -263,7 +262,11 @@ func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string,
 	original := name
 	for depth := 0; depth < 16; depth++ {
 		// 每一跳都以本次目标判断权威边界，避免跨区别名泄露内网缺失项。
-		zone := i.zone(name, view)
+		authority := i.zones.Match(name, view)
+		zone := ""
+		if authority != nil {
+			zone = authority.Name
+		}
 		if depth == 0 {
 			m.Authoritative = zone != ""
 		}
@@ -293,6 +296,12 @@ func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string,
 				next = c.Target
 			}
 		}
+		if authority != nil && name == zone && !found && next == "" && typ == dns.TypeNS && len(authority.NS) > 0 {
+			for _, ns := range authority.NS {
+				m.Answer = append(m.Answer, &dns.NS{Hdr: dns.RR_Header{Name: name, Rrtype: dns.TypeNS, Class: dns.ClassINET, Ttl: 300}, Ns: ns})
+			}
+			found = true
+		}
 		if found {
 			if trace != nil {
 				trace.step("命中本地记录 %s", name)
@@ -315,12 +324,12 @@ func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string,
 				trace.step("命中权威区域 %s，不转发", zone)
 			}
 			if name == zone && typ == dns.TypeSOA {
-				m.Answer = append(m.Answer, soa(zone, i.State.DNSRevision))
+				m.Answer = append(m.Answer, authority.Authority(i.State.DNSRevision))
 			} else {
 				if !exists {
 					m.Rcode = dns.RcodeNameError
 				}
-				m.Ns = []dns.RR{soa(zone, i.State.DNSRevision)}
+				m.Ns = []dns.RR{i.negativeSOA(authority, view, now)}
 			}
 			return m, nil
 		}

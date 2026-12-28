@@ -64,9 +64,7 @@ func buildRecordGraph(s model.State, now int64, reverse bool) *recordGraph {
 	}
 	bp := model.NewBlockPolicy(s)
 	g.index.Blocks, _ = bp.Compile()
-	for _, z := range s.Zones {
-		g.index.names[z.View+"/"+z.Name] = true
-	}
+	g.index.installZones(s.Zones)
 	if reverse {
 		for _, v := range s.Records {
 			if strings.HasPrefix(v.Name, "*.") && isActiveRecord(v, now) {

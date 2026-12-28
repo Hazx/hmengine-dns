@@ -52,7 +52,7 @@ let refreshSerial = 0, auditNode = "";
 let pageController, refreshPending = false;
 let pageReveal;
 const managementPages = new Set(["records", "common_records", "blocks", "zones", "routing", "views", "policies", "backup"]);
-const managementPaths = new Set(["/api/routing/query","/api/routing/preview","/api/routing/apply","/api/blocks/query","/api/blocks/match","/api/blocks/preview","/api/blocks/apply","/api/common_records/query","/api/common_records/preview","/api/common_records/apply","/api/records/query","/api/records/preview","/api/records/apply","/api/state", "/api/preview", "/api/backup", "/api/backup/preview", "/api/backup/restore"]);
+const managementPaths = new Set(["/api/zones/query","/api/zones/preview","/api/zones/apply","/api/zones/match","/api/zones/check","/api/routing/query","/api/routing/preview","/api/routing/apply","/api/blocks/query","/api/blocks/match","/api/blocks/preview","/api/blocks/apply","/api/common_records/query","/api/common_records/preview","/api/common_records/apply","/api/records/query","/api/records/preview","/api/records/apply","/api/state", "/api/preview", "/api/backup", "/api/backup/preview", "/api/backup/restore"]);
 const recordPageSizes = [25, 50, 100, 200];
 const recordTypes = ["A", "AAAA", "CNAME", "TXT", "MX", "SRV", "PTR", "SOA", "NS"];
 const recordColumns = [
@@ -127,7 +127,7 @@ async function api(path, options = {}, asFile = false) {
   }
   if (path.startsWith("/api/node?") && options.method && options.method !== "GET") {
     const route = new URLSearchParams(path.split("?")[1]).get("path");
-    if (["/api/routing/apply", "/api/blocks/apply", "/api/state", "/api/common_records/apply", "/api/records/apply", "/api/backup/restore", "/api/ha/switch"].includes(route)) {
+    if (["/api/zones/apply","/api/routing/apply", "/api/blocks/apply", "/api/state", "/api/common_records/apply", "/api/records/apply", "/api/backup/restore", "/api/ha/switch"].includes(route)) {
       const command = JSON.parse(options.body || "{}");
       const node = r.headers.get("X-HM-Sync-Node") || current;
       const revision = value.revision || command.revision || command.expected + 1;
@@ -477,7 +477,8 @@ async function refresh({background = false, force = false} = {}) {
   try {
     if (managementPages.has(activePage)) {
       try {
-        const next = activePage === "routing" ? await nodeAPI("/api/routing/query", {method:"POST", body:"{}", signal:controller.signal}, target)
+        const next = activePage === "zones" ? await zonePage.call("query",{},controller.signal)
+          : activePage === "routing" ? await nodeAPI("/api/routing/query", {method:"POST", body:"{}", signal:controller.signal}, target)
           : activePage === "records" ? await requestRecordPage(controller.signal)
           : activePage === "blocks" ? await requestBlockPage(controller.signal)
           : activePage === "common_records" ? await requestLibraryPage(controller.signal)
@@ -486,7 +487,7 @@ async function refresh({background = false, force = false} = {}) {
         state = next;
       } catch (err) {
         if (!valid()) return;
-        if (activePage === "blocks" || activePage === "routing") {
+        if (activePage === "blocks" || activePage === "routing" || activePage === "zones") {
           $("#updated").textContent = "";
           state = {queryError:err.message};
           return render();
@@ -650,11 +651,7 @@ function render() {
       libraryPage();
       break;
     case "zones":
-      jsonSection(
-        "解析区域",
-        "zones",
-        "每个区域可关联解析视图。完整管理的区域内，不存在的记录由本系统直接响应。",
-      );
+      zonePage.show();
       break;
     case "routing":
       routing();
@@ -674,6 +671,7 @@ function render() {
         "policies",
         "支持 allow、refuse、nxdomain、address。较长域名后缀优先，同长度按列表顺序匹配。",
       );
+      zoneDialogs.showPolicy();
       break;
     case "nodes":
       nodePage();
@@ -829,7 +827,7 @@ function recordPager(draw, list) {
   const pageButtons = el("div", undefined, "record-page-buttons");
   pageButtons.append(previous, next);
   controls.append(size, jump, pageStatus, pageButtons);
-  if (["records","blocks","common_records","links"].includes(list.key)) pager.append(selectLabel);
+  if (["records","blocks","common_records","links","zones"].includes(list.key)) pager.append(selectLabel);
   pager.append(controls);
   return {
     element: pager,
@@ -1317,8 +1315,16 @@ function backupChanges(changes, target) {
   contents.append(
     el("strong", `变更预览 · ${changes.length} 项`),
     list,
-    el("p", `确认后将用备份覆盖「${managementGroups.find(group => group.members.includes(target))?.label || target}」的公共配置、域名记录、常用记录及其关联、屏蔽规则、两个回收站及各自保留期限。备份缺少某个回收站时会清空其中现有数据，未指定期限时使用 30 天。`, "backup-help"),
+    el("p", `确认后将用备份覆盖「${managementGroups.find(group => group.members.includes(target))?.label || target}」的公共配置、域名记录、常用记录及其关联、屏蔽规则、三个回收站及各自保留期限。备份缺少某个回收站时会清空其中现有数据，未指定期限时使用 30 天。`, "backup-help"),
   );
+  const zones=changes.filter(c=>c.kind==="zone");
+  if(zones.length){
+    const detail=el("details",undefined,"zone-preview");
+    const rows=el("div");
+    detail.append(el("summary","权威区域变更 · "+zones.length+" 项"),el("p","恢复可能改变缺失名称的上游转发范围，请核对前后差异。","zone-warning"),rows);
+    zonePage.pageRows(rows,["恢复前","恢复后"],zones,c=>[zonePage.represent(c.before),zonePage.represent(c.after)]);
+    contents.append(detail);
+  }
   return contents;
 }
 $("#login-form").onsubmit = async (e) => {

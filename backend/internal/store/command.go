@@ -127,6 +127,9 @@ func (s *Store) prepareChange(old *model.State, c *Command, fingerprint string) 
 		c.State.DNSRevision++
 	}
 	action := "state.replace"
+	if c.ZoneAction != "" {
+		action = "zone." + c.ZoneAction
+	}
 	if c.Routing {
 		action = "routing.update"
 	}

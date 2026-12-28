@@ -4,10 +4,6 @@
 "use strict";
 
 const DNSFormSchemas = {
-  zones: [
-    ["name", "区域名称"],
-    ["view", "解析视图"],
-  ],
   views: [
     ["name", "视图名称"],
     ["cidrs", "来源网段 / 每行一项", "lines"],

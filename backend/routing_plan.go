@@ -166,6 +166,9 @@ func routingIntersections(rules []model.Forward, touched map[string]bool, old mo
 		})
 	}
 	for _, z := range old.Zones {
+		if z.Disabled {
+			continue
+		}
 		add(zones, z.Name, z.View, z.Name, true)
 	}
 	for _, p := range old.Policies {

@@ -967,6 +967,13 @@ async function libraryChange(change, {
   const conflict = preview.conflicts?.length || preview.expired_conflicts?.length;
   const dialog = recordModal(preview.blocked ? (conflict ? "关联域名冲突" : "无法提交常用记录") : title + "预览", true);
   const content = el("div", undefined, "library-review");
+  if (preview.ptr_follow && !preview.blocked) {
+    const linked=change.ptr_mode==="follow";
+    content.append(button((linked?"保留原 PTR":"同时更新关联 PTR")+"（"+preview.ptr_follow+" 条）",()=>{
+      dialog.close();
+      return libraryChange({...change,ptr_mode:linked?"":"follow"},{parent,parents,revision,hold,sourceItem,targetItem,onConflict,outsideIDs});
+    }));
+  }
   if (preview.outside_ids.length) {
     content.append(el("p","已选范围中含 "+preview.outside_ids.length+" 条筛选外记录，请核对下方清单。","domain-warnings"));
   }

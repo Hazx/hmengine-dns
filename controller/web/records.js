@@ -82,6 +82,11 @@ function domainCell(column, r, links) {
     const content = column.value(r,links);
     const node = typeof content === "string" ? el("span",content) : content;
     node.title = r.value;
+    if (r.type==="PTR" && r.reverse_of) {
+      const linked=el("span",undefined,"record-status");
+      linked.append(node,el("span","关联","badge"));
+      return copyable(linked,r.value,"记录值");
+    }
     return copyable(node,r.value,"记录值");
   }
   const result=column.value(r,links);
@@ -322,6 +327,7 @@ function domainRecords() {
     list.page=state.page;
     updateFilters();
     counts.replaceChildren(el("span","共 "+state.total.toLocaleString()+" 条"));
+    if(list.filters.zone&&state.zone_name)counts.append(zonePage.link(state.zone_name,()=>zonePage.open({id:list.filters.zone,tab:1})));
     if(Object.keys(list.filters).length||list.search) counts.append(el("span","筛选结果 "+state.matched.toLocaleString()+" 条"));
     else for(const [key,label] of [["enabled","启用"],["disabled","停用"],["soon","即将到期"],["expired","已到期"]]){
       counts.append(button(label+" "+state.stats[key],()=>{list.filters={status:key};resetResults();},"plain"));
@@ -368,6 +374,7 @@ function filterDialog(data, apply) {
   form.append(types);
   const options=[
     ["解析视图","view",[["","默认"],...(data.views||[]).map(v=>[v.name,v.name])]],
+    ["解析区域","zone",(data.zones||[]).map(z=>[z.id,z.name+" · "+(z.view||"所有视图")+(z.disabled?"（停用）":"")])],
     ["状态","status",[["enabled","启用"],["disabled","停用"],["soon","即将到期"],["expired","已到期"]]],
     ["强制解析","force",[[true,"开启"],[false,"关闭"]]],
     ["常用记录","linked",[[true,"已关联"],[false,"未关联"]]],
@@ -473,6 +480,7 @@ function domainFacts(record, common) {
     ["TTL / 秒", record.ttl], ["解析视图", domainText(record, "view")],
     ["强制解析", domainText(record, "force_resolve")], ["到期时间", domainText(record, "expires_at")],
     ["常用记录", association, true],
+    ...(record.type==="PTR"?[["反向记录来源",record.reverse_of?"自动关联":"手动维护",true]]:[]),
   ], ownershipFields(record), auditFields(record));
 }
 
@@ -663,6 +671,20 @@ async function planRecordChange(change,{revision=state.revision,parent,direct=fa
   if(change.action!=="retention")dialog.append(el("p",summary,"help"));
   if(hidden)dialog.append(el("p","本次选择包括 "+hidden+" 条筛选范围外的记录，请核对清单。","domain-warnings"));
   if(change.action==="delete")dialog.append(el("p","删除后可在回收站保留期内恢复。","help"));
+  if(preview.ptr_follow){
+    const linked=change.ptr_mode==="follow";
+    dialog.append(button((linked?"保留原 PTR":"同时更新关联 PTR")+"（"+preview.ptr_follow+" 条）",()=>{
+      dialog.close();
+      return planRecordChange({...change,ptr_mode:linked?"":"follow"},{revision,parent,hold,onConflict,onExpired});
+    }));
+  }
+  if(change.action==="delete"&&preview.linked_ptr?.length){
+    const checked=change.ptr_mode==="delete";
+    dialog.append(button((checked?"改为保留":"同时删除")+"关联 PTR（"+preview.linked_ptr.length+" 条）",()=>{
+      dialog.close();
+      void planRecordChange({...change,ptr_mode:checked?"":"delete"},{revision,parent,hold,onConflict,onExpired}).catch(e=>notice(e.message));
+    }));
+  }
   if(preview.disabled_expired?.length)dialog.append(table(["将停用的记录","视图","类型","原值","到期时间"],preview.disabled_expired.map(v=>[v.name,v.view||"默认",v.type,v.value,recordTime(v.expires_at)])));
   if(preview.warnings?.length){
     const warnings=el("div",undefined,"domain-warnings");
@@ -676,7 +698,10 @@ async function planRecordChange(change,{revision=state.revision,parent,direct=fa
   if(preview.rows?.length){
     const rows=preview.rows;
     if(["create","edit","restore","recover"].includes(change.action)){
-      dialog.append(changedFields(rows[0].before,rows[0].after));
+      for(const row of rows){
+        if(rows.length>1)dialog.append(el("h3",row.name));
+        dialog.append(changedFields(row.before,row.after));
+      }
     }else{
       const body=el("div",undefined,"change-preview");
       const prefix="hmengine-dns.changes.";

@@ -20,6 +20,7 @@ import (
 )
 
 type Record struct {
+	ReverseOf      string `json:"reverse_of,omitempty"`
 	CommonRecordID string `json:"common_record_id,omitempty"`
 	ID             string `json:"id"`
 	Name           string `json:"name"`
@@ -43,8 +44,18 @@ type Domain struct {
 	Tags   map[string]string `json:"tags"`
 }
 type Zone struct {
-	Name string `json:"name"`
-	View string `json:"view,omitempty"`
+	ID        string   `json:"id,omitempty"`
+	Disabled  bool     `json:"disabled,omitempty"`
+	Owner     string   `json:"owner,omitempty"`
+	Project   string   `json:"project,omitempty"`
+	Remark    string   `json:"remark,omitempty"`
+	CreatedBy string   `json:"created_by,omitempty"`
+	CreatedAt int64    `json:"created_at,omitempty"`
+	UpdatedAt int64    `json:"updated_at,omitempty"`
+	SOA       *ZoneSOA `json:"soa,omitempty"`
+	NS        []string `json:"ns,omitempty"`
+	Name      string   `json:"name"`
+	View      string   `json:"view,omitempty"`
 }
 type View struct {
 	Name  string   `json:"name"`
@@ -172,6 +183,7 @@ func Hash(v any) string {
 }
 func DNSHash(s State) string {
 	s.clearRoutingMetadata()
+	s.clearZoneMetadata()
 	s.PreserveBlockSettings(State{})
 	s.CommonRecycleBin = nil
 	s.CommonRetentionDays = 0
@@ -192,6 +204,7 @@ func DNSHash(s State) string {
 	for i := range s.Records {
 		r := &s.Records[i]
 		r.CommonRecordID = ""
+		r.ReverseOf = ""
 		r.Owner, r.Project, r.Remark, r.CreatedBy = "", "", "", ""
 		r.CreatedAt, r.UpdatedAt = 0, 0
 	}
@@ -368,15 +381,26 @@ func Normalize(s *State) error {
 	if err := s.validateRoutingFields(); err != nil {
 		return err
 	}
-	zoneKeys := map[string]bool{}
+	zoneKeys := map[[2]string]bool{}
+	zoneIDs := map[string]bool{}
 	for i := range s.Zones {
 		z := &s.Zones[i]
+		if strings.TrimSpace(z.Name) == "" {
+			return errors.New("区域名称不能为空")
+		}
 		z.Name = Name(z.Name)
-		k := z.View + "/" + z.Name
+		k := [2]string{z.View, z.Name}
 		if !ValidName(z.Name) || !views[z.View] || zoneKeys[k] {
 			return errors.New("区域或视图无效、重复")
 		}
 		zoneKeys[k] = true
+		if zoneIDs[ZoneKey(*z)] {
+			return errors.New("区域标识重复")
+		}
+		zoneIDs[ZoneKey(*z)] = true
+		if err := z.ValidateSettings(); err != nil {
+			return err
+		}
 	}
 	if err := expandCommon(s); err != nil {
 		return err
@@ -535,7 +559,7 @@ func Diff(a, b State) []Change {
 				if r["view"] != nil {
 					key += string(r["view"])
 				}
-				if kind == "block" || kind == "common_record" || kind == "group" || kind == "forward" {
+				if kind == "block" || kind == "common_record" || kind == "group" || kind == "forward" || kind == "zone" {
 					key = string(r["id"])
 				}
 				if kind == "policy" {
@@ -608,7 +632,7 @@ func Diff(a, b State) []Change {
 	}
 	out = append(out, blockMetadataDiff(a, b, entity)...)
 	entity("domain", a.Domains, b.Domains)
-	entity("zone", a.Zones, b.Zones)
+	entity("zone", ZoneIDs(a.Zones), ZoneIDs(b.Zones))
 	entity("view", a.Views, b.Views)
 	a.RoutingIDs()
 	b.RoutingIDs()

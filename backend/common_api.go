@@ -15,6 +15,7 @@ import (
 )
 
 type commonRequest struct {
+	PTRMode                  string `json:"ptr_mode,omitempty"`
 	Type, From, To           string
 	Subnet, All              bool
 	DisableExpired           []string `json:"disable_expired,omitempty"`

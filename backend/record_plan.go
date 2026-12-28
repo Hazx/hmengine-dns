@@ -16,6 +16,9 @@ import (
 )
 
 type recordPreview struct {
+	Follow           int                     `json:"ptr_follow,omitempty"`
+	Linked           []model.Record          `json:"linked_ptr,omitempty"`
+	NewZone          string                  `json:"new_zone,omitempty"`
 	ExpiredConflicts []model.Record          `json:"expired_conflicts,omitempty"`
 	DisabledExpired  []model.Record          `json:"disabled_expired,omitempty"`
 	Fingerprint      string                  `json:"fingerprint,omitempty"`
@@ -101,7 +104,13 @@ func recordPlan(old model.State, req recordRequest, now int64) (model.State, rec
 	} else if err := patchRecords(&next, req, &preview, now); err != nil {
 		return next, preview, err
 	}
+	if err = patchPTR(old, &next, req, &preview, now); err != nil {
+		return next, preview, err
+	}
 	if err = model.Normalize(&next); err != nil {
+		return next, preview, err
+	}
+	if err = validateZoneDelta(old, next, now); err != nil {
 		return next, preview, err
 	}
 	if err = model.ValidateCommonChange(old, next); err != nil {
@@ -137,6 +146,14 @@ func recordPlan(old model.State, req recordRequest, now int64) (model.State, rec
 		}
 	}
 	preview.Changed = len(changed) + len(previous)
+	if req.Action == "edit" || req.Action == "create" {
+		for i, item := range preview.Rows {
+			if item.ID == req.Record.ID {
+				preview.Rows[0], preview.Rows[i] = preview.Rows[i], preview.Rows[0]
+				break
+			}
+		}
+	}
 	if preview.Changed == 0 {
 		if req.Action == "import" {
 			return next, preview, nil

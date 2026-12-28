@@ -24,6 +24,7 @@ import (
 const weekSeconds = 7 * 86400
 
 type recordFilter struct {
+	Zone                                                                   string `json:"zone,omitempty"`
 	ID                                                                     string
 	Types                                                                  []string
 	View, Owner, Project, CreatedBy                                        *string
@@ -32,6 +33,8 @@ type recordFilter struct {
 	CreatedFrom, CreatedTo, UpdatedFrom, UpdatedTo, ExpiresFrom, ExpiresTo int64
 }
 type recordRequest struct {
+	PTRMode                       string  `json:"ptr_mode,omitempty"`
+	PTRNetwork                    string  `json:"ptr_network,omitempty"`
 	CommonAction                  string  `json:"common_action,omitempty"`
 	RestoreView                   *string `json:"restore_view,omitempty"`
 	Mode, Search, Sort, Direction string
@@ -261,6 +264,11 @@ func (b *Backend) recordsAPI(w http.ResponseWriter, r *http.Request) {
 		platform.Error(w, 400, err)
 		return
 	}
+	if preview.NewZone != "" {
+		z := &next.Zones[len(next.Zones)-1]
+		z.CreatedAt = now
+		z.UpdatedAt = now
+	}
 	cmd := store.Command{State: next, Expected: req.Expected, ID: req.ID, Actor: req.Actor, Time: now, TrackRecordHistory: true, RecordFingerprint: fingerprint}
 	if r.URL.Path == "/api/records/preview" {
 		if preview.Changed > 0 {
@@ -351,6 +359,11 @@ func (b *Backend) recordQuery(w http.ResponseWriter, r *http.Request, s model.St
 			out[k] = vals
 		}
 		out["views"] = s.Views
+		choices := make([]model.Zone, 0, len(s.Zones))
+		for _, z := range s.Zones {
+			choices = append(choices, model.Zone{Name: z.Name, View: z.View, ID: model.ZoneKey(z), Disabled: z.Disabled})
+		}
+		out["zones"] = choices
 	case "editor", "detail", "history", "relations":
 		var row *model.Record
 		if q.ID != "" {
@@ -383,6 +396,7 @@ func (b *Backend) recordQuery(w http.ResponseWriter, r *http.Request, s model.St
 			out["views"] = s.Views
 			if q.Mode == "editor" {
 				out["has_common"] = len(s.CommonRecords) > 0
+				ptrOptions(s, row, out)
 			}
 			if row != nil {
 				for _, v := range s.CommonRecords {
@@ -396,6 +410,20 @@ func (b *Backend) recordQuery(w http.ResponseWriter, r *http.Request, s model.St
 	case "recycle":
 		return recyclePage(w, s, q, now)
 	case "", "ids", "selection", "export":
+		var zoneMembers map[string]bool
+		if q.Filter.Zone != "" {
+			z, e := zoneByID(s.Zones, q.Filter.Zone)
+			if e != nil {
+				return e
+			}
+			zoneMembers = map[string]bool{}
+			for _, r := range zoneRecords(s, z, now) {
+				if r.Scope != "其他视图" && r.Scope != "被覆盖" {
+					zoneMembers[r.ID] = true
+				}
+			}
+			out["zone_name"] = z.Name
+		}
 		match, err := recordMatcher(q.Search)
 		if err != nil {
 			return err
@@ -428,7 +456,7 @@ func (b *Backend) recordQuery(w http.ResponseWriter, r *http.Request, s model.St
 					deadline = at
 				}
 			}
-			matches := q.Filter.matches(*v, status) && match(*v)
+			matches := (zoneMembers == nil || zoneMembers[v.ID]) && q.Filter.matches(*v, status) && match(*v)
 			if selected[v.ID] && !matches {
 				outside = append(outside, v.ID)
 			}

@@ -52,6 +52,7 @@
 !internal/model/routing.go
 !internal/model/upstream.go
 !internal/model/upstream_test.go
+!internal/model/zones.go
 !internal/platform/auth.go
 !internal/platform/auth_test.go
 !internal/platform/metrics_test.go
@@ -77,6 +78,7 @@
 !internal/resolver/upstream_details.go
 !internal/resolver/upstream_stats.go
 !internal/resolver/upstream_test.go
+!internal/resolver/zones_test.go
 !internal/store/block_history.go
 !internal/store/block_history_test.go
 !internal/store/blocks.go
@@ -93,6 +95,7 @@
 !internal/store/routing_history.go
 !internal/store/store.go
 !internal/store/store_test.go
+!internal/store/zone_history.go
 !licenses/Apache-2.0.txt
 !licenses/GCC-exception-3.1.txt
 !licenses/GPL-3.0.txt
@@ -148,6 +151,7 @@
 !record_insights.go
 !record_insights_test.go
 !record_plan.go
+!record_ptr.go
 !records.go
 !records_test.go
 !recycle.go
@@ -157,3 +161,7 @@
 !routing_plan.go
 !version.go
 !version_test.go
+!zone_api.go
+!zone_api_test.go
+!zone_checks.go
+!zone_query.go

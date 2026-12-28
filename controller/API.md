@@ -20,6 +20,12 @@
 `GET /api/events` | 按条件查询本控制器 SQLite 事件历史，需读取权限
 `GET /api/history` | 原始样本和内存中最近的事件；兼容完整历史读取，管理页面使用上述轻量接口
 
+## 解析区域
+
+浏览器使用 `POST /api/node?scope=management&node=<节点>&group=<管理对象键>&path=/api/zones/<操作>`。区域摘要、记录、关系、历史和离线检查使用读取权限，写入预览、提交、导出和回执核对要求管理员权限。主节点不可用时，仅可查看同组可用节点的数据。
+
+`query`、`check`、`match`、`preview`、`apply` 的参数、反向区域网段和正反向记录联动方式见[后端区域接口](../backend/API.md#解析区域)。`match` 仅模拟本地匹配，不计入解析流量。由控制器填入当前登录用户作为操作员。
+
 ## 上游与转发
 
 浏览器通过 `POST /api/node?node=<节点名>&path=/api/routing/<操作>` 提交 JSON。控制器从登录会话填写 `actor`，内部请求使用节点认证。字段及统计定义见[后端 API](../backend/API.md#上游配置与诊断)。

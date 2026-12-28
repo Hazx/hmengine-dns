@@ -31,9 +31,7 @@ func CheckRecords(s model.State, changed map[string]bool, now int64) ([]string, 
 	for _, c := range s.CommonRecords {
 		disabled[c.ID] = c.Disabled
 	}
-	for _, z := range s.Zones {
-		idx.names[z.View+"/"+z.Name] = true
-	}
+	idx.installZones(s.Zones)
 	views := []string{""}
 	for _, v := range s.Views {
 		views = append(views, v.Name)

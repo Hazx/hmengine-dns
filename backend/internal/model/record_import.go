@@ -158,6 +158,7 @@ func (f RecordImport) Preview(existing State, operation string) (RecordImportPre
 		r.CommonRecordID = ""
 		r.Name, r.Type = Name(r.Name), strings.ToUpper(r.Type)
 		r.CreatedBy, r.CreatedAt, r.UpdatedAt = "", 0, 0
+		r.ReverseOf = ""
 		if remark := remarks[r.Name]; remark != nil && r.Remark == "" {
 			r.Remark = *remark
 		}
@@ -235,6 +236,7 @@ func (f RecordImport) Preview(existing State, operation string) (RecordImportPre
 				old := result.State.Records[index]
 				r.ID, r.Name, r.Value = old.ID, old.Name, old.Value
 				r.CommonRecordID = old.CommonRecordID
+				r.ReverseOf = old.ReverseOf
 				r.CreatedBy, r.CreatedAt, r.UpdatedAt = old.CreatedBy, old.CreatedAt, old.UpdatedAt
 				if legacy {
 					if r.Owner == "" {

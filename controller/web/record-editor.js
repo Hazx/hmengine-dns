@@ -271,8 +271,8 @@ const recordEditor = (() => {
   }
 
   function initialRecord(options, copy) {
-    if (!copy) return options.record || {name:"",type:"A",value:"",ttl:300,view:""};
-    const {id,created_at,updated_at,created_by,...draft} = options.record;
+    if (!copy) return options.record || options.seed || {name:"",type:"A",value:"",ttl:300,view:""};
+    const {id,created_at,updated_at,created_by,reverse_of,...draft} = options.record;
     if (options.common?.disabled) delete draft.common_record_id;
     return draft;
   }
@@ -321,6 +321,7 @@ const recordEditor = (() => {
         field("到期时间（北京时间） / 留空为永久","expires",expiryInput(draft.expires_at),"datetime-local"),
         forceControl(grid,draft));
       const expiry = expiryControls(grid,original?.expires_at || 0,draft.expires_at || 0);
+      const ptr=recordPTRControl(grid,options,copy,type,value.input,viewField,hostname);
       grid.append(feedback);
       appendRecordMetadata(grid,draft);
 
@@ -345,7 +346,7 @@ const recordEditor = (() => {
           expires_at:expiry(), disabled:copy ? !data.copy_enabled : !!draft.disabled};
       }
       function command(item) {
-        return {action:create?"create":"edit",record:item,...(expiredIDs.length ? {disable_expired:expiredIDs} : {})};
+        return {action:create?"create":"edit",record:item,...ptr(),...(expiredIDs.length ? {disable_expired:expiredIDs} : {})};
       }
       function localError(item) {
         if (!item.name) return "请填写域名。";
@@ -410,7 +411,7 @@ const recordEditor = (() => {
             if (copy && item.expires_at && item.expires_at <= recordServerNow()) show("error",error);
             return;
           }
-          if (!create && !mergePlan(original,original,item).length) return;
+          if (!create && !ptr().ptr_mode && !mergePlan(original,original,item).length) return;
           const request = pending = new AbortController();
           try {
             const preview = await recordCall("preview",{

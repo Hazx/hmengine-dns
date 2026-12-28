@@ -54,6 +54,7 @@
 !internal/model/routing.go
 !internal/model/upstream.go
 !internal/model/upstream_test.go
+!internal/model/zones.go
 !internal/platform/auth.go
 !internal/platform/auth_test.go
 !internal/platform/platform.go
@@ -152,6 +153,11 @@
 !web/update.js
 !web/upstreams.css
 !web/upstreams.js
+!web/zone-dialogs.js
+!web/zone-ptr.js
+!web/zones.css
+!web/zones.js
 !web_test.go
 !window.go
 !window_test.go
+!zones_test.go

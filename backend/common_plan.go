@@ -36,6 +36,7 @@ type commonLinkDelta struct {
 	Target  string `json:"target"`
 }
 type commonPreview struct {
+	Follow           int                          `json:"ptr_follow,omitempty"`
 	Token            string                       `json:"token"`
 	Changed          int                          `json:"changed"`
 	Added            int                          `json:"added"`
@@ -109,6 +110,23 @@ func commonPlan(old model.State, q commonRequest, now int64) (model.State, commo
 		return old, p, err
 	}
 	if err := model.Normalize(&next); err != nil {
+		return old, p, err
+	}
+	if q.PTRMode != "" && q.PTRMode != "follow" {
+		return old, p, errors.New("无效 PTR 选项")
+	}
+	var ptr recordPreview
+	if err := patchPTR(old, &next, recordRequest{Action: "common", PTRMode: q.PTRMode}, &ptr, now); err != nil {
+		return old, p, err
+	}
+	p.Follow = ptr.Follow
+	p.Warnings = append(p.Warnings, ptr.Warnings...)
+	if ptr.Follow > 0 && q.PTRMode == "follow" {
+		if err := model.Normalize(&next); err != nil {
+			return old, p, err
+		}
+	}
+	if err := validateZoneDelta(old, next, now); err != nil {
 		return old, p, err
 	}
 	validate := model.ValidateCommonChange

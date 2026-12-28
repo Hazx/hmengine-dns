@@ -62,7 +62,9 @@ function showRecordRelations(body, relations) {
     ["解析视图", current.view || "默认"],
     ["记录状态", current.state],
     ["强制解析", relations.force ? "开启" : "关闭"],
-    ["权威区域", relations.zone || "未配置"],
+    ["权威区域", relations.zone ? zonePage.link(relations.zone,()=>{
+      $("#record-tools").close();zonePage.open({name:relations.zone,view:current.view||""});
+    }) : "未配置"],
     ["常用记录", relations.common || "未关联", true],
   ];
   if (relations.wildcard) facts.push(["通配关系", relations.wildcard, true]);

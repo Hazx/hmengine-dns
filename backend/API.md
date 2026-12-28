@@ -137,6 +137,25 @@ UDP、TCP 上游使用 IP 和端口。DoT 支持域名或 IP，须指定端口�
 
 公共配置 `bootstrap_dns` 为 1 至 32 个不重复的 UDP 或 TCP 地址。仅支持数字 IP，IPv6 加方括号，省略端口时补 53。空数组或 `null` 会被拒绝。读取配置和导出备份均返回生效列表。普通写入省略此字段时保留当前配置，恢复不含该字段的旧备份时使用默认列表。
 
+## 解析区域
+
+以下路径均以 `/api/zones/` 为前缀，使用内部签名 POST 与 JSON。空对象调用 `query` 获取 `revision`、`views`、`zones` 和 `now`，区域摘要包含类型 `kind`、反向网段 `network`、直属记录数 `direct` 和子区域数 `children`。上述摘要字段不随编辑请求回传。后续查询及变更使用 `expected` 指定业务版本。
+
+操作 | 参数及结果
+---|---
+`query` | `mode=network` 传入 `network` 预览标准反向区域名。IPv4 支持 /8、/16、/24、/32，IPv6 支持 /4 至 /128 且前缀长度须为 4 的倍数。只接受网络地址
+`query` | `mode=authority`、`records`、`relations`、`history` 的 `target` 指定区域 ID。记录支持 `search`、`scope`、`type`、`page` 和 `size`。历史每页 25 条，`target=@deleted` 查看删除事件。可恢复范围受审计保留期限限制
+`query` | `mode=export` 可选 `ids`，返回 `{"format":"hmengine-dns-zones/1","zones":[...]}`，不包含所属的域名记录
+`check` | 返回 `issues`，包含级别、项目、名称、视图、说明及定位标识。检查只使用本地配置
+`match` | `name`、`type` 和可选客户端 IP `source`。可附加 `action` 与区域草稿，返回匹配步骤、候选转发和最终去向，不向上游发包
+`preview` | 传入操作 `id`、`actor`、`expected`、`action` 及变更字段，返回 `changes`、`impact`、`dns_changed`、`token` 和 `fingerprint`
+`apply` | 原请求带上 `token` 提交，服务端重新检查影响和版本。未知结果用 `query` 的 `mode=result`、`id`、`actor`、`fingerprint` 查询回执。重试沿用操作 ID
+
+- `save`、`import` 传入 `zones` 数组。编辑时保留 ID，新增时省略 ID，导入按规范化名称和视图合并。每项支持 `name`、`view`、`disabled`、`owner`、`project`、`remark`、`soa` 和 `ns`。不允许空名称、根域、通配符。空视图匹配所有来源视图。
+- `soa` 可省略。自定义对象可指定 `server` 和 `mailbox`，时间字段 `refresh`、`retry`、`expire` 和 `negative` 使用秒，过期时间须大于刷新时间，负缓存 TTL 为 0 至 86400。自动主服务器优先使用区域设置的第一个 NS，否则按区域名生成。手动 SOA 与区域参数不能重复配置。负应答的手动 SOA TTL 取记录 TTL 与 MINIMUM 的较小值，同时受记录有效期限制。区域 `ns` 支持最多 32 个不同名称服务器，不自动生成地址。
+- `enable`、`disable`、`delete` 和 `modify` 按 `ids` 操作。修改管理信息仅传需要更新的 `owner`、`project`、`remark`。恢复历史使用 `restore`，传入区域 `target`、审计事件 `event` 和版本侧 `before`。
+- 域名记录查询支持 `filter.zone`。A、AAAA 新增或编辑时使用 `ptr_mode=sync` 联动反向记录，缺少区域时可附带 `ptr_network` 一并创建。相同地址可对应不同名称，不覆盖手动 PTR。由后端维护 `reverse_of`，普通导入不按值推断关联。删除时 `ptr_mode=delete` 同时移除关联 PTR，默认保留并解除关联。批量替换和常用记录改值时可用 `ptr_mode=follow` 确认同步已有 PTR。
+
 ## 上游配置与诊断
 
 以下路径均以 `/api/routing/` 为前缀，使用内部签名的 POST 和 JSON。配置查询、预览和提交只传输上游配置。管理写入通过主节点执行。

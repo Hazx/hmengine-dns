@@ -26,14 +26,34 @@ func (i *Index) policy(name, view string) *model.Policy {
 	return chosen
 }
 
+func (i *Index) installZones(zones []model.Zone) {
+	i.zones = model.IndexZones(zones)
+	for _, z := range zones {
+		if z.Disabled {
+			continue
+		}
+		i.names[z.View+"/"+z.Name] = true
+	}
+}
 func (i *Index) zone(name, view string) string {
-	zone := ""
-	for _, z := range i.State.Zones {
-		if (z.View == "" || z.View == view) && len(z.Name) > len(zone) && model.Under(name, z.Name) {
-			zone = z.Name
+	if z := i.zones.Match(name, view); z != nil {
+		return z.Name
+	}
+	return ""
+}
+func (i *Index) negativeSOA(z *model.Zone, view string, now int64) *dns.SOA {
+	entries, _ := i.lookup(view, z.Name)
+	for _, item := range entries {
+		if rr, ok := item.rr.(*dns.SOA); ok && (item.expires == 0 || item.expires > now) {
+			answer := *rr
+			answer.Hdr.Ttl = min(answer.Hdr.Ttl, answer.Minttl)
+			if item.expires > 0 && int64(answer.Hdr.Ttl) > item.expires-now {
+				answer.Hdr.Ttl = uint32(item.expires - now)
+			}
+			return &answer
 		}
 	}
-	return zone
+	return z.Authority(i.State.DNSRevision)
 }
 
 func (i *Index) forwardGroup(name, view string) string {
@@ -110,7 +130,7 @@ func (e *Engine) matchIndex(s model.State) *Index {
 	if i := e.index.Load(); i != nil && i.State.Revision == s.Revision &&
 		sameTable(i.State.Records, s.Records) && sameTable(i.State.Zones, s.Zones) &&
 		sameTable(i.State.Blocks, s.Blocks) && sameTable(i.State.Views, s.Views) {
-		return &Index{State: s, Blocks: i.Blocks, records: i.records, names: i.names}
+		return &Index{State: s, Blocks: i.Blocks, records: i.records, names: i.names, zones: i.zones}
 	}
 	return &buildRecordGraph(s, time.Now().Unix(), false).index
 }
