@@ -13,26 +13,6 @@ window.DNSForms = {
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   },
-  async batchNodes(action) {
-    if (!confirm("对全部后端执行此操作？")) return;
-    const results = await Promise.all(
-      nodes.backends.map(async (node) => {
-        try {
-          await nodeAPI(
-            "/api/control",
-            { method: "POST", body: JSON.stringify({ id: newID(), action }) },
-            node.name,
-          );
-          return [node.name, "成功"];
-        } catch (err) {
-          return [node.name, err.message];
-        }
-      }),
-    );
-    const p = panel("批量操作结果");
-    p.append(table(["节点", "结果"], results));
-    $("#content").prepend(p);
-  },
 };
 
 function recordHoldButton(label, execute, signal, hint = "需要长按3秒执行批量命令") {

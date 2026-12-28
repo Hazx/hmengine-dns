@@ -255,7 +255,11 @@ UDP、TCP 上游使用 IP 和端口。DoT 支持域名或 IP，须指定端口�
 {"id":"唯一操作标识","actor":"admin","action":"refresh"}
 ```
 
-`action` 支持 `refresh`、`pause`、`resume`。`refresh` 从本地业务库重新加载；`pause` 暂停 DNS 并通过心跳体现不可承接解析，但不关闭管理 API 或退出 Raft；`resume` 恢复 DNS。相同 ID、操作者和已完成动作的重试不重复改变节点状态。
+`action` 支持 `refresh`（从本地业务库重载）、`pause`（暂停解析）、`resume`（恢复解析并结束维护）和 `maintenance`（维护）。维护须提供 `reason`，`until` 是预计恢复时间的 Unix 秒数，`auto=true` 时必须指定未来时间。维护和暂停期间心跳响应 503，管理 API 和集群协作继续工作。
+
+`GET /api/status` 返回 `control_state`、`node_schema`、`build_id`、`maintenance`、`resolution` 及存储、审计状态。提交 `POST /api/control` 时可用 `expected` 绑定预览时的 `control_state`。已成功执行的相同指令重试不重复改变节点状态。结果不明确时按原 ID 调用 `GET /api/control/receipt?id=<操作ID>` 查阅本地操作回执。
+
+主备预览的 `counts` 按节点列出业务条目数量，`dns_revisions` 给出两份快照的解析版本。它们仅用于展示，提交交接命令时省略。
 
 # 备份与审计
 

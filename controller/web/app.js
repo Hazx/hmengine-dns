@@ -172,9 +172,9 @@ async function updateSynchronization() {
       const priority = ["conflict", "offline", "error", "unknown", "checking", "syncing"];
       const status = priority.find(status => states.includes(status)) || "synced";
       showSyncStatus(status, data.groups.filter(group => group.state !== "synced").map(group => `${group.id} · ${group.nodes.join("、")}`).join("\n"));
-      if (page === "nodes") updateNodeStatuses();
+      if (page === "nodes"&&!document.hidden) updateNodeStatuses();
     } catch {
-      if (user === account) showSyncStatus("unknown");
+      if (user === account) {showSyncStatus("unknown");if(page==="nodes"&&!document.hidden)updateNodeStatuses();}
     } finally {
       syncRequest = undefined;
       if (user === account) syncTimer = setTimeout(updateSynchronization, Math.max(1000, interval || 2000));
@@ -363,6 +363,7 @@ function showLogin(message = "") {
   clearTimeout(syncTimer);
   syncTargets.clear();
   synchronization = { nodes: [], groups: [] };
+  nodeReport=null;nodeAccount=null;nodeLists={};
   showSyncStatus("synced");
   user = undefined;
   sessionDeadline = 0;
@@ -459,7 +460,7 @@ async function start() {
   clearInterval(timer);
   timer = setInterval(async () => {
     try {
-      if (page === "nodes" || (page === "overview" && !document.hidden)) await refresh({background: true});
+      if ((page === "nodes" || page === "overview") && !document.hidden) await refresh({background: true});
     } catch (e) {
       notice(e.message);
     }
@@ -510,7 +511,7 @@ async function refresh({background = false, force = false} = {}) {
       }
     } else if (["overview", "nodes"].includes(activePage)) {
       const [next, history] = await Promise.all([
-        api("/api/summary", {signal: controller.signal}),
+        api(activePage==="nodes"?"/api/node-status"+(force||!background?"?fresh=1":""):"/api/summary", {signal: controller.signal}),
         activePage === "overview" ? api("/api/trend?all=1&overview=1&points=600&window=" + overviewWindow + "ms", {signal: controller.signal}) : undefined,
       ]);
       if (!valid()) return;
@@ -519,11 +520,12 @@ async function refresh({background = false, force = false} = {}) {
     }
     if (!valid()) return;
     markUpdated();
-    if (background && activePage === "nodes") updateNodeStatuses();
+    if (background && activePage === "nodes" && $(".nm-summary")) updateNodeStatuses();
     else if (background && activePage === "overview" && !$("dialog[open]") && trendChart) overview();
     else if (!background || !$("dialog[open]")) await render();
   } catch (err) {
     if (!valid() || err.name === "AbortError") return;
+    if(activePage==="nodes"&&background)updateNodeStatuses();
     if (!background && !$("dialog[open]")) showPageLoading("加载失败，请点击刷新重试。");
     throw err;
   } finally {
@@ -538,7 +540,9 @@ function disposeTrend() {
   trendChart = undefined;
 }
 function markUpdated() {
-  $("#updated").textContent = "更新于 " + beijingClock.format(new Date());
+  const time=page==="nodes"&&summary.now?new Date(summary.live_at||summary.now*1000):new Date();
+  $("#updated").textContent="更新于 "+beijingClock.format(time);
+  $("#updated").title=page==="nodes"?"节点摘要获取时间，最近成功采样见节点详情":"";
 }
 function navigate(id) {
   libraryNavigation(id);
@@ -976,37 +980,7 @@ function appendRecordMetadata(grid, record) {
     grid.append(label);
   }
 }
-async function previewHASwitch(node) {
-  const preview = await nodeAPI("/api/ha/preview", {method: "POST", body: JSON.stringify({target: node})}, node);
-  const {changes, nodes: previewNodes, ...command} = preview;
-  const dialog = $("#ha-switch");
-  const contents = $("#ha-switch-preview");
-  contents.replaceChildren(
-    el("p", `将 ${node} 设为主节点，另一节点作为备节点。`),
-    el("p", preview.force ? "双方数据不一致。确认后将以此节点的业务数据完整覆盖另一节点，覆盖前保存恢复快照。" : "双方数据一致，确认后交接主备角色。"),
-    table(["节点", "业务版本", "摘要"], previewNodes.map(value => [value.name, value.revision, value.hash])),
-    el("h3", "覆盖变更"),
-    changes?.length ? el("pre", JSON.stringify(changes, null, 2)) : el("p", "无覆盖变更", "help"),
-  );
-  const apply = $("#ha-switch-apply"), cancel = $("#ha-switch-cancel");
-  const operationID = newID();
-  apply.textContent = preview.force ? "确认强制覆盖并设为主节点" : "确认切换";
-  cancel.onclick = () => dialog.close();
-  dialog.oncancel = event => { if (apply.disabled) event.preventDefault(); };
-  apply.onclick = async () => {
-    apply.disabled = cancel.disabled = true;
-    try {
-      await nodeAPI("/api/ha/switch", {method: "POST", body: JSON.stringify({...command, id: operationID})}, node);
-      dialog.close();
-      notice("主备交接已完成，正在确认同步状态。", true);
-      await updateSynchronization();
-    } catch (err) {
-      notice(err.message);
-    } finally { apply.disabled = cancel.disabled = false; }
-  };
-  dialog.showModal();
-  syncMessageSurface();
-}
+async function previewHASwitch(node){return nodeCommands.switchPreview(node);}
 function diagnose() {
   const draft = diagnosisDraft;
   diagnosisDraft = null;
@@ -1050,7 +1024,7 @@ async function audit() {
   const signal = pageController?.signal, account = user, pageSerial = refreshSerial;
   const picker = nodeSelect(auditNode, value => { auditNode = value; load(); });
   auditNode = picker.querySelector("select").value;
-  const p = panel("节点操作审计", [picker]);
+  const p = panel("节点操作审计", [picker,button("节点操作历史",()=>nodeCommands.history())]);
   const contents = el("div"); p.append(contents);
   showPageLoading();
   let sequence = 0, shown = false;
@@ -1312,7 +1286,7 @@ $("#logout").onclick = async () => {
     notice(err.message);
   }
 };
-$("#reload").onclick = () => refresh().catch((e) => notice(e.message));
+$("#reload").onclick = () => refresh(page==="nodes"?{background:true,force:true}:{}).catch((e) => notice(e.message));
 $("#backend").onchange = () => {
   if ($("dialog[open]")) { $("#backend").value = managementKey; notice("请先关闭当前窗口再切换管理对象。"); return; }
   const group = managementGroups.find(group => group.key === $("#backend").value);
@@ -1351,7 +1325,7 @@ for (const event of ["pointerdown", "keydown", "input", "wheel"]) {
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && user) {
     if (Date.now() >= sessionDeadline) scheduleSessionCheck(0);
-    else if (page === "overview") refresh({background: true}).catch(err => notice(err.message));
+    else if (page === "overview"||page==="nodes") refresh({background: true,force:true}).catch(err => notice(err.message));
   }
 });
 boot().catch((e) => notice(e.message));

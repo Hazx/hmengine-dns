@@ -5,6 +5,7 @@ cluster_id: company-dns
 # 节点名称
 name: backend-1
 # 数据目录
+# 节点维护计划保存在此目录下的 maintenance.json，与业务配置分别管理
 data_dir: /var/lib/hmengine-dns
 # 后端 DNS 服务监听地址
 dns_listen: 0.0.0.0:5353

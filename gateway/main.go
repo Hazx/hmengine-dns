@@ -45,6 +45,15 @@ type Config struct {
 	Prefetch         time.Duration       `yaml:"prefetch_before"`
 }
 type health struct {
+	namespace     string
+	LastOK        int64  `json:"last_success,omitempty"`
+	Reason        string `json:"reason,omitempty"`
+	Ready         bool   `json:"ready"`
+	BlockVersion  string `json:"block_version,omitempty"`
+	BlockApplied  string `json:"block_applied,omitempty"`
+	BlockError    string `json:"block_error,omitempty"`
+	BlockUpdated  int64  `json:"block_updated,omitempty"`
+	Program       string `json:"program_version,omitempty"`
 	access        *policySnapshot
 	PolicyVersion string `json:"policy_version,omitempty"`
 	PolicyApplied string `json:"policy_applied,omitempty"`
@@ -66,6 +75,7 @@ type health struct {
 	BlockPending          bool `json:"block_pending,omitempty"`
 }
 type Gateway struct {
+	cacheAdmin      cacheManager
 	policyStats     accessStats
 	policyLoads     singleflight.Group
 	Config          Config
@@ -139,8 +149,10 @@ func (g *Gateway) check(ctx context.Context, n int) {
 	req, _ := http.NewRequestWithContext(ctx, "GET", strings.TrimRight(node.URL, "/")+"/heartbeat?blocks=2", nil)
 	var report struct {
 		health
-		BlockVersion string        `json:"block_version"`
-		QueryACL     *heartbeatACL `json:"query_acl"`
+		Paused      bool          `json:"paused"`
+		Maintenance bool          `json:"maintenance"`
+		Storage     *bool         `json:"storage_healthy"`
+		QueryACL    *heartbeatACL `json:"query_acl"`
 	}
 	var reportedACL *queryACL
 	resp, e := g.Client.Do(req)
@@ -156,6 +168,16 @@ func (g *Gateway) check(ctx context.Context, n int) {
 			}
 		} else {
 			e = fmt.Errorf("心跳 HTTP %d", resp.StatusCode)
+			if resp.StatusCode == 503 && json.NewDecoder(resp.Body).Decode(&report) == nil {
+				switch {
+				case report.Storage != nil && !*report.Storage:
+					report.Reason = "存储异常"
+				case report.Maintenance:
+					report.Reason = "计划维护"
+				case report.Paused:
+					report.Reason = "解析已暂停"
+				}
+			}
 		}
 	}
 	var snapshot *blockSnapshot
@@ -169,7 +191,6 @@ func (g *Gateway) check(ctx context.Context, n int) {
 	h.Name = node.Name
 	h.Checked = time.Now()
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	old := g.health[n]
 	if e == nil {
 		if h.PolicyVersion != "" {
@@ -180,6 +201,8 @@ func (g *Gateway) check(ctx context.Context, n int) {
 	}
 	if e != nil {
 		h.Healthy = false
+		h.LastOK = old.LastOK
+		h.Program = old.Program
 		h.Error = e.Error()
 		h.Cluster = old.Cluster
 		h.Version = old.Version
@@ -191,15 +214,25 @@ func (g *Gateway) check(ctx context.Context, n int) {
 		h.PolicyVersion = old.PolicyVersion
 		h.assignAccess(old.access)
 	} else {
+		h.LastOK = h.Checked.Unix()
 		h.reportedBlockRevision = reportedACL.revision
 		h.blocks = g.installBlocks(h.Cluster, snapshot)
 		h.assignAccess(g.installAccess(h.Cluster, access))
 	}
 	h.BlockPending = h.blocks != nil && h.blocks.pending
-	if h.Healthy && old.Version != "" && (old.cacheGeneration() != h.cacheGeneration() || old.Cluster != h.Cluster) {
-		g.Cache.Clear(node.Name, "", "", "")
+	h.namespace = old.namespace
+	invalidate := h.Healthy && old.Version != "" && (old.cacheGeneration() != h.cacheGeneration() || old.Cluster != h.Cluster)
+	var until uint64
+	if invalidate {
+		// 先切换缓存键，再在心跳锁外分段清理旧条目。
+		h.namespace = fmt.Sprintf("%d/", h.Checked.UnixNano())
+		until = g.Cache.watermark()
 	}
 	g.health[n] = h
+	g.mu.Unlock()
+	if invalidate {
+		_, _ = g.Cache.walk(context.Background(), cacheFilter{Backend: node.Name}, h.Checked, until, 0, 0, true)
+	}
 }
 func (g *Gateway) Heartbeat(ctx context.Context) {
 	for {
@@ -444,7 +477,7 @@ func (g *Gateway) query(ctx context.Context, q *dns.Msg, source string, began ti
 			}
 			if current.accessKey() == hs[n].accessKey() && cacheableAccess(receipt) && !isDenied(hit) && !current.BlockPending && ttl > 0 && current.Healthy && current.Version == version && current.Cluster == cluster {
 				now := time.Now()
-				g.Cache.Put(keyFor(n), m.Copy(), cacheEntry{now, now.Add(time.Duration(ttl) * time.Second), g.Config.Backends[n].Name, model.Name(q.Question[0].Name), dns.TypeToString[q.Question[0].Qtype], version}, receipt.Hit)
+				g.Cache.put(keyFor(n), m.Copy(), cacheEntry{now, now.Add(time.Duration(ttl) * time.Second), g.Config.Backends[n].Name, model.Name(q.Question[0].Name), dns.TypeToString[q.Question[0].Qtype], version}, clientIP, current.clientView(clientIP), receipt.Hit)
 			}
 			g.mu.RUnlock()
 			return forwardedReply{receipt: receipt, hit: hit, message: m, backend: n, cluster: cluster}, nil
@@ -535,7 +568,7 @@ func (g *Gateway) prefetch(n int, q *dns.Msg, source, key string) {
 			return
 		}
 		now := time.Now()
-		g.Cache.Put(key, m, cacheEntry{now, now.Add(time.Duration(ttl) * time.Second), g.Config.Backends[n].Name, model.Name(q.Question[0].Name), dns.TypeToString[q.Question[0].Qtype], version}, receipt.Hit)
+		g.Cache.put(key, m, cacheEntry{now, now.Add(time.Duration(ttl) * time.Second), g.Config.Backends[n].Name, model.Name(q.Question[0].Name), dns.TypeToString[q.Question[0].Qtype], version}, clientIP, current.clientView(clientIP), receipt.Hit)
 	}()
 }
 
@@ -623,11 +656,44 @@ func (g *Gateway) Handler() http.Handler {
 		status["name"] = g.Config.Name
 		status["version"] = Version
 		status["policy_schema"] = 1
-		status["backends"] = g.statuses()
+		status["node_schema"] = 1
+		status["build_id"] = platform.ProgramDigest()
+		status["heartbeat_seconds"] = g.Config.Heartbeat.Seconds()
+		peers := g.statuses()
+		healthy, ready := 0, 0
+		for i := range peers {
+			x := &peers[i]
+			if x.blocks != nil {
+				x.BlockApplied = x.blocks.appliedVersion
+				x.BlockError = x.blocks.failure
+				x.BlockUpdated = x.blocks.appliedAt
+				x.BlockVersion = x.blocks.version
+			}
+			x.Ready = x.Healthy && x.readyAccess(false) && !x.behindBlockPolicy()
+			if x.Healthy {
+				healthy++
+			}
+			if x.Ready {
+				ready++
+			}
+			if x.Healthy && !x.Ready {
+				if !x.readyAccess(false) {
+					x.Reason = "访问策略未就绪"
+				} else {
+					x.Reason = "屏蔽规则未就绪"
+				}
+			}
+		}
+		status["backends"] = peers
+		status["ready"] = ready
+		status["outage"] = healthy == 0 && len(peers) > 0
 		platform.JSON(w, 200, status)
 	}))
 	mux.HandleFunc("GET /api/metrics", wrap(func(w http.ResponseWriter, r *http.Request) {
 		metrics := g.Metrics.Snapshot()
+		metrics["resources"] = platform.Resources()
+		metrics["slots_used"] = len(g.slots)
+		metrics["slots_limit"] = cap(g.slots)
 		metrics["blocked"] = g.blocked.Load()
 		metrics["refused"] = g.refused.Load()
 		metrics["cache_window"] = g.cacheWindowSnapshot()
@@ -642,6 +708,9 @@ func (g *Gateway) Handler() http.Handler {
 	}))
 	mux.HandleFunc("GET /api/policies/stats", wrap(g.accessReport))
 	mux.HandleFunc("GET /api/blocks/stats", wrap(g.serveBlockStats))
+	for _, op := range []string{"query", "preview", "execute", "receipt"} {
+		mux.HandleFunc("POST /api/cache/"+op, wrap(g.cacheAPI))
+	}
 	mux.HandleFunc("GET /api/cache", wrap(func(w http.ResponseWriter, r *http.Request) {
 		platform.JSON(w, 200, g.Cache.List(r.URL.Query().Get("name")))
 	}))
@@ -656,7 +725,12 @@ func (g *Gateway) Handler() http.Handler {
 			platform.Error(w, 400, e)
 			return
 		}
-		platform.JSON(w, 200, map[string]int{"cleared": g.Cache.Clear(filter.Backend, filter.Name, filter.Zone, filter.Type)})
+		f := cacheFilter{Backend: filter.Backend, Name: filter.Name, Zone: filter.Zone, Type: filter.Type}
+		if e := f.normalize(true); e != nil {
+			platform.Error(w, 400, e)
+			return
+		}
+		platform.JSON(w, 200, map[string]int{"cleared": g.Cache.Clear(f.Backend, f.Name, f.Zone, f.Type)})
 	}))
 	return mux
 }
@@ -717,4 +791,14 @@ func main() {
 	for _, s := range servers {
 		s.ShutdownContext(shutdown)
 	}
+}
+
+func (h health) clientView(ip netip.Addr) string {
+	if h.access != nil && h.access.index != nil {
+		return h.access.index.View(ip)
+	}
+	if h.blocks != nil && h.blocks.index != nil {
+		return h.blocks.index.View(ip)
+	}
+	return ""
 }

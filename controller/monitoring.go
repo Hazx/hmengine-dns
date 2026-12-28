@@ -132,13 +132,18 @@ func (c *Controller) measure(name string, s *Sample, hist []Sample, h latencyHis
 			good, _ := peer["healthy"].(bool)
 			target, _ := peer["name"].(string)
 			healthy = healthy || good
-			c.alert(name, "backend_unhealthy/"+target, !good, peer["error"])
+			planned := !good && peer["reason"] == "计划维护"
+			c.alert(name, "planned_heartbeat/"+target, planned, nil)
+			c.alert(name, "backend_unhealthy/"+target, !good && !planned, peer["error"])
 		}
 		c.alert(name, "stale_cache_mode", len(backs) > 0 && !healthy, "所有后端心跳不健康")
 	}
 	c.alert(name, "audit_transfer", s.Status["audit_error"] != nil, s.Status["audit_error"])
 	c.alert(name, "storage_error", s.Status["storage_healthy"] == false, nil)
-	c.alert(name, "paused", s.Status["paused"] == true, nil)
+	planned := s.Status["maintenance"] != nil && s.Status["paused"] == true
+	c.alert(name, "maintenance", planned, nil)
+	c.alert(name, "maintenance_error", s.Status["maintenance_error"] != nil && s.Status["maintenance_error"] != "", s.Status["maintenance_error"])
+	c.alert(name, "paused", s.Status["paused"] == true && !planned, nil)
 }
 
 func (c *Controller) clusterAlerts() {

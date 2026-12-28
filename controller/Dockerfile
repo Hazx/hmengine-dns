@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 ARG BASE_IMAGE=ubuntu:resolute-20261123
-ARG VERSION=1.32-r0
+ARG VERSION=1.33-r0
 FROM ${BASE_IMAGE} AS build
 RUN --mount=type=bind,source=apt-mirror.sh,target=/tmp/apt-mirror.sh \
     sh /tmp/apt-mirror.sh \

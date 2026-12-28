@@ -20,6 +20,14 @@
 `GET /api/events` | 按条件查询本控制器 SQLite 事件历史，需读取权限
 `GET /api/history` | 原始样本和内存中最近的事件；兼容完整历史读取，管理页面使用上述轻量接口
 
+## 节点管理
+
+- `GET /api/node-status` 返回各节点最近的指标、节点状态、最近成功采样时间和采集间隔。指定 `fresh=1` 读取实时状态。`GET /api/node-resources?node=<名称>&minutes=60` 查询资源趋势，省略节点名称读取本控制器的数据。历史范围受 `history_retention` 限制。
+- `POST /api/node-ops` 使用 `op` 选择操作。`history` 按 `node` 和 `page` 查询本控制器的操作日志，`cache` 使用 `node`、`filter`、`page` 和 `size` 查询网关缓存。两者需要读取权限。
+- `preview` 使用 `nodes` 和 `action`，动作包括 `refresh`、`pause`、`resume`、`maintenance`、`clear`。维护使用 `reason`、`until` 和 `auto`，清理使用 `filter`。返回各节点操作 `id`、`impact`、`risk` 和预计清理条数。预览绑定当前账号和本控制器，2 分钟内有效。
+- `execute` 逐个提交预览返回的操作 `id`。有风险的变更需要明确确认并提交 `confirm=true`。状态变动时重新预览。超时后用 `receipt` 和原操作 ID 核对结果。控制请求限管理员及运维用户。控制器从登录会话取得操作员。
+- 主备切换仅限管理员，沿用 `/api/node` 代理的 `/api/ha/preview` 和 `/api/ha/switch`。强制覆盖时使用 `X-HM-Confirm-Primary` 传入按 URL 路径片段编码的保留节点名称。操作历史按控制器实例独立保存，使用本地事件库的保留参数。
+
 ## 访问策略
 
 使用 `POST /api/node?scope=management&node=<节点名>&group=<管理对象键>&path=/api/policies/<操作>` 访问[后端策略接口](../backend/API.md#访问策略)。控制器从会话填写操作员。普通查询、匹配、对比和检查使用读取权限。预览、提交、导出和回执核对要求管理员权限。提交前检查纳管网关和当前组后端的协议支持情况。

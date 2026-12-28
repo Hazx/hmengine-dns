@@ -62,6 +62,9 @@
 !internal/platform/auth.go
 !internal/platform/auth_test.go
 !internal/platform/platform.go
+!internal/platform/resources.go
+!internal/platform/resources_linux.go
+!internal/platform/resources_other.go
 !latency_paths.go
 !latency_paths_test.go
 !latency_test.go
@@ -107,6 +110,9 @@
 !management_test.go
 !monitoring.go
 !monitoring_test.go
+!node_operations.go
+!node_operations_test.go
+!node_status.go
 !policy_stats.go
 !policy_test.go
 !record_expiry.go
@@ -141,6 +147,9 @@
 !web/library.css
 !web/library.js
 !web/login.js
+!web/node-cache.js
+!web/node-commands.js
+!web/node-tools.js
 !web/nodes.css
 !web/nodes.js
 !web/overview.js

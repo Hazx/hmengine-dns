@@ -32,6 +32,9 @@
     <script defer src="/forms.js?v={{.BuildID}}"></script>
     <script defer src="/login.js?v={{.BuildID}}"></script>
     <script defer src="/nodes.js?v={{.BuildID}}"></script>
+    <script defer src="/node-commands.js?v={{.BuildID}}"></script>
+    <script defer src="/node-tools.js?v={{.BuildID}}"></script>
+    <script defer src="/node-cache.js?v={{.BuildID}}"></script>
     <script defer src="/backups.js?v={{.BuildID}}"></script>
     <script defer src="/common.js?v={{.BuildID}}"></script>
     <script defer src="/trend.js?v={{.BuildID}}"></script>
@@ -167,6 +170,7 @@
         <h2 id="node-details-title"></h2>
         <form method="dialog"><button class="plain">关闭</button></form>
       </div>
+      <div id="node-tabs" class="record-tabs zone-tabs"></div>
       <div id="node-details-body"></div>
       <section id="node-program" aria-label="程序信息"></section>
     </dialog>

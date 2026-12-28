@@ -1,0 +1,169 @@
+// Copyright (c) 2026 Hazx
+// SPDX-License-Identifier: AGPL-3.0-only
+
+"use strict";
+
+const nodeTools=(()=>{
+  const refs=()=>[...nodes.backends.map(n=>nodeInfo(n.name,true)),...nodes.gateways.map(n=>nodeInfo(n.name,false))];
+  const cap=nodeCapacity;
+  const fmt=n=>Number.isFinite(n)?n.toLocaleString("zh-CN",{maximumFractionDigits:2}):"—";
+  const cut=s=>s?s.slice(0,12):"—";
+  const phase=x=>({prepared:"已冻结，等待安装",installed:"已安装，等待交接",done:"交接完成"})[x]||x||"—";
+  const box=()=>$("#node-details");
+  let current;
+  function versions(){
+    const d=recordModal("节点版本一致性"),all=refs();
+    for(const backend of [true,false]){
+      const list=all.filter(x=>x.backend===backend);if(!list.length)continue;
+      const mixed=new Set(list.map(x=>x.status?.version).filter(Boolean)).size>1;
+      const diff=list.some(x=>list.some(y=>x.version===y.version&&x.status?.build_id&&y.status?.build_id&&x.status.build_id!==y.status.build_id));
+      const missing=list.some(x=>!x.status?.build_id||x.unsafe);
+      d.append(el("h3",(backend?"后端节点":"网关节点")+" · "+(mixed?"混合版本":diff?"同版本构建不同":missing?"部分信息缺失":"版本和构建一致")));
+      d.append(table(["节点","版本","程序摘要","节点协议","策略协议"],list.map(v=>[v.name,v.version,cut(v.status?.build_id),v.status?.node_schema===1?"支持":"需核对",v.status?.policy_schema===1?"支持":"需核对"])));
+    }
+    d.append(el("p","控制器 "+summary.controller_version+" · 仅比较同组件的版本和程序摘要。混合版本期间请核对协议支持。","help"));
+  }
+  function resources(host,name){
+    const nav=el("div",undefined,"nm-toolbar"),facts=el("div"),plot=el("div");
+    const options={cpu_percent:["CPU 使用率","%"],rss_bytes:["进程常驻内存","MB"],heap_bytes:["Go 堆内存","MB"],goroutines:["Goroutine","个"],gc_p95_us:["GC 暂停 P95","μs"],fd_count:["文件描述符","个"]};
+    const metric=recordSelect("指标","stat",Object.entries(options).map(([key,[title]])=>[key,title]),"heap_bytes");
+    const minutes=recordSelect("统计范围","period",[[15,"15 分钟"],[30,"30 分钟"],[60,"1 小时"],[180,"3 小时"],[360,"6 小时"],[720,"12 小时"],[1440,"24 小时"]],"60");
+    const note=el("p","进程 CPU 以一个逻辑核为 100%。容器上限仅在可读取限额时显示。","help");
+    nav.append(metric,minutes);host.append(facts,nav,plot,note);
+    let chart,timer,serial=0;
+    function stop(){clearTimeout(timer);chart?.destroy();observer.disconnect();}
+    const observer=new MutationObserver(()=>{if(!host.isConnected)stop();});observer.observe(document.body,{subtree:true,childList:true});
+    async function draw(){
+      clearTimeout(timer);if(!host.isConnected)return stop();if(document.hidden){timer=setTimeout(draw,10000);return;}
+      const id=++serial,k=$("select",metric).value,m=Number($("select",minutes).value);
+      try{
+        const data=await api("/api/node-resources?node="+encodeURIComponent(name)+"&minutes="+m);
+        if(id!==serial||!host.isConnected)return;
+        const samples=data.samples||[],r=data.resources||samples.at(-1)?.values||{};
+        const v=name?nodeInfo(name,!!nodes.backends.find(x=>x.name===name)).sample?.metrics:null;
+        const fields=[["CPU（单核 %）",fmt(r.cpu_percent)],["RSS",cap(r.rss_bytes)],["Go 堆",cap(r.heap_bytes)],["Goroutine",fmt(r.goroutines)],
+          ["GC 次数",fmt(r.gc_count)],["GC 暂停 P95 上界",Number.isFinite(r.gc_p95_us)?fmt(r.gc_p95_us)+" μs":"—"],
+          ["文件描述符",r.fd_count==null?"—":fmt(r.fd_count)+" / "+fmt(r.fd_limit)],["Go 并行度",fmt(r.gomaxprocs)],["容器 CPU 限额",r.cgroup_cpu_cores?fmt(r.cgroup_cpu_cores)+" 核":"—"],["容器内存限额",cap(r.cgroup_memory_bytes)]];
+        if(v)fields.push(["正在处理的请求",fmt(v.inflight)],["并发占用 · "+(nodes.backends.some(x=>x.name===name)?"上游请求":"转发与预刷新"),v.slots_limit?fmt(v.slots_used)+" / "+fmt(v.slots_limit)+" · "+usagePercent(v.slots_used/v.slots_limit):"—"]);
+        if(!name)fields.push(["程序版本",data.version],["构建标识",cut(data.build_id)]);
+        facts.replaceChildren(detailFacts(fields));
+        const title=name||"控制器",[caption,unit]=options[k];
+        const points=samples.map(p=>({t:p.time,v:p.values?.[k]/(unit==="MB"?1048576:1),missing:!Number.isFinite(p.values?.[k])}));
+        chart?.destroy();plot.replaceChildren();
+        const available=points.filter(x=>!x.missing);
+        if(!available.length){plot.append(el("p","当前时段没有此指标的有效样本","help"));return;}
+        const peak=available.reduce((x,y)=>x.v>=y.v?x:y);
+        const series={points,peak:peak.v,peak_time:peak.t,current:available.at(-1).v,average:available.reduce((n,x)=>n+x.v,0)/available.length};
+        chart=createTrendChart([{name:title,colorIndex:0}],"node-"+k,caption,unit);plot.append(chart.panel);
+        chart.update({start:points[0].t,end:points.at(-1).t,interval_ms:Math.max(data.interval_ms,(points.at(-1).t-points[0].t)/Math.max(points.length-1,1)),charts:{["node-"+k]:{[title]:series}}});
+      }catch(e){if(host.isConnected)notice(e.message);}
+      finally{if(id===serial&&host.isConnected)timer=setTimeout(draw,10000);}
+    }
+    minutes.onchange=metric.onchange=draw;draw();
+  }
+  function controller(){
+    const d=recordModal("控制器运行指标"),host=el("div");d.append(host);resources(host,"");
+  }
+  function facts(host,rows){
+    const key=JSON.stringify(rows.map(x=>x[0]));
+    if(host.dataset.layout!==key){
+      host.dataset.layout=key;
+      const list=el("dl",undefined,"node-facts");
+      for(const [label,,copy] of rows){
+        const dd=el("dd"),value=el(copy?"code":"span");dd.append(value);
+        if(copy)dd.append(button("复制",()=>copyNodeField(value)));
+        list.append(el("dt",label),dd);
+      }
+      host.replaceChildren(list);
+    }
+    host.querySelectorAll("dd").forEach((dd,i)=>{
+      const v=String(rows[i][1]??"—"),cell=dd.firstElementChild;
+      if(cell.textContent!==v)cell.textContent=v;
+      if(dd.lastElementChild!==cell)dd.lastElementChild.hidden=v==="—";
+    });
+  }
+  function ruleText(peer){
+    if(peer.policy_error)return "访问策略 · "+peer.policy_error;
+    if(peer.block_error)return "域名屏蔽 · "+peer.block_error;
+    if(!peer.healthy)return "心跳未恢复";
+    if(peer.policy_pending||peer.block_pending)return "待同步";
+    if(!peer.policy_applied||!peer.block_applied)return "未完整报告";
+    return "已同步";
+  }
+  function update(){
+    if(!current||!box().open)return;
+    const {backend,name,key,host}=current,v=nodeInfo(name,backend),s=v.status||{},ha=s.ha,m=v.sample?.metrics||{},a=s.resolution||{};
+    if(["metrics","history"].includes(key))return;
+    if(key==="peers"||key==="rules"){
+      const rows=v.peers.map(p=>key==="peers"?[p.name,p.program_version||"—",p.healthy?"正常":"失联",p.ready==null?"未知":p.ready?"是":"否",nodeTime(p.last_success,true),nodeTime(p.checked,true),p.reason||p.error||"—"]:
+        [p.name,ruleText(p),cut(p.policy_version)+" / "+cut(p.policy_applied),nodeTime(p.policy_updated,true),cut(p.block_version)+" / "+cut(p.block_applied),nodeTime(p.block_updated,true)]);
+      const headers=key==="peers"?["后端","版本","心跳","就绪","最后成功","最后检查","原因"]:["后端","同步状态","访问策略 · 目标 / 已用","应用时间","域名屏蔽 · 目标 / 已用","应用时间"];
+      const sig=JSON.stringify(rows);
+      if(host.dataset.rows!==sig){host.dataset.rows=sig;const previous=$(".table-wrap",host)?.scrollLeft||0;
+        const grid=table(headers,rows);host.replaceChildren(grid);grid.scrollLeft=previous;
+        for(const [i,row] of [...grid.querySelectorAll("tbody tr")].entries()){
+          const peer=v.peers[i];
+          if(key==="peers"){row.cells[4].title=nodeTime(peer.last_success);row.cells[5].title=nodeTime(peer.checked);}
+          else{row.cells[2].title=[peer.policy_version,peer.policy_applied].filter(Boolean).join(" / ");row.cells[4].title=[peer.block_version,peer.block_applied].filter(Boolean).join(" / ");}
+        }}
+      return;
+    }
+    let rows=[];
+    if(key==="basic"){
+      const target=[...nodes.backends,...nodes.gateways].find(n=>n.name===name);
+      rows=[["管理对象",v.cluster],["管理地址",target?.url],["程序版本",s.version],
+        ["启动时间",nodeTime(m.started_at)],["运行时长",Number.isFinite(m.uptime_seconds)?uptime(m.uptime_seconds):"—"],["运行状态",v.state[0]],["状态采集",nodeTime(v.checked)],["最近成功采样",nodeTime(summary.last_success?.[name])],
+        ["异常与提示",v.reasons.join("\n")||"—"]];
+      if(backend){
+        const g=managementGroups.find(g=>g.members.includes(name));
+        rows.push(["DNS 解析",!v.status?"未知":s.paused?"暂停":s.storage_healthy===false?"存储异常":"提供服务"],["写入资格",v.unsafe||!g?"未知":!g.read_only&&g.master===name?"可写":"只读"],["审计待转存",s.audit_pending]);
+        if(s.maintenance)rows.push(["维护原因",s.maintenance.reason],["维护操作员",s.maintenance.actor],["开始时间",recordTime(s.maintenance.since)],["预计恢复",recordTime(s.maintenance.until)],["自动恢复",s.maintenance.auto?"开启":"关闭"]);
+      }else rows.push(["心跳间隔",s.heartbeat_seconds?s.heartbeat_seconds+" 秒":"—"],["故障缓存模式",s.outage==null?"未知":s.outage?"开启":"关闭"]);
+    }
+    if(key==="basic")rows.push(["程序 SHA-256",s.build_id,true]);
+    if(key==="ha"){
+      const peer=ha&&nodeInfo(ha.peer,true).status;
+      rows=[["运行模式",v.mode],["角色",v.role[0]],["当前主节点",ha?.connected===false?"无可写主节点":s.master||"—"],["业务版本",s.revision],["完整解析版本",s.dns_version,true],["数据摘要",s.data_hash,true],["同步状态",v.sync[0]],["只读原因",v.reason||"—"]];
+      if(ha)rows.push(["确认的主节点",ha.primary],["角色代次",ha.generation],["对端",ha.peer],["对端连接",ha.connected?"正常":"失联"],["对端业务版本",ha.peer_revision],["对端解析版本",peer?.dns_version,true],["对端摘要",peer?.data_hash,true],["摘要对比",peer?.data_hash?(peer.data_hash===s.data_hash?"一致":"不同"):"无法核对"],["待同步",ha.pending],["最后同步",nodeTime(ha.last_sync)],["交接阶段",phase(ha.phase)],["交接操作 ID",ha.task?.id,true]);
+      if(s.raft)rows.push(["Leader",s.master],["成员",s.members?.join("、")],["任期",s.raft.term],["提交位置",s.raft.commit_index],["应用位置",s.raft.applied_index],["最后联系",s.raft.last_contact]);
+    }
+    if(key==="dns")rows=[["索引加载时间",nodeTime(a.loaded_at)],["最近重载",s.load_error||(!a.loaded_at?"—":"成功")],["当前内存业务版本",a.revision],["解析记录",a.records],["屏蔽规则",a.blocks],["来源规则",a.sources],["域名策略",a.policies],["解析区域",a.zones],["启用视图",a.views],["上游组",a.groups],["访问策略版本",a.policy_version,true],["屏蔽快照版本",a.block_version,true]];
+    if(key==="cache")rows=[["缓存用量 / 预算",v.memory],["使用率",usagePercent(v.ratio)],["缓存条数",v.entries],["累计淘汰",v.evictions],["最近采样命中率",Number.isFinite(v.sample?.hit_percent)?fmt(v.sample.hit_percent)+"%":"—"],["累计命中",m.cache_hits],["累计过期响应",m.stale],["故障缓存模式",s.outage==null?"—":s.outage?"开启":"关闭"]];
+    facts(host,rows);
+  }
+  function open(name,backend){
+    const d=box(),tabs=$("#node-tabs"),body=$("#node-details-body"),program=$("#node-program");
+    $("#node-details-title").textContent=name+(backend?" · 后端详情":" · 网关详情");
+    const labels=[["basic","基本信息"],...(backend?[["ha","集群与同步"],["dns","解析状态"]]:[["peers","后端连接"],["rules","规则同步"],["cache","缓存状态"]]),["metrics","运行指标"],["history","操作历史"]];
+    function select(key){
+      const host=el("div",undefined,"nm-data");body.replaceChildren(host);program.hidden=key!=="basic";
+      current={key,host,name,backend};
+      [...tabs.children].forEach((b,i)=>b.classList.toggle("primary",labels[i][0]===key));
+      if(key==="history")nodeCommands.history(name,host);
+      else if(key==="metrics")resources(host,name);
+      else update();
+      const nav=el("div",undefined,"nm-toolbar nm-node-jumps");
+      function jump(to){
+        if(to==="diagnose")diagnosisDraft={node:name};
+        if(to==="audit"&&backend)auditNode=name;
+        if(to==="policies"){
+          const groups=managementGroups.filter(g=>backend?g.members.includes(name):nodeInfo(name,false).peers.some(x=>x.cluster_id===g.cluster_id&&g.members.includes(x.name)));
+          if(groups.length===1){managementKey=groups[0].key;updateManagement(managementGroups);}
+          else if(!backend&&managementGroups.length>1){notice("该网关对应多个管理对象或归属不明确，请在访问策略中选择管理对象。");}
+        }
+        d.close();navigate(to);
+      }
+      if(key==="basic"){
+        if(backend&&control()){const b=button("维护模式",()=>nodeCommands.maintenance([name]));b.disabled=nodeInfo(name,true).unsafe||!!nodeReport?.running;nav.append(b);}
+        if(backend)nav.append(nodeLink("解析诊断",()=>jump("diagnose")),nodeLink("操作审计",()=>jump("audit")));
+        else nav.append(nodeLink("操作审计",()=>nodeCommands.history(name)));
+        nav.append(nodeLink("运行总览",()=>jump("overview")),nodeLink("访问策略",()=>jump("policies")));
+      }else if(key==="cache")nav.append(button("查看缓存",()=>nodeCache.open(name)));
+      body.append(nav);
+    }
+    tabs.replaceChildren(...labels.map(([k,title])=>button(title,()=>select(k))));
+    d.dataset.name=name;d.showModal();syncMessageSurface();select("basic");programInfo.showNode(name,backend);
+    d.addEventListener("close",()=>{if(!d.open){current=null;body.replaceChildren();}},{once:true});
+  }
+  return {open,update,versions,controller};
+})();

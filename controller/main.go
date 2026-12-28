@@ -104,6 +104,7 @@ type attempt struct {
 	Start time.Time
 }
 type Controller struct {
+	nodeOps            nodeManager
 	journal            *eventJournal
 	rollups            map[string][]*minuteStats
 	backups            backupManager
@@ -310,6 +311,9 @@ func (c *Controller) Handler() http.Handler {
 	}))
 	mux.HandleFunc("GET /api/events", c.auth("read", c.eventResponse))
 	mux.HandleFunc("GET /api/history", c.auth("read", c.historyResponse))
+	mux.HandleFunc("GET /api/node-status", c.auth("read", c.nodeSummary))
+	mux.HandleFunc("GET /api/node-resources", c.auth("read", c.nodeTrendData))
+	mux.HandleFunc("POST /api/node-ops", c.auth("read", c.nodeOperationAPI))
 	mux.HandleFunc("GET /api/summary", c.auth("read", c.summaryResponse))
 	mux.HandleFunc("GET /api/trend", c.auth("read", c.trendResponse))
 	mux.HandleFunc("GET /api/sync-status", c.auth("read", c.synchronization))
@@ -610,6 +614,17 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		obj["actor"], _ = json.Marshal(s.User)
 		body, _ = json.Marshal(obj)
 	}
+	if path == "/api/cache/clear" {
+		platform.Error(w, 409, errors.New("请先通过节点管理预览清理范围"))
+		return
+	}
+	if path == "/api/control" {
+		var op struct{ Action string }
+		if json.Unmarshal(body, &op) != nil || op.Action != "refresh" && op.Action != "resume" {
+			platform.Error(w, 409, errors.New("请先通过节点管理预览暂停影响"))
+			return
+		}
+	}
 	anchor := node.Name
 	if !managed && needsPolicySchema(path, body) {
 		platform.Error(w, 400, errors.New("包含访问策略的恢复必须选择管理对象"))
@@ -667,7 +682,28 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 	if path == "/api/audit" {
 		path += "?limit=100"
 	}
+	var sw nodeOutcome
+	if path == "/api/ha/switch" {
+		var err error
+		sw, err = c.startSwitch(node.Name, body, s, r.Header.Get("X-HM-Confirm-Primary"))
+		if err != nil {
+			platform.Error(w, 409, err)
+			return
+		}
+	}
 	code, raw, e := c.call(r.Context(), node, r.Method, path, body, nil)
+	if sw.ID != "" && c.journal != nil {
+		sw.Duration = time.Now().UnixMilli() - sw.Time
+		sw.Result = "unknown"
+		sw.Message = "需核对节点交接状态"
+		if e == nil && code == 200 {
+			sw.Result = "success"
+			sw.Message = "已完成交接"
+		}
+		if err := c.nodeLog(sw); err != nil {
+			log.Printf("节点交接回执保存失败 %v", err)
+		}
+	}
 	retryDiscovery := managed && action == "read" && (e != nil || code == http.StatusServiceUnavailable)
 	if managed && code == 409 && e == nil {
 		var rejected struct {
@@ -762,6 +798,7 @@ func (c *Controller) diagnose(w http.ResponseWriter, r *http.Request, s session)
 	platform.JSON(w, 200, map[string]any{"elapsed_ms": float64(time.Since(start).Microseconds()) / 1000, "response": m.String(), "rcode": dns.RcodeToString[m.Rcode], "authoritative": m.Authoritative, "block": detail.Block, "view": detail.View, "block_supported": len(detail.Wire) > 0})
 }
 func (c *Controller) CollectOnce(ctx context.Context) {
+	c.collectControllerResources()
 	round := time.Now()
 	if c.journal != nil {
 		c.metricsMu.Lock()

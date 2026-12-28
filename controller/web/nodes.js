@@ -3,15 +3,6 @@
 
 "use strict";
 
-const backendColumns = [
-  ["name", "节点"], ["version", "版本"], ["mode", "运行模式"], ["role", "角色"],
-  ["state", "状态"], ["revision", "数据版本"], ["sync", "同步状态"], ["last", "最后同步"], ["actions", "操作"],
-];
-const gatewayColumns = [
-  ["name", "节点"], ["version", "版本"], ["state", "状态"], ["links", "后端连接"],
-  ["memory", "缓存用量"], ["entries", "缓存条数"], ["evictions", "淘汰次数"], ["actions", "操作"],
-];
-
 function nodeTime(value, short = false) {
   if (!value) return "—";
   const date = new Date(typeof value === "number" ? value * 1000 : value);
@@ -42,191 +33,6 @@ function nodeSync(status, group) {
   return codes.includes("synced") ? ["已同步", "good"] : ["未知", "neutral"];
 }
 
-function nodeInfo(name, backend) {
-  const sample = summary.latest[name];
-  const fresh = backend && synchronization.nodes.find(item => item.name === name);
-  const status = fresh ? fresh.status : sample?.status;
-  const error = fresh?.error || sample?.error;
-  const ha = status?.ha;
-  const group = backend && synchronization.groups.find(item => item.nodes.includes(name));
-  const sync = nodeSync(status, group);
-  const primary = status?.master;
-  const standby = status?.mode === "pair" && primary && primary !== name;
-  const normalStandby = standby && ha?.connected && ha.primary === primary && ha.reason === "备节点只读";
-  const peers = status?.backends || [];
-  const healthy = peers.filter(peer => peer.healthy).length;
-  const used = status?.cache_used_bytes, budget = status?.cache_budget_bytes;
-  const ratio = Number.isFinite(used) && budget > 0 ? used / budget : null;
-  let state = ["正常", "good"];
-  if (!status) state = error ? ["离线", "bad"] : ["暂无数据", "neutral"];
-  else if (fresh?.error || status.storage_healthy === false) state = [fresh?.error ? "采集异常" : "存储异常", "bad"];
-  else if (status.paused) state = ["已暂停", "warn"];
-  else if (ha?.read_only && !normalStandby) state = ["只读", "warn"];
-  else if (status.mode === "raft" && !primary) state = ["只读", "warn"];
-  else if (error || status.audit_error) state = [error ? "采集异常" : "审计异常", "bad"];
-  else if (!backend && peers.length && healthy < peers.length) state = healthy ? ["部分失联", "warn"] : ["全部失联", "bad"];
-  else if (!backend && peers.some(peer => peer.block_pending)) state = ["规则待同步", "warn"];
-  let role = ["—", ""];
-  if (status?.mode === "standalone") role = ["独立", "neutral"];
-  else if (primary) {
-    if (ha && ha.primary !== primary) role = ["临时接管", "warn"];
-    else if (primary === name) role = ["主节点", "primary"];
-    else role = [standby ? "备节点" : "跟随节点", "neutral"];
-  }
-  const reason = ha?.reason || (status?.mode === "raft" && !primary ? "未选出主节点" : "");
-  const dnsRevision = String(status?.dns_version ?? "").split(":")[0];
-  return {
-    name, backend, status, error, state, role, sync, reason, peers, healthy, ratio,
-    mode: {standalone: "单节点", pair: "主备", raft: "Raft"}[status?.mode] || status?.mode || "—",
-    revision: status ? `业务 ${status.revision ?? "—"} · 解析 ${/^\d+$/.test(dnsRevision) ? dnsRevision : "—"}` : "—",
-    memory: ratio === null ? "—" : nodeCapacity(used) + " / " + nodeCapacity(budget),
-    entries: status?.cache_entries?.toLocaleString() ?? "—",
-    evictions: status?.cache_evictions?.toLocaleString() ?? "—",
-    links: peers.length ? healthy + "/" + peers.length : "—",
-  };
-}
-
-function nodeActions(name, backend) {
-  const actions = el("div", undefined, "node-buttons");
-  if (editable() && backend) {
-    const change = button("设为主节点", () => previewHASwitch(name));
-    change.dataset.haSwitch = name;
-    change.hidden = true;
-    actions.append(change);
-  }
-  if (control() && backend) {
-    const run = async (action, title) => {
-      if (!confirm(`${title}节点 ${name}？`)) return;
-      const result = await nodeAPI("/api/control", {method: "POST", body: JSON.stringify({id: newID(), action})}, name);
-      notice(name + "：" + JSON.stringify(result), true);
-      await updateSynchronization();
-    };
-    const toggle = button("暂停", () => run(toggle.dataset.action, toggle.textContent), "node-pause");
-    actions.append(button("刷新", () => run("refresh", "刷新")), toggle);
-  }
-  if (control() && !backend) {
-    actions.append(
-      button("查看缓存", async () => {
-        const cache = await nodeAPI("/api/cache", {}, name);
-        if (page !== "nodes" || !actions.isConnected) return;
-        notice(`${name} 缓存列表已加载`, true);
-        const view = panel(name + " · 缓存");
-        view.append(el("pre", JSON.stringify(cache, null, 2)));
-        $("#content").append(view);
-      }),
-      button("清理缓存", async () => {
-        const zone = prompt("输入要清理的域名区域；留空清理全部缓存");
-        if (zone === null || !confirm("确认清理网关 " + name + " 的缓存？")) return;
-        const result = await nodeAPI("/api/cache/clear", {
-          method: "POST", body: JSON.stringify({zone}),
-        }, name);
-        notice(name + "：已清理 " + result.cleared + " 条缓存", true);
-      }),
-    );
-  }
-  actions.append(button("详情", () => openNodeDetails(name, backend)));
-  return actions;
-}
-
-function nodePage() {
-  for (const backend of [true, false]) {
-    const members = backend ? nodes.backends : nodes.gateways;
-    const columns = backend ? backendColumns : gatewayColumns;
-    const section = panel(backend ? "后端节点" : "网关节点", backend && control() && members.length ? [
-      button("全部刷新", () => DNSForms.batchNodes("refresh")),
-      button("全部恢复", () => DNSForms.batchNodes("resume")),
-    ] : []);
-    section.classList.add("node-panel");
-    const grid = table(columns.map(([, label]) => label), members.map(({name}) =>
-      columns.map(([key]) => key === "actions" ? nodeActions(name, backend) : key === "name" ? name : "")));
-    grid.id = backend ? "backend-status-table" : "gateway-status-table";
-    grid.classList.add("node-table");
-    const rows = $("table", grid).rows;
-    for (const row of rows) {
-      if (row.rowIndex) row.dataset.node = members[row.rowIndex - 1].name;
-      columns.forEach(([key, label], index) => {
-        const cell = row.cells[index];
-        cell.className = "node-" + key;
-        cell.dataset.label = label;
-        if (row.rowIndex && key === "name") cell.title = row.dataset.node;
-      });
-    }
-    section.append(grid);
-    $("#content").append(section);
-  }
-  updateNodeStatuses();
-}
-
-// 保留操作控件和焦点，仅在采集值发生变化时更新对应字段。
-function updateNodeRow(row, info) {
-  const {status, backend} = info;
-  const set = (key, value, tone, tooltip = "") => {
-    const cell = $(".node-" + key, row);
-    let span = cell.firstElementChild;
-    if (!span) { span = el("span"); cell.append(span); }
-    if (span.textContent !== value) span.textContent = value;
-    const cls = tone ? "badge node-" + tone : "";
-    if (span.className !== cls) span.className = cls;
-    if (cell.title !== tooltip) cell.title = tooltip;
-  };
-  set("version", status?.version || "—");
-  set("state", ...info.state, info.error || info.reason || status?.audit_error || "");
-  if (backend) {
-    const stateCell = $(".node-state", row);
-    let reason = $("small", stateCell);
-    if (info.state[0] === "只读" && info.reason) {
-      if (!reason) { reason = el("small"); stateCell.append(reason); }
-      const short = info.reason.split("，")[0];
-      if (reason.textContent !== short) reason.textContent = short;
-    } else reason?.remove();
-    set("mode", info.mode);
-    set("role", ...info.role);
-    set("revision", info.revision);
-    set("sync", ...info.sync);
-    set("last", nodeTime(status?.ha?.last_sync, true), "", nodeTime(status?.ha?.last_sync));
-    const toggle = $(".node-pause", row);
-    if (toggle) {
-      toggle.disabled = !status;
-      toggle.dataset.action = status?.paused ? "resume" : "pause";
-      const label = status?.paused ? "恢复" : "暂停";
-      if (toggle.textContent !== label) toggle.textContent = label;
-    }
-    const change = $("[data-ha-switch]", row);
-    if (change) {
-      change.hidden = !(status?.mode === "pair" && (status.master !== info.name || status.ha?.read_only));
-    }
-  } else {
-    set("links", info.links, !info.peers.length ? "" : info.healthy === info.peers.length ? "good" : info.healthy ? "warn" : "bad");
-    set("entries", info.entries);
-    set("evictions", info.evictions);
-    set("memory", info.memory);
-    const memory = $(".node-memory", row);
-    let bar = $("progress", memory);
-    if (info.ratio !== null) {
-      if (!bar) {
-        bar = el("progress");
-        bar.setAttribute("aria-label", "缓存使用率");
-        memory.append(bar);
-      }
-      bar.value = Math.min(1, info.ratio);
-      bar.title = usagePercent(info.ratio);
-    } else bar?.remove();
-  }
-}
-
-function updateNodeStatuses() {
-  for (const backend of [true, false]) {
-    const grid = $(backend ? "#backend-status-table" : "#gateway-status-table");
-    if (!grid) continue;
-    for (const row of grid.querySelectorAll("tbody tr")) {
-      const info = nodeInfo(row.dataset.node, backend);
-      updateNodeRow(row, info);
-      const dialog = $("#node-details");
-      if (dialog.open && dialog.dataset.name === info.name) updateNodeDetails(info);
-    }
-  }
-}
-
 function usagePercent(ratio) {
   return ratio === null ? "—" : ratio.toLocaleString(undefined, {style: "percent", maximumFractionDigits: 3});
 }
@@ -247,80 +53,254 @@ async function copyNodeField(value) {
   notice("已复制到剪贴板", true);
 }
 
-function openNodeDetails(name, backend) {
-  const dialog = $("#node-details");
-  dialog.dataset.name = name;
-  $("#node-details-title").textContent = name + (backend ? " · 后端详情" : " · 网关详情");
-  $("#node-details-body").replaceChildren();
-  updateNodeDetails(nodeInfo(name, backend));
-  dialog.showModal();
-  syncMessageSurface();
-  programInfo.showNode(name, backend);
-}
-
-function updateNodeDetails(info) {
-  const body = $("#node-details-body");
-  const {backend, status, peers} = info;
-  const ha = status?.ha;
-  const fields = [
-    ["节点名称", info.name], ["程序版本", status?.version], ["运行状态", info.state[0]],
-  ];
-  if (backend) {
-    fields.push(["运行模式", info.mode], ["角色", info.role[0]], ["当前主节点", status?.master],
-      ["业务版本", status?.revision], ["完整解析版本", status?.dns_version, true],
-      ["数据摘要", status?.data_hash, true]);
-    if (ha) {
-      if (ha.primary !== status.master) fields.push(["原主节点", ha.primary]);
-      fields.push(["对端节点", ha.peer], ["对端连接", ha.connected ? "已连接" : "已失联"],
-        ["对端数据版本", ha.peer_revision], ["待同步数量", ha.pending], ["最后同步", nodeTime(ha.last_sync)]);
+const backendColumns=[["name","节点"],["version","版本"],["mode","运行模式"],["role","角色"],["state","状态"],["revision","数据版本"],["sync","同步状态"],["last","最后同步"],["actions","操作"]];
+const gatewayColumns=[["name","节点"],["version","版本"],["state","状态"],["links","后端连接"],["rules","规则同步"],["memory","缓存用量"],["entries","缓存条数"],["evictions","淘汰次数"],["actions","操作"]];
+let nodeLists={},nodeAccount,nodeFaults=false,nodeGrids=[],nodeReport;
+const nodeActionNames={refresh:"重载",pause:"暂停",resume:"恢复",maintenance:"维护模式",clear:"清理缓存",switch:"主备切换"};
+const nodeResults={running:"执行中",success:"成功",failed:"失败",skipped:"未执行",timeout:"超时",unknown:"结果不确定",pending:"等待执行"};
+const nodeOp=(op,data={})=>api("/api/node-ops",{method:"POST",body:JSON.stringify({op,...data})});
+const nodeFlag=(text,color)=>el("span",text,"badge node-"+color);
+const nodeLink=(text,fn)=>button(text,fn,"plain node-link");
+function nodeInfo(name,backend){
+  const sample=summary.latest?.[name],fresh=backend&&synchronization.nodes.find(x=>x.name===name);
+  const live=summary.live&&Object.hasOwn(summary.live,name);
+  const useLive=live&&(!fresh||Date.parse(summary.live_at)>Date.parse(synchronization.time));
+  const status=useLive?summary.live[name]:fresh?fresh.status:sample?.status;
+  const checked=useLive?summary.live_at:fresh?synchronization.time:sample?.time;
+  const error=useLive&&!status?"实时状态读取失败":!useLive&&fresh?.error||sample?.error;
+  const interval=fresh&&!useLive?synchronization.interval_ms:summary.interval_ms;
+  const expired=!!checked&&Date.now()-Date.parse(checked)>Math.max(6000,3*(interval||10000));
+  const oldMetrics=sample?.time&&Date.now()-Date.parse(sample.time)>Math.max(6000,3*(summary.interval_ms||10000));
+  const ha=status?.ha,primary=status?.master,peers=status?.backends||[];
+  const group=backend&&synchronization.groups.find(x=>x.nodes.includes(name));
+  const managed=backend&&managementGroups.find(x=>x.members.includes(name));
+  const sync=nodeSync(status,group);
+  const healthy=peers.filter(p=>p.healthy).length;
+  const ready=peers.every(p=>typeof p.ready==="boolean")?peers.filter(p=>p.ready).length:null;
+  const reasons=[],issues=[];
+  const issue=(label,color,why="")=>{issues.push([label,color]);reasons.push(why?label+" · "+why:label);};
+  let role=["—",""];
+  if(status?.mode==="standalone")role=["独立","neutral"];
+  else if(primary){
+    if(ha&&ha.primary!==primary)role=["临时接管","warn"];
+    else role=primary===name?["主节点","primary"]:[ha?"备节点":"跟随节点","neutral"];
+  }
+  const standby=ha&&ha.primary!==name&&ha.connected&&ha.reason==="备节点只读";
+  const reason=ha?.reason||(status?.mode==="raft"&&!primary?"未选出主节点":"");
+  const ruleError=peers.find(x=>x.policy_error||x.block_error);
+  const pending=peers.some(x=>x.block_pending||x.policy_pending);
+  const rules=ruleError?["同步异常","bad"]:pending?["同步中","warn"]:!peers.length||peers.some(x=>!x.healthy||!x.policy_applied||!x.block_applied)?["待核对","neutral"]:["已同步","good"];
+  if(!status)issue(error?"离线":"暂无数据",error?"bad":"neutral",error);
+  if(status?.storage_healthy===false)issue("存储异常","bad");
+  if(ha?.sync==="conflict"||sync[0]==="数据不一致")issue("数据冲突","bad",reason);
+  if(expired)issue("数据已过期","bad",nodeTime(checked));
+  if(!expired&&oldMetrics)issue("指标过期","warn",nodeTime(sample.time));
+  if(status&&error)issue("采集异常","warn",error);
+  if(status?.maintenance_error)issue("维护异常","bad",status.maintenance_error);
+  if(status?.load_error)issue("重载失败","warn",status.load_error);
+  if(status?.audit_error)issue("审计异常","warn",status.audit_error);
+  if(status?.maintenance)issue("维护中","neutral",status.maintenance.reason);
+  else if(status?.paused)issue("已暂停","neutral");
+  if(ha?.sync==="switching")issue("正在交接","primary",ha.phase);
+  else if((ha?.read_only&&!standby)||(status?.mode==="raft"&&!primary))issue("异常只读","warn",reason);
+  if(backend&&sync[1]==="bad"&&sync[0]!=="数据不一致")issue(sync[0],"bad");
+  if(backend&&sync[1]==="warn"&&ha?.sync!=="switching")issue(sync[0],"primary");
+  if(!backend&&status&&!peers.length)issue("后端状态未知","warn");
+  if(!backend&&peers.length){
+    if(!healthy)issue("故障缓存模式","bad","全部后端心跳不健康");
+    else if(ready===0)issue("无可用转发后端","bad");
+    if(healthy&&healthy<peers.length){
+      const maintenance=peers.filter(x=>!x.healthy).every(x=>x.reason==="计划维护");
+      issue(maintenance?"部分后端维护":"部分后端失联",maintenance?"neutral":"warn");
     }
-    if (status?.mode !== "standalone") fields.push(["同步状态", info.sync[0]]);
-    if (info.reason) fields.push(["只读原因", info.reason]);
-  } else {
-    fields.push(["后端连接", info.links], ["缓存用量", nodeCapacity(status?.cache_used_bytes)],
-      ["缓存预算", nodeCapacity(status?.cache_budget_bytes)], ["缓存使用率", usagePercent(info.ratio)],
-      ["缓存条数", info.entries], ["淘汰次数", info.evictions]);
+    if(ruleError)issue("规则同步异常","bad",ruleError.policy_error||ruleError.block_error);
+    else if(pending)issue("规则同步中","primary");
   }
-  const errors = [info.error, status?.audit_error].filter(Boolean);
-  if (errors.length) fields.push(["异常信息", errors.join(" · ")]);
-  const groups = [["", fields]];
-  for (const peer of peers) {
-    const reported = summary.latest[info.name]?.metrics?.cache_window?.blocked !== undefined;
-    const policy = peer.block_pending ? "待同步" : !peer.healthy ? "心跳失联，无法确认" : reported ? "无待同步规则" : "未报告";
-    groups.push([peer.name, [
-      ["心跳状态", peer.healthy ? "正常" : "失联"], ["最后心跳", nodeTime(peer.checked)],
-      ["域名屏蔽规则", policy], ...(peer.error ? [["异常信息", peer.error]] : []),
-    ]]);
+  const state=issues.sort((a,b)=>["bad","warn","neutral","primary"].indexOf(a[1])-["bad","warn","neutral","primary"].indexOf(b[1]))[0]||["正常","good"];
+  const dns=String(status?.dns_version??"").split(":")[0];
+  const used=status?.cache_used_bytes,budget=status?.cache_budget_bytes;
+  const ratio=Number.isFinite(used)&&budget>0?used/budget:null;
+  const cluster=backend?managed?.label||status?.cluster_id:([...new Set(peers.map(p=>p.cluster_id).filter(Boolean))].sort().join(" / "));
+  return {name,backend,status,error,checked,expired,role,state,reason,reasons,peers,healthy,ready,ratio,sync,rules,cluster:cluster||"未确认",sample,
+    mode:{standalone:"单节点",pair:"主备",raft:"Raft"}[status?.mode]||"—",version:status?.version||"—",
+    revision:status?"业务 "+(status.revision??"—")+" · 解析 "+(/^\d+$/.test(dns)?dns:"—"):"—",
+    last:ha?.last_sync,links:peers.length?healthy+"/"+peers.length:"—",
+    memory:ratio===null?"—":nodeCapacity(used)+" / "+nodeCapacity(budget),
+    entries:status?.cache_entries?.toLocaleString()??"—",evictions:status?.cache_evictions?.toLocaleString()??"—",
+    unsafe:!status||expired||!!fresh?.error&&!useLive||!!status.maintenance_error};
+}
+function nodeActions(name,backend){
+  const actions=el("div",undefined,"node-buttons");
+  function add(label,fn,key,help){
+    const b=button(label,fn);b.dataset.op=key;b.title=help||label;actions.append(b);return b;
   }
-  // 刷新时保留当前滚动位置、文本选择和复制按钮焦点。
-  const signature = JSON.stringify(groups.map(([name, entries]) => [name, entries.map(([key]) => key)]));
-  if (body.dataset.layout !== signature || !body.childElementCount) {
-    body.dataset.layout = signature;
-    body.replaceChildren();
-    for (const [name, entries] of groups) {
-      if (name) body.append(el("h3", name));
-      const list = el("dl", undefined, "node-facts");
-      for (const [key, , copy] of entries) {
-        const cell = el("dd"), value = el(copy ? "code" : "span");
-        cell.append(value);
-        if (copy) {
-          const copyButton = button("复制", () => copyNodeField(value));
-          copyButton.setAttribute("aria-label", "复制" + key);
-          cell.append(copyButton);
+  if(backend){
+    if(editable())add("设为主节点",()=>previewHASwitch(name),"switch","核对双方数据并预览主备切换");
+    if(control()){
+      add("重载",()=>nodeCommands.preview("refresh",[name]),"refresh","从该节点 SQLite 重新加载解析数据，保留网关缓存");
+      const b=add("暂停",()=>nodeCommands.preview(b.dataset.action,[name]),"toggle");
+    }
+  }else{
+    add("查看缓存",()=>nodeCache.open(name),"cache");
+    if(control())add("清理缓存",()=>nodeCache.clear([name]),"clear");
+  }
+  add("详情",()=>openNodeDetails(name,backend),"detail");
+  return actions;
+}
+function updateNodeRow(row,info){
+  const {status,backend}=info;
+  function set(k,v,tone,title=""){
+    const cell=$(".node-"+k,row);let span=cell.firstElementChild;
+    if(!span){span=el("span");cell.append(span);}
+    if(span.textContent!==v)span.textContent=v;
+    span.className=tone?"badge node-"+tone:"";cell.title=title;
+  }
+  set("version",info.version);set("state",...info.state,info.reasons.join("\n"));
+  const stateCell=$(".node-state",row);
+  let reason=$("small",stateCell);
+  const why=info.state[0]==="异常只读"?info.reason.split("，")[0]:info.reasons.length>1?"另有 "+(info.reasons.length-1)+" 项":"";
+  if(why){if(!reason){reason=el("small");stateCell.append(reason);}reason.textContent=why;}else reason?.remove();
+  if(backend){
+    set("role",...info.role);set("mode",info.mode);set("revision",info.revision);set("sync",...info.sync);
+    set("last",nodeTime(info.last,true),"",nodeTime(info.last));
+  }else{
+    set("links",info.links,info.healthy===info.peers.length?"good":info.healthy?"warn":"bad","通过心跳检测的后端数");
+    const cell=$(".node-links",row);let note=$("small",cell);
+    if(info.ready!=null&&info.peers.length){if(!note){note=el("small");cell.append(note);}note.textContent="就绪 "+info.ready+"/"+info.peers.length;}
+    else note?.remove();
+    set("rules",...info.rules);set("entries",info.entries);set("evictions",info.evictions);set("memory",info.memory);
+    const host=$(".node-memory",row);let bar=$("progress",host);
+    if(info.ratio!==null){if(!bar){bar=el("progress");host.append(bar);}bar.value=Math.min(1,info.ratio);bar.title=usagePercent(info.ratio);bar.setAttribute("aria-label","缓存使用率");}else bar?.remove();
+  }
+  for(const b of row.querySelectorAll("[data-op]")){
+    const key=b.dataset.op;
+    if(key==="switch"){
+      b.hidden=!(status?.mode==="pair"&&(status.master!==info.name||status.ha?.sync==="conflict"));
+      b.disabled=info.unsafe||!status?.ha?.connected||!["synced","conflict"].includes(status.ha.sync)||info.sync[1]==="warn";
+      b.title=b.disabled?"请先核对连接、同步和交接状态":"预览角色切换与数据差异";
+    }else if(key==="toggle"){
+      b.dataset.action=status?.paused?"resume":"pause";b.textContent=status?.paused?"恢复":"暂停";
+      b.title=status?.paused?"恢复 DNS 解析":"暂停 DNS 解析，保留管理接口和集群同步";
+      b.disabled=info.unsafe&&!status?.paused;
+    }else if(["refresh","clear"].includes(key))b.disabled=info.unsafe;
+    if(nodeReport?.running&&key!=="detail"&&key!=="cache")b.disabled=true;
+  }
+}
+function nodePage(){
+  if(nodeAccount!==user){nodeLists={};nodeAccount=user;nodeFaults=false;nodeReport=null;}
+  const header=el("div",undefined,"nm-summary"),bar=el("div",undefined,"nm-totals");
+  const filters=button("仅看异常",()=>{nodeFaults=!nodeFaults;filters.setAttribute("aria-pressed",String(nodeFaults));for(const x of nodeGrids)x.reset();});
+  filters.setAttribute("aria-pressed",String(nodeFaults));
+  header.append(bar,filters,nodeLink("版本核对",nodeTools.versions),nodeLink("控制器资源",()=>nodeTools.controller()),nodeLink("操作历史",()=>nodeCommands.history()));
+  const report=el("div");report.id="node-results";report.hidden=true;
+  $("#content").append(header,report);nodeCommands.results();
+  nodeGrids=[nodeSection(true),nodeSection(false)];
+  updateNodeStatuses();
+}
+function nodeSection(backend){
+  const key=backend?"backend":"gateway",members=backend?nodes.backends:nodes.gateways,columns=backend?backendColumns:gatewayColumns;
+  const title=backend?"后端节点":"网关节点";
+  const box=panel(title),actions=$(".actions",box),area=el("div",undefined,"node-table"),bulk=el("div",undefined,"zone-bulk");
+  box.classList.add("node-panel");
+  const sortable=columns.slice(0,-1).map(([key,label])=>({key,label,initial:true}));
+  if(!nodeLists[key]){
+    const l=nodeLists[key]=createList("node-"+key,sortable);
+    if(l.sort.key==="created_at")l.sort={key:"name",direction:"asc"};
+  }
+  const list=nodeLists[key],search=searchBox("搜索节点、版本或管理对象",list.search,v=>{list.search=v;reset();});
+  const pager=recordPager(draw,list);pager.element.setAttribute("aria-label",title+"分页");
+  let current=[],matched=[],stamp="";
+  const filter=button("筛选",()=>{
+    const d=recordModal("筛选"+title),grid=el("div",undefined,"form-grid");
+    for(const [k,label] of [["cluster","管理对象"],["version","程序版本"],["state","运行状态"],...(backend?[["role","角色"]]:[])]){
+      const opts=[...new Set(members.map(x=>value(nodeInfo(x.name,backend),k)))];
+      grid.append(recordSelect(label,k,[["","全部"],...opts.map(t=>[t,t])],list.filters?.[k]||""));
+    }
+    const footer=el("div",undefined,"dialog-actions");
+    footer.append(button("重置",()=>{list.filters={};d.close();reset();}),button("应用筛选",()=>{list.filters=Object.fromEntries([...grid.querySelectorAll("select")].map(x=>[x.name,x.value]));d.close();reset();},"primary"));d.append(grid,footer);
+  });
+  actions.append(search,filter);
+  if(control())actions.append(button("批量操作",()=>{if(!list.selected.size)return notice("请先选择目标节点");nodeCommands.batch([...list.selected],backend);}));
+  if(control()){actions.lastElementChild.dataset.batch=key;actions.lastElementChild.disabled=!!nodeReport?.running;}
+  box.append(bulk,area,pager.element);$("#content").append(box);
+  function value(v,k){return Array.isArray(v[k])?v[k][0]:v[k]??"";}
+  function order(v,k){return ({memory:v.ratio,entries:v.status?.cache_entries,evictions:v.status?.cache_evictions,revision:v.status?.revision,links:v.healthy})[k]??value(v,k);}
+  function reset(){list.page=1;draw();}
+  function sort(k){
+    list.sort={key:k,direction:list.sort.key===k&&list.sort.direction==="asc"?"desc":"asc"};
+    try{localStorage.setItem(list.prefix+"sort",JSON.stringify(list.sort));}catch{}
+    reset();
+  }
+  function selection(){
+    const selected=current.filter(r=>list.selected.has(r.name)).length;
+    for(const x of area.querySelectorAll("input[data-name]"))x.checked=list.selected.has(x.dataset.name);
+    const all=$("thead input",area);
+    if(all){all.checked=selected>0&&selected===current.length;all.indeterminate=selected>0&&selected<current.length;all.disabled=!current.length;}
+    bulk.hidden=!list.selected.size;bulk.replaceChildren();
+    if(list.selected.size){
+      const outside=list.selected.size-matched.filter(x=>list.selected.has(x.name)).length;
+      bulk.append(el("span","已选 "+list.selected.size+" 个节点"+(outside?" · 含筛选外 "+outside+" 个":"")),button("取消选择",()=>{list.selected.clear();selection();},"plain"));
+    }
+  }
+  function draw(){
+    const needle=list.search.trim().toLowerCase(),{key:k,direction}=list.sort;
+    const all=members.map(x=>nodeInfo(x.name,backend));
+    const groups=new Set(all.map(v=>v.cluster));
+    matched=all.filter(v=>(!nodeFaults||v.state[1]!=="good"||v.sync[1]==="bad"||!v.backend&&v.rules[1]!=="good")&&
+      (!needle||[v.name,v.version,v.cluster].some(x=>x.toLowerCase().includes(needle)))&&Object.entries(list.filters||{}).every(([key,text])=>!text||value(v,key)===text));
+    const compare=(a,b)=>typeof a==="number"&&typeof b==="number"?a-b:String(a).localeCompare(String(b),"zh-CN",{numeric:true});
+    matched.sort((a,b)=>compare(a.cluster,b.cluster)||(direction==="asc"?1:-1)*compare(order(a,k),order(b,k))||compare(a.name,b.name));
+    const pages=Math.max(1,Math.ceil(matched.length/list.size));
+    list.page=Math.min(pages,list.page);current=matched.slice((list.page-1)*list.size,list.page*list.size);
+    filter.textContent=Object.values(list.filters||{}).some(Boolean)?"已筛选":"筛选";
+    pager.element.hidden=members.length<=25;pager.update(pages);
+    const next=JSON.stringify([groups.size,list.sort,current.map(x=>[x.cluster,x.name])]);
+    if(next!==stamp){
+      stamp=next;
+      const select=el("input",undefined,"record-selection");select.type="checkbox";select.setAttribute("aria-label","全选本页"+title);
+      select.onchange=()=>{for(const x of current)select.checked?list.selected.add(x.name):list.selected.delete(x.name);selection();};
+      const heads=sortable.map(x=>recordSortHeader(x,sort,list.sort));heads.push("操作");if(control())heads.unshift(select);
+      const grid=table(heads,current.map(v=>{
+        const cells=columns.map(([key])=>key==="name"?nodeLink(v.name,()=>openNodeDetails(v.name,backend)):key==="actions"?nodeActions(v.name,backend):"");
+        if(control()){
+          const x=el("input",undefined,"record-selection");x.type="checkbox";x.dataset.name=v.name;x.setAttribute("aria-label","选择 "+v.name);
+          x.onchange=()=>{x.checked?list.selected.add(v.name):list.selected.delete(v.name);selection();};cells.unshift(x);
         }
-        list.append(el("dt", key), cell);
+        return cells;
+      }));
+      grid.id=key+"-status-table";grid.classList.add("node-table");
+      const fields=control()?[["select",""],...columns]:columns;
+      for(const row of $("table",grid).rows){
+        if(row.rowIndex)row.dataset.node=current[row.rowIndex-1].name;
+        fields.forEach(([id,label],i)=>{row.cells[i].className="node-"+id;row.cells[i].dataset.label=label;});
       }
-      body.append(list);
+      if(groups.size>1){
+        let last;
+        [...grid.querySelectorAll("tbody tr")].forEach((tr,i)=>{
+          const x=current[i];if(last===x.cluster)return;last=x.cluster;
+          const header=el("tr",undefined,"nm-group"),cell=el("td",last);cell.colSpan=fields.length;header.append(cell);tr.before(header);
+        });
+      }
+      area.replaceChildren(grid);selection();
     }
+    const rows=area.querySelectorAll("tr[data-node]");current.forEach((v,i)=>updateNodeRow(rows[i],v));
   }
-  const cells = body.querySelectorAll("dd");
-  let i = 0;
-  for (const [, entries] of groups) {
-    for (const [, raw, copy] of entries) {
-      const cell = cells[i++], value = cell.firstElementChild;
-      const text = String(raw ?? "—");
-      if (value.textContent !== text) value.textContent = text;
-      if (copy) cell.lastElementChild.hidden = !raw;
-    }
-  }
+  return {draw,reset};
 }
+function updateNodeStatuses(){
+  const bar=$(".nm-totals");if(!bar||page!=="nodes")return;
+  const back=nodes.backends.map(n=>nodeInfo(n.name,true)),gate=nodes.gateways.map(n=>nodeInfo(n.name,false));
+  const items=[["后端正常",back,x=>x.state[1]==="good"],["网关正常",gate,x=>x.state[1]==="good"],["数据同步",back.filter(x=>x.status?.mode!=="standalone"),x=>x.sync[1]==="good"&&!x.unsafe],["规则同步",gate,x=>x.rules[1]==="good"&&!x.unsafe]];
+  const key=JSON.stringify(items.map(([,rows,ok])=>[rows.length,rows.filter(ok).length]));
+  if(bar.dataset.key!==key){
+    bar.dataset.key=key;bar.replaceChildren();
+    for(const [title,rows,ok] of items){
+      const n=rows.filter(ok).length,bad=n<rows.length;
+      const tag=button(title+" "+(rows.length?n+"/"+rows.length:"—"),()=>{if(bad&&!nodeFaults)$(".nm-summary>button").click();},"plain nm-counter "+(bad?"bad":""));
+      tag.disabled=!bad;bar.append(tag);
+    }
+  }
+  for(const x of nodeGrids)x.draw();
+  nodeTools.update();
+}
+function openNodeDetails(name,backend){nodeTools.open(name,backend);}

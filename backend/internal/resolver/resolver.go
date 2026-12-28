@@ -31,6 +31,7 @@ type entry struct {
 	forceResolve bool
 }
 type Index struct {
+	nodeSnapshot  map[string]any
 	access        *model.AccessIndex
 	snapshot      model.AccessSnapshot
 	accessVersion string
@@ -127,6 +128,11 @@ func (e *Engine) Set(s model.State) {
 		}
 	}
 	idx.installZones(s.Zones)
+	var records int
+	for _, entries := range idx.records {
+		records += len(entries)
+	}
+	idx.nodeSnapshot = map[string]any{"loaded_at": time.Now().Unix(), "revision": s.Revision, "dns_version": idx.Version, "records": records, "blocks": len(idx.Policy.Rules), "sources": len(idx.snapshot.Sources), "policies": len(idx.snapshot.Rules), "views": len(idx.snapshot.Views), "zones": len(s.Zones), "groups": len(s.Groups), "block_version": idx.BlockVersion, "policy_version": idx.accessVersion}
 	e.index.Store(idx)
 	if previous != nil && previous.bootstrap != idx.bootstrap {
 		previous.bootstrap.http.CloseIdleConnections()
@@ -770,3 +776,5 @@ func Write(w dns.ResponseWriter, q, r *dns.Msg) {
 	}
 	_ = w.WriteMsg(r)
 }
+
+func (e *Engine) NodeSnapshot() map[string]any { return e.index.Load().nodeSnapshot }

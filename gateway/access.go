@@ -138,9 +138,9 @@ func (h health) epoch() int {
 }
 func (h health) accessKey() string {
 	if h.access == nil {
-		return ""
+		return h.namespace
 	}
-	return h.access.applied + "/" + strconv.Itoa(h.epoch()) + "/"
+	return h.namespace + h.access.applied + "/" + strconv.Itoa(h.epoch()) + "/"
 }
 func (h health) accepts(receipt model.AccessReceipt) bool {
 	if h.access == nil {

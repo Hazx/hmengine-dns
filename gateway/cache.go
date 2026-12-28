@@ -5,8 +5,10 @@ package main
 
 import (
 	"container/list"
+	"context"
 	"fmt"
 	"math"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,8 +22,8 @@ import (
 const defaultCacheMemory = "128MB"
 const cacheShards = 32
 
-// 每条记录的结构、LRU 节点、哈希表等管理开销按 256 字节计费。
-const cacheEntryOverhead = 256
+// 每条记录的结构、LRU 节点、哈希表等管理开销按 384 字节计费。
+const cacheEntryOverhead = 384
 
 func parseCacheMemory(value string) (int64, error) {
 	if value == "" {
@@ -53,7 +55,12 @@ type cacheEntry struct {
 }
 
 type cachedReply struct {
-	mark model.AccessMark
+	id, view                  string
+	source                    netip.Addr
+	hits, staleHits, sequence uint64
+	negative                  bool
+	position                  int
+	mark                      model.AccessMark
 	cacheEntry
 	key      string
 	wire     []byte
@@ -62,13 +69,17 @@ type cachedReply struct {
 }
 
 type shard struct {
+	order []*cachedReply
+	free  []int
 	sync.RWMutex
 	items map[string]*list.Element
 	lru   list.List
 }
 
 type Cache struct {
-	Shards [cacheShards]shard
+	sequence uint64
+	boot     string
+	Shards   [cacheShards]shard
 	// 写入和删除串行更新总预算。普通命中只锁定所属分片。
 	mu                      sync.Mutex
 	budget, used, evictions int64
@@ -76,7 +87,7 @@ type Cache struct {
 }
 
 func NewCache(budget int64, entryLimit int) *Cache {
-	c := &Cache{budget: budget, entryLimit: entryLimit}
+	c := &Cache{boot: strconv.FormatInt(time.Now().UnixNano(), 36), budget: budget, entryLimit: entryLimit}
 	for n := range c.Shards {
 		c.Shards[n].items = make(map[string]*list.Element)
 	}
@@ -106,6 +117,10 @@ func (c *Cache) Get(key string, stale bool, marks ...*model.AccessMark) (*dns.Ms
 		s.Unlock()
 		return nil, false, false
 	}
+	reply.hits++
+	if expired {
+		reply.staleHits++
+	}
 	reply.lastUsed = now
 	s.lru.MoveToFront(item)
 	s.Unlock()
@@ -124,17 +139,22 @@ func (c *Cache) Get(key string, stale bool, marks ...*model.AccessMark) (*dns.Ms
 func (c *Cache) remove(s *shard, item *list.Element) {
 	reply := item.Value.(*cachedReply)
 	delete(s.items, reply.key)
+	s.order[reply.position] = nil
+	s.free = append(s.free, reply.position)
 	s.lru.Remove(item)
 	c.used -= reply.bytes
 	c.entries--
 }
 
 func (c *Cache) Put(key string, message *dns.Msg, entry cacheEntry, marks ...model.AccessMark) {
+	c.put(key, message, entry, netip.Addr{}, "", marks...)
+}
+func (c *Cache) put(key string, message *dns.Msg, entry cacheEntry, source netip.Addr, view string, marks ...model.AccessMark) {
 	wire, err := message.Pack()
 	if err != nil {
 		return
 	}
-	size := int64(cap(wire)) + int64(len(key)+len(entry.Backend)+len(entry.Name)+len(entry.Type)+len(entry.Version)) + cacheEntryOverhead
+	size := int64(cap(wire)) + int64(len(view)+len(key)+len(entry.Backend)+len(entry.Name)+len(entry.Type)+len(entry.Version)) + cacheEntryOverhead
 	var mark model.AccessMark
 	if len(marks) > 0 {
 		mark = marks[0]
@@ -170,6 +190,36 @@ func (c *Cache) Put(key string, message *dns.Msg, entry cacheEntry, marks ...mod
 	}
 	c.evict(size)
 	reply := &cachedReply{mark: mark, cacheEntry: entry, key: key, wire: wire, bytes: size, lastUsed: time.Now()}
+	c.sequence++
+	reply.sequence = c.sequence
+	reply.id = c.boot + "-" + strconv.FormatUint(c.sequence, 36)
+	reply.source = source.Unmap()
+	reply.view = view
+	reply.negative = message.Rcode == dns.RcodeNameError || message.Rcode == dns.RcodeSuccess && len(message.Answer) == 0
+	if !reply.negative && len(message.Question) == 1 && message.Rcode == dns.RcodeSuccess {
+		for _, rr := range message.Ns {
+			if rr.Header().Rrtype == dns.TypeSOA {
+				reply.negative = true
+				break
+			}
+		}
+		if reply.negative {
+			for _, rr := range message.Answer {
+				if rr.Header().Rrtype == message.Question[0].Qtype {
+					reply.negative = false
+					break
+				}
+			}
+		}
+	}
+	if n := len(s.free); n > 0 {
+		reply.position = s.free[n-1]
+		s.free = s.free[:n-1]
+		s.order[reply.position] = reply
+	} else {
+		reply.position = len(s.order)
+		s.order = append(s.order, reply)
+	}
 	s.items[key] = s.lru.PushFront(reply)
 	c.used += size
 	c.entries++
@@ -197,29 +247,12 @@ func (c *Cache) evict(size int64) {
 }
 
 func (c *Cache) Clear(backend, name, zone, typ string) int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if name != "" {
-		name = model.Name(name)
+	f := cacheFilter{Backend: backend, Name: name, Zone: zone, Type: typ}
+	if f.normalize(false) != nil {
+		return 0
 	}
-	if zone != "" {
-		zone = model.Name(zone)
-	}
-	typ = strings.ToUpper(typ)
-	count := 0
-	for i := range c.Shards {
-		s := &c.Shards[i]
-		s.Lock()
-		for _, item := range s.items {
-			v := item.Value.(*cachedReply)
-			if (backend == "" || v.Backend == backend) && (name == "" || v.Name == name) && (zone == "" || model.Under(v.Name, zone)) && (typ == "" || v.Type == typ) {
-				c.remove(s, item)
-				count++
-			}
-		}
-		s.Unlock()
-	}
-	return count
+	result, _ := c.walk(context.Background(), f, time.Now(), c.watermark(), 0, 0, true)
+	return result.Cleared
 }
 
 func (c *Cache) List(name string) []map[string]any {

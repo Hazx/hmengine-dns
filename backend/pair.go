@@ -173,7 +173,7 @@ func (b *Backend) startPair() error {
 		}
 	} else {
 		p.meta.Checkpoint = b.Store.State.Load().Revision
-		p.meta.CheckpointHash = model.Hash(*b.Store.State.Load())
+		p.meta.CheckpointHash = b.Store.Digest(b.Store.State.Load())
 		if err = b.Store.SaveReplicaMeta(p.meta); err != nil {
 			return err
 		}
@@ -264,7 +264,7 @@ func (b *Backend) pairStatusLocked() pairStatus {
 		pending = p.observed.Revision - state.Revision
 	}
 	return pairStatus{Name: b.Config.Name, Cluster: b.Config.ClusterID, Identity: p.meta.Identity, Primary: p.meta.Primary, Generation: p.meta.Generation,
-		Revision: state.Revision, Hash: model.Hash(*state), Connected: b.pairConnectedLocked(), ReadOnly: reason != "", Reason: reason,
+		Revision: state.Revision, Hash: b.Store.Digest(state), Connected: b.pairConnectedLocked(), ReadOnly: reason != "", Reason: reason,
 		Sync: syncState, LastSync: lastSync, Peer: p.peer.ID, PeerRevision: p.observed.Revision, Pending: pending, Task: p.meta.Task, Phase: p.meta.Phase}
 }
 
@@ -427,7 +427,7 @@ func (b *Backend) pairStep() {
 		return
 	}
 	st := b.Store.State.Load()
-	if peer.Hash == model.Hash(*st) && peer.Revision == st.Revision {
+	if peer.Hash == b.Store.Digest(st) && peer.Revision == st.Revision {
 		p.sync = "synced"
 		p.ready = peer.Connected
 		p.lastSync = time.Now()
@@ -472,7 +472,7 @@ func (b *Backend) pairStep() {
 			p.err = err.Error()
 			return
 		}
-		if p.meta.Generation != local.Generation || model.Hash(*b.Store.State.Load()) != local.Hash || !b.validPeer(recovery.Sender) {
+		if p.meta.Generation != local.Generation || b.Store.Digest(b.Store.State.Load()) != local.Hash || !b.validPeer(recovery.Sender) {
 			return
 		}
 		switch {
@@ -488,7 +488,7 @@ func (b *Backend) pairStep() {
 			p.err = err.Error()
 			return
 		}
-		b.Engine.Set(*b.Store.State.Load())
+		b.publish()
 		return
 	}
 	entry, err := b.Store.ReplicaNext(peer.Revision, peer.Hash)
@@ -675,7 +675,7 @@ func (b *Backend) receivePairSync(w http.ResponseWriter, r *http.Request) {
 	b.writeMu.Lock()
 	defer b.writeMu.Unlock()
 	p := b.pair
-	if !b.validPeer(v.Sender) || v.Sender.Primary != v.Sender.Name || v.Sender.Primary != p.meta.Primary || v.Sender.Generation != p.meta.Generation || p.meta.Task != nil && p.meta.Phase != "done" || v.Before != model.Hash(*b.Store.State.Load()) {
+	if !b.validPeer(v.Sender) || v.Sender.Primary != v.Sender.Name || v.Sender.Primary != p.meta.Primary || v.Sender.Generation != p.meta.Generation || p.meta.Task != nil && p.meta.Phase != "done" || v.Before != b.Store.Digest(b.Store.State.Load()) {
 		platform.Error(w, 409, errors.New("复制身份、角色或基础数据已变化"))
 		return
 	}
@@ -696,7 +696,7 @@ func (b *Backend) receivePairSync(w http.ResponseWriter, r *http.Request) {
 		platform.Error(w, 409, err)
 		return
 	}
-	b.Engine.Set(*b.Store.State.Load())
+	b.publish()
 	platform.JSON(w, 200, b.pairStatusLocked())
 }
 
@@ -748,7 +748,7 @@ func (b *Backend) previewPairSwitch(w http.ResponseWriter, r *http.Request) {
 	result := after
 	result.Revision = revision + 1
 	result.DNSRevision = dnsRevision + 1
-	platform.JSON(w, 200, map[string]any{"target": input.Target, "generation": gen + 1, "expected": map[string]string{local.Name: local.Hash, peer.Name: peer.Hash}, "force": local.Hash != peer.Hash, "changes": model.Diff(before, after), "nodes": []pairStatus{local, peer}, "revision": result.Revision, "dns_revision": result.DNSRevision, "result_hash": model.Hash(result)})
+	platform.JSON(w, 200, map[string]any{"target": input.Target, "generation": gen + 1, "expected": map[string]string{local.Name: local.Hash, peer.Name: peer.Hash}, "force": local.Hash != peer.Hash, "counts": map[string]any{local.Name: nodeCounts(data.State), peer.Name: nodeCounts(other.State)}, "dns_revisions": map[string]uint64{local.Name: data.State.DNSRevision, peer.Name: other.State.DNSRevision}, "changes": model.Diff(before, after), "nodes": []pairStatus{local, peer}, "revision": result.Revision, "dns_revision": result.DNSRevision, "result_hash": model.Hash(result)})
 }
 
 func (b *Backend) switchPair(w http.ResponseWriter, r *http.Request) {
@@ -789,7 +789,7 @@ func (b *Backend) preparePairTask(task pairTask) error {
 	if p.meta.Task != nil && p.meta.Phase != "done" {
 		return errors.New("已有主备切换正在恢复，请重试原操作")
 	}
-	if task.Generation <= p.meta.Generation || task.Expected[b.Config.Name] != model.Hash(*b.Store.State.Load()) {
+	if task.Generation <= p.meta.Generation || task.Expected[b.Config.Name] != b.Store.Digest(b.Store.State.Load()) {
 		return errors.New("数据或角色已改变，请重新预览")
 	}
 	if task.Revision <= b.Store.State.Load().Revision || task.DNSRevision <= b.Store.State.Load().DNSRevision || len(task.ResultHash) != 64 {
@@ -895,7 +895,7 @@ func (b *Backend) installPairData(input pairInstall) error {
 	}
 	p.meta = meta
 	p.ready = false
-	b.Engine.Set(*b.Store.State.Load())
+	b.publish()
 	return nil
 }
 

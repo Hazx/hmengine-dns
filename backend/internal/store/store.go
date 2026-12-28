@@ -45,6 +45,8 @@ type Command struct {
 	TrackRecordHistory bool        `json:"track_record_history,omitempty"`
 }
 type Event struct {
+	Detail          string         `json:"detail,omitempty"`
+	Fingerprint     string         `json:"fingerprint,omitempty"`
 	CommonTarget    string         `json:"common_target,omitempty"`
 	AffectedRecords int            `json:"affected_records,omitempty"`
 	ID              string         `json:"id"`
@@ -59,7 +61,25 @@ type Result struct {
 	Revision uint64 `json:"revision"`
 	Error    string `json:"error,omitempty"`
 }
+type publishedDigest struct {
+	state  *model.State
+	digest string
+}
+
+func (s *Store) publishState(st *model.State) {
+	pair := &publishedDigest{st, model.Hash(*st)}
+	s.digest.Store(pair)
+	s.State.Store(st)
+}
+func (s *Store) Digest(st *model.State) string {
+	if p := s.digest.Load(); p != nil && st == p.state {
+		return p.digest
+	}
+	return model.Hash(*st)
+}
+
 type Store struct {
+	digest          atomic.Pointer[publishedDigest]
 	historyDir      string
 	DB, Audi        *sql.DB
 	mu              sync.Mutex
@@ -163,7 +183,7 @@ func Open(dir string) (*Store, error) {
 			return nil, e
 		}
 	}
-	s.State.Store(&st)
+	s.publishState(&st)
 	s.Healthy.Store(true)
 	return s, nil
 }
@@ -234,7 +254,7 @@ func (s *Store) ApplyCommand(c Command) Result {
 	if e != nil {
 		return s.failure(e)
 	}
-	s.State.Store(&c.State)
+	s.publishState(&c.State)
 	return Result{Revision: c.State.Revision}
 }
 func commandHash(c Command) string {
@@ -386,7 +406,7 @@ func (s *Store) Reload() error {
 	if e := model.Normalize(&st); e != nil {
 		return e
 	}
-	s.State.Store(&st)
+	s.publishState(&st)
 	return nil
 }
 func (s *Store) Drain() error {
@@ -613,7 +633,7 @@ func (s *Store) Restore(r io.ReadCloser) error {
 	if e = tx.Commit(); e != nil {
 		return e
 	}
-	s.State.Store(&d.State)
+	s.publishState(&d.State)
 	s.Healthy.Store(true)
 	return nil
 }

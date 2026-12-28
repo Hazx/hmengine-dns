@@ -41,6 +41,9 @@ func (c *Controller) openJournal(file string) error {
 	db.SetMaxOpenConns(1)
 	_, err = db.Exec(`PRAGMA busy_timeout=3000;
  PRAGMA journal_mode=WAL;
+ CREATE TABLE IF NOT EXISTS node_log(id TEXT PRIMARY KEY,node TEXT NOT NULL,at INTEGER NOT NULL,data BLOB NOT NULL);
+ CREATE INDEX IF NOT EXISTS node_log_order ON node_log(at DESC,id DESC);
+ CREATE INDEX IF NOT EXISTS node_log_name ON node_log(node,at DESC);
  CREATE TABLE IF NOT EXISTS expiry_notice (scope TEXT NOT NULL,cycle TEXT NOT NULL,expires INTEGER NOT NULL, PRIMARY KEY(scope,cycle));
  CREATE TABLE IF NOT EXISTS events (
  id INTEGER PRIMARY KEY, at INTEGER NOT NULL, node TEXT NOT NULL, category TEXT NOT NULL,
@@ -50,6 +53,10 @@ func (c *Controller) openJournal(file string) error {
  CREATE INDEX IF NOT EXISTS event_active ON events(identity) WHERE ended IS NULL AND started IS NOT NULL;
  CREATE INDEX IF NOT EXISTS event_node ON events(node);`)
 	if err != nil {
+		db.Close()
+		return err
+	}
+	if _, err = db.Exec("UPDATE node_log SET data=json_set(CAST(data AS TEXT),'$.result','unknown','$.message','控制器已重启，请核对回执') WHERE json_extract(CAST(data AS TEXT),'$.result')='running'"); err != nil {
 		db.Close()
 		return err
 	}
@@ -85,6 +92,9 @@ func (c *Controller) pruneEvents(now time.Time) error {
 		if n, _ := result.RowsAffected(); n < 500 {
 			break
 		}
+	}
+	if _, err := j.db.Exec("DELETE FROM node_log WHERE id IN (SELECT id FROM node_log WHERE at<? LIMIT 500) OR id IN (SELECT id FROM node_log ORDER BY at DESC,id DESC LIMIT 500 OFFSET ?)", cutoff, c.Config.EventLimit); err != nil {
+		return err
 	}
 	j.lastCleanup = now
 	return nil
@@ -212,6 +222,8 @@ func eventLabels(kind string, source pathSource) (level, category, message strin
 	level = "异常"
 	switch base {
 	case "master_change", "backup_ok":
+		level = "信息"
+	case "maintenance", "planned_heartbeat":
 		level = "信息"
 	case "paused", "replication_lag", "cluster_sync", "backend_unhealthy", "dns_error_rate":
 		level = "提醒"
@@ -504,6 +516,9 @@ var eventMessages = map[string][2]string{
 	"replication_lag":      {"数据同步滞后", "已追平同步进度"},
 	"cluster_sync":         {"节点数据正在同步", "节点数据已同步"},
 	"paused":               {"解析服务已暂停", "解析服务已恢复"},
+	"maintenance":          {"计划维护中", "计划维护结束"},
+	"maintenance_error":    {"维护状态异常", "维护状态恢复"},
+	"planned_heartbeat":    {"后端计划维护", "后端维护结束"},
 	"backup_failed":        {"定时备份失败，请查看备份与恢复", "定时备份告警解除"},
 	"schedule_error":       {"无法加载定时备份计划", "备份计划加载恢复正常"},
 	"backup_ok":            {"定时备份执行成功"},

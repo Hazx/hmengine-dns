@@ -62,6 +62,9 @@
 !internal/platform/auth_test.go
 !internal/platform/metrics_test.go
 !internal/platform/platform.go
+!internal/platform/resources.go
+!internal/platform/resources_linux.go
+!internal/platform/resources_other.go
 !internal/resolver/access_test.go
 !internal/resolver/block_local.go
 !internal/resolver/block_policy_test.go
@@ -151,6 +154,8 @@
 !licenses/remyoudompheng-bigfft/LICENSE.txt
 !main.go
 !main_test.go
+!node_runtime.go
+!node_runtime_test.go
 !pair.go
 !pair_test.go
 !pair_transfer.go

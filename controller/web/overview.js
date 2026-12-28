@@ -26,6 +26,7 @@ const overviewMessages = {
   replication_error: ["复制异常", "复制恢复正常"],
   replication_lag: ["数据同步滞后", "已追平同步进度"],
   cluster_sync: ["节点数据正在同步", "节点数据已同步"],
+  maintenance:["计划维护中","计划维护结束"],planned_heartbeat:["后端计划维护","后端维护结束"],maintenance_error:["维护状态异常","维护状态恢复"],
   paused: ["解析服务已暂停", "解析服务已恢复"],
   backup_failed: ["定时备份失败，请查看备份与恢复", "定时备份告警解除"],
   schedule_error: ["无法加载定时备份计划", "备份计划加载恢复正常"],
@@ -78,7 +79,7 @@ function overviewEvent(event) {
   const recovered = event.kind.endsWith("_recovered");
   const [kind, peer] = event.kind.replace(/_recovered$/, "").split("/");
   if (event.source?.path) return pathEvent(event, kind, recovered);
-  const info = ["master_change", "backup_ok"].includes(kind);
+  const info = ["master_change", "backup_ok","maintenance","planned_heartbeat"].includes(kind);
   const warn = ["paused", "replication_lag", "cluster_sync", "backend_unhealthy", "dns_latency", "dns_error_rate"].includes(kind);
   const level = recovered ? ["恢复", "good"] : info ? ["信息", ""] : kind === "dns_latency_critical" ? ["严重", "bad"] : warn ? ["提醒", "warn"] : ["异常", "bad"];
   let message = overviewMessages[kind]?.[recovered ? 1 : 0] || (recovered ? "异常已解除" : "节点状态发生变化");

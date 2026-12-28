@@ -118,7 +118,7 @@ func (s *Store) ApplyReplica(entry ReplicaEntry) error {
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	s.State.Store(&entry.State)
+	s.publishState(&entry.State)
 	return nil
 }
 
@@ -260,7 +260,7 @@ func (s *Store) InstallReplica(data SnapshotData, meta any) error {
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	s.State.Store(&data.State)
+	s.publishState(&data.State)
 	s.Healthy.Store(true)
 	return nil
 }

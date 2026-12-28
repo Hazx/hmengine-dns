@@ -5,6 +5,7 @@ name: gateway-1
 # 网关 DNS 监听地址，支持 TCP 与 UDP
 listen: 0.0.0.0:53
 # 心跳间隔
+# 心跳健康与转发就绪分别显示，规则同步不会改变此检测周期
 heartbeat_interval: 10s
 # 单次心跳超时
 heartbeat_timeout: 2s

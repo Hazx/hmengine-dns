@@ -36,6 +36,9 @@
 !internal/platform/auth_test.go
 !internal/platform/metrics_test.go
 !internal/platform/platform.go
+!internal/platform/resources.go
+!internal/platform/resources_linux.go
+!internal/platform/resources_other.go
 !internal/resolver/dns.go
 !licenses/Apache-2.0.txt
 !licenses/Unicode-3.0.txt
@@ -50,6 +53,8 @@
 !licenses/miekg-dns/LICENSE.txt
 !main.go
 !main_test.go
+!node_cache.go
+!node_cache_test.go
 !query_acl.go
 !query_acl_test.go
 !version.go

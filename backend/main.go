@@ -67,28 +67,32 @@ type Config struct {
 	MaxUpstream      int                 `yaml:"max_upstream_queries"`
 }
 type Backend struct {
-	routingMu   sync.Mutex
-	routingNext time.Time
-	routingBusy int
-	blockMu     sync.Mutex
-	blockState  *model.State
-	blockInfo   *blockAnalysis
-	libraryMu   sync.Mutex
-	library     *commonIndex
-	Config      Config
-	Store       *store.Store
-	Engine      *resolver.Engine
-	Raft        *raft.Raft
-	raftDB      *store.RaftDB
-	transport   *raft.NetworkTransport
-	paused      atomic.Bool
-	stop        chan struct{}
-	closeOnce   sync.Once
-	workers     sync.WaitGroup
-	controlMu   sync.Mutex
-	writeMu     sync.Mutex
-	pair        *pairRuntime
-	switchMu    sync.Mutex
+	publishMu                   sync.Mutex
+	maintenance                 atomic.Pointer[maintenance]
+	maintenanceError, loadError atomic.Value
+	nodeStarted                 int64
+	routingMu                   sync.Mutex
+	routingNext                 time.Time
+	routingBusy                 int
+	blockMu                     sync.Mutex
+	blockState                  *model.State
+	blockInfo                   *blockAnalysis
+	libraryMu                   sync.Mutex
+	library                     *commonIndex
+	Config                      Config
+	Store                       *store.Store
+	Engine                      *resolver.Engine
+	Raft                        *raft.Raft
+	raftDB                      *store.RaftDB
+	transport                   *raft.NetworkTransport
+	paused                      atomic.Bool
+	stop                        chan struct{}
+	closeOnce                   sync.Once
+	workers                     sync.WaitGroup
+	controlMu                   sync.Mutex
+	writeMu                     sync.Mutex
+	pair                        *pairRuntime
+	switchMu                    sync.Mutex
 }
 
 func Open(c Config) (b *Backend, err error) {
@@ -128,7 +132,12 @@ func Open(c Config) (b *Backend, err error) {
 	if c.MaxUpstream > 0 {
 		b.Engine.UpstreamSlots = make(chan struct{}, c.MaxUpstream)
 	}
-	b.Engine.Set(*s.State.Load())
+	b.nodeStarted = time.Now().UnixNano()
+	b.publish()
+	if e := b.readMaintenance(); e != nil {
+		s.Close()
+		return nil, e
+	}
 	if c.Cluster.Mode == "raft" {
 		if err = b.startRaft(); err != nil {
 			b.Close()
@@ -157,9 +166,10 @@ func Open(c Config) (b *Backend, err error) {
 			case <-b.stop:
 				return
 			case <-t.C:
+				b.checkMaintenance()
 				st := b.Store.State.Load()
 				if b.Engine.Version() != model.ExpiryVersion(*st, time.Now()) || b.Engine.State().Revision != st.Revision {
-					b.Engine.Set(*st)
+					b.publish()
 				}
 			}
 		}
@@ -280,6 +290,7 @@ func (b *Backend) Handler() http.Handler {
 	mux := http.NewServeMux()
 	wrap := platform.NewAuth(b.Config.InternalPassword, b.Config.HTTP.AllowedCIDRs).Wrap
 	b.pairRoutes(mux, wrap)
+	mux.HandleFunc("GET /api/control/receipt", wrap(b.controlReceipt))
 	mux.HandleFunc("GET /heartbeat", wrap(func(w http.ResponseWriter, r *http.Request) {
 		healthy := !b.paused.Load() && b.Store.Healthy.Load()
 		status := 200
@@ -288,7 +299,7 @@ func (b *Backend) Handler() http.Handler {
 		}
 		state, version, blockVersion, cacheVersion, policyVersion := b.Engine.AccessHeartbeat(r.URL.Query().Get("blocks") == "2")
 		platform.JSON(w, status, map[string]any{
-			"healthy": healthy, "name": b.Config.Name, "cluster_id": b.Config.ClusterID,
+			"healthy": healthy, "paused": b.paused.Load(), "maintenance": b.maintenance.Load() != nil, "storage_healthy": b.Store.Healthy.Load(), "name": b.Config.Name, "cluster_id": b.Config.ClusterID,
 			"version": version, "program_version": Version, "block_version": blockVersion, "cache_version": cacheVersion, "policy_version": policyVersion, "policy_schema": 1,
 			"query_acl": map[string]any{
 				"revision": state.DNSRevision, "allowed_cidrs": append([]string{}, state.AllowedCIDRs...),
@@ -313,7 +324,8 @@ func (b *Backend) Handler() http.Handler {
 		_, policyVersion, _ := b.Engine.AccessPolicy()
 		out["policy_schema"] = 1
 		out["policy_version"] = policyVersion
-		out["data_hash"] = model.Hash(*state)
+		out["data_hash"] = b.Store.Digest(state)
+		b.nodeFields(out)
 		out["ha"] = b.haStatus()
 		members := []string{b.Config.Name}
 		if b.Config.Cluster.Mode != "standalone" {
@@ -342,7 +354,13 @@ func (b *Backend) Handler() http.Handler {
 		}
 		platform.JSON(w, 200, out)
 	}))
-	mux.HandleFunc("GET /api/metrics", wrap(func(w http.ResponseWriter, r *http.Request) { platform.JSON(w, 200, b.Engine.MetricsSnapshot()) }))
+	mux.HandleFunc("GET /api/metrics", wrap(func(w http.ResponseWriter, r *http.Request) {
+		out := b.Engine.MetricsSnapshot()
+		out["resources"] = platform.Resources()
+		out["slots_used"] = len(b.Engine.UpstreamSlots)
+		out["slots_limit"] = cap(b.Engine.UpstreamSlots)
+		platform.JSON(w, 200, out)
+	}))
 	mux.HandleFunc("GET /api/upstream-stats", wrap(func(w http.ResponseWriter, r *http.Request) { platform.JSON(w, 200, b.Engine.UpstreamStats()) }))
 	mux.HandleFunc("POST /api/resolve", wrap(b.resolveHTTP))
 	for _, path := range []string{"match", "stats"} {
@@ -635,35 +653,35 @@ func (b *Backend) commitCommand(ctx context.Context, c store.Command) (int, any)
 	if result.Error != "" {
 		return 409, result
 	}
-	b.Engine.Set(*b.Store.State.Load())
+	b.publish()
 	b.wakePair()
 	return 200, result
 }
 func (b *Backend) control(w http.ResponseWriter, r *http.Request) {
 	b.controlMu.Lock()
 	defer b.controlMu.Unlock()
-	var c struct {
-		ID     string `json:"id"`
-		Actor  string `json:"actor"`
-		Action string `json:"action"`
-	}
-	if e := platform.Decode(w, r, &c); e != nil || c.ID == "" || c.Actor == "" {
+	var c nodeCommand
+	if e := platform.Decode(w, r, &c); e != nil || c.ID == "" || len(c.ID) > 128 || len(c.Reason) > 1024 || c.Actor == "" {
 		platform.Error(w, 400, errors.New("缺少操作 ID、操作者或请求无效"))
 		return
 	}
-	if c.Action != "pause" && c.Action != "resume" && c.Action != "refresh" {
-		platform.Error(w, 400, errors.New("动作必须为 pause、resume 或 refresh"))
+	if c.Action != "pause" && c.Action != "resume" && c.Action != "refresh" && c.Action != "maintenance" {
+		platform.Error(w, 400, errors.New("动作必须为 pause、resume、maintenance 或 refresh"))
 		return
 	}
-	ev := store.Event{ID: c.ID, Actor: c.Actor, Time: time.Now().Unix(), Action: c.Action, Result: "requested"}
+	ev := store.Event{ID: c.ID, Actor: c.Actor, Time: time.Now().Unix(), Action: c.Action, Detail: commandDetails(c), Fingerprint: model.Hash(c), Result: "requested"}
 	previous, e := b.Store.GetEvent(c.ID)
 	if e != nil {
 		platform.Error(w, 503, e)
 		return
 	}
 	if previous != nil {
-		if previous.Actor != c.Actor || previous.Action != c.Action {
+		if previous.Actor != c.Actor || previous.Action != c.Action || previous.Fingerprint != "" && previous.Fingerprint != ev.Fingerprint {
 			platform.Error(w, 409, errors.New("操作标识已被其他请求使用"))
+			return
+		}
+		if previous.Result == "requested" {
+			platform.Error(w, 409, errors.New("先前操作结果待核对"))
 			return
 		}
 		if previous.Result == "success" {
@@ -675,18 +693,7 @@ func (b *Backend) control(w http.ResponseWriter, r *http.Request) {
 		platform.Error(w, 503, e)
 		return
 	}
-	var err error
-	switch c.Action {
-	case "pause":
-		b.paused.Store(true)
-	case "resume":
-		b.paused.Store(false)
-	case "refresh":
-		err = b.Store.Reload()
-		if err == nil {
-			b.Engine.Set(*b.Store.State.Load())
-		}
-	}
+	err := b.runControl(c)
 	if err != nil {
 		ev.Result = err.Error()
 		_ = b.Store.FinishEvent(ev)
