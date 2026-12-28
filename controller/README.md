@@ -8,8 +8,8 @@
 
 # 组件版本
 
-- 本组件版本：`1.35-r0`
-- 默认镜像：`hazx/hmengine-dns:controller-1.35-r0`
+- 本组件版本：`1.36-r0`
+- 默认镜像：`hazx/hmengine-dns:controller-1.36-r0`
 
 - Go 语言基线：1.24
 - DNS 协议库：`github.com/miekg/dns v1.1.68`，用于解析诊断
@@ -32,7 +32,7 @@ docker run -d \
     -v /path/to/hmengine-dns/data-controller:/var/lib/hmengine-dns \
     --network host \
     --restart unless-stopped \
-    hazx/hmengine-dns:controller-1.35-r0
+    hazx/hmengine-dns:controller-1.36-r0
 ```
 
 默认通过 `http://服务器地址:8080` 登录。需要 HTTPS 时配置 `http.cert`、`http.key` 并挂载相应文件。
@@ -56,8 +56,11 @@ docker run -d \
 ├── events.db          # 运行事件和恢复记录
 └── backup/
     └── <管理对象标识>/
-        ├── schedule.json    # 定时设置、执行状态和文件清单
-        └── dns-bk-all-*.json  # 手动及自动备份
+        ├── schedule.json    # 定时设置、执行状态和恢复回执
+        ├── files.json       # 备份文件清单、备注、保护与校验信息
+        ├── schedule.prev    # 上一份计划
+        ├── files.prev       # 上一份文件清单
+        └── dns-bk-all-*.json  # 手动、自动和恢复前备份
 ```
 
 按上面的挂载示例，备份保存在宿主机的 `/path/to/hmengine-dns/data-controller/backup/` 下。重建容器时沿用原宿主机目录，确保控制器进程有读写权限。备份包含内部域名和公共配置，请限制其他用户对数据目录的访问。
@@ -68,6 +71,12 @@ docker run -d \
 ---|---|---|---
 `platform_remark` | 平台备注 | 字符串 | 空，标题为 `HMengine-DNS`
 `backup_dir` | 备份子目录 | `/var/lib/hmengine-dns` 下的绝对路径 | `/var/lib/hmengine-dns/backup`
+`backup_min_free_space` | 创建备份时最低磁盘预留量 | 正整数 MB、GB | `1GB`
+`backup_storage_alert_percent` | 备份磁盘使用率提醒阈值 | 1 至 99，须低于严重阈值 | `85`
+`backup_storage_critical_percent` | 备份磁盘严重阈值 | 2 至 100 | `95`
+`backup_verify_interval` | 后台完整性检查周期 | 时间字符串，最少 1 分钟 | `24h`
+`backup_verify_concurrency` | 同时校验的管理对象数量 | 1 至 8 | `1`
+`backup_overdue_grace` | 自动备份逾期告警宽限时间 | 时间字符串，最少 1 分钟 | `30m`
 `event_retention_days` | 事件保留天数 | 1 至 3650，0 使用默认值 | `30`
 `event_max_entries` | 事件保留条数上限 | 1 至 1000000，0 使用默认值 | `100000`
 `audit_retention_days` | 控制器操作与节点历史保留天数 | 1 至 3650，0 使用默认值 | `30`
@@ -132,7 +141,7 @@ users: []
 ```shell
 docker run --rm \
     -e HM_DNS_PASSWORD=替换为至少12字符的密码 \
-    hazx/hmengine-dns:controller-1.35-r0 -hash-password
+    hazx/hmengine-dns:controller-1.36-r0 -hash-password
 ```
 
 将结果填入用户的 `password_hash`，不同时设置 `password_env`。登录使用 HttpOnly、SameSite=Strict 会话 Cookie，HTTPS 下增加 Secure。服务端检查角色，修改请求执行来源和内容类型检查。
@@ -141,25 +150,32 @@ docker run --rm \
 
 # 全局备份与定时备份
 
-管理员在「备份与恢复」中选择管理对象，启用定时备份并保存设置。按小时从启用或修改周期的时刻起算。按天首次在下一个指定时刻执行，之后每隔指定天数执行一次。备份调度、文件名、管理页面的时间显示和记录到期时间输入均使用北京时间（UTC+8）。
+管理员按管理对象从当前可写主节点创建备份。文件保存在控制器 `backup_dir` 下，每个对象使用单独的子目录。所有时间均使用北京时间。更换目录时请停机迁移目录中的全部文件，保留整个数据根目录挂载。控制器不可用期间不会执行定时任务。
 
-参数 | 默认值 | 可选范围
+业务备份包含域名记录、备注与关联、常用记录、屏蔽规则及管理资料、上游与转发、区域、视图、访问策略、三类回收站和保留设置。节点 YAML、密码、证书及私钥、运行事件与审计库、定时任务设置和集群运行状态需独立管理。
+
+参数 | 默认值 | 使用说明
 ---|---|---
-启用定时备份 | 关闭 | 关闭后保留设置和已有文件
-备份周期 | 每 1 天 | 每 1 至 365 小时或天
-执行时间（北京时间） | `02:00` | 按天执行时使用，24 小时制
-自动备份保留份数 | 30 | 1 至 10000
-失败重试次数 | 3 | 0 至 10，0 表示不重试
-重试间隔 | 10 分钟 | 1 至 1440 分钟
-启动后补备份 | 开启 | 启动时将错过的多次任务合并为一次，关闭时跳到下个周期
+启用定时备份 | 关闭 | 关闭保留已有文件和设置
+执行周期 | 每 1 天 | 每 1 至 365 小时或天。每周可选多个星期。每月可选 1 至 31 日或最后一天，短月按月末执行
+执行时间（北京时间） | `02:00` | 小时周期从启用或调整周期时起算，其他周期按日历执行
+自动备份份数 | 30 | 1 至 10000 份
+恢复前备份份数 | 10 | 1 至 10000 份，独立于自动备份
+自动、手动保留天数 | 各 0 | 0 至 3650 天，0 表示无额外期限。手动备份默认永久保留
+失败重试 | 3 次，间隔 10 分钟 | 次数 0 至 10，间隔 1 至 1440 分钟
+启动后补备份 | 开启 | 错过多次只补一次，关闭时跳到下一周期
 
-`backup_dir` 只控制备份子目录的位置。更换子目录时保持数据根目录挂载不变，重启控制器后生效。控制器自动创建缺失的目录，写入失败时报告错误。需要沿用已有任务和备份时，请在停机期间将原备份子目录的全部内容迁移到新位置。
+手动、自动和恢复前备份分别以 `dns-bk-all-manual-`、`dns-bk-all-auto-`、`dns-bk-all-pre-` 开头，后接 `YYYYMMDD-HHMMSS-xxxxxx.json`。自动和手动文件在同类新备份校验登记后执行留存，恢复前文件在恢复成功后轮换。保护项、校验失败项和结果待核对的安全备份单独保留。手动备份如设置了期限，仍保留至少一份有效文件。
 
-在「全局备份」中点击「立即备份」，控制器将当前管理对象的公共配置、域名记录、常用记录及其关联、屏蔽规则及其分类、来源和导入批次、三类回收站及各自的保留期限保存到备份目录。关闭定时任务时也可执行。请单独备份节点专属配置。
+「存储管理」提供磁盘余量、完整性检查和目录扫描。文件清单异常时先保留原目录，核对上一份索引、目录扫描结果及未登记文件。只把已确认同源的有效文件登记回清单，修复登记的文件默认保护。重建故障索引后请复核并重新启用定时计划。旧格式来源未知的文件可单独选择本地 JSON 校验。摘要用于检测内容变化，文件来源还应由管理员核实。
 
-手动和自动备份均从已确认的可写主节点导出，文件名分别形如 `dns-bk-all-manual-20261224-153012-b7d921.json` 和 `dns-bk-all-auto-20261224-020000-a3f8c2.json`。自动备份校验和登记成功后，控制器才清理超出保留份数的自动备份。手动备份需自行删除。
+## 恢复与灾难恢复
 
-在「备份文件」列表中下载或恢复已保存的 JSON 文件，也可以在「恢复备份」中选择本地文件。恢复请求受 8 MB 上限约束，请在确认前核对管理对象及变更预览。
+1. 在独立存储中保留业务备份和部署资料。按各组件说明重新准备配置、认证和证书，在空数据目录部署网关、后端和控制器，先确认目标集群主节点可写、成员版本一致及同步正常。
+2. 从列表选择备份或上传本地 JSON。支持 `hmengine-dns/1` 和 `hmengine-dns/2`。选择性恢复默认合并，保留未选条目。覆盖仅替换明确选中的完整模块，单独勾选的条目只新增或更新。跨对象标识冲突、关联缺失时先核对依赖。全量恢复覆盖公共数据，旧文件缺失的回收站可能清空，未指定的期限回到默认值。
+3. 在预览中核对影响、实际目标、有效期和磁盘容量。高风险恢复输入显示的目标名称，长按 3 秒。控制器先备份当前版本，安全备份未通过校验或基线改变时停止。全局恢复不改写节点专属设置。
+4. 如响应超时，使用原操作 ID 核对回执和审计，避免重复提交。提交后复核节点同步、解析版本、访问策略和屏蔽快照。需要撤回时选择对应的恢复前备份重新预览。
+5. 单个文件最大 16 MB，分块传输不改变后端对有效业务快照的容量要求。大范围变更应先按预览检查结果调整恢复范围。具体接口见[控制器备份](API.md#控制器备份)。
 
 # 管理功能
 
@@ -257,10 +273,10 @@ CSV、HTML 导出摘要，JSON 支持完整变更。脱敏导出会去除来源�
 
 ```shell
 bash build.sh
-bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:controller-1.35-r0
+bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:controller-1.36-r0
 ```
 
-支持 `--base-image`、`--image-path`、`--image-tag`、`--image`、`--output`、`--source-url`，以及对应的 `BASE_IMAGE`、`IMAGE_PATH`、`IMAGE_TAG`、`IMAGE_REF`、`OUTPUT_DIR`、`SOURCE_URL` 环境变量。默认镜像为 `hazx/hmengine-dns:controller-1.35-r0`，归档默认导出至本组件 `build.sh` 同级的 `output/`。Docker 上下文只使用本目录，其中排除 `output/`。
+支持 `--base-image`、`--image-path`、`--image-tag`、`--image`、`--output`、`--source-url`，以及对应的 `BASE_IMAGE`、`IMAGE_PATH`、`IMAGE_TAG`、`IMAGE_REF`、`OUTPUT_DIR`、`SOURCE_URL` 环境变量。默认镜像为 `hazx/hmengine-dns:controller-1.36-r0`，归档默认导出至本组件 `build.sh` 同级的 `output/`。Docker 上下文只使用本目录，其中排除 `output/`。
 
 构建阶段继承打包节点的大小写 HTTP 代理环境变量；基础镜像拉取由 Docker daemon/BuildKit 配置控制，构建代理不自动进入运行容器。
 
@@ -271,14 +287,14 @@ bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengi
 
 ```shell
 IMAGE_PATH=${IMAGE_PATH:-hazx/hmengine-dns}
-IMAGE_TAG=${IMAGE_TAG:-controller-1.35-r0}
+IMAGE_TAG=${IMAGE_TAG:-controller-1.36-r0}
 ```
 
 支持 `--image-path`、`--image-tag`，以及对应环境变量；也可使用 `--image` 或 `IMAGE_REF` 指定包含 tag 的完整镜像引用。命令行按出现顺序覆盖环境中的对应配置。
 
-tag 必须符合 `controller-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-controller-1.35-r0-<架构>.tar.gz`。
+tag 必须符合 `controller-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-controller-1.36-r0-<架构>.tar.gz`。
 
-默认版本保持 `1.35-r0`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-controller -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.35-r0"` 显式指定版本。
+默认版本保持 `1.36-r0`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-controller -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.36-r0"` 显式指定版本。
 
 ## 源码归档与构建清单
 
@@ -286,14 +302,14 @@ tag 必须符合 `controller-大版本号.小版本号-r修订版本号`。程�
 
 每次构建在输出目录生成以下配套文件。
 
-- `hmengine-dns-controller-1.35-r0-<架构>.tar.gz` 为 Docker 镜像，可交给 `docker load`。
-- `hmengine-dns-controller-1.35-r0-source-<SHA256>.tar.gz` 为组件源码，解压后可在该目录运行 `bash build.sh`。
-- `hmengine-dns-controller-1.35-r0-<架构>-build.json` 记录镜像 ID、源码信息、构建时间和两份归档的 SHA-256。重新构建相同 tag 会更新镜像归档和清单，可按 `source_digest` 区分源码。
+- `hmengine-dns-controller-1.36-r0-<架构>.tar.gz` 为 Docker 镜像，可交给 `docker load`。
+- `hmengine-dns-controller-1.36-r0-source-<SHA256>.tar.gz` 为组件源码，解压后可在该目录运行 `bash build.sh`。
+- `hmengine-dns-controller-1.36-r0-<架构>-build.json` 记录镜像 ID、源码信息、构建时间和两份归档的 SHA-256。重新构建相同 tag 会更新镜像归档和清单，可按 `source_digest` 区分源码。
 
 `SOURCE_URL` 默认留空，也可在构建时指定用户可访问的 HTTP(S) 源码地址，命令行参数优先。该地址可通过 `-source` 和公开的 `/api/about` 查询，请使用固定版本的地址，不含账号、密码、查询参数或片段。
 
 ```shell
-bash build.sh --source-url https://example.org/releases/controller-1.35-r0/source/
+bash build.sh --source-url https://example.org/releases/controller-1.36-r0/source/
 ```
 
 在官方仓库中构建时，脚本核对工作区、远端跟踪引用和快照内容。能确认提交且未指定地址时使用该提交的 GitHub 目录。独立目录或存在本地修改时仍可构建，无法确认的提交号留空。脚本不会上传文件。分发前请核对实际源码获取渠道及第三方材料，`source_digest` 仅校验本次生成的源码包。
@@ -327,7 +343,7 @@ bash build.sh
 # 离线查询
 
 ```shell
-docker run --rm hazx/hmengine-dns:controller-1.35-r0 -about
+docker run --rm hazx/hmengine-dns:controller-1.36-r0 -about
 ```
 
 用 `-version` 仅查看版本，`-build-info` 输出构建信息 JSON，`-license` 输出许可正文，`-notices` 输出第三方声明和许可材料，`-source` 查看源码获取方式。以上命令均支持双连字符，无需配置文件，不启动服务。

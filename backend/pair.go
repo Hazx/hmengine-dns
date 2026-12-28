@@ -460,6 +460,9 @@ func (b *Backend) pairStep() {
 		b.writeMu.Unlock()
 		var recovery pairSync
 		err := b.pairCall(ctx, "POST", "/api/ha/catchup", local, &recovery)
+		if err == nil {
+			err = b.readRestoreEntry(ctx, &recovery)
+		}
 		if err == nil && recovery.Transfer != nil {
 			data, e := b.readPairTransfer(ctx, *recovery.Transfer)
 			err = e
@@ -528,6 +531,12 @@ func (b *Backend) pairStep() {
 		transfer = &manifest
 	}
 	request := pairSync{Sender: local, Before: peer.Hash, Entry: entry, Transfer: transfer}
+	if e := b.packRestoreLocked(&request); e != nil {
+		p.err = e.Error()
+		p.ready = false
+		b.writeMu.Unlock()
+		return
+	}
 	request.Sender = b.pairStatusLocked()
 	b.writeMu.Unlock()
 	var accepted pairStatus
@@ -559,6 +568,7 @@ func (b *Backend) wakePair() {
 }
 
 type pairSync struct {
+	Large    *pairManifest       `json:"large,omitempty"`
 	Sender   pairStatus          `json:"sender"`
 	Before   string              `json:"before"`
 	Entry    *store.ReplicaEntry `json:"entry,omitempty"`
@@ -635,6 +645,10 @@ func (b *Backend) pairRoutes(mux *http.ServeMux, wrap func(http.HandlerFunc) htt
 			}
 			out.Transfer = &manifest
 		}
+		if e := b.packRestoreLocked(&out); e != nil {
+			platform.Error(w, 503, e)
+			return
+		}
 		platform.JSON(w, 200, out)
 	}))
 	mux.HandleFunc("GET /api/ha/snapshot", guard(func(w http.ResponseWriter, r *http.Request) {
@@ -658,6 +672,10 @@ func (b *Backend) receivePairSync(w http.ResponseWriter, r *http.Request) {
 	var v pairSync
 	if err := platform.Decode(w, r, &v); err != nil {
 		platform.Error(w, 400, err)
+		return
+	}
+	if err := b.readRestoreEntry(r.Context(), &v); err != nil {
+		platform.Error(w, 409, err)
 		return
 	}
 	if v.Transfer != nil {
@@ -1029,4 +1047,35 @@ func (b *Backend) runPairSwitch(ctx context.Context, task pairTask) error {
 		return err
 	}
 	return b.finishPairTask(task)
+}
+
+// 只为超过单次消息上限的完整恢复日志分块。接收方在校验整笔摘要后沿用原事务。
+func (b *Backend) packRestoreLocked(v *pairSync) error {
+	if v.Entry == nil || !v.Entry.Chunked {
+		return nil
+	}
+	m, err := b.createPairTransferLocked(v.Entry)
+	if err != nil {
+		return err
+	}
+	v.Large = &m
+	v.Entry = nil
+	return nil
+}
+func (b *Backend) readRestoreEntry(ctx context.Context, v *pairSync) error {
+	if v.Large == nil {
+		return nil
+	}
+	if v.Transfer != nil || v.Entry != nil || v.Snapshot != nil || v.Large.Size > 32<<20 {
+		return errors.New("恢复日志传输无效")
+	}
+	var entry store.ReplicaEntry
+	if err := b.readTransferBlob(ctx, *v.Large, &entry); err != nil {
+		return err
+	}
+	if entry.Before != v.Before || entry.State.Revision > v.Sender.Revision {
+		return errors.New("恢复日志基础版本不匹配")
+	}
+	v.Entry = &entry
+	return nil
 }

@@ -67,6 +67,7 @@ type Config struct {
 	MaxUpstream      int                 `yaml:"max_upstream_queries"`
 }
 type Backend struct {
+	restores                    restoreStaging
 	auditBusy                   atomic.Int32
 	diagnosticBusy              atomic.Int32
 	publishMu                   sync.Mutex
@@ -330,6 +331,7 @@ func (b *Backend) Handler() http.Handler {
 		_, policyVersion, _ := b.Engine.AccessPolicy()
 		out["diagnostic_schema"] = 1
 		out["audit_schema"] = 1
+		out["backup_schema"] = 2
 		out["policy_schema"] = 1
 		out["policy_version"] = policyVersion
 		out["data_hash"] = b.Store.Digest(state)
@@ -575,30 +577,6 @@ func (b *Backend) putState(w http.ResponseWriter, r *http.Request) {
 	c.State.PreserveBlockSettings(*current)
 	c.BlockAction, c.BlockImpact = "", 0
 	b.commitState(w, r, c)
-}
-func (b *Backend) restoreBackup(w http.ResponseWriter, r *http.Request) {
-	if b.Raft != nil && b.Raft.State() != raft.Leader {
-		b.notMaster(w)
-		return
-	}
-	var request struct {
-		ID       string       `json:"id"`
-		Actor    string       `json:"actor"`
-		Expected uint64       `json:"expected"`
-		Backup   model.Backup `json:"backup"`
-	}
-	if err := platform.Decode(w, r, &request); err != nil {
-		platform.Error(w, 400, err)
-		return
-	}
-	if err := request.Backup.Validate(); err != nil {
-		platform.Error(w, 400, err)
-		return
-	}
-	b.commitState(w, r, store.Command{
-		ID: request.ID, Actor: request.Actor, Expected: request.Expected,
-		State: request.Backup.State, Restore: true,
-	})
 }
 func (b *Backend) commitState(w http.ResponseWriter, r *http.Request, c store.Command) {
 	c.Origin = "internal"

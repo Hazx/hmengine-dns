@@ -91,15 +91,15 @@
 
 ## 控制器备份
 
-以下接口仅供管理员使用。查询参数 `node` 和 `group` 分别取自 `GET /api/sync-status` 的管理对象 `anchor` 和 `key`。控制器按组校验归属。文件操作还需提供清单中的 `name`，不接受自定义路径。
+仅管理员可访问。查询参数 `node` 和 `group` 分别来自 `GET /api/sync-status` 的管理对象 `anchor` 和 `key`。写请求使用 JSON，浏览器仅调用本控制器。时间字段为 Unix 秒，执行历史沿用审计的 Unix 毫秒。
 
 接口 | 用途
 ---|---
-`GET /api/backups` | 读取定时设置、设置版本、目录、控制器时区、任务状态及按最新保存顺序排列的文件清单
-`PUT /api/backups/settings` | 提交 `revision` 和完整的 `settings`。版本冲突时重新读取再修改
-`POST /api/backups/run` | 提交 `{}`，在控制器保存当前管理对象的全局手动备份，返回更新后的状态和文件清单
-`GET /api/backups/file` | 下载已登记且通过完整性校验的 JSON 文件
-`DELETE /api/backups/file` | 删除所选文件。修改请求使用 `Content-Type: application/json`
+`GET /api/backups` | 兼容读取计划、清单和目录，`compact=1` 返回精简状态
+`PUT /api/backups/settings` | 保存完整设置与当前 `revision`，版本过期时重新读取
+`POST /api/backups/run` | 可选 `note` 和 `protected`，立即备份到控制器
+`GET /api/backups/file` | `name` 指定已登记文件，校验后下载。直接删除接口拒绝请求
+`POST /api/backups/manage` | 使用 `op` 区分以下操作
 
 保存设置示例
 
@@ -108,18 +108,31 @@
   "revision": 0,
   "settings": {
     "enabled": true,
-    "every": 1,
-    "unit": "day",
-    "at": "02:00",
-    "keep": 30,
-    "retry_count": 3,
-    "retry_minutes": 10,
-    "catch_up": true
+    "unit": "day", "every": 1, "at": "02:00",
+    "weekdays": "1,4", "month_day": 1,
+    "keep": 30, "pre_keep": 10, "auto_days": 0, "manual_days": 0,
+    "retry_count": 3, "retry_minutes": 10, "catch_up": true
   }
 }
 ```
 
-`unit` 支持 `hour` 和 `day`。按天调度的 `at` 使用北京时间（UTC+8），格式为 `HH:MM`。时间字段 `last`、`next`、`retry_at` 和文件的 `created` 使用 Unix 秒，0 表示未设置。重试时以 `retry_at` 为准。恢复仍通过管理对象的备份预览及恢复接口校验内容和业务版本。控制器日志记录设置修改、执行、读取、删除与恢复操作。
+`unit` 可为 `hour`、`day`、`week`、`month`。`weekdays` 使用 1 至 7 表示周一至周日。`month_day` 的 0 表示月末。`at` 使用北京时间。
+
+`op` | 参数与结果
+---|---
+`list` | 返回 `job`、`files`、`total`、`matched`、`disk`、`used`、`count` 和待核对回执。`page` 从 1 开始，`size` 最多 200。支持 `search`、`kind`、`status`、`protect`、`from`、`to`、`sort`、`dir`
+`times`、`history` | `times` 按 `settings` 计算未来 5 次计划。`history` 查询本控制器的备份审计，可筛选 `kind`、`status`、`search` 并分页
+`inspect` | `name` 指定文件，返回来源、版本、摘要、数量和可分页检索的 `items`。`module` 筛选模块
+`verify`、`verify_all`、`note`、`protect`、`zip` | 使用 `list` 返回的 `job.catalog` 作为 `token`，指定 `names`、`note` 或 `protected`。打包最多 200 份、合计 256 MB，同时最多两项
+`delete_plan`、`delete` | 预览返回待删清单、预计释放空间和操作 `id`。确认后携带原 `names`、`token` 和 `id`。有效期 120 秒，确认不少于 3 秒
+`scan`、`repair` | 扫描只报告目录状态。修复提交 `token` 和明确选择的 `names`，重新核对内容和归属
+`upload` | 逐块上传本地文件。每块 `data` 是最多 512 KB 原始字节的 Base64，`offset` 从 0 开始，后续块带服务器分配的 `id`。后续以 `local:<id>` 引用该文件
+`compare`、`diff`、`report` | `name` 为基准，`other` 为第二个文件，省略时与当前配置比较。用返回的 `id` 读取差异分页或下载 JSON 报告
+`preview` | `name` 和 `scope` 指定恢复源及范围。`mode` 取 `full`、`merge` 或 `replace`。`modules` 支持 `records`、`common`、`blocks`、`routing`、`zones`、`views`、`policies`、`bins`。`keys` 指定 `inspect` 中的条目标识
+`arm`、`apply`、`result` | `arm` 携带预览 `id`，高风险还需 `confirm` 为目标名称。长按 3 秒后用相同参数提交 `apply`，120 秒内有效。恢复前先保存安全备份。按原 `id` 使用 `result` 查询本次回执
+`discard` | 按 `id` 清理当前登录会话的上传或预览缓存
+
+备份和预览临时任务按管理对象与登录会话隔离。跨对象或来源未知的恢复须明确确认目标。控制器拒绝通过通用代理直接覆盖业务配置。`GET /api/summary` 的 `backup` 提供定时任务与异常摘要。
 
 ## 趋势参数
 

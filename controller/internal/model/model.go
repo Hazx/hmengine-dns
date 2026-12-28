@@ -157,9 +157,10 @@ type State struct {
 }
 
 type Backup struct {
-	Format string `json:"format"`
-	State  State  `json:"state"`
-	SHA256 string `json:"sha256"`
+	Meta   *BackupMeta `json:"meta,omitempty"`
+	Format string      `json:"format"`
+	State  State       `json:"state"`
+	SHA256 string      `json:"sha256"`
 }
 
 type Command struct {
@@ -173,7 +174,7 @@ type Command struct {
 }
 
 func (b *Backup) Validate() error {
-	if b.Format != "hmengine-dns/1" || b.SHA256 != Hash(b.State) {
+	if !b.validBackupDigest() {
 		return errors.New("备份格式或 SHA-256 校验失败")
 	}
 	MigrateLegacyRemarks(&b.State)

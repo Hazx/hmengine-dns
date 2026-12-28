@@ -13,6 +13,7 @@ import (
 
 // ReplicaEntry 保存已提交的确定结果，复制时不重新生成时间或记录管理字段。
 type ReplicaEntry struct {
+	Chunked   bool            `json:"-"`
 	Before    string          `json:"before"`
 	After     string          `json:"after"`
 	State     model.State     `json:"state"`
@@ -35,6 +36,10 @@ func encodeReplicaEntry(entry ReplicaEntry) ([]byte, error) {
 	}
 	// 单次内部请求为 8MB，预留协议封装空间。
 	if len(raw) > (8<<20)-4096 {
+		var ev struct{ Action string }
+		if len(raw) <= 32<<20 && json.Unmarshal(entry.Event, &ev) == nil && ev.Action == "backup.restore" {
+			return raw, nil
+		}
 		return nil, fmt.Errorf("%w（本次约 %.3f MB，上限 8 MB，含封装）。请将变更拆为更小批次后重新预览", errReplicaTooLarge, float64(len(raw))/(1<<20))
 	}
 	return raw, nil
@@ -60,6 +65,7 @@ func (s *Store) ReplicaNext(revision uint64, hash string) (*ReplicaEntry, error)
 	}
 	var entry ReplicaEntry
 	err = json.Unmarshal(raw, &entry)
+	entry.Chunked = len(raw) > (8<<20)-4096
 	return &entry, err
 }
 

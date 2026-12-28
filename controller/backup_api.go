@@ -14,7 +14,7 @@ import (
 )
 
 func (c *Controller) registerBackups(mux *http.ServeMux) {
-	for _, route := range []string{"GET /api/backups", "PUT /api/backups/settings", "POST /api/backups/run", "GET /api/backups/file", "DELETE /api/backups/file"} {
+	for _, route := range []string{"POST /api/backups/manage", "GET /api/backups", "PUT /api/backups/settings", "POST /api/backups/run", "GET /api/backups/file", "DELETE /api/backups/file"} {
 		mux.HandleFunc(route, c.auth("write", c.backupAPI))
 	}
 }
@@ -37,6 +37,10 @@ func (c *Controller) backupAPI(w http.ResponseWriter, r *http.Request, s session
 		platform.Error(w, 503, fmt.Errorf("备份目录 %s 不可用：%w", c.Config.BackupDir, err))
 		return
 	}
+	if r.URL.Path == "/api/backups/manage" {
+		c.manageBackup(w, r, s, group, j)
+		return
+	}
 	defer c.trackBackup(w, r, s, j)()
 	switch r.URL.Path {
 	case "/api/backups/settings":
@@ -56,17 +60,29 @@ func (c *Controller) backupAPI(w http.ResponseWriter, r *http.Request, s session
 			c.backupAlert(key, false, false)
 		}
 	case "/api/backups/run":
+		var req struct {
+			Note      string
+			Protected bool
+		}
+		if err := platform.Decode(w, r, &req); err != nil || len(req.Note) > 2048 {
+			platform.Error(w, 400, errors.New("备注最多 2048 字节"))
+			return
+		}
 		if !j.start(false, time.Now()) {
 			platform.Error(w, 409, errors.New("该管理对象正在备份"))
 			return
 		}
-		if err := c.executeBackup(r.Context(), j, false, s.User); err != nil {
+		if err := c.makeBackup(r.Context(), j, false, s.User, req.Note, req.Protected); err != nil {
 			platform.Error(w, 503, err)
 			return
 		}
 	case "/api/backups/file":
 		name := q.Get("name")
 		remove := r.Method == http.MethodDelete
+		if remove {
+			platform.Error(w, 409, errors.New("请通过文件管理预览并确认删除"))
+			return
+		}
 		raw, err := j.file(name, s.User, remove)
 		if err != nil {
 			platform.Error(w, 409, err)
@@ -80,8 +96,13 @@ func (c *Controller) backupAPI(w http.ResponseWriter, r *http.Request, s session
 			return
 		}
 	}
+	if q.Get("compact") == "1" {
+		platform.JSON(w, 200, c.backupList(j, backupListRequest{Size: 1}))
+		return
+	}
 	j.mu.Lock()
 	state, running := j.state, j.running
+	state.Receipts = nil
 	j.mu.Unlock()
 	zone := time.Now().Format("MST (UTC-07:00)")
 	platform.JSON(w, 200, struct {

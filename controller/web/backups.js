@@ -3,203 +3,307 @@
 
 "use strict";
 
-function saveBackupJSON(blob, name) {
-  const link = el("a");
-  link.href = URL.createObjectURL(blob);
-  link.download = name;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+function saveBackupJSON(blob,name){
+  const link=el("a");link.href=URL.createObjectURL(blob);link.download=name;link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),1500);
 }
-
-function scheduledBackups(node, group, run) {
-  const signal = pageController.signal;
-  const root = el("div", undefined, "backup-manager");
-  const schedule = el("section", undefined, "panel backup-schedule");
-  const files = panel("备份文件", [button("刷新", () => load())]);
-  files.classList.add("backup-files");
-  root.append(schedule, files);
-  $("#content").append(root);
-  const active = () => root.isConnected && !signal.aborted && group === managementKey && page === "backup";
-  const endpoint = (path = "", name = "") => "/api/backups" + path + "?" + new URLSearchParams({node, group, name});
-  let pending = false, dirty = false, revision, items = [], hold, timer, readSerial = 0;
-  const prefix = "hmengine-dns.backups.";
-  const list = {key: "backups", prefix, page: 1, size: readRecordPageSize(prefix)};
-  const pages = recordPager(draw, list);
-  const rows = el("div");
-  files.append(rows, pages.element);
-  schedule.innerHTML = `
-    <div class="toolbar">
-      <h2>定时备份</h2>
-      <label class="backup-switch">启用定时备份<input type="checkbox" name="enabled" role="switch" form="backup-settings" class="record-force-switch"></label>
-    </div>
-    <form id="backup-settings">
-      <fieldset disabled>
-        <div class="schedule-fields">
-          <div class="schedule-period">
-            <label for="backup-every">备份周期</label>
-            <div><input id="backup-every" name="every" type="number" required min="1" max="365">
-            <select name="unit" aria-label="周期单位"><option value="hour">小时</option><option value="day">天</option></select></div>
-          </div>
-          <label>执行时间（北京时间）<input type="time" name="at" required></label>
-          <label>自动备份保留份数<input name="keep" type="number" min="1" max="10000" required></label>
-          <label>失败重试次数<input name="retry_count" type="number" min="0" max="10" required></label>
-          <label>重试间隔（分钟）<input name="retry_minutes" type="number" min="1" max="1440" required></label>
-          <label class="backup-switch">启动后补备份<input type="checkbox" name="catch_up" role="switch" class="record-force-switch"></label>
-        </div>
-        <p class="schedule-hint"></p>
-      </fieldset>
-      <div class="backup-facts">
-        <div><span>备份目录</span><code></code></div>
-        <div class="backup-times">
-          <span>上次备份</span><div class="backup-last"></div>
-          <span>下次备份</span><div class="backup-next"></div>
-        </div>
-      </div>
-      <div class="backup-feedback" role="status" hidden></div>
-      <div class="backup-buttons">
-        <button type="submit" class="primary" disabled>保存设置</button>
-      </div>
-    </form>`;
-  const form = $("form", schedule), fields = form.elements;
-  const feedback = $(".backup-feedback", schedule), save = $(".primary", form);
-  const enabled = fields.namedItem("enabled");
-  enabled.disabled = true;
-  let running = false;
-  function updateControls() {
-    const hourly = fields.unit.value === "hour";
-    fields.namedItem("at").disabled = hourly;
-    fields.retry_minutes.disabled = fields.retry_count.value === "0";
-    $(".schedule-hint", form).textContent = (hourly ? "从启用或调整周期时开始计时。" : "") +
-      "仅自动备份按份数清理，手动备份需自行删除。";
-    const busy = pending || running || revision === undefined;
-    $("fieldset", form).disabled = busy;
-    enabled.disabled = busy;
-    run.disabled = busy || managementReadOnly;
-    save.disabled = busy;
+const backupCenter=(()=>{
+  const tabs={files:"备份文件",schedule:"定时备份",history:"执行历史",storage:"存储管理"};
+  const kinds={auto:"自动",manual:"手动",pre:"恢复前"};
+  const integrity={ok:"正常",unchecked:"未校验",missing:"文件缺失",corrupt:"文件损坏",unsupported:"版本不兼容",foreign:"归属异常",temporary:"临时文件",unknown:"其他文件",legacy:"旧版来源未知",orphan:"未登记"};
+  const fields=[["name","文件名",2],["created","备份时间",2],["kind","备份类型",2],["size","文件大小",1],["revision","业务版本",1],["dns_revision","解析版本"],["backend","来源节点"],["backend_version","后端版本"],["controller_version","控制器版本"],["actor","操作人"],["note","备注",1],["status","完整性",2],["protected","保护状态"]].map(([key,label,n])=>({key,label,required:n===2,initial:!!n}));
+  const opNames={manual:"手动备份",auto:"自动备份",pre:"恢复前备份",settings:"调整计划",restore:"恢复备份",download:"下载",delete:"删除",note:"修改备注",protect:"保护",unprotect:"解除保护",verify:"校验",scan:"扫描",repair:"修复",zip:"打包下载",report:"导出对比报告"};
+  const bytes=n=>!Number.isFinite(n)?"—":n>=1024**2?nodeCapacity(n):n>=1024?(n/1024).toFixed(1)+" KB":n+" B";
+  const flag=v=>nodeFlag(integrity[v]||"未校验",v==="ok"?"good":v==="corrupt"?"bad":v==="unchecked"?"neutral":"warn");
+  function drop(label,dict,value,change){
+    const s=el("select");s.setAttribute("aria-label",label);s.add(new Option(label,""));
+    for(const [k,v] of Object.entries(dict))s.add(new Option(v,k));
+    s.value=value||"";s.onchange=()=>change(s.value);return s;
   }
-  function message(text) {
-    feedback.textContent = text;
-    feedback.hidden = !text;
-  }
-  function edit() {
-    dirty = true;
-    updateControls();
-  }
-  enabled.onchange = edit;
-  form.oninput = edit;
-  form.onchange = edit;
-
-  function display(data, saved = false) {
-    running = data.running;
-    if (saved || (!dirty && revision !== data.revision)) {
-      for (const [key, value] of Object.entries(data.settings)) {
-        const input = fields.namedItem(key);
-        if (input.type === "checkbox") input.checked = value;
-        else input.value = value;
+  function show(){
+    const group=managementKey,node=current,account=user,signal=pageController.signal;
+    const endpoint=(path="",name="")=>"/api/backups"+path+"?"+new URLSearchParams({node,group,name,compact:"1"});
+    const root=el("div",undefined,"bk"),cards=el("div",undefined,"bk-cards"),main=el("div",undefined,"panel backup-panel");
+    const active=()=>root.isConnected&&user===account&&page==="backup"&&managementKey===group&&!signal.aborted;
+    $("#content").append(root);
+    if(!editable()){main.append(el("p","仅管理员可管理服务器备份和执行恢复。","help"));root.append(main);return;}
+    const run=el("button","立即备份","primary backup-run");
+    const top=backupRow("全局备份","将所选管理对象的公共配置与业务数据保存到本控制器。",run);
+    $("h2",top).append(fieldHelp(root,run,"backup-scope","备份范围","包含域名与记录、常用记录及关联、屏蔽与批次、上游、区域、视图、访问策略及三类回收站。节点配置、证书、密钥、控制器计划、审计历史、网关缓存和 Raft 运行状态需独立管理。"));
+    const upload=el("input");upload.type="file";upload.accept=".json,application/json";upload.hidden=true;
+    const actions=el("div",undefined,"backup-file"),pick=button("选择 JSON 文件",()=>upload.click()),file=el("span",undefined,"backup-filename");
+    const clear=button("×",()=>{upload.value="";file.textContent="";clear.hidden=check.disabled=true;pick.focus();},"backup-clear");
+    clear.setAttribute("aria-label","清除所选文件");clear.hidden=true;
+    const check=button("校验并预览",async()=>{
+      const f=upload.files[0];if(!f||!active())return;
+      pick.disabled=clear.disabled=check.disabled=true;
+      let id="";
+      try{
+        if(!f.size||f.size>16*1024*1024)throw Error("请选择不超过 16 MB 的有效备份");
+        for(let offset=0;offset<f.size;){
+          const slice=new Uint8Array(await f.slice(offset,offset+512*1024).arrayBuffer());
+          let block="";
+          for(let p=0;p<slice.length;p+=16384)block+=String.fromCharCode(...slice.subarray(p,p+16384));
+          const state=await call("upload",{id,offset,data:btoa(block)});
+          id=state.id;offset=state.offset;check.textContent=Math.floor(offset/f.size*100)+"%";
+        }
+        if(active())await dialogs.restore("local:"+id,f.name);
+      }catch(e){if(id)call("discard",{id}).catch(()=>{});throw e;}
+      finally{pick.disabled=clear.disabled=check.disabled=false;check.textContent="校验并预览";}
+    },"primary");
+    check.disabled=true;upload.onchange=()=>{const f=upload.files[0];file.textContent=file.title=f?.name||"";clear.hidden=check.disabled=!f;};
+    actions.append(upload,file,clear,pick,check);
+    const restoreRow=backupRow("恢复备份","从本地 JSON 恢复。已保存的备份可直接从下方列表预览。",actions);
+    main.append(top,restoreRow);
+    const nav=el("nav",undefined,"routing-nav"),body=el("div"),warning=el("div",undefined,"bk-warning");
+    root.append(cards,main,warning,nav,body);
+    for(let i=0;i<4;i++)cards.append(el("div",undefined,"dx-shimmer"));
+    const list=createList("backups",fields);list.filters={};
+    if(list.sort.key==="created_at")list.sort.key="created";
+    const jobs=createList("backup-log",[]);jobs.filters={};
+    let tab="files",data,pending=false,timer,seq=0,scope,draw,update,dirty=false;
+    try{const saved=localStorage.getItem("hmengine-dns.backup.tab");if(Object.hasOwn(tabs,saved))tab=saved;}catch{}
+    const call=(op,params={},asFile=false)=>api(endpoint("/manage"),{method:"POST",body:JSON.stringify({op,...params}),signal},asFile);
+    const write=async(path,obj)=>{
+      if(pending||!active())throw Error("正在处理其他请求");
+      pending=true;access();
+      try{
+        await api(endpoint(path),{method:path==="/settings"?"PUT":"POST",body:JSON.stringify(obj)});
+        if(!active())return;
+        if(path==="/settings")dirty=false;
+        if(path==="/run")list.page=1;
+        notice(path==="/run"?"备份已保存到控制器":"备份设置已保存",true);
+      }finally{pending=false;if(active())await load();}
+    };
+    const dialogs=backupDialogs({call,active,group,signal,load,write,flag,bytes,kinds,opNames,integrity,drop,get:()=>data});
+    run.onclick=()=>dialogs.manual();
+    function access(){
+      run.disabled=pending||!data||managementReadOnly||data.running||data.checking||!!data.problem;
+      restoreRow.hidden=managementReadOnly;
+      if(data)update?.();
+    }
+    main.addEventListener("accesschange",()=>{access();draw?.();});
+    for(const [k,name] of Object.entries(tabs))nav.append(button(name,()=>choose(k),"plain"));
+    function choose(k){
+      if(k!==tab&&dirty){notice("请先保存设置或放弃修改");return;}
+      tab=k;try{localStorage.setItem("hmengine-dns.backup.tab",k);}catch{}
+      for(const [i,b] of [...nav.children].entries())b.setAttribute("aria-current",Object.keys(tabs)[i]===tab?"page":"false");
+      scope?.abort();body.replaceChildren();draw=update=null;scope=new AbortController();
+      if(tab==="files")fileList();
+      if(tab==="schedule")schedule();
+      if(tab==="history")historyList();
+      if(tab==="storage")storage();
+      load();
+    }
+    function cardsView(){
+      const j=data.job,a=j.automatic,m=j.manual;
+      const ok=Math.max(a.success||0,m.success||0);
+      const overdue=j.settings.enabled&&(j.missed||j.next)+data.grace<data.now;
+      const [status,color]=data.problem||data.disk.error||data.disk.available<data.disk.reserve?["存储异常","bad"]:data.running?["正在备份","normal"]:data.count.bad?["校验异常","bad"]:j.retry_at?["等待重试","warn"]:overdue?["备份逾期","warn"]:a.error&&j.settings.enabled?["备份失败","bad"]:!j.settings.enabled?["未启用","neutral"]:["正常","good"];
+      cards.replaceChildren();
+      for(const [label,value,hint,k] of [
+        ["备份状态",nodeFlag(status,color),j.settings.enabled?"下次执行 "+nodeTime(j.retry_at||j.next,true):"定时任务已关闭","schedule"],
+        ["最近成功备份",ok?nodeTime(ok,true):"—",ok?(ok===a.success?"自动备份":"手动备份"):"没有成功记录","history"],
+        ["备份文件",data.total.toLocaleString()+" 份","自动 "+(data.count.auto||0)+" · 手动 "+(data.count.manual||0)+" · 恢复前 "+(data.count.pre||0),"files"],
+        ["存储占用",bytes(data.used.all||0),"磁盘可用 "+bytes(data.disk.available),"storage"]
+      ]){
+        const b=button("",()=>choose(k),"bk-stat"),v=el("strong");
+        v.append(value);b.append(el("span",label),v,el("small",hint));cards.append(b);
       }
-      revision = data.revision;
-      dirty = false;
+      warning.replaceChildren();
+      for(const text of [data.problem,data.disk.error,j.warning,a.error&&"自动备份 · "+a.error,m.error&&"手动备份 · "+m.error])if(text)warning.append(el("p",text,"zone-warning"));
+      for(const r of data.pending||[])warning.append(el("span","恢复结果待核对 · "+r.id),button("核对结果",()=>dialogs.receipt(r.id)));
     }
-    $("code", form).textContent = data.directory;
-    const last = $(".backup-last", form);
-    last.replaceChildren(recordTime(data.last));
-    if (data.last) last.append(badge(data.last_auto ? "自动" : "手动"), badge(data.last_error ? "失败" : "成功", !data.last_error));
-    const next = $(".backup-next", form);
-    next.textContent = running ? "正在备份" : !data.settings.enabled ? "未启用" : recordTime(data.retry_at || data.next);
-    if (data.retry_at) next.append(badge("第 " + data.retries + " 次重试"));
-    message([dirty && revision !== data.revision && "设置已被其他管理员更新，请刷新页面后重新编辑。", data.last_error, data.warning].filter(Boolean).join(" · "));
-    const incoming = data.files || [];
-    if (!rows.firstChild || incoming.length !== items.length || incoming.some((f,i) => f.name !== items[i].name)) {
-      items = incoming;
-      draw();
+    async function load(){
+      if(!active())return;
+      clearTimeout(timer);const id=++seq;
+      try{
+        const result=await call("list",{page:list.page,size:list.size,sort:list.sort.key,dir:list.sort.direction,search:list.search,...list.filters});
+        if(!active()||seq!==id)return;
+        if(data&&result.job.catalog!==data.job.catalog)list.selected.clear();
+        data=result;cardsView();access();draw?.();markUpdated();
+      }catch(e){
+        if(!active()||seq!==id)return;
+        list.selected.clear();$(".bk-files",root)?.replaceChildren();
+        warning.replaceChildren(el("p",e.message,"zone-warning"),button("重新读取",load));data=null;access();
+      }finally{if(active()&&id===seq){
+        const tick=()=>{if(!active())return;if(!document.hidden&&!pending&&!$("dialog[open]"))load();else timer=setTimeout(tick,10000);};
+        timer=setTimeout(tick,data?.running||data?.checking?3000:30000);
+      }}
     }
-    clearTimeout(timer);
-    const due = (data.retry_at || data.next) * 1000 - Date.now();
-    if (running || data.settings.enabled) {
-      timer = setTimeout(() => load(), running ? 3000 : Math.min(60000, Math.max(6000, due + 5500)));
-    }
-  }
-  async function load(path = "", options = {}, success = "") {
-    if (!active() || pending) return;
-    const serial = ++readSerial;
-    if (path) {
-      pending = true;
-      updateControls();
-    }
-    if (path === "/run") run.textContent = "正在备份…";
-    try {
-      const result = await api(endpoint(path, options.name), {
-        method: options.method, body: options.body, signal: path ? undefined : signal,
+    signal.addEventListener("abort",()=>{clearTimeout(timer);scope?.abort();},{once:true});
+    function fileList(){
+      const p=panel("备份文件"),tools=el("div",undefined,"bk-tools"),area=el("div",undefined,"bk-files"),summary=el("span",undefined,"help");
+      let delay;
+      const pager=recordPager(load,list),sel=list.selected;
+      const reset=()=>{list.page=1;sel.clear();load();};
+      const search=searchBox("搜索文件名、备注、操作人或版本",list.search,v=>{list.search=v;clearTimeout(delay);delay=setTimeout(reset,280);});
+      const batch=button("批量操作",()=>dialogs.batch([...sel]));
+      const compare=button("对比备份",()=>dialogs.compare([...sel][0],[...sel][1]));
+      const filter=button("筛选",()=>{
+        const d=recordModal("筛选备份文件"),grid=el("div",undefined,"form-grid"),bar=el("div",undefined,"dialog-actions"),v=list.filters;
+        for(const [k,title,obj] of [["kind","备份类型",kinds],["status","完整性",integrity],["protect","保护状态",{yes:"已保护",no:"未保护"}]])grid.append(recordSelect(title,k,[["","全部"],...Object.entries(obj)],v[k]||""));
+        for(const [k,t] of [["from","开始时间"],["to","结束时间"]])grid.append(field(t+"（北京时间）",k,expiryInput(v[k]),"datetime-local"));
+        bar.append(button("重置",()=>{list.filters={};d.close();reset();}),button("应用筛选",()=>{
+          const f={};for(const x of grid.querySelectorAll("input,select"))if(x.value)f[x.name]=x.type==="datetime-local"?expirySeconds(x.value)+(x.name==="to"?59:0):x.value;
+          if(f.from>f.to)throw Error("开始时间不能晚于结束时间");
+          list.filters=f;d.close();reset();
+        },"primary"));d.append(grid,bar);
       });
-      if (!active() || serial !== readSerial) return;
-      if (path === "/run") list.page = 1;
-      display(result, path === "/settings");
-      if (success) notice(success, true);
-    } catch (error) {
-      if (!active() || serial !== readSerial) return;
-      message(error.message);
-      if (path) notice(error.message);
-      if (path === "/run") {
-        try {
-          const latest = await api(endpoint(), {signal});
-          if (active()) display(latest);
-        } catch { /* 保留原错误提示 */ }
+      tools.append(summary,search,filter,button("选择列",()=>chooseRecordColumns(()=>draw(),list)),batch,compare);
+      p.append(tools,area,pager.element);body.append(p);
+      pager.element.prepend($(".record-select-all",pager.element)||(()=>{const l=el("label",undefined,"record-select-all");l.append(pager.selectAll,el("span","全选"));return l;})());
+      function selected(){
+        if(!data)return;
+        const n=data.files.filter(f=>sel.has(f.name)).length;
+        pager.selectAll.checked=!!n&&n===data.files.length;pager.selectAll.indeterminate=n>0&&n<data.files.length;
+        batch.disabled=!sel.size;compare.disabled=sel.size!==2;
+        summary.textContent="共 "+data.matched+" 份"+(sel.size?" · 已选 "+sel.size+" 份":"");filter.textContent=Object.keys(list.filters).length?"筛选 · "+Object.keys(list.filters).length:"筛选";
       }
-    } finally {
-      if (serial === readSerial) {
-        pending = false;
-        run.textContent = "立即备份";
-        updateControls();
+      pager.selectAll.onchange=()=>{for(const f of data.files)pager.selectAll.checked?sel.add(f.name):sel.delete(f.name);draw();};
+      function sort(key){
+        list.sort={key,direction:list.sort.key===key&&list.sort.direction==="desc"?"asc":"desc"};
+        try{localStorage.setItem(list.prefix+"sort",JSON.stringify(list.sort));}catch{}
+        list.page=1;load();
       }
+      draw=()=>{
+        if(!data)return;
+        const cols=list.columns.filter(c=>list.visible.has(c.key));
+        const grid=table(["",...cols.map(c=>recordSortHeader(c,sort,list.sort)),"操作"],data.files.map(f=>{
+          const box=el("input",undefined,"record-selection");box.type="checkbox";box.setAttribute("aria-label","选择 "+f.name);box.checked=sel.has(f.name);
+          box.onchange=()=>{box.checked?sel.add(f.name):sel.delete(f.name);selected();};
+          const group=el("div",undefined,"record-row-actions");
+          group.append(button("详情",()=>dialogs.inspect(f)),button("下载",async()=>{const raw=await api(endpoint("/file",f.name),{signal},true);saveBackupJSON(raw,f.name);}));
+          if(!managementReadOnly)group.append(button("恢复",()=>dialogs.restore(f.name,f.name)));
+          group.append(button("更多",()=>dialogs.more(f)));
+          const values={name:nodeLink((f.protected?"🔒 ":"")+f.name,()=>dialogs.inspect(f)),kind:badge(kinds[f.kind]||"手动"),size:bytes(f.size),created:recordTime(f.created),status:flag(f.status),protected:f.protected?"已保护":"未保护"};
+          if(f.kind==="pre"&&/^恢复前自动保存 · [a-f0-9]{32}$/.test(f.note)){
+            values.note=el("span",f.note.slice(0,-24)+"…");values.note.title=f.note;
+          }
+          return [box,...cols.map(({key})=>values[key]??(f[key]||"—")),group];
+        }));
+        for(const th of grid.querySelectorAll("th:has(button)"))th.classList.add("record-sort-header");
+        for(const tr of grid.querySelectorAll("tbody tr"))cols.forEach((v,i)=>tr.cells[i+1].dataset.field=v.label);
+        area.replaceChildren(grid);const pages=Math.max(1,Math.ceil(data.matched/list.size));list.page=Math.min(list.page,pages);pager.update(pages);selected();
+      };
     }
-  }
-  form.onsubmit = event => {
-    event.preventDefault();
-    if (save.disabled) return;
-    const settings = {};
-    for (const key of ["enabled", "every", "unit", "at", "keep", "retry_count", "retry_minutes", "catch_up"]) {
-      const input = fields.namedItem(key);
-      settings[key] = input.type === "checkbox" ? input.checked : input.type === "number" ? input.valueAsNumber : input.value;
-    }
-    load("/settings", {method: "PUT", body: JSON.stringify({settings, revision})}, "定时备份设置已保存");
-  };
-  run.onclick = () => load("/run", {method: "POST", body: "{}"}, "备份已保存到控制器");
 
-  function actions(file) {
-    const group = el("div", undefined, "record-row-actions");
-    const read = () => api(endpoint("/file", file.name), {signal}, true);
-    group.append(button("下载", async () => {
-      const data = await read();
-      if (active()) saveBackupJSON(data, file.name);
-    }));
-    if (businessEditable()) group.append(button("恢复", () => $(".backup-panel")?.previewSaved?.(file.name, read)));
-    const remove = recordHoldButton("删除", () => {
-      if (active() && group.isConnected) load("/file", {method: "DELETE", name: file.name}, "备份已删除");
-    }, hold.signal, "需要长按3秒删除备份");
-    remove.classList.add("danger");
-    remove.title = "长按 3 秒删除备份";
-    group.append(remove);
-    return group;
+    function schedule(){
+      const p=panel("定时备份"),form=el("form"),grid=el("div",undefined,"schedule-fields"),facts=el("div",undefined,"bk-facts"),next=el("div",undefined,"bk-times"),bar=el("div",undefined,"dialog-actions");
+      form.id="backup-settings";
+      let revision,delay,seq=0;
+      function toggle(key,title){
+        const l=el("label",undefined,"backup-switch"),c=el("input",undefined,"record-force-switch");c.type="checkbox";c.setAttribute("role","switch");c.name=key;l.append(el("span",title),c);return l;
+      }
+      const enabled=toggle("enabled","启用定时备份");
+      $(".toolbar .actions",p).append(enabled);$("input",enabled).setAttribute("form",form.id);
+      const week=el("div",undefined,"bk-week");
+      for(const [i,title] of [..."一二三四五六日"].entries()){
+        const l=el("label"),x=el("input");x.type="checkbox";x.value=i+1;l.append(x,el("span","周"+title));week.append(l);
+      }
+      const every=field("每隔","every",1,"number"),at=field("执行时间（北京时间）","at","02:00","time");
+      const month=recordSelect("执行日期","month_day",[[0,"最后一天"],...Array.from({length:31},(_,i)=>[i+1,(i+1)+" 日"])]);
+      grid.append(recordSelect("备份周期","unit",[["hour","按小时"],["day","按天"],["week","每周"],["month","每月"]]),every,month,at,week);
+      for(const [key,title] of [["keep","自动备份保留份数"],["pre_keep","恢复前备份保留份数"],["auto_days","自动备份保留天数"],["manual_days","手动备份保留天数"],["retry_count","失败重试次数"],["retry_minutes","重试间隔（分钟）"]]){
+        const l=field(title,key,0,"number"),x=$("input",l);x.required=true;x.min=key.endsWith("days")||key==="retry_count"?0:1;
+        x.max=key.endsWith("days")?3650:key==="retry_minutes"?1440:key==="retry_count"?10:10000;grid.append(l);
+      }
+      grid.append(toggle("catch_up","启动后补备份"));
+      const save=el("button","保存设置","primary");save.type="submit";
+      const abandon=button("放弃修改",()=>{dirty=false;revision=undefined;update();});
+      const warn=el("p",undefined,"zone-warning");
+      const help=el("p","天数为 0 表示不按天清理。保护文件不占留存名额。手动备份默认永久保留。按月遇到短月时在月末执行。","help");
+      bar.append(abandon,save);form.append(grid,help,next,warn,bar);p.append(form,facts);body.append(p);
+      const fields=form.elements;
+      $("input",every).min="1";$("input",every).max="365";$("input",every).required=true;
+      function read(){
+        const settings={};
+        for(const x of [...fields])if(x.name)settings[x.name]=x.type==="checkbox"?x.checked:x.type==="number"||x.name==="month_day"?Number(x.value):x.value;
+        settings.weekdays=[...week.querySelectorAll(":checked")].map(x=>x.value).join(",");
+        if(["month","week"].includes(settings.unit))settings.every=1;
+        return settings;
+      }
+      function times(){
+        const id=++seq;
+        const v=read();
+        every.hidden=!["hour","day"].includes(v.unit);at.hidden=v.unit==="hour";week.hidden=v.unit!=="week";month.hidden=v.unit!=="month";
+        every.firstChild.textContent=v.unit==="hour"?"每隔（小时）":"每隔（天）";
+        fields.retry_minutes.disabled=!v.retry_count;
+        clearTimeout(delay);
+        delay=setTimeout(async()=>{
+          try{
+            const t=await call("times",{settings:v});
+            if(!form.isConnected||seq!==id)return;
+            next.replaceChildren(el("strong",v.enabled?"未来 5 次执行时间":"启用后的 5 次执行时间"),...t.map(x=>el("span",recordTime(x))));
+          }catch(e){if(seq===id)next.textContent=e.message;}
+        },280);
+      }
+      function edit(){dirty=true;abandon.hidden=false;times();save.disabled=false;}
+      form.oninput=edit;form.onchange=edit;enabled.onchange=edit;
+      form.onsubmit=async e=>{
+        e.preventDefault();if(save.disabled||pending)return;
+        const settings=read();
+        try{await write("/settings",{settings,revision});}catch(err){notice(err.message);}
+      };
+      update=()=>{
+        const s=data.job;
+        if(!dirty&&revision!==s.revision){
+          for(const [k,v] of Object.entries(s.settings)){
+            const x=fields.namedItem(k);
+            if(!x)continue;
+            if(x.type==="checkbox")x.checked=v;else x.value=v;
+          }
+          for(const c of week.querySelectorAll("input"))c.checked=(s.settings.weekdays||"1").split(",").includes(c.value);
+          revision=s.revision;times();
+        }
+        save.disabled=!dirty||pending||data.running||data.checking||!!data.problem;
+        abandon.hidden=!dirty;
+        warn.hidden=!dirty||revision===s.revision;warn.textContent="其他管理员已更新计划，请放弃旧草稿或重新核对。";
+        const info=(v,name)=>[[name+"上次执行",recordTime(v.time)],[name+"最近成功",recordTime(v.success)],[name+"耗时",v.time?v.duration+" ms":"—"],[name+"结果",v.error||(v.time?"成功":"—")]];
+        facts.replaceChildren(detailFacts([["下次计划",recordTime(s.next)],["下次重试",recordTime(s.retry_at)],["连续失败",String(s.failures)],["本轮重试",String(s.retries)]],info(s.automatic,"自动"),info(s.manual,"手动")));
+      };
+    }
+    function historyList(){
+      const p=panel("执行历史"),bar=el("div",undefined,"bk-tools"),area=el("div"),pager=recordPager(load,jobs);
+      let ticket=0,delay;
+      const reset=()=>{jobs.page=1;load();};
+      bar.append(searchBox("搜索任务 ID、文件名或操作人",jobs.search,v=>{jobs.search=v;clearTimeout(delay);delay=setTimeout(reset,300);}),
+        drop("全部任务",opNames,jobs.filters.kind,v=>{jobs.filters.kind=v;reset();}),
+        drop("全部结果",{success:"成功",failed:"失败",denied:"拒绝",unknown:"待核对"},jobs.filters.status,v=>{jobs.filters.status=v;reset();}));
+      p.append(bar,area,pager.element);body.append(p);
+      draw=async()=>{
+        const serial=++ticket;
+        try{
+          const result=await call("history",{page:jobs.page,size:jobs.size,search:jobs.search,...jobs.filters});
+          if(!area.isConnected||serial!==ticket)return;
+          const grid=table(["执行时间","类型","操作人","文件或对象","大小","耗时","结果","说明","操作"],result.items.map(x=>{
+            const kind=x.action.split(".").at(-1);
+            return [beijingTime(new Date(x.at)),x.attempt?"自动重试 "+x.attempt:opNames[kind]||kind,x.actor,x.object,bytes(x.bytes),x.duration==null?"—":x.duration+" ms",
+              nodeFlag(({success:"成功",failed:"失败",unknown:"待核对",denied:"拒绝"})[x.result]||x.result,x.result==="success"?"good":"bad"),x.note,
+              nodeLink("操作审计",()=>auditPage.go(x.node,x.request||x.id))];
+          }));
+          area.replaceChildren(grid);pager.update(Math.max(1,Math.ceil(result.total/jobs.size)));
+        }catch(e){if(area.isConnected)area.replaceChildren(el("p",e.message,"zone-warning"));}
+      };
+    }
+    function storage(){
+      const p=panel("存储管理",[button("扫描备份目录",()=>dialogs.scan()),button("校验全部",()=>dialogs.verifyAll())]),area=el("div");
+      p.append(area);body.append(p);
+      draw=()=>{
+        const v=data.disk,s=data.job;
+        const usage=k=>bytes(data.used[k]||0)+" · "+(data.count[k]||0)+" 份";
+        area.replaceChildren(detailFacts([["备份目录",data.root,true],["当前对象目录",data.directory,true]],
+          [["自动备份",usage("auto")],["手动备份",usage("manual")],["恢复前备份",usage("pre")],["受保护（已计入）",usage("protected")]],
+          [["磁盘总容量",bytes(v.total)],["磁盘可用",bytes(v.available)],["使用率",v.percent.toFixed(2)+"%"],["最低预留",bytes(v.reserve)]],
+          [["最近扫描",recordTime(s.scanned)],["最近全量校验",recordTime(s.checked)],["最近清理",recordTime(s.pruned)],["清理结果",s.warning||(s.pruned?"正常":"—")]]));
+        const mean=data.count.auto?data.used.auto/data.count.auto:0;
+        area.append(el("p",mean?"按当前平均文件大小估算，保留 "+s.settings.keep+" 份自动备份约需 "+bytes(mean*s.settings.keep)+"。":"生成自动备份后可按平均文件大小估算存储需求。","help"));
+      };
+    }
+    choose(tab);
   }
-  function draw() {
-    hold?.abort();
-    hold = new AbortController();
-    const count = Math.max(1, Math.ceil(items.length / list.size));
-    list.page = Math.min(list.page, count);
-    const start = (list.page - 1) * list.size;
-    const data = items.slice(start, start + list.size).map(file => {
-      const name = el("span", file.name);
-      name.title = file.name;
-      const size = file.size < 1024 ? file.size + " B" : file.size < 1048576
-        ? (file.size / 1024).toFixed(1) + " KB" : (file.size / 1048576).toFixed(2) + " MB";
-      return [name, recordTime(file.created), size, badge(file.auto ? "自动" : "手动"), actions(file)];
-    });
-    const grid = table(["文件名", "备份时间", "文件大小", "类型", "操作"], data);
-    if (!data.length) $(".empty", grid).textContent = "暂无备份文件";
-    rows.replaceChildren(grid);
-    pages.update(count);
-  }
-  root.addEventListener("accesschange", () => { updateControls(); draw(); });
-  signal.addEventListener("abort", () => { clearTimeout(timer); hold?.abort(); }, {once:true});
-  load();
+  return {show};
+})();
+function updateBackupAccess(){
+  $(".backup-panel")?.dispatchEvent(new Event("accesschange"));
 }

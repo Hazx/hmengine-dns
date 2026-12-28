@@ -57,9 +57,8 @@ func TestBootstrapPairBackupRestore(t *testing.T) {
 		t.Fatal("backup")
 	}
 	write("second", model.DefaultBootstrap(), 200)
-	if code := f.request(t, 0, "/api/backup/restore", map[string]any{"id": "restore", "actor": "admin", "expected": 2, "backup": backup}, nil); code != 200 {
-		t.Fatal(code)
-	}
+	eventually(t, 5*time.Second, func() bool { _, err := f.b[0].restoreEpoch(); return err == nil })
+	exerciseBackup(t, f.b[0], backup, func(q restoreRequest, out any) int { return f.request(t, 0, "/api/backup/restore", q, out) })
 	synced(3)
 	eventually(t, 4*time.Second, func() bool {
 		events, _ := f.b[0].Store.Events(20, 0)

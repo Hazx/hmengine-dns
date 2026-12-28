@@ -33,7 +33,7 @@ type pairTransfer struct {
 }
 
 // 快照分块传输遵循 API 消息上限，并在传输期间保持同一快照。
-func (b *Backend) createPairTransferLocked(data store.SnapshotData) (pairManifest, error) {
+func (b *Backend) createPairTransferLocked(data any) (pairManifest, error) {
 	raw, err := json.Marshal(data)
 	if err != nil {
 		return pairManifest{}, err
@@ -85,8 +85,12 @@ func (b *Backend) createPairTransferLocked(data store.SnapshotData) (pairManifes
 
 func (b *Backend) readPairTransfer(ctx context.Context, manifest pairManifest) (store.SnapshotData, error) {
 	var data store.SnapshotData
+	err := b.readTransferBlob(ctx, manifest, &data)
+	return data, err
+}
+func (b *Backend) readTransferBlob(ctx context.Context, manifest pairManifest, dest any) error {
 	if manifest.Size < 1 || manifest.Size > 256<<20 || len(manifest.Hash) != 64 {
-		return data, errors.New("快照清单无效")
+		return errors.New("快照清单无效")
 	}
 	raw := make([]byte, 0, manifest.Size)
 	for len(raw) < manifest.Size {
@@ -95,19 +99,18 @@ func (b *Backend) readPairTransfer(ctx context.Context, manifest pairManifest) (
 		}
 		route := "/api/ha/snapshot/chunk?token=" + url.QueryEscape(manifest.Token) + "&offset=" + strconv.Itoa(len(raw))
 		if err := b.pairCall(ctx, "GET", route, nil, &chunk); err != nil {
-			return data, err
+			return err
 		}
 		if len(chunk.Data) == 0 || len(chunk.Data) > 512<<10 || len(raw)+len(chunk.Data) > manifest.Size {
-			return data, errors.New("快照分块长度无效")
+			return errors.New("快照分块长度无效")
 		}
 		raw = append(raw, chunk.Data...)
 	}
 	hash := sha256.Sum256(raw)
 	if hex.EncodeToString(hash[:]) != manifest.Hash {
-		return data, errors.New("快照传输摘要不匹配")
+		return errors.New("快照传输摘要不匹配")
 	}
-	err := json.Unmarshal(raw, &data)
-	return data, err
+	return json.Unmarshal(raw, dest)
 }
 
 func (b *Backend) pairTransferRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) http.HandlerFunc) {

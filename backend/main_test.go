@@ -337,7 +337,7 @@ func TestRecycleIsolationAndBackup(t *testing.T) {
 	if code, result := b.commitCommand(context.Background(), store.Command{ID: "change", Actor: "admin", Expected: changed.Revision, State: changed}); code != 200 {
 		t.Fatal(code, result)
 	}
-	call("POST", "/api/backup/restore", map[string]any{"backup": backup, "id": "restore", "expected": b.Store.State.Load().Revision, "actor": "admin"})
+	exerciseBackup(t, b, backup, signedRestore(t, b))
 	got := b.Store.State.Load()
 	if got.RetentionDays != 60 || len(got.RecycleBin) != 1 || got.RecycleBin[0] != deleted || got.DNSRevision != changed.DNSRevision {
 		t.Fatal("备份恢复丢失回收站或修改了解析版本")

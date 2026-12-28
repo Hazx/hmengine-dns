@@ -30,6 +30,8 @@ type auditManager struct {
 	failures          map[string]*localAudit
 }
 type localAudit struct {
+	Bytes   int64 `json:"bytes,omitempty"`
+	Attempt int   `json:"attempt,omitempty"`
 	flushed int
 	audit.Row
 	Group   string         `json:"scope,omitempty"`
@@ -388,14 +390,23 @@ func (c *Controller) trackBackup(w http.ResponseWriter, r *http.Request, s sessi
 	j.mu.Lock()
 	a.Group = j.state.Key
 	before := j.state.Settings
+	priorManual := j.state.Manual.ID
 	j.mu.Unlock()
 	start := time.Now()
 	return func() {
 		a.Result = auditResult(statusOf(w))
 		j.mu.Lock()
 		after := j.state.Settings
+		if act == "manual" && j.state.Manual.ID != "" && j.state.Manual.ID != priorManual && j.state.Manual.Time >= start.Unix() && a.Result != "failed" {
+			a.ID = j.state.Manual.ID
+			if j.state.Manual.Error != "" {
+				a.Note = j.state.Manual.Error
+				a.Result = "failed"
+			}
+		}
 		if act == "manual" && a.Result == "success" && len(j.state.Files) > 0 {
 			a.Object = j.state.Files[0].Name
+			a.Bytes = j.state.Files[0].Size
 		}
 		j.mu.Unlock()
 		if act == "settings" && a.Result == "success" {
@@ -406,7 +417,9 @@ func (c *Controller) trackBackup(w http.ResponseWriter, r *http.Request, s sessi
 		if a.Object == "" {
 			a.Object = "全局备份"
 		}
-		a.Note = fmt.Sprintf("HTTP %d", statusOf(w))
+		if a.Note == "" {
+			a.Note = fmt.Sprintf("HTTP %d", statusOf(w))
+		}
 		d := time.Since(start).Milliseconds()
 		a.Duration = &d
 		c.recordLocal(a)

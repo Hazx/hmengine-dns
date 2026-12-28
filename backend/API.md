@@ -28,7 +28,7 @@ POST | `/api/preview` | 管理写入 | 校验配置并返回变更差异
 PUT | `/api/state` | 管理写入 | 提交完整公共配置
 GET | `/api/backup` | 读取 | 导出带 SHA-256 的配置备份
 POST | `/api/backup/preview` | 管理写入 | 校验备份并预览恢复内容
-POST | `/api/backup/restore` | 管理写入 | 提交预览版本及原备份并恢复记录
+POST | `/api/backup/restore` | 管理写入 | 分块上传、校验预览、凭据提交与回执核对
 GET | `/api/audit?limit=100&before=时间戳` | 读取 | 兼容接口，按秒读取已归档事件
 POST | `/api/audit/query` | 读取 | 查询审计摘要、明细、导出数据及存储状态
 POST | `/api/audit/restore` | 管理写入 | 审计恢复预览、提交及回执核对
@@ -265,7 +265,14 @@ UDP、TCP 上游使用 IP 和端口。DoT 支持域名或 IP，须指定端口�
 
 # 备份与审计
 
-备份结构为 `{"format":"hmengine-dns/1","state":配置快照,"sha256":"配置快照的校验值"}`。先调用 `/api/backup/preview`，再将完整备份和当前配置版本提交到 `/api/backup/restore`。备份不包含节点专属文件、登录会话或完整审计历史。
+`GET /api/backup` 导出包含 `format=hmengine-dns/1`、`state` 与 `sha256` 的业务快照。控制器生成文件时封装为 `hmengine-dns/2`，包含 `meta` 元数据和覆盖元数据及业务状态的摘要。旧版文件继续支持导入。备份不包含节点专属文件、登录会话或完整审计历史。
+
+`GET /api/status` 返回 `backup_schema=2` 时，使用内部签名的 `POST /api/backup/restore`。由控制器按以下顺序协调。
+
+1. `mode=chunk` 提交 `id`、`actor`、`hash`、`offset` 和 `data`。输入为包含 `backup` 和 `scope` 的 JSON，`hash` 为完整输入的 SHA-256。每块至多 512 KB，包含范围的输入最多 20 MB。
+2. `mode=preview` 按原 ID、操作者、摘要及当前版本 `expected`、快照摘要 `original` 校验文件、引用、存储、主节点、复制容量和恢复范围。返回 `token`、`fingerprint`、`expires`、`target`、风险和结果摘要。
+3. `mode=apply` 在 120 秒内提交，携带预览绑定字段和已持久化的恢复前快照摘要 `pre`，高风险时另需 `confirm`。`mode=result` 按 `id`、`actor` 和 `fingerprint` 查幂等回执。`mode=discard` 释放临时输入。
+4. 恢复操作提交一笔新业务版本，解析版本根据有效数据变化决定。主备模式下超出单次复制容量的恢复日志按摘要分块传输，单个恢复日志最多 32 MB，接收端校验后再原子应用。普通业务和备份仍遵守完整快照编码容量上限。
 
 审计依据随业务事务持久化，按部署模式复制，各节点独立转存和清理。主备快照按操作 ID 和业务版本补齐保留期内的业务审计，包括屏蔽规则，保留接收端已有的本地审计。Raft 快照保留待转存依据。不同节点的完整历史覆盖范围可能不同。
 

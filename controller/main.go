@@ -37,6 +37,13 @@ type User struct {
 	PasswordEnv  string `yaml:"password_env" json:"-"`
 }
 type Config struct {
+	MinBackupSpace             string        `yaml:"backup_min_free_space"`
+	BackupAlert                int           `yaml:"backup_storage_alert_percent"`
+	BackupCritical             int           `yaml:"backup_storage_critical_percent"`
+	VerifyInterval             time.Duration `yaml:"backup_verify_interval"`
+	VerifyWorkers              int           `yaml:"backup_verify_concurrency"`
+	BackupGrace                time.Duration `yaml:"backup_overdue_grace"`
+	reserve                    uint64
 	AuditDays                  int                 `yaml:"audit_retention_days"`
 	AuditLimit                 int                 `yaml:"audit_max_entries"`
 	LoginDays                  int                 `yaml:"login_audit_retention_days"`
@@ -109,6 +116,7 @@ type attempt struct {
 	Start time.Time
 }
 type Controller struct {
+	vault              backupVault
 	auditing           auditManager
 	diagnosticBusy     atomic.Int32
 	nodeOps            nodeManager
@@ -155,6 +163,9 @@ func New(c Config) (*Controller, error) {
 		c.BackupDir = "/var/lib/hmengine-dns/backup"
 	} else if !filepath.IsAbs(c.BackupDir) && c.BackupDir != "/var/lib/hmengine-dns/backup" {
 		return nil, errors.New("backup_dir 必须是绝对路径")
+	}
+	if e := backupDefaults(&c); e != nil {
+		return nil, e
 	}
 	if c.SessionIdleTimeout == "" {
 		c.SessionIdleTimeout = "72h"
@@ -489,6 +500,10 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		return
 	}
 	path := r.URL.Query().Get("path")
+	if path == "/api/backup/restore" {
+		platform.Error(w, 409, errors.New("请通过备份与恢复进行安全预览并提交"))
+		return
+	}
 	action := "read"
 	allowed := false
 	if r.Method == "GET" {

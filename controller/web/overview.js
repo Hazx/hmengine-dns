@@ -28,6 +28,7 @@ const overviewMessages = {
   cluster_sync: ["节点数据正在同步", "节点数据已同步"],
   maintenance:["计划维护中","计划维护结束"],planned_heartbeat:["后端计划维护","后端维护结束"],maintenance_error:["维护状态异常","维护状态恢复"],
   paused: ["解析服务已暂停", "解析服务已恢复"],
+  "backup_exhausted": ["自动备份重试耗尽", "自动备份重试异常解除"], "backup_late": ["自动备份已逾期", "备份逾期解除"], "backup_damaged": ["备份文件缺失、损坏或不兼容", "备份文件异常解除"], "backup_directory": ["备份目录不可用", "备份目录恢复正常"], "backup_index": ["备份清单或索引异常", "备份索引恢复正常"], "backup_space": ["备份磁盘空间提醒", "备份磁盘空间提醒解除"], "backup_full": ["备份磁盘可用空间严重不足", "备份磁盘容量告警解除"], "backup_cleanup": ["备份清理或清单修复需要处理", "备份清理恢复正常"], "backup_uncertain": ["备份恢复结果待核对", "备份恢复结果已核对"], "backup_restored": ["全局备份恢复已提交", ""],
   backup_failed: ["定时备份失败，请查看备份与恢复", "定时备份告警解除"],
   schedule_error: ["无法加载定时备份计划", "备份计划加载恢复正常"],
   backup_ok: ["定时备份执行成功"],
@@ -80,6 +81,10 @@ function overviewEvent(event) {
   const recovered = event.kind.endsWith("_recovered");
   const [kind, peer] = event.kind.replace(/_recovered$/, "").split("/");
   if (event.source?.path) return pathEvent(event, kind, recovered);
+  if(kind.startsWith("backup_")||kind==="schedule_error"){
+    const critical=["backup_damaged","backup_directory","backup_index","backup_full","backup_exhausted","schedule_error"].includes(kind);
+    return {message:overviewMessages[kind]?.[recovered?1:0]||"备份状态变化",level:recovered?["恢复","good"]:["backup_ok","backup_restored"].includes(kind)?["信息",""]:critical?["严重","bad"]:["提醒","warn"]};
+  }
   const info = ["master_change", "backup_ok","maintenance","planned_heartbeat"].includes(kind);
   const warn = ["paused", "replication_lag", "cluster_sync", "backend_unhealthy", "dns_latency", "dns_error_rate"].includes(kind);
   const level = recovered ? ["恢复", "good"] : info ? ["信息", ""] : kind === "dns_latency_critical" ? ["严重", "bad"] : warn ? ["提醒", "warn"] : ["异常", "bad"];
@@ -342,6 +347,8 @@ function createOverview() {
   status.append(list);
   const events = panel("最近事件", [button("更多事件", openEventHistory)]);
   events.classList.add("overview-events");
+  const backupInfo=button("",()=>navigate("backup"),"plain node-link");
+  if(editable())$(".actions",events).prepend(backupInfo);
   const eventBody = el("div");
   events.append(eventBody);
   $("#content").append(alerts, cards, grid, upstream, status, cache, events);
@@ -349,6 +356,9 @@ function createOverview() {
   let eventsKey, alertsKey;
   function update(data) {
     selector.value = data.window_ms;
+    const info=summary.backup||{};
+    backupInfo.textContent=info.issues?"备份需核对 · "+info.issues:info.busy?"备份处理中":info.enabled?"定时备份 · "+info.enabled+" 个计划":"定时备份未启用";
+    backupInfo.title=info.last?"最近自动成功 · "+nodeTime(info.last):"查看备份与恢复";
     const members = all.map(overviewMember);
     const current = summary.alerts || [];
     const key = JSON.stringify(current);

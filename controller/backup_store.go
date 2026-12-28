@@ -23,45 +23,81 @@ import (
 )
 
 // 为恢复请求中的操作标识、版本和操作者预留空间。
-const backupMaxSize = (8 << 20) - 1024
+const backupMaxSize = 16 << 20
 const backupIndex = "schedule.json"
 
 var backupGroupName = regexp.MustCompile(`^[a-f0-9]{64}$`)
-var backupFileName = regexp.MustCompile(`^dns-bk-all-(auto|manual)-[0-9]{8}-[0-9]{6}-[a-f0-9]{6}\.json$`)
+var backupFileName = regexp.MustCompile(`^dns-bk-all-(auto|manual|pre)-[0-9]{8}-[0-9]{6}-[a-f0-9]{6}\.json$`)
 var legacyBackupFileName = regexp.MustCompile(`^hmengine-dns-(auto|manual)-[0-9]{8}-[0-9]{6}-[a-f0-9]{16}\.json$`)
 
 type backupFile struct {
-	Name    string `json:"name"`
-	Created int64  `json:"created"`
-	Size    int64  `json:"size"`
-	Auto    bool   `json:"auto"`
-	Digest  string `json:"digest"`
+	Kind              string `json:"kind,omitempty"`
+	Note              string `json:"note,omitempty"`
+	Protected         bool   `json:"protected,omitempty"`
+	Status            string `json:"status,omitempty"`
+	Verified          int64  `json:"verified,omitempty"`
+	Actor             string `json:"actor,omitempty"`
+	Backend           string `json:"backend,omitempty"`
+	BackendVersion    string `json:"backend_version,omitempty"`
+	ControllerVersion string `json:"controller_version,omitempty"`
+	Revision          uint64 `json:"revision,omitempty"`
+	DNSRevision       uint64 `json:"dns_revision,omitempty"`
+	Content           string `json:"content,omitempty"`
+	Name              string `json:"name"`
+	Created           int64  `json:"created"`
+	Size              int64  `json:"size"`
+	Auto              bool   `json:"auto"`
+	Digest            string `json:"digest"`
 }
 
 type backupState struct {
-	Key       string         `json:"key"`
-	Settings  backupSettings `json:"settings"`
-	Revision  uint64         `json:"revision"`
-	Next      int64          `json:"next"`
-	RetryAt   int64          `json:"retry_at"`
-	Retries   int            `json:"retries"`
-	Last      int64          `json:"last"`
-	LastAuto  bool           `json:"last_auto"`
-	LastError string         `json:"last_error"`
-	Warning   string         `json:"warning"`
-	Files     []backupFile   `json:"files"`
+	Catalog   string           `json:"catalog,omitempty"`
+	Automatic backupOutcome    `json:"automatic"`
+	Manual    backupOutcome    `json:"manual"`
+	Failures  int              `json:"failures"`
+	Missed    int64            `json:"missed"`
+	Scanned   int64            `json:"scanned"`
+	Checked   int64            `json:"checked"`
+	Pruned    int64            `json:"pruned"`
+	Receipts  []restoreReceipt `json:"receipts,omitempty"`
+	Key       string           `json:"key"`
+	Settings  backupSettings   `json:"settings"`
+	Revision  uint64           `json:"revision"`
+	Next      int64            `json:"next"`
+	RetryAt   int64            `json:"retry_at"`
+	Retries   int              `json:"retries"`
+	Last      int64            `json:"last"`
+	LastAuto  bool             `json:"last_auto"`
+	LastError string           `json:"last_error"`
+	Warning   string           `json:"warning"`
+	Files     []backupFile     `json:"files"`
 }
 
 type backupJob struct {
-	mu      sync.Mutex
-	dir     string
-	state   backupState
-	running bool
+	onPrune   func(backupFile)
+	problem   string
+	runningID string
+	checking  bool
+	lastProbe int64
+	reserve   uint64
+	root      string
+	mu        sync.Mutex
+	dir       string
+	state     backupState
+	running   bool
 }
 
 func backupDir(dir string) error {
 	if !filepath.IsAbs(dir) {
 		return errors.New("请为当前操作系统设置绝对路径 backup_dir")
+	}
+	for p := filepath.Clean(dir); ; p = filepath.Dir(p) {
+		if info, e := os.Lstat(p); e == nil && info.Mode()&os.ModeSymlink != 0 {
+			return errors.New("备份路径不能包含符号链接")
+		}
+		if filepath.Dir(p) == p {
+			break
+		}
 	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
@@ -83,35 +119,13 @@ func loadBackupJob(base, key string, now time.Time) (*backupJob, error) {
 	if err := backupDir(base); err != nil {
 		return nil, err
 	}
-	j := &backupJob{dir: filepath.Join(base, key), state: backupState{Key: key, Settings: defaultBackupSettings()}}
+	j := &backupJob{root: base, dir: filepath.Join(base, key), state: backupState{Key: key, Settings: defaultBackupSettings()}}
 	if err := backupDir(j.dir); err != nil {
 		return nil, err
 	}
-	path := filepath.Join(j.dir, backupIndex)
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return j, nil
-	}
+	s, err := j.loadIndex(key)
 	if err != nil {
 		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, errors.New("备份索引不是普通文件")
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	var s backupState
-	if json.Unmarshal(raw, &s) != nil || s.Key != key || s.Settings.validate() != nil || s.Settings.Enabled != (s.Next > 0) {
-		return nil, errors.New("备份索引损坏或不属于该管理对象，请检查 schedule.json")
-	}
-	seen := map[string]bool{}
-	for _, f := range s.Files {
-		if !validBackupName(f) || seen[f.Name] || f.Size <= 0 || f.Size > backupMaxSize || !backupGroupName.MatchString(f.Digest) {
-			return nil, errors.New("备份文件登记信息无效")
-		}
-		seen[f.Name] = true
 	}
 	j.state = s
 	s.alignDailySchedule()
@@ -132,7 +146,7 @@ func validBackupName(f backupFile) bool {
 	if match == nil {
 		match = legacyBackupFileName.FindStringSubmatch(f.Name)
 	}
-	return match != nil && (match[1] == "auto") == f.Auto
+	return match != nil && (match[1] == "auto") == f.Auto && (f.Kind == "" && match[1] != "pre" || match[1] == f.Kind)
 }
 
 func writeBackupAtomic(dir, name string, data []byte) error {
@@ -154,7 +168,7 @@ func writeBackupAtomic(dir, name string, data []byte) error {
 		return err
 	}
 	dst := filepath.Join(dir, name)
-	if name == backupIndex {
+	if indexName(name) {
 		err = os.Rename(tmp.Name(), dst)
 	} else {
 		// 目标是否存在由文件系统在发布时判断，避免检查与重命名之间的竞争。
@@ -171,18 +185,6 @@ func writeBackupAtomic(dir, name string, data []byte) error {
 		defer d.Close()
 		return d.Sync()
 	}
-	return nil
-}
-
-func (j *backupJob) commit(s backupState) error {
-	raw, err := json.Marshal(s)
-	if err != nil {
-		return err
-	}
-	if err = writeBackupAtomic(j.dir, backupIndex, raw); err != nil {
-		return err
-	}
-	j.state = s
 	return nil
 }
 
@@ -225,7 +227,17 @@ func (j *backupJob) storeFile(raw []byte, auto bool, now time.Time) (backupFile,
 }
 
 func (j *backupJob) storeFileWithRandom(raw []byte, auto bool, now time.Time, random io.Reader) (backupFile, error) {
+	kind := "manual"
+	if auto {
+		kind = "auto"
+	}
+	return j.publish(raw, kind, now, random, "", false)
+}
+func (j *backupJob) publish(raw []byte, kind string, now time.Time, random io.Reader, note string, protect bool) (backupFile, error) {
 	var f backupFile
+	if err := j.checkSpace(uint64(len(raw))); err != nil {
+		return f, err
+	}
 	var backup model.Backup
 	if len(raw) > backupMaxSize {
 		return f, errors.New("备份超出恢复接口的大小限制")
@@ -236,13 +248,14 @@ func (j *backupJob) storeFileWithRandom(raw []byte, auto bool, now time.Time, ra
 	if err := backup.Validate(); err != nil {
 		return f, err
 	}
-	kind := "manual"
-	if auto {
-		kind = "auto"
-	}
-	f = backupFile{
-		Created: now.Unix(), Size: int64(len(raw)), Auto: auto, Digest: fmt.Sprintf("%x", sha256.Sum256(raw)),
-	}
+	f = describeFile(backup, raw)
+	f.Created = now.Unix()
+	f.Kind = kind
+	f.Auto = kind == "auto"
+	f.Protected = protect
+	f.Note = note
+	f.Verified = now.Unix()
+	f.Status = "ok"
 	for range 16 {
 		var suffix [3]byte
 		if _, err := io.ReadFull(random, suffix[:]); err != nil {
@@ -264,7 +277,10 @@ func (j *backupJob) storeFileWithRandom(raw []byte, auto bool, now time.Time, ra
 
 // 只删除已登记且内容仍一致的文件。先持久化新备份，再执行留存清理。
 func (j *backupJob) remove(f backupFile, actor string) error {
-	if _, err := j.readFile(f); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if _, err := j.readFile(f); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
 		return err
 	}
 	if err := os.Remove(filepath.Join(j.dir, f.Name)); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -272,36 +288,6 @@ func (j *backupJob) remove(f backupFile, actor string) error {
 	}
 	log.Printf("备份审计 操作=删除 用户=%q 对象=%s 文件=%q", actor, j.state.Key, f.Name)
 	return nil
-}
-
-func (j *backupJob) prune() error {
-	s := j.state
-	keep := make([]backupFile, 0, len(s.Files))
-	var failure error
-	count := 0
-	for _, f := range s.Files {
-		if f.Auto {
-			count++
-			if count > s.Settings.Keep {
-				err := j.remove(f, "scheduler")
-				if err == nil {
-					continue
-				}
-				failure = err
-			}
-		}
-		keep = append(keep, f)
-	}
-	if failure != nil {
-		s.Warning = "历史备份清理失败：" + failure.Error()
-	}
-	if len(keep) != len(s.Files) || failure != nil {
-		s.Files = keep
-		if err := j.commit(s); err != nil {
-			return err
-		}
-	}
-	return failure
 }
 
 func (j *backupJob) file(name, actor string, remove bool) ([]byte, error) {
@@ -315,13 +301,16 @@ func (j *backupJob) file(name, actor string, remove bool) ([]byte, error) {
 	if !remove {
 		return j.readFile(f)
 	}
-	if j.running {
+	if j.running || j.checking {
 		return nil, errors.New("正在备份，请稍后重试")
 	}
-	if err := j.remove(f, actor); err != nil {
+	if f.Protected || j.problem != "" || j.reserved(f.Name) {
+		return nil, errors.New("备份受保护、恢复结果待核对或清单异常")
+	}
+	if _, err := j.readFile(f); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
 	s := j.state
 	s.Files = slices.Delete(slices.Clone(s.Files), idx, idx+1)
-	return nil, j.commit(s)
+	return nil, j.commitDelete(s, []backupFile{f}, actor)
 }

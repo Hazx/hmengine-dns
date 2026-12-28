@@ -5,17 +5,27 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"os"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
+	"hmengine-dns/controller/internal/model"
 	"hmengine-dns/controller/internal/platform"
 )
 
 type backupSettings struct {
+	Weekdays     string `json:"weekdays"`
+	MonthDay     int    `json:"month_day"`
+	PreKeep      int    `json:"pre_keep"`
+	ManualDays   int    `json:"manual_days"`
+	AutoDays     int    `json:"auto_days"`
 	Enabled      bool   `json:"enabled"`
 	Every        int    `json:"every"`
 	Unit         string `json:"unit"`
@@ -27,11 +37,35 @@ type backupSettings struct {
 }
 
 func defaultBackupSettings() backupSettings {
-	return backupSettings{Every: 1, Unit: "day", At: "02:00", Keep: 30, RetryCount: 3, RetryMinutes: 10, CatchUp: true}
+	return backupSettings{Weekdays: "1", MonthDay: 1, PreKeep: 10, Every: 1, Unit: "day", At: "02:00", Keep: 30, RetryCount: 3, RetryMinutes: 10, CatchUp: true}
 }
 
+func (s *backupSettings) defaults() {
+	if s.PreKeep == 0 {
+		s.PreKeep = 10
+	}
+	if s.Weekdays == "" && s.Unit != "week" {
+		s.Weekdays = "1"
+	}
+}
 func (s backupSettings) validate() error {
-	if s.Unit != "hour" && s.Unit != "day" || s.Every < 1 || s.Every > 365 {
+	if s.PreKeep < 1 || s.PreKeep > 10000 || s.AutoDays < 0 || s.AutoDays > 3650 || s.ManualDays < 0 || s.ManualDays > 3650 {
+		return errors.New("恢复前保留 1 至 10000 份，按天留存 0 至 3650 天")
+	}
+	if s.Unit == "week" {
+		seen := map[int]bool{}
+		for _, d := range strings.Split(s.Weekdays, ",") {
+			n, e := strconv.Atoi(d)
+			if e != nil || n < 1 || n > 7 || seen[n] {
+				return errors.New("请选择有效的星期")
+			}
+			seen[n] = true
+		}
+	}
+	if s.Unit == "month" && (s.MonthDay < 0 || s.MonthDay > 31) {
+		return errors.New("每月日期须为 1 至 31 或月末")
+	}
+	if s.Unit != "month" && s.Unit != "week" && s.Unit != "hour" && s.Unit != "day" || s.Every < 1 || s.Every > 365 {
 		return errors.New("备份周期须为 1 至 365 小时或天")
 	}
 	if _, err := time.Parse("15:04", s.At); err != nil || len(s.At) != 5 {
@@ -52,6 +86,30 @@ func (s backupSettings) first(now time.Time) int64 {
 	}
 	if s.Unit == "hour" {
 		return now.Add(time.Duration(s.Every) * time.Hour).Unix()
+	}
+	if s.Unit == "week" || s.Unit == "month" {
+		d := now.In(time.Local)
+		for i := 0; i <= 62; i++ {
+			day := d.AddDate(0, 0, i)
+			next := s.onDate(day)
+			if !next.After(now) {
+				continue
+			}
+			if s.Unit == "week" && strings.Contains(","+s.Weekdays+",", ","+strconv.Itoa((int(day.Weekday())+6)%7+1)+",") {
+				return next.Unix()
+			}
+			if s.Unit == "month" {
+				end := time.Date(day.Year(), day.Month()+1, 0, 0, 0, 0, 0, time.Local).Day()
+				want := s.MonthDay
+				if want == 0 || want > end {
+					want = end
+				}
+				if day.Day() == want {
+					return next.Unix()
+				}
+			}
+		}
+		return 0
 	}
 	next := s.onDate(now.In(time.Local))
 	if !next.After(now) {
@@ -89,6 +147,9 @@ func (s backupState) due() int64 {
 }
 
 func (s *backupState) reschedule(now time.Time, failed bool) {
+	if failed && s.Missed == 0 {
+		s.Missed = s.Next
+	}
 	if failed && s.Retries < s.Settings.RetryCount {
 		s.Retries++
 		s.RetryAt = now.Add(time.Duration(s.Settings.RetryMinutes) * time.Minute).Unix()
@@ -101,6 +162,10 @@ func (s *backupState) reschedule(now time.Time, failed bool) {
 func (s *backupState) advance(now time.Time) {
 	s.Retries, s.RetryAt = 0, 0
 	if s.Next > now.Unix() {
+		return
+	}
+	if s.Settings.Unit == "week" || s.Settings.Unit == "month" {
+		s.Next = s.Settings.first(now)
 		return
 	}
 	step := int64(s.Settings.Every) * 3600
@@ -128,22 +193,36 @@ func (c *Controller) backupJob(key string, now time.Time) (*backupJob, error) {
 	}
 	j, err := loadBackupJob(c.Config.BackupDir, key, now)
 	if err != nil {
-		return nil, err
+		j, err = rescueBackup(c.Config.BackupDir, key, err)
+		if err != nil {
+			return nil, err
+		}
+	}
+	j.reserve = c.Config.reserve
+	j.onPrune = func(f backupFile) {
+		entry := newLocal(session{User: "scheduler"}, "backup", "backup.delete", f.Name)
+		entry.Source = "auto"
+		entry.Group = key
+		entry.Note = "超过备份留存设置"
+		entry.Risk = "normal"
+		entry.Bytes = f.Size
+		c.recordLocal(entry)
 	}
 	m.jobs[key] = j
-	if j.state.Settings.Enabled && j.state.LastAuto && j.state.LastError != "" {
+	if j.state.Settings.Enabled && j.state.Automatic.Error != "" {
 		c.backupAlert(key, true, false)
 	}
 	return j, nil
 }
 
 func (j *backupJob) configure(settings backupSettings, revision uint64, actor string, now time.Time) error {
+	settings.defaults()
 	if err := settings.validate(); err != nil {
 		return err
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	if j.running {
+	if j.running || j.checking {
 		return errors.New("正在备份，请稍后重试")
 	}
 	s := j.state
@@ -151,9 +230,14 @@ func (j *backupJob) configure(settings backupSettings, revision uint64, actor st
 		return errors.New("定时设置已更新，请刷新后重试")
 	}
 	old := s.Settings
-	if settings.Enabled != old.Enabled || settings.Every != old.Every || settings.Unit != old.Unit || settings.At != old.At {
+	if settings.Enabled != old.Enabled || settings.Every != old.Every || settings.Unit != old.Unit || settings.At != old.At || settings.Weekdays != old.Weekdays || settings.MonthDay != old.MonthDay {
+		s.Missed = 0
+		s.Failures = 0
 		s.Next = settings.first(now)
 		s.RetryAt, s.Retries = 0, 0
+	}
+	if strings.HasPrefix(s.Warning, "索引已重建") {
+		s.Warning = ""
 	}
 	s.Settings = settings
 	s.Revision++
@@ -180,70 +264,103 @@ func (c *Controller) backupTarget(ctx context.Context, key string) (platform.Nod
 	return platform.Node{}, errors.New("找不到该管理对象的主节点")
 }
 
-func (c *Controller) exportBackup(ctx context.Context, key string) ([]byte, error) {
-	node, err := c.backupTarget(ctx, key)
-	if err != nil {
-		return nil, err
-	}
-	code, raw, err := c.call(ctx, node, "GET", "/api/backup", nil, nil)
-	if err != nil {
-		return nil, err
-	}
-	if code != 200 {
-		return nil, fmt.Errorf("主节点备份接口返回 HTTP %d", code)
-	}
-	return raw, nil
-}
-
 func (j *backupJob) start(auto bool, now time.Time) bool {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	if j.running || auto && (!j.state.Settings.Enabled || j.state.due() > now.Unix()) {
+	if j.running || j.checking || j.problem != "" || auto && (!j.state.Settings.Enabled || j.state.due() > now.Unix()) {
 		return false
 	}
 	j.running = true
+	j.runningID = operationID()
 	return true
 }
 
 func (c *Controller) executeBackup(ctx context.Context, j *backupJob, auto bool, actor string) error {
+	return c.makeBackup(ctx, j, auto, actor, "", false)
+}
+func (c *Controller) snapshot(ctx context.Context, key, kind, actor string) (model.Backup, error) {
+	var file model.Backup
+	node, e := c.backupTarget(ctx, key)
+	if e != nil {
+		return file, e
+	}
+	code, raw, e := c.call(ctx, node, "GET", "/api/backup", nil, nil)
+	if e != nil {
+		return file, e
+	}
+	if code != 200 || json.Unmarshal(raw, &file) != nil {
+		return file, errors.New("主节点备份响应无效")
+	}
+	if e = file.Validate(); e != nil {
+		return file, e
+	}
+	st, e := c.liveNode(ctx, node.Name)
+	if e != nil {
+		return file, e
+	}
+	label := ""
+	for _, g := range c.managementOptions(c.synchronizationSnapshot(ctx, false)) {
+		if g.Key == key && g.Master == node.Name && !g.ReadOnly && sameManagementGroup(g, syncNode{Name: node.Name, Status: st}) {
+			label = g.Label
+			break
+		}
+	}
+	if label == "" {
+		return file, errors.New("无法确认备份来源")
+	}
+	if v, ok := st["master"].(string); ok && v != "" && v != node.Name {
+		return file, errors.New("备份期间主节点已变化")
+	}
+	if v, ok := st["revision"].(float64); ok && uint64(v) != file.State.Revision {
+		return file, errors.New("备份期间业务版本发生变化")
+	}
+	version, _ := st["version"].(string)
+	now := time.Now()
+	file.Seal(model.BackupMeta{Group: key, Label: label, Backend: node.Name, BackendVersion: version, ControllerVersion: Version, Created: now.Unix(), Beijing: now.In(time.Local).Format(time.RFC3339), Kind: kind, Actor: actor})
+	return file, nil
+}
+func (c *Controller) makeBackup(ctx context.Context, j *backupJob, auto bool, actor, note string, protect bool) error {
+	defer c.backupSignals(j)
 	j.mu.Lock()
 	key := j.state.Key
-	prior := append([]backupFile{}, j.state.Files...)
+	taskID, attempt := j.runningID, j.state.Retries
 	start := time.Now()
 	j.mu.Unlock()
-	raw, err := c.exportBackup(ctx, key)
+	kind := "manual"
+	if auto {
+		kind = "auto"
+	}
+	var backup model.Backup
+	j.mu.Lock()
+	err := j.indexHealth()
+	j.mu.Unlock()
+	if err == nil {
+		backup, err = c.snapshot(ctx, key, kind, actor)
+	}
+	var raw []byte
+	if err == nil {
+		raw, err = json.Marshal(backup)
+	}
 	var f backupFile
 	if err == nil {
-		f, err = j.storeFile(raw, auto, time.Now())
+		f, err = j.publish(raw, kind, time.Unix(backup.Meta.Created, 0), rand.Reader, note, protect)
 	}
-	err = j.finish(f, err, auto, actor, time.Now())
+	err = j.finishTimed(f, err, auto, actor, time.Now(), start)
 	if auto {
 		c.backupAlert(key, err != nil, err == nil)
 		a := newLocal(session{User: actor}, "backup", "backup.auto", f.Name)
 		a.Source = "auto"
+		a.ID = taskID
+		a.Bytes = f.Size
+		a.Attempt = attempt
 		a.Group = key
 		elapsed := time.Since(start).Milliseconds()
 		a.Duration = &elapsed
 		if err != nil {
 			a.Result = "failed"
-			a.Note = "定时备份失败，请检查备份任务状态"
+			a.Note = err.Error()
 		}
 		c.recordLocal(a)
-		j.mu.Lock()
-		remaining := map[string]bool{}
-		for _, v := range j.state.Files {
-			remaining[v.Name] = true
-		}
-		j.mu.Unlock()
-		for _, v := range prior {
-			if v.Auto && !remaining[v.Name] {
-				entry := newLocal(session{User: actor}, "backup", "backup.delete", v.Name)
-				entry.Source = "auto"
-				entry.Group = key
-				entry.Note = "超过自动备份留存数量"
-				c.recordLocal(entry)
-			}
-		}
 	}
 	return err
 }
@@ -262,11 +379,35 @@ func (c *Controller) backupAlert(key string, failed, success bool) {
 }
 
 func (j *backupJob) finish(f backupFile, err error, auto bool, actor string, now time.Time) error {
+	return j.finishTimed(f, err, auto, actor, now, now)
+}
+func (j *backupJob) finishTimed(f backupFile, err error, auto bool, actor string, now, start time.Time) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	defer func() { j.running = false }()
 	s := j.state
 	s.Last, s.LastAuto, s.LastError = now.Unix(), auto, ""
+	outcome := &s.Manual
+	if auto {
+		outcome = &s.Automatic
+	}
+	outcome.ID = j.runningID
+	outcome.Time = now.Unix()
+	outcome.File = f.Name
+	outcome.Duration = now.Sub(start).Milliseconds()
+	outcome.Error = ""
+	if err != nil {
+		outcome.Error = err.Error()
+		if auto {
+			s.Failures++
+		}
+	} else {
+		outcome.Success = now.Unix()
+		if auto {
+			s.Failures = 0
+			s.Missed = 0
+		}
+	}
 	if err != nil {
 		s.LastError = err.Error()
 	} else {
@@ -283,13 +424,26 @@ func (j *backupJob) finish(f backupFile, err error, auto bool, actor string, now
 		s = j.state
 		s.Last, s.LastAuto = now.Unix(), auto
 		s.LastError = "保存备份索引失败：" + saveErr.Error()
+		failed := &s.Manual
+		if auto {
+			failed = &s.Automatic
+			s.Failures++
+		}
+		failed.ID = j.runningID
+		failed.Time = now.Unix()
+		failed.Error = s.LastError
+		failed.Duration = now.Sub(start).Milliseconds()
 		if auto {
 			s.reschedule(now, true)
 		}
 		j.state = s
 		err = errors.New(s.LastError)
-	} else if auto && err == nil {
-		if pruneErr := j.prune(); pruneErr != nil {
+	} else if err == nil {
+		kind := "manual"
+		if auto {
+			kind = "auto"
+		}
+		if pruneErr := j.pruneKind(kind, now); pruneErr != nil {
 			j.state.Warning = "历史备份清理失败：" + pruneErr.Error()
 			log.Printf("备份审计 对象=%s %s", s.Key, j.state.Warning)
 		}
@@ -326,8 +480,12 @@ func (c *Controller) runBackups(ctx context.Context) {
 	var workers sync.WaitGroup
 	defer workers.Wait()
 	slots := make(chan struct{}, 4)
+	verify := make(chan struct{}, max(1, c.Config.VerifyWorkers))
 	for {
 		now := time.Now()
+		c.vault.mu.Lock()
+		c.vault.expire()
+		c.vault.mu.Unlock()
 		if !reload.IsZero() && !now.Before(reload) {
 			err := c.loadSchedules(now)
 			c.metricsMu.Lock()
@@ -356,6 +514,12 @@ func (c *Controller) runBackups(ctx context.Context) {
 			case slots <- struct{}{}:
 				if !j.start(true, now) {
 					<-slots
+					select {
+					case verify <- struct{}{}:
+						workers.Add(1)
+						go func() { defer workers.Done(); defer func() { <-verify }(); c.probeBackup(ctx, j, now) }()
+					default:
+					}
 					continue
 				}
 				workers.Add(1)

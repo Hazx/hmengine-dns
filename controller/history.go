@@ -48,7 +48,7 @@ func (c *Controller) summaryResponse(w http.ResponseWriter, r *http.Request, _ s
 		}
 		return alerts[i].Node < alerts[j].Node
 	})
-	platform.JSON(w, http.StatusOK, map[string]any{"now": time.Now().Unix(), "interval_ms": c.Config.Interval.Milliseconds(), "latest": latest, "events": events, "alerts": alerts, "cache_window": c.cacheWindowSummary(latest, time.Now())})
+	platform.JSON(w, http.StatusOK, map[string]any{"now": time.Now().Unix(), "interval_ms": c.Config.Interval.Milliseconds(), "latest": latest, "events": events, "alerts": alerts, "cache_window": c.cacheWindowSummary(latest, time.Now()), "backup": c.backupSummary()})
 }
 
 type trendPoint struct {

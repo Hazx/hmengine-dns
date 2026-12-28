@@ -5,6 +5,15 @@ platform_remark: ""
 # 每个控制器实例独立读写挂载整个数据根目录 /var/lib/hmengine-dns。
 # backup_dir 仅指定该目录下的备份子目录，使用容器内的绝对路径。
 backup_dir: /var/lib/hmengine-dns/backup
+# 写入后最低磁盘预留量，正整数 MB 或 GB。使用率阈值 1 至 100，提醒须小于严重
+backup_min_free_space: 1GB
+backup_storage_alert_percent: 85
+backup_storage_critical_percent: 95
+# 定期完整性检查间隔和并发任务数（至少 1 分钟，1 至 8 个）
+backup_verify_interval: 24h
+backup_verify_concurrency: 1
+# 自动备份逾期告警宽限时间，至少 1 分钟
+backup_overdue_grace: 30m
 # 控制器本地事件库，保留天数 1 至 3650，最大条数 1 至 1000000，0 使用默认值
 event_retention_days: 30
 event_max_entries: 100000

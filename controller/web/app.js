@@ -480,7 +480,7 @@ async function refresh({background = false, force = false} = {}) {
   try {
     if (managementPages.has(activePage)) {
       try {
-        const next = activePage === "policies" ? await policyPage.call("query",{},controller.signal) : activePage === "views" ? await viewPage.call("query",{},controller.signal) : activePage === "zones" ? await zonePage.call("query",{},controller.signal)
+        const next = activePage === "backup" ? {} : activePage === "policies" ? await policyPage.call("query",{},controller.signal) : activePage === "views" ? await viewPage.call("query",{},controller.signal) : activePage === "zones" ? await zonePage.call("query",{},controller.signal)
           : activePage === "routing" ? await nodeAPI("/api/routing/query", {method:"POST", body:"{}", signal:controller.signal}, target)
           : activePage === "records" ? await requestRecordPage(controller.signal)
           : activePage === "blocks" ? await requestBlockPage(controller.signal)
@@ -591,8 +591,9 @@ function showPageLoading(message = "") {
   } else if (page === "routing" || page === "policies") {
     loading.append(placeholder("stat"), placeholder("records"));
   } else if (page === "backup") {
+    if(editable())loading.append(placeholder("stat"));
     loading.append(placeholder(editable() && !managementReadOnly ? "backup" : "export"));
-    if (editable()) loading.append(placeholder("schedule"), placeholder());
+    if(editable())loading.append(placeholder("records"));
   } else {
     const kinds = {records: "records", common_records: "records", blocks: "records", diagnose: "form"};
     loading.append(placeholder(kinds[page] || ""));
@@ -679,7 +680,7 @@ function render() {
       dnsDiagnostic.show();
       break;
     case "backup":
-      backup();
+      backupCenter.show();
       break;
   }
   dnsDiagnostic.after();
@@ -994,195 +995,6 @@ function backupRow(title, help, actions) {
   description.append(el("h2", title), el("p", help, "backup-help"));
   row.append(description, actions);
   return row;
-}
-function backup() {
-  const container = el("div", undefined, "panel backup-panel");
-  const run = el("button", "立即备份", "primary backup-run");
-  run.type = "button";
-  run.disabled = true;
-  if (!editable()) run.title = "仅管理员可执行备份";
-  container.append(backupRow("全局备份", "将当前管理对象的公共配置、域名记录、域名屏蔽及记录管理信息保存到控制器。节点专属配置需单独备份。", run));
-  $("#content").append(container);
-  updateBackupAccess();
-  if (editable()) scheduledBackups(current, managementKey, run);
-}
-function updateBackupAccess() {
-  const container = $(".backup-panel");
-  container.querySelector(".backup-row + .backup-row")?.remove();
-  const restore = businessEditable() ? backupRestoreRow(current) : null;
-  if (restore) container.append(restore.row);
-  container.previewSaved = restore?.previewSaved;
-  $(".backup-manager")?.dispatchEvent(new Event("accesschange"));
-}
-function backupRestoreRow(target) {
-  const input = el("input");
-  input.type = "file";
-  input.accept = ".json,application/json";
-  input.hidden = true;
-  const picker = button("选择 JSON 文件", () => input.click());
-  const filename = el("span", "", "backup-filename");
-  const clear = button("×", () => {
-    input.value = "";
-    fileChanged();
-    picker.focus({preventScroll: true});
-  }, "backup-clear");
-  clear.title = "清除所选文件";
-  clear.setAttribute("aria-label", clear.title);
-  const selection = el("div", undefined, "backup-selection");
-  selection.hidden = true;
-  selection.setAttribute("aria-live", "polite");
-  selection.append(filename, clear);
-
-  const summary = el("div", undefined, "backup-summary");
-  const apply = button("确认恢复", restore, "danger");
-  const result = el("div", undefined, "backup-preview");
-  result.hidden = true;
-  result.append(summary, apply);
-  const check = button("校验并预览", preview, "primary");
-  check.disabled = true;
-  const fileRow = el("div", undefined, "backup-file");
-  fileRow.append(input, selection, picker, check);
-  const row = backupRow("恢复备份", "选择备份文件，校验并预览变更后再确认恢复。", fileRow);
-  row.append(result);
-
-  let draft = null, selectedFile = null;
-  const group = managementKey;
-  const active = () => row.isConnected && current === target && managementKey === group && businessEditable();
-  function clearPreview() {
-    draft = null;
-    result.hidden = true;
-  }
-  function setBusy(busy) {
-    input.disabled = picker.disabled = clear.disabled = busy;
-    check.disabled = busy || !selectedFile;
-    apply.disabled = busy || !draft || !businessEditable();
-  }
-  function fileChanged(file = input.files[0]) {
-    clearPreview();
-    selectedFile = file;
-    filename.textContent = filename.title = file?.name || "";
-    selection.hidden = !file;
-    setBusy(false);
-  }
-  input.onchange = () => fileChanged();
-
-  async function preview() {
-    const file = selectedFile;
-    if (!file || !active() || check.disabled) return;
-    clearPreview();
-    setBusy(true);
-    check.textContent = "正在校验…";
-    try {
-      let data;
-      try {
-        data = JSON.parse(await file.text());
-      } catch {
-        throw Error("无法读取备份。请选择有效的 JSON 文件。");
-      }
-      if (data?.format !== "hmengine-dns/1" || !data.state || !data.sha256)
-        throw Error("备份格式无效。请选择从 HMengine-DNS 导出的备份。");
-
-      if (!active()) return;
-      const baseline = await nodeAPI("/api/state", {}, target);
-      if (!active()) return;
-      const verified = await nodeAPI("/api/backup/preview", {
-        method: "POST",
-        body: JSON.stringify(data),
-      }, target);
-      if (!active()) return;
-      const changes = verified.changes || [];
-      if (changes.length) draft = { backup: data, expected: baseline.revision };
-      summary.replaceChildren(backupChanges(changes, target));
-      apply.hidden = !draft;
-      result.hidden = false;
-    } catch (err) {
-      if (active()) notice("校验失败：" + err.message);
-    } finally {
-      check.textContent = "校验并预览";
-      setBusy(false);
-    }
-  }
-
-  async function restore() {
-    if (!draft || !active() || apply.disabled) return;
-    setBusy(true);
-    apply.textContent = "正在恢复…";
-    try {
-      await nodeAPI("/api/backup/restore", {
-        method: "POST",
-        body: JSON.stringify({ id: newID(), expected: draft.expected, backup: draft.backup }),
-      }, target);
-    } catch (err) {
-      clearPreview();
-      if (active())
-        notice("恢复失败：" + err.message + "。请重新校验并预览。");
-      return;
-    } finally {
-      apply.textContent = "确认恢复";
-      setBusy(false);
-    }
-    clearPreview();
-    if (!active()) return;
-    notice("备份已恢复，后端会同步更新解析数据。", true);
-    try {
-      await refresh();
-    } catch (err) {
-      notice("备份已恢复，页面刷新失败：" + err.message);
-    }
-  }
-  return {
-    row,
-    async previewSaved(name, load) {
-      if (!active() || picker.disabled) return;
-      clearPreview();
-      setBusy(true);
-      try {
-        const data = await load();
-        if (!active()) return;
-        input.value = "";
-        fileChanged(new File([data], name, {type: "application/json"}));
-      } finally {
-        setBusy(false);
-      }
-      await preview();
-      if (active()) row.scrollIntoView({block: "nearest"});
-    },
-  };
-}
-function backupChanges(changes, target) {
-  const contents = el("div");
-  if (!changes.length) {
-    contents.append(el("strong", "备份和当前配置一致"), el("p", "没有需要恢复的变更。", "backup-help"));
-    return contents;
-  }
-  const stats = { 新增: 0, 修改: 0, 删除: 0 };
-  for (const { before, after } of changes) {
-    if (!before && after) stats.新增++;
-    else if (before && !after) stats.删除++;
-    else stats.修改++;
-  }
-  const list = el("dl", undefined, "backup-counts");
-  for (const [label, count] of Object.entries(stats)) {
-    const item = el("div");
-    item.append(el("dt", label), el("dd", String(count)));
-    list.append(item);
-  }
-  contents.append(
-    el("strong", `变更预览 · ${changes.length} 项`),
-    list,
-    el("p", `确认后将用备份覆盖「${managementGroups.find(group => group.members.includes(target))?.label || target}」的公共配置、域名记录、常用记录及其关联、屏蔽规则、三个回收站及各自保留期限。备份缺少某个回收站时会清空其中现有数据，未指定期限时使用 30 天。`, "backup-help"),
-  );
-  viewPage.backup(contents,changes);
-  policyPage.backup(contents,changes);
-  const zones=changes.filter(c=>c.kind==="zone");
-  if(zones.length){
-    const detail=el("details",undefined,"zone-preview");
-    const rows=el("div");
-    detail.append(el("summary","权威区域变更 · "+zones.length+" 项"),el("p","恢复可能改变缺失名称的上游转发范围，请核对前后差异。","zone-warning"),rows);
-    zonePage.pageRows(rows,["恢复前","恢复后"],zones,c=>[zonePage.represent(c.before),zonePage.represent(c.after)]);
-    contents.append(detail);
-  }
-  return contents;
 }
 $("#login-form").onsubmit = async (e) => {
   e.preventDefault();

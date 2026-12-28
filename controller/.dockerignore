@@ -20,9 +20,17 @@
 !audit_log.go
 !audit_test.go
 !backup_api.go
+!backup_disk_linux.go
+!backup_disk_other.go
+!backup_disk_windows.go
+!backup_features_test.go
+!backup_health.go
+!backup_index.go
+!backup_manage.go
 !backup_publish_linux.go
 !backup_publish_other.go
 !backup_publish_windows.go
+!backup_recovery.go
 !backup_schedule.go
 !backup_store.go
 !backup_test.go
@@ -48,6 +56,8 @@
 !internal/diagnostic/diagnostic.go
 !internal/model/access.go
 !internal/model/access_state.go
+!internal/model/backup_plan.go
+!internal/model/backup_plan_test.go
 !internal/model/block_import.go
 !internal/model/block_import_test.go
 !internal/model/block_stats.go
@@ -138,6 +148,7 @@
 !web/audit-details.js
 !web/audit.css
 !web/audit.js
+!web/backup-dialogs.js
 !web/backups.css
 !web/backups.js
 !web/block-tools.css

@@ -178,5 +178,5 @@ const auditDetails=(()=>{
     d.classList.add("audit-dialog");d.addEventListener("close",()=>d.classList.remove("audit-dialog"),{once:true});
     d.append(tabs,body);select(0);
   }
-  return {open};
+  return {open,diff};
 })();
