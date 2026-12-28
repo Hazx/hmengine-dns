@@ -32,7 +32,7 @@ const routingConfig = (() => {
     return value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
   }
   function viewOptions() {
-    return [["","所有视图"], ...(state.views || []).map(v => [v.name || v, v.name || v])];
+    return [["","所有视图"], ...(state.views || []).map(v => [v.name || v, (v.name || v)+(v.disabled?"（已停用）":"")])];
   }
   function status(disabled) {
     return el("span", disabled ? "已停用" : "启用", "badge " + (disabled ? "neutral" : "good"));

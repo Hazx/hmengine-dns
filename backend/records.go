@@ -377,6 +377,9 @@ func (b *Backend) recordQuery(w http.ResponseWriter, r *http.Request, s model.St
 				return errors.New("记录已不存在")
 			}
 			out["record"] = row
+			if q.Mode == "detail" && row.View != "" {
+				out["view_source"] = sampleSources(viewSegments(s, s))[row.View]
+			}
 		}
 		if q.Mode == "relations" {
 			if row == nil {

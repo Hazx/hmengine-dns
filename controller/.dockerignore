@@ -54,6 +54,8 @@
 !internal/model/routing.go
 !internal/model/upstream.go
 !internal/model/upstream_test.go
+!internal/model/view_index.go
+!internal/model/views.go
 !internal/model/zones.go
 !internal/platform/auth.go
 !internal/platform/auth_test.go
@@ -110,6 +112,7 @@
 !synchronization.go
 !synchronization_test.go
 !version.go
+!views_test.go
 !web.go
 !web/about.css
 !web/about.js
@@ -153,6 +156,9 @@
 !web/update.js
 !web/upstreams.css
 !web/upstreams.js
+!web/view-details.js
+!web/views.css
+!web/views.js
 !web/zone-dialogs.js
 !web/zone-ptr.js
 !web/zones.css

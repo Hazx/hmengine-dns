@@ -13,6 +13,7 @@ import (
 )
 
 type blockCommand struct {
+	RestoreView   *string      `json:"restore_view,omitempty"`
 	ID            string       `json:"id"`
 	Actor         string       `json:"actor"`
 	Token         string       `json:"token,omitempty"`
@@ -378,6 +379,11 @@ func blockRecyclePlan(s *model.State, q blockCommand, selected map[string]bool, 
 			p.HighRisk = true
 			p.Changed++
 			continue
+		}
+		if q.RestoreView != nil {
+			b.View = *q.RestoreView
+		} else if blockedViewReuse(s.Views, b.View, item.ViewID) {
+			return errors.New("原视图已删除，请重新选择恢复视图")
 		}
 		if b.ExpiresAt != 0 && b.ExpiresAt <= now {
 			p.Warnings = append(p.Warnings, b.Name+" 已到期，恢复后仍不生效")

@@ -57,6 +57,7 @@ func blockToolsData(s *model.State, q blockQuery, now int64, out map[string]any)
 		}
 		return out, nil
 	case "recycle":
+		out["views"] = model.ViewSnapshots(s.Views)
 		out["retention_days"] = s.BlockRetention()
 		for i := len(s.BlockRecycleBin) - 1; i >= 0; i-- {
 			d := s.BlockRecycleBin[i]

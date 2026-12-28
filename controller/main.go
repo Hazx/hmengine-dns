@@ -474,9 +474,9 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		}
 	} else {
 		switch {
-		case strings.HasPrefix(path, "/api/zones/") && r.Method == "POST":
+		case (strings.HasPrefix(path, "/api/views/") || strings.HasPrefix(path, "/api/zones/")) && r.Method == "POST":
 			allowed = c.isBackend(node.Name) && r.URL.Query().Get("scope") == "management" && r.URL.Query().Get("group") != "" && managementPath(path)
-			if path == "/api/zones/preview" || path == "/api/zones/apply" {
+			if strings.HasSuffix(path, "/preview") || strings.HasSuffix(path, "/apply") {
 				action = "write"
 			}
 		case (path == "/api/routing/query" || path == "/api/routing/preview" || path == "/api/routing/apply") && r.Method == "POST":
@@ -548,7 +548,7 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		return
 	}
 	blockQuery := path == "/api/blocks/query" || path == "/api/blocks/stats"
-	recordQuery := blockQuery || path == "/api/zones/query" || path == "/api/routing/query" || path == "/api/records/query" || path == "/api/common_records/query"
+	recordQuery := blockQuery || path == "/api/views/query" || path == "/api/zones/query" || path == "/api/routing/query" || path == "/api/records/query" || path == "/api/common_records/query"
 	if recordQuery {
 		var query struct{ Mode string }
 		if err := json.Unmarshal(body, &query); err != nil {
@@ -581,7 +581,7 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		}
 		body, _ = json.Marshal(cmd)
 	}
-	if recordQuery || strings.HasPrefix(path, "/api/zones/") || strings.HasPrefix(path, "/api/routing/") || path == "/api/blocks/apply" || path == "/api/blocks/preview" || path == "/api/control" || path == "/api/backup/restore" || path == "/api/ha/switch" || path == "/api/records/apply" || path == "/api/records/preview" || path == "/api/common_records/apply" || path == "/api/common_records/preview" {
+	if recordQuery || strings.HasPrefix(path, "/api/views/") || strings.HasPrefix(path, "/api/zones/") || strings.HasPrefix(path, "/api/routing/") || path == "/api/blocks/apply" || path == "/api/blocks/preview" || path == "/api/control" || path == "/api/backup/restore" || path == "/api/ha/switch" || path == "/api/records/apply" || path == "/api/records/preview" || path == "/api/common_records/apply" || path == "/api/common_records/preview" {
 		var obj map[string]json.RawMessage
 		if e := json.Unmarshal(body, &obj); e != nil || obj == nil {
 			if e == nil {

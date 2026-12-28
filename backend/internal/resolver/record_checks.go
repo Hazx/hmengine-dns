@@ -135,6 +135,21 @@ func CheckRecords(s model.State, changed map[string]bool, now int64) ([]string, 
 		if disabled[r.CommonRecordID] {
 			warn(label + " 引用的常用记录已停用，原关联仍然有效。")
 		}
+		if r.View != "" && !r.Disabled && (r.ExpiresAt == 0 || r.ExpiresAt > now) {
+			for _, d := range idx.records["/"+r.Name] {
+				typ := d.rr.Header().Rrtype
+				present := false
+				for _, local := range idx.records[r.View+"/"+r.Name] {
+					if local.rr.Header().Rrtype == typ {
+						present = true
+						break
+					}
+				}
+				if !present {
+					warn(fmt.Sprintf("%s 的专属记录将覆盖同名默认记录，不再继承默认 %s。", label, dns.TypeToString[typ]))
+				}
+			}
+		}
 		scopes := []string{r.View}
 		if r.View == "" {
 			scopes = views

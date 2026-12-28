@@ -4,10 +4,6 @@
 "use strict";
 
 const DNSFormSchemas = {
-  views: [
-    ["name", "视图名称"],
-    ["cidrs", "来源网段 / 每行一项", "lines"],
-  ],
   policies: [
     ["suffix", "匹配域名后缀"],
     ["view", "解析视图"],
@@ -41,7 +37,7 @@ window.DNSForms = {
         const cells = schema.map(([name, , , fallback]) => {
           const value = row[name];
           if (Array.isArray(value)) return value.join("\n") || "—";
-          return value || (name === "server_timeout" && !row.fallback_servers?.length ? "跟随总超时" : fallback) || "默认";
+          return value || (name === "server_timeout" && !row.fallback_servers?.length ? "跟随总超时" : fallback) || (name==="view"?"所有视图":"默认");
         });
         if (canEdit) {
           const actions = el("div", undefined, "record-row-actions");
@@ -93,7 +89,8 @@ window.DNSForms = {
               ? ["allow", "refuse", "nxdomain", "address"]
               : ["", ...(state.views || []).map((v) => v.name)];
           for (const value of values) {
-            const option = el("option", value || "默认视图");
+            const disabled = kind !== "action" && (state.views||[]).some(v=>v.name===value&&v.disabled);
+            const option = el("option", value ? value+(disabled?"（已停用）":"") : "所有视图");
             option.value = value;
             select.append(option);
           }

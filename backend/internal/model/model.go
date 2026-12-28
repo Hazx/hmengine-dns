@@ -58,8 +58,16 @@ type Zone struct {
 	View      string   `json:"view,omitempty"`
 }
 type View struct {
-	Name  string   `json:"name"`
-	CIDRs []string `json:"cidrs"`
+	Name      string   `json:"name"`
+	CIDRs     []string `json:"cidrs"`
+	ID        string   `json:"id,omitempty"`
+	Disabled  bool     `json:"disabled,omitempty"`
+	Owner     string   `json:"owner,omitempty"`
+	Project   string   `json:"project,omitempty"`
+	Remark    string   `json:"remark,omitempty"`
+	CreatedBy string   `json:"created_by,omitempty"`
+	CreatedAt int64    `json:"created_at,omitempty"`
+	UpdatedAt int64    `json:"updated_at,omitempty"`
 }
 type Group struct {
 	ID                      string   `json:"id,omitempty"`
@@ -95,6 +103,7 @@ type Policy struct {
 
 // DeletedRecord 保留删除时的记录快照，常用记录变更不改写回收站。
 type DeletedRecord struct {
+	ViewID    string `json:"view_id,omitempty"`
 	Record    Record `json:"record"`
 	DeletedAt int64  `json:"deleted_at"`
 	DeletedBy string `json:"deleted_by"`
@@ -184,6 +193,7 @@ func Hash(v any) string {
 func DNSHash(s State) string {
 	s.clearRoutingMetadata()
 	s.clearZoneMetadata()
+	s.Views = ActiveViews(s.Views)
 	s.PreserveBlockSettings(State{})
 	s.CommonRecycleBin = nil
 	s.CommonRetentionDays = 0
@@ -315,11 +325,17 @@ func Normalize(s *State) error {
 		return errors.New("记录或域名数量超过 100000")
 	}
 	views := map[string]bool{"": true}
+	viewIDs := map[string]bool{}
 	groups := map[string]bool{}
 	ids := map[string]bool{}
 	for i := range s.Views {
 		v := &s.Views[i]
-		if v.Name == "" || views[v.Name] || len(v.CIDRs) == 0 {
+		id := ViewKey(*v)
+		if viewIDs[id] || len(v.ID) > 128 || v.CreatedAt < 0 || v.UpdatedAt < 0 {
+			return errors.New("视图 ID 重复或管理字段无效")
+		}
+		viewIDs[id] = true
+		if v.Name == "" || views[v.Name] || (!v.Disabled && len(v.CIDRs) == 0) {
 			return errors.New("视图名称重复、为空或未配置来源网段")
 		}
 		views[v.Name] = true
@@ -500,15 +516,8 @@ func Normalize(s *State) error {
 }
 
 func SelectView(s State, ip netip.Addr) string {
-	for _, v := range s.Views {
-		for _, raw := range v.CIDRs {
-			p, _ := netip.ParsePrefix(raw)
-			if p.Contains(ip.Unmap()) {
-				return v.Name
-			}
-		}
-	}
-	return ""
+	idx, _ := CompileViews(ActiveViews(s.Views))
+	return idx.Match(ip)
 }
 func Allowed(cidrs []string, ip netip.Addr) bool {
 	if len(cidrs) == 0 {
@@ -559,7 +568,7 @@ func Diff(a, b State) []Change {
 				if r["view"] != nil {
 					key += string(r["view"])
 				}
-				if kind == "block" || kind == "common_record" || kind == "group" || kind == "forward" || kind == "zone" {
+				if kind == "block" || kind == "common_record" || kind == "group" || kind == "forward" || kind == "zone" || kind == "view" {
 					key = string(r["id"])
 				}
 				if kind == "policy" {
@@ -598,7 +607,7 @@ func Diff(a, b State) []Change {
 		meta := func(items []DeletedRecord) []tombstone {
 			rows := make([]tombstone, len(items))
 			for i, v := range items {
-				rows[i] = tombstone{Hash(v.Record), v.Record.ID, v.DeletedAt, v.DeletedBy}
+				rows[i] = tombstone{Hash([]any{v.Record, v.ViewID}), v.Record.ID, v.DeletedAt, v.DeletedBy}
 			}
 			return rows
 		}
@@ -633,7 +642,7 @@ func Diff(a, b State) []Change {
 	out = append(out, blockMetadataDiff(a, b, entity)...)
 	entity("domain", a.Domains, b.Domains)
 	entity("zone", ZoneIDs(a.Zones), ZoneIDs(b.Zones))
-	entity("view", a.Views, b.Views)
+	entity("view", ViewSnapshots(a.Views), ViewSnapshots(b.Views))
 	a.RoutingIDs()
 	b.RoutingIDs()
 	entity("group", a.Groups, b.Groups)

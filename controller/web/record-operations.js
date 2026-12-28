@@ -93,7 +93,7 @@ function showRecycleBin() {
           const seconds=item.deleted_at+data.retention_days*86400-data.now;
           const remaining=seconds>=86400?Math.floor(seconds/86400)+" 天":seconds>=3600?Math.floor(seconds/3600)+" 小时":"不足 1 小时";
           return [r.name,r.view||"默认",r.type,r.value,item.deleted_by,recordTime(item.deleted_at),
-            remaining,button("恢复",()=>restore(r,item.common))];
+            remaining,button("恢复",()=>restore(r,item.common,item.view_id))];
         });
         body.replaceChildren(table(["域名","视图","类型","记录值","删除人","删除时间","剩余保留","操作"],rows));
         body.inert=false;save.disabled=!businessEditable();
@@ -106,9 +106,9 @@ function showRecycleBin() {
       }
     },delay);
   }
-  function restore(record,common){
+  function restore(record,common,viewID){
     const form=el("form",undefined,"form-grid record-restore");
-    const missing=record.view && !(data.views||[]).some(v=>v.name===record.view);
+    const missing=record.view && !(data.views||[]).some(v=>v.name===record.view && (!viewID||v.id===viewID));
     const views=recordViewField(data.views,record.view);
     const select=$("select",views);
     if (missing) {

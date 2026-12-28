@@ -52,7 +52,7 @@ let refreshSerial = 0, auditNode = "";
 let pageController, refreshPending = false;
 let pageReveal;
 const managementPages = new Set(["records", "common_records", "blocks", "zones", "routing", "views", "policies", "backup"]);
-const managementPaths = new Set(["/api/zones/query","/api/zones/preview","/api/zones/apply","/api/zones/match","/api/zones/check","/api/routing/query","/api/routing/preview","/api/routing/apply","/api/blocks/query","/api/blocks/match","/api/blocks/preview","/api/blocks/apply","/api/common_records/query","/api/common_records/preview","/api/common_records/apply","/api/records/query","/api/records/preview","/api/records/apply","/api/state", "/api/preview", "/api/backup", "/api/backup/preview", "/api/backup/restore"]);
+const managementPaths = new Set(["/api/views/query","/api/views/preview","/api/views/apply","/api/views/match","/api/views/compare","/api/views/check","/api/zones/query","/api/zones/preview","/api/zones/apply","/api/zones/match","/api/zones/check","/api/routing/query","/api/routing/preview","/api/routing/apply","/api/blocks/query","/api/blocks/match","/api/blocks/preview","/api/blocks/apply","/api/common_records/query","/api/common_records/preview","/api/common_records/apply","/api/records/query","/api/records/preview","/api/records/apply","/api/state", "/api/preview", "/api/backup", "/api/backup/preview", "/api/backup/restore"]);
 const recordPageSizes = [25, 50, 100, 200];
 const recordTypes = ["A", "AAAA", "CNAME", "TXT", "MX", "SRV", "PTR", "SOA", "NS"];
 const recordColumns = [
@@ -127,7 +127,7 @@ async function api(path, options = {}, asFile = false) {
   }
   if (path.startsWith("/api/node?") && options.method && options.method !== "GET") {
     const route = new URLSearchParams(path.split("?")[1]).get("path");
-    if (["/api/zones/apply","/api/routing/apply", "/api/blocks/apply", "/api/state", "/api/common_records/apply", "/api/records/apply", "/api/backup/restore", "/api/ha/switch"].includes(route)) {
+    if (["/api/views/apply","/api/zones/apply","/api/routing/apply", "/api/blocks/apply", "/api/state", "/api/common_records/apply", "/api/records/apply", "/api/backup/restore", "/api/ha/switch"].includes(route)) {
       const command = JSON.parse(options.body || "{}");
       const node = r.headers.get("X-HM-Sync-Node") || current;
       const revision = value.revision || command.revision || command.expected + 1;
@@ -477,7 +477,7 @@ async function refresh({background = false, force = false} = {}) {
   try {
     if (managementPages.has(activePage)) {
       try {
-        const next = activePage === "zones" ? await zonePage.call("query",{},controller.signal)
+        const next = activePage === "views" ? await viewPage.call("query",{},controller.signal) : activePage === "zones" ? await zonePage.call("query",{},controller.signal)
           : activePage === "routing" ? await nodeAPI("/api/routing/query", {method:"POST", body:"{}", signal:controller.signal}, target)
           : activePage === "records" ? await requestRecordPage(controller.signal)
           : activePage === "blocks" ? await requestBlockPage(controller.signal)
@@ -487,7 +487,7 @@ async function refresh({background = false, force = false} = {}) {
         state = next;
       } catch (err) {
         if (!valid()) return;
-        if (activePage === "blocks" || activePage === "routing" || activePage === "zones") {
+        if (activePage === "blocks" || activePage === "routing" || activePage === "zones" || activePage==="views") {
           $("#updated").textContent = "";
           state = {queryError:err.message};
           return render();
@@ -657,11 +657,7 @@ function render() {
       routing();
       break;
     case "views":
-      jsonSection(
-        "解析视图",
-        "views",
-        "按来源网段依次匹配视图。缓存和查询按原始客户端地址隔离。",
-      );
+      viewPage.show();
       break;
     case "policies":
       jsonSection("允许查询的来源网段","allowed_cidrs",
@@ -672,6 +668,7 @@ function render() {
         "支持 allow、refuse、nxdomain、address。较长域名后缀优先，同长度按列表顺序匹配。",
       );
       zoneDialogs.showPolicy();
+      viewPage.showPolicy();
       break;
     case "nodes":
       nodePage();
@@ -827,7 +824,7 @@ function recordPager(draw, list) {
   const pageButtons = el("div", undefined, "record-page-buttons");
   pageButtons.append(previous, next);
   controls.append(size, jump, pageStatus, pageButtons);
-  if (["records","blocks","common_records","links","zones"].includes(list.key)) pager.append(selectLabel);
+  if (["records","blocks","common_records","links","zones","views"].includes(list.key)) pager.append(selectLabel);
   pager.append(controls);
   return {
     element: pager,
@@ -1093,7 +1090,9 @@ function diagnose() {
       notice(err.message);
     }
   };
-  if (draft) p.append(el("p", "记录视图 · " + (draft.view || "默认") + "。实际查询视图由模拟客户端 IP 决定。", "help"));
+  if (draft) p.append(el("p", "记录视图 · "+(draft.view||"默认")+
+    (draft.view&&!draft.source?"。未找到可命中的来源，请核对停用状态、优先级或来源限制。":"。实际视图由来源 IP 决定。"),"help"));
+  p.append(el("p","此处执行真实查询。模拟 IP 留空时使用后端看到的连接来源，离线核对请前往「解析视图 → 匹配预览」。","help"));
   p.append(f, out);
   $("#content").append(p);
 }
@@ -1317,6 +1316,7 @@ function backupChanges(changes, target) {
     list,
     el("p", `确认后将用备份覆盖「${managementGroups.find(group => group.members.includes(target))?.label || target}」的公共配置、域名记录、常用记录及其关联、屏蔽规则、三个回收站及各自保留期限。备份缺少某个回收站时会清空其中现有数据，未指定期限时使用 30 天。`, "backup-help"),
   );
+  viewPage.backup(contents,changes);
   const zones=changes.filter(c=>c.kind==="zone");
   if(zones.length){
     const detail=el("details",undefined,"zone-preview");

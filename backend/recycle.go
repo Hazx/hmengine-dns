@@ -54,7 +54,7 @@ func recyclePage(w http.ResponseWriter, s model.State, q recordRequest, now int6
 	for i, item := range items {
 		results[i] = recycleRow{item, indexed.options(item.Record)}
 	}
-	platform.JSON(w, 200, map[string]any{"revision": s.Revision, "now": now, "page": page, "total": len(rows), "retention_days": days, "rows": results, "views": s.Views})
+	platform.JSON(w, 200, map[string]any{"revision": s.Revision, "now": now, "page": page, "total": len(rows), "retention_days": days, "rows": results, "views": model.ViewSnapshots(s.Views)})
 	return nil
 }
 
@@ -98,6 +98,9 @@ func restoreDeleted(s *model.State, q recordRequest, p *recordPreview, now int64
 		}
 		if tomb.DeletedAt+int64(s.RecordRetention())*daySeconds <= now {
 			break
+		}
+		if q.RestoreView == nil && blockedViewReuse(s.Views, rec.View, tomb.ViewID) {
+			return errors.New("原视图已删除，请重新选择恢复视图")
 		}
 		if q.RestoreView != nil {
 			rec.View = *q.RestoreView

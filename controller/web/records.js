@@ -43,7 +43,7 @@ function recordSelect(title, name, options, value) {
   return label;
 }
 function recordViewField(views, current) {
-  return recordSelect("解析视图", "view", [["","默认"], ...(views || []).map(v => [v.name,v.name])], current || "");
+  return recordSelect("解析视图", "view", [["","默认"], ...(views || []).map(v => [v.name,v.name+(v.disabled?"（已停用）":"")])], current || "");
 }
 async function editDomain(id = "", copy = false) {
   requireBusinessWrite();
@@ -541,8 +541,7 @@ async function domainDetails(id){
     actions.append(button("创建常用记录",()=>commonFromDomain(r,dialog,data.revision)));
   }
   actions.append(button("解析诊断",()=>{
-    const view=data.views?.find(v=>v.name===r.view);
-    diagnosisDraft={...r,node:managementGroups.find(g=>g.key===managementKey)?.read_node||current,source:view?.cidrs?.[0]?.split("/")[0]||""};
+    diagnosisDraft={...r,node:managementGroups.find(g=>g.key===managementKey)?.read_node||current,source:data.view_source||""};
     dialog.close();navigate("diagnose");
   }));
   if(businessEditable())actions.append(button("编辑",()=>{dialog.close();return editDomain(id);},"primary"));

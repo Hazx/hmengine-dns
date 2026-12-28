@@ -44,13 +44,9 @@ type blockKey struct {
 	view, suffix string
 	kind         byte
 }
-type blockView struct {
-	prefix netip.Prefix
-	name   string
-}
 type BlockIndex struct {
 	bySuffix map[blockKey]BlockRule
-	views    []blockView
+	views    *ViewIndex
 }
 
 func (p BlockPolicy) Compile() (*BlockIndex, error) {
@@ -58,15 +54,11 @@ func (p BlockPolicy) Compile() (*BlockIndex, error) {
 		return nil, nil
 	}
 	index := &BlockIndex{bySuffix: make(map[blockKey]BlockRule, len(p.Rules))}
-	for _, v := range p.Views {
-		for _, cidr := range v.CIDRs {
-			prefix, err := netip.ParsePrefix(cidr)
-			if err != nil {
-				return nil, err
-			}
-			index.views = append(index.views, blockView{prefix, v.Name})
-		}
+	views, err := CompileViews(p.Views)
+	if err != nil {
+		return nil, err
 	}
+	index.views = views
 	for _, r := range p.Rules {
 		key := blockKey{view: r.View, suffix: r.Name}
 		if strings.HasPrefix(r.Name, "**.") {
@@ -87,14 +79,10 @@ func (p BlockPolicy) Compile() (*BlockIndex, error) {
 	return index, nil
 }
 func (b *BlockIndex) View(ip netip.Addr) string {
-	if b != nil {
-		for _, v := range b.views {
-			if v.prefix.Contains(ip.Unmap()) {
-				return v.name
-			}
-		}
+	if b == nil {
+		return ""
 	}
-	return ""
+	return b.views.Match(ip)
 }
 
 // 查询和管理预览共用一个遍历顺序。更具体的名称、匹配方式优先，
@@ -210,7 +198,7 @@ func NewBlockPolicy(s State) BlockPolicy {
 		}
 	}
 	if len(p.Rules) > 0 {
-		p.Views = s.Views
+		p.Views = ActiveViews(s.Views)
 	}
 	return p
 }

@@ -70,6 +70,12 @@ type routeCandidate struct {
 	Selected bool   `json:"selected"`
 }
 type routeMatch struct {
+	Answers    []string         `json:"answers,omitempty"`
+	Origin     string           `json:"origin,omitempty"`
+	Zone       string           `json:"zone,omitempty"`
+	Force      bool             `json:"force,omitempty"`
+	Blocked    bool             `json:"blocked,omitempty"`
+	Policy     string           `json:"policy,omitempty"`
 	Name       string           `json:"name"`
 	Type       string           `json:"type"`
 	Source     string           `json:"source"`
@@ -158,9 +164,32 @@ func (e *Engine) RoutingMatch(s model.State, name, qtype, source string) (any, e
 	} else {
 		trace.step("未模拟客户端 IP，跳过来源限制，使用默认视图")
 	}
+	return e.traceView(e.matchIndex(s), q, trace)
+}
+
+// 多视图对比共用单次读取的解析快照。和解析处理共用本地决策，在访问上游前停止。
+func (e *Engine) PreviewViews(s model.State, name, qtype string, names []string) ([]any, error) {
+	q, err := routingQuestion(name, qtype)
+	if err != nil {
+		return nil, err
+	}
+	idx := e.matchIndex(s)
+	out := make([]any, 0, len(names))
+	for _, view := range names {
+		trace := &routeMatch{Name: q.Question[0].Name, Type: dns.TypeToString[q.Question[0].Qtype], View: view, Candidates: []routeCandidate{}}
+		value, err := e.traceView(idx, q, trace)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, value)
+	}
+	return out, nil
+}
+
+func (e *Engine) traceView(i *Index, q *dns.Msg, trace *routeMatch) (any, error) {
 	trace.step("查询视图 · %s", displayView(trace.View))
-	i := e.matchIndex(s)
 	if hit := i.Blocks.Match(trace.Name, trace.View); hit != nil {
+		trace.Blocked = true
 		trace.Result = "命中屏蔽规则 " + hit.Name + "（NXDOMAIN）"
 		trace.step("命中域名屏蔽规则 %s", hit.Name)
 		return trace, nil
@@ -175,9 +204,18 @@ func (e *Engine) RoutingMatch(s model.State, name, qtype, source string) (any, e
 		return trace, nil
 	}
 	if hit := i.Blocks.MatchAliases(r, trace.View); hit != nil {
+		trace.Blocked = true
 		trace.Result = "别名命中屏蔽规则 " + hit.Name + "（NXDOMAIN）"
 		trace.step("命中域名屏蔽规则 %s", hit.Name)
 	} else {
+		for _, rr := range r.Answer {
+			fields := strings.SplitN(rr.String(), "\t", 5)
+			value := rr.String()
+			if len(fields) == 5 {
+				value = fields[4]
+			}
+			trace.Answers = append(trace.Answers, dns.TypeToString[rr.Header().Rrtype]+" "+value)
+		}
 		kind := dns.RcodeToString[r.Rcode]
 		if r.Rcode == dns.RcodeSuccess {
 			found := false

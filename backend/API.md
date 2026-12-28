@@ -137,6 +137,26 @@ UDP、TCP 上游使用 IP 和端口。DoT 支持域名或 IP，须指定端口�
 
 公共配置 `bootstrap_dns` 为 1 至 32 个不重复的 UDP 或 TCP 地址。仅支持数字 IP，IPv6 加方括号，省略端口时补 53。空数组或 `null` 会被拒绝。读取配置和导出备份均返回生效列表。普通写入省略此字段时保留当前配置，恢复不含该字段的旧备份时使用默认列表。
 
+## 解析视图
+
+以下接口使用内部签名 POST，统一前缀为 `/api/views/`。首次发送空对象到 `query` 获取 `revision`、`dns_revision`、`views` 和单独的 `default`。其他操作用 `expected` 绑定业务版本。内置默认视图只用于最终回退，使用 `@default` 指定，不能编辑或排序。
+
+操作 | 请求与结果
+---|---
+`query` | `mode=networks`、`records`、`links`、`history` 使用 `target` 指定视图 ID。记录查询支持 `search`、`type`、`scope`、`page` 和 `size`。历史按页返回 25 条，`target=@deleted` 查看删除历史。网段明细包含起止地址、来源限制与实际分配
+`query` | `mode=suggest` 返回建议的完整 ID 顺序。各视图相互包含且无法单独排序时返回原因。导出用 `mode=export` 和可选的 `ids`，文件格式为 `hmengine-dns-views/1`，不含业务记录
+`match` | `ips` 为 1 至 4096 个 IP 字符串。单个 IP 可传入 `name` 和 `type`，同时返回候选网段、来源权限、视图、实际本地匹配步骤及预计上游组
+`compare` | `name` 为域名，`type` 为空或 `addresses` 时比较 A 与 AAAA，其他值按指定类型比较。`ids` 可选，未传时比较默认及全部自定义视图。对比直接指定视图，不代入来源权限
+`check` | 输出网段重叠、来源限制、引用和记录差异等 `issues`。检查、匹配和对比都支持附加 `draft`（`save`、`import` 或 `reorder` 变更），不写入数据或发起 DNS 请求
+`preview` | 传入操作标识 `id`、操作者 `actor`、`expected`、`action` 及相应内容。返回 `changes`、`warnings`、`ranges`、`impact`、`high_risk`、`dns_changed`、`token` 和 `fingerprint`。范围只表示地址覆盖，记录差异基于当前本地配置
+`apply` | 携带原请求和预览 `token` 提交。过期请求或影响变化须重新预览。响应丢失后以 `query` 的 `mode=result`、`id`、`actor` 及 `fingerprint` 核对回执，重试沿用同一操作 ID
+
+- `action=save` 提交 `views`，单条可编辑，批量仅新增。已有视图保留不可变 `id`。字段为 `name`、`cidrs`、`disabled`、`owner`、`project`、`remark` 和从 1 开始的 `priority`。单个 IPv4 或 IPv6 地址分别转换为 /32、/128。启用时至少一个网段。来源地址优先级由视图顺序决定。
+- `import` 按名称合并 `views`，保留其他配置和已有优先级，新项追加。只有显式传入 `replace_order=true` 才将导入项按文件顺序放在最前。`reorder` 传入全部自定义视图的有序 `ids`。仅交换顺序也记录变更。
+- `enable`、`disable`、`delete` 和 `modify` 按 `ids` 选择。批量修改只传需变更的 `owner`、`project`、`remark`。调整管理信息不改变解析和屏蔽快照版本。
+- `migrate` 将 `target` 的引用迁往 `destination`，两者使用 ID，目标可为 `@default`。可选 `remove=true` 同时移除原视图。来源网段不随引用迁移，迁移至默认范围时须确认全局策略的影响。存在冲突则整个请求失败。
+- `restore` 按 `target`、`event`、`before` 恢复指定侧的视图设置和优先级。已迁移走的对象不会自动迁回。删除后的同名新视图不能自动接管原回收站记录。恢复时用 `restore_view` 明确指定目标名称。
+
 ## 解析区域
 
 以下路径均以 `/api/zones/` 为前缀，使用内部签名 POST 与 JSON。空对象调用 `query` 获取 `revision`、`views`、`zones` 和 `now`，区域摘要包含类型 `kind`、反向网段 `network`、直属记录数 `direct` 和子区域数 `children`。上述摘要字段不随编辑请求回传。后续查询及变更使用 `expected` 指定业务版本。

@@ -381,9 +381,8 @@ async function libraryDiagnose(record,dialog) {
   const id=dialog.dataset.libraryId, group=managementKey;
   const data=await recordQuery("detail",{id:record.id});
   if (!dialog.open || group!==managementKey || id!==dialog.dataset.libraryId) return;
-  const view=data.views?.find(v=>v.name===data.record.view);
   diagnosisDraft={...data.record,node:managementGroups.find(g=>g.key===managementKey)?.read_node||current,
-    source:view?.cidrs?.[0]?.split("/")[0]||""};
+    source:data.view_source||""};
   departLibrary(data.record,dialog,"diagnose");
 }
 

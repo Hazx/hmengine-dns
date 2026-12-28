@@ -93,6 +93,7 @@ type BlockOption struct {
 }
 
 type DeletedBlock struct {
+	ViewID    string `json:"view_id,omitempty"`
 	Rule      Block  `json:"rule"`
 	DeletedAt int64  `json:"deleted_at"`
 	DeletedBy string `json:"deleted_by"`
@@ -277,7 +278,7 @@ func blockMetadataDiff(a, b State, entity func(string, any, any)) []Change {
 		tombstones := func(items []DeletedBlock) []map[string]any {
 			rows := make([]map[string]any, len(items))
 			for i, v := range items {
-				rows[i] = map[string]any{"id": v.Rule.ID, "snapshot": Hash(v.Rule), "deleted_at": v.DeletedAt, "deleted_by": v.DeletedBy}
+				rows[i] = map[string]any{"id": v.Rule.ID, "snapshot": Hash([]any{v.Rule, v.ViewID}), "deleted_at": v.DeletedAt, "deleted_by": v.DeletedBy}
 			}
 			return rows
 		}

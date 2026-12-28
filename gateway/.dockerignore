@@ -26,6 +26,8 @@
 !go.sum
 !internal/model/block_index.go
 !internal/model/model.go
+!internal/model/view_index.go
+!internal/model/view_index_test.go
 !internal/platform/auth.go
 !internal/platform/auth_test.go
 !internal/platform/metrics_test.go

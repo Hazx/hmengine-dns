@@ -323,7 +323,22 @@ function blockArchive(mode) {
   }
   function recycleRow(d){
     const r=d.rule,actions=el("div",undefined,"block-tool-buttons");
-    if(writable)actions.append(button("恢复",()=>change("undelete",{ids:[r.id]})),button("彻底删除",()=>change("purge",{ids:[r.id]}),"danger"));
+    if(writable){
+      const missing=r.view && !(data.views||[]).some(v=>v.name===r.view&&(!d.view_id||v.id===d.view_id));
+      let target;
+      if(missing){
+        target=el("select");
+        target.setAttribute("aria-label","选择恢复视图");
+        target.add(new Option("原视图已删除，请选择",""));target.options[0].disabled=true;
+        target.add(new Option("所有视图","v:"));
+        for(const v of data.views||[])target.add(new Option(v.name,"v:"+v.name));
+        actions.append(target);
+      }
+      actions.append(button("恢复",()=>{
+        if(missing&&!target.value)throw Error("请选择恢复视图");
+        return change("undelete",{ids:[r.id],...(missing?{restore_view:target.value.slice(2)}:{})});
+      }),button("彻底删除",()=>change("purge",{ids:[r.id]}),"danger"));
+    }
     return [[r.name,blockText(r,"view")].join("\n"),blockText(r,"action"),d.deleted_by,recordTime(d.deleted_at),recordTime(d.deleted_at+data.retention_days*86400),actions];
   }
   function batchRow(bt){

@@ -31,6 +31,7 @@ type entry struct {
 	forceResolve bool
 }
 type Index struct {
+	views         *model.ViewIndex
 	zones         model.ZoneIndex
 	Blocks        *model.BlockIndex
 	Policy        model.BlockPolicy
@@ -83,6 +84,7 @@ func (e *Engine) Set(s model.State) {
 	s.RetentionDays = 0
 	asOf := time.Now()
 	idx := &Index{State: s, Version: model.ExpiryVersion(s, asOf), records: map[string][]entry{}, names: map[string]bool{}}
+	idx.views, _ = model.CompileViews(model.ActiveViews(s.Views))
 	idx.Policy = model.NewBlockPolicy(s)
 	// 缓存中仅保存未被屏蔽的答案。屏蔽快照单独演进，变更后逐次复核命中的名称和别名。
 	answers := s
@@ -200,7 +202,7 @@ func (e *Engine) ResolveDetailed(ctx context.Context, q *dns.Msg, source netip.A
 	if i == nil {
 		return Failure(q, dns.RcodeServerFailure), "", "", nil, errors.New("解析数据未加载")
 	}
-	view := model.SelectView(i.State, source)
+	view := i.views.Match(source)
 	if !model.Allowed(i.State.AllowedCIDRs, source) {
 		return Failure(q, dns.RcodeRefused), view, i.Version, nil, nil
 	}
@@ -236,6 +238,7 @@ func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string,
 	typ := q.Question[0].Qtype
 	if p := i.policy(name, view); p != nil {
 		if trace != nil {
+			trace.Policy = p.Suffix + " · " + p.Action
 			trace.step("访问策略 %s · %s", p.Suffix, p.Action)
 		}
 		switch p.Action {
@@ -271,6 +274,30 @@ func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string,
 			m.Authoritative = zone != ""
 		}
 		entries, exists := i.lookup(view, name)
+		if trace != nil {
+			if zone != "" {
+				trace.Zone = zone
+				trace.step("权威区域 %s", zone)
+			}
+			if len(entries) > 0 {
+				owner := entries[0].rr.Header().Name
+				origin := "默认记录"
+				if view != "" {
+					if local := i.records[view+"/"+owner]; len(local) > 0 && local[0].rr == entries[0].rr {
+						origin = "专属记录"
+					} else {
+						origin = "继承默认"
+					}
+				}
+				if owner != name {
+					origin += " · 通配 " + owner
+				}
+				if depth == 0 {
+					trace.Origin = origin
+				}
+				trace.step("%s · %s", name, origin)
+			}
+		}
 		now := time.Now().Unix()
 		found := false
 		forceResolve := false
@@ -295,6 +322,10 @@ func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string,
 				m.Answer = append(m.Answer, c)
 				next = c.Target
 			}
+		}
+		if trace != nil && forceResolve {
+			trace.Force = true
+			trace.step("已启用强制解析")
 		}
 		if authority != nil && name == zone && !found && next == "" && typ == dns.TypeNS && len(authority.NS) > 0 {
 			for _, ns := range authority.NS {

@@ -13,7 +13,7 @@ const zonePage = (() => {
   ].map(([key,label,required=false,initial=true])=>({key,label,required,initial}));
   const types={forward:"正向区域",ipv4:"IPv4 反向",ipv6:"IPv6 反向"};
   let list, scope, account, pending, jump;
-  const views=()=>[["","所有视图"],...(state.views||[]).map(v=>[v.name,v.name])];
+  const views=()=>[["","所有视图"],...(state.views||[]).map(v=>[v.name,v.name+(v.disabled?"（已停用）":"")])];
   const link=(text,action)=>button(text,action,"plain zone-link");
   function clean({kind,network,direct,children,...z}) {return z;}
   function call(action,data,signal=pageController.signal) {

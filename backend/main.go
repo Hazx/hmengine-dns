@@ -348,6 +348,9 @@ func (b *Backend) Handler() http.Handler {
 	for _, op := range []string{"query", "match", "check", "preview", "apply"} {
 		mux.HandleFunc("POST /api/zones/"+op, wrap(b.zonesAPI))
 	}
+	for _, op := range []string{"query", "match", "compare", "check", "preview", "apply"} {
+		mux.HandleFunc("POST /api/views/"+op, wrap(b.viewsAPI))
+	}
 	mux.HandleFunc("GET /api/state", wrap(func(w http.ResponseWriter, r *http.Request) {
 		state := *b.Store.State.Load()
 		state.BootstrapDNS = state.EffectiveBootstrap()
@@ -377,6 +380,10 @@ func (b *Backend) Handler() http.Handler {
 		s.CommonRecycleBin, s.CommonRetentionDays = old.CommonRecycleBin, old.CommonRetentionDays
 		s.PreserveBlockSettings(*old)
 		model.MigrateLegacyRemarks(&s)
+		if err := protectViews(*old, s); err != nil {
+			platform.Error(w, 409, err)
+			return
+		}
 		if err := protectZones(*old, s); err != nil {
 			platform.Error(w, 409, err)
 			return
@@ -496,12 +503,17 @@ func (b *Backend) putState(w http.ResponseWriter, r *http.Request) {
 	c.RecordFingerprint = ""
 	c.Routing = false
 	c.ZoneAction = ""
+	c.ViewAction = ""
 	c.RecycleOmitted = true
 	c.Restore = false
 	c.CommonAction, c.CommonTarget = "", ""
 	// 旧表单可能省略例外、有效期等字段，禁止它通过完整配置覆盖新版规则。
 	if !slices.Equal(current.Blocks, c.State.Blocks) && (hasManagedBlocks(current.Blocks) || hasManagedBlocks(c.State.Blocks)) {
 		platform.Error(w, 409, errors.New("请通过域名屏蔽专用接口预览并提交规则变更"))
+		return
+	}
+	if err := protectViews(*current, c.State); err != nil {
+		platform.Error(w, 409, err)
 		return
 	}
 	if err := protectZones(*current, c.State); err != nil {

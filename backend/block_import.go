@@ -382,6 +382,9 @@ func changeBlockBatch(s *model.State, q blockCommand, now int64, p *blockPreview
 				conflict("删除快照已变化或过期")
 				continue
 			}
+			if blockedViewReuse(s.Views, d.Rule.View, d.ViewID) {
+				return errors.New("原视图已删除，无法按同名视图撤销")
+			}
 			if occupied[[2]string{d.Rule.Name, d.Rule.View}] != "" {
 				conflict("同一视图的域名已被占用")
 				continue
