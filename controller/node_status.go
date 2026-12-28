@@ -115,7 +115,7 @@ func (c *Controller) startSwitch(name string, raw []byte, user session, confirme
 	if q.Force && (q.Target == "" || confirmed != q.Target) {
 		return nodeOutcome{}, errors.New("强制覆盖时请核对主节点名称")
 	}
-	row := nodeOutcome{ID: q.ID, Name: name, Actor: user.User, Time: time.Now().UnixMilli(), Action: "switch", Result: "running", Details: "主备角色交接"}
+	row := nodeOutcome{IP: user.Remote, High: true, ID: q.ID, Name: name, Actor: user.User, Time: time.Now().UnixMilli(), Action: "switch", Result: "running", Details: "主备角色交接"}
 	if q.Force {
 		row.Details = "强制覆盖 · 保留 " + q.Target
 	}

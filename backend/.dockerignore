@@ -12,6 +12,9 @@
 !about.go
 !about_test.go
 !apt-mirror.sh
+!audit_api.go
+!audit_restore.go
+!audit_test.go
 !block_api.go
 !block_gateway_test.go
 !block_import.go
@@ -39,6 +42,7 @@
 !diagnostics.go
 !go.mod
 !go.sum
+!internal/audit/audit.go
 !internal/diagnostic/diagnostic.go
 !internal/model/access.go
 !internal/model/access_state.go
@@ -92,6 +96,8 @@
 !internal/resolver/upstream_stats.go
 !internal/resolver/upstream_test.go
 !internal/resolver/zones_test.go
+!internal/store/audit.go
+!internal/store/audit_test.go
 !internal/store/block_history.go
 !internal/store/block_history_test.go
 !internal/store/blocks.go

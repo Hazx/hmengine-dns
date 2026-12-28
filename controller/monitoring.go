@@ -138,7 +138,11 @@ func (c *Controller) measure(name string, s *Sample, hist []Sample, h latencyHis
 		}
 		c.alert(name, "stale_cache_mode", len(backs) > 0 && !healthy, "所有后端心跳不健康")
 	}
-	c.alert(name, "audit_transfer", s.Status["audit_error"] != nil, s.Status["audit_error"])
+	issue := s.Status["audit_error"]
+	if issue == nil {
+		issue = s.Status["audit_cleanup_error"]
+	}
+	c.alert(name, "audit_transfer", issue != nil, issue)
 	c.alert(name, "storage_error", s.Status["storage_healthy"] == false, nil)
 	planned := s.Status["maintenance"] != nil && s.Status["paused"] == true
 	c.alert(name, "maintenance", planned, nil)

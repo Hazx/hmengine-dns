@@ -24,6 +24,12 @@ import (
 var ErrConflict = errors.New("配置版本冲突，请刷新后重新提交")
 
 type Command struct {
+	RecoveryKind       string      `json:"recovery_kind,omitempty"`
+	RecordAction       string      `json:"record_action,omitempty"`
+	Executor           string      `json:"executor,omitempty"`
+	Related            string      `json:"related,omitempty"`
+	Origin             string      `json:"origin,omitempty"`
+	HighRisk           bool        `json:"high_risk,omitempty"`
 	ViewAction         string      `json:"view_action,omitempty"`
 	PolicyAction       string      `json:"policy_action,omitempty"`
 	ZoneAction         string      `json:"zone_action,omitempty"`
@@ -45,6 +51,11 @@ type Command struct {
 	TrackRecordHistory bool        `json:"track_record_history,omitempty"`
 }
 type Event struct {
+	DNSRevision     *uint64        `json:"dns_revision,omitempty"`
+	Executor        string         `json:"executor,omitempty"`
+	Related         string         `json:"related,omitempty"`
+	Origin          string         `json:"origin,omitempty"`
+	Risk            string         `json:"risk,omitempty"`
 	Detail          string         `json:"detail,omitempty"`
 	Fingerprint     string         `json:"fingerprint,omitempty"`
 	CommonTarget    string         `json:"common_target,omitempty"`
@@ -79,6 +90,8 @@ func (s *Store) Digest(st *model.State) string {
 }
 
 type Store struct {
+	CleanupError    atomic.Pointer[string]
+	LastCleanup     atomic.Int64
 	digest          atomic.Pointer[publishedDigest]
 	historyDir      string
 	DB, Audi        *sql.DB
@@ -138,6 +151,10 @@ func Open(dir string) (*Store, error) {
 		}
 	}
 	if _, e = a.Exec("CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, time INTEGER NOT NULL, data BLOB NOT NULL); CREATE INDEX IF NOT EXISTS events_time ON events(time)"); e != nil {
+		s.Close()
+		return nil, e
+	}
+	if e = s.initCatalog(); e != nil {
 		s.Close()
 		return nil, e
 	}
@@ -419,6 +436,7 @@ func (s *Store) Drain() error {
 		data []byte
 	}
 	var items []item
+	bytes := 0
 	for rows.Next() {
 		var x item
 		if e = rows.Scan(&x.id, &x.data); e != nil {
@@ -426,6 +444,10 @@ func (s *Store) Drain() error {
 			return e
 		}
 		items = append(items, x)
+		bytes += len(x.data)
+		if bytes >= 8<<20 {
+			break
+		}
 	}
 	e = rows.Err()
 	rows.Close()
@@ -434,13 +456,19 @@ func (s *Store) Drain() error {
 	}
 	for _, x := range items {
 		var ev Event
-		if e = json.Unmarshal(x.data, &ev); e != nil {
+		var head struct {
+			ID       string
+			Time     int64
+			Revision uint64
+		}
+		if e = json.Unmarshal(x.data, &head); e != nil {
 			return e
 		}
-		if _, e = s.Audi.Exec("INSERT INTO events(id,time,data) VALUES(?,?,?) ON CONFLICT(id) DO NOTHING", ev.ID, ev.Time, x.data); e != nil {
+		ev.ID, ev.Time, ev.Revision = head.ID, head.Time, head.Revision
+		if e = s.saveEvent(ev, x.data, false); e != nil {
 			return e
 		}
-		if _, e = s.DB.Exec("DELETE FROM outbox WHERE id=?", x.id); e != nil {
+		if _, e = s.DB.Exec("DELETE FROM outbox WHERE id=? AND data=?", x.id, x.data); e != nil {
 			return e
 		}
 	}
@@ -464,24 +492,28 @@ func (s *Store) AuditLoop(stop <-chan struct{}, retention time.Duration) {
 			}
 			n++
 			if n%60 == 0 {
-				_, e = s.Audi.Exec("DELETE FROM events WHERE id IN (SELECT id FROM events WHERE time<? AND NOT (json_extract(data,'$.action') LIKE 'pair.switch.%' AND json_extract(data,'$.result')='requested') ORDER BY time LIMIT 1000)", time.Now().Add(-retention).Unix())
-				if e != nil {
-					v := e.Error()
-					s.AuditError.Store(&v)
-				}
-				_, e = s.Audi.Exec("DELETE FROM events WHERE id IN (SELECT id FROM events WHERE NOT (json_extract(data,'$.action') LIKE 'pair.switch.%' AND json_extract(data,'$.result')='requested') ORDER BY time DESC LIMIT 1000 OFFSET ?)", s.MaxEvents)
-				if e != nil {
-					v := e.Error()
-					s.AuditError.Store(&v)
+				if err := s.pruneAudit(retention); err != nil {
+					v := err.Error()
+					s.CleanupError.Store(&v)
+				} else {
+					s.CleanupError.Store(nil)
+					s.LastCleanup.Store(time.Now().UnixMilli())
 				}
 			}
 		}
 	}
 }
+func (s *Store) pruneAudit(retention time.Duration) error {
+	const keep = "NOT (json_extract(CAST(data AS TEXT),'$.action') LIKE 'pair.switch.%' AND json_extract(CAST(data AS TEXT),'$.result')='requested')"
+	if _, err := s.Audi.Exec("DELETE FROM events WHERE id IN (SELECT id FROM events WHERE time<? AND "+keep+" ORDER BY time,id LIMIT 1000)", time.Now().Add(-retention).Unix()); err != nil {
+		return err
+	}
+	_, err := s.Audi.Exec("DELETE FROM events WHERE id IN (SELECT id FROM events WHERE "+keep+" ORDER BY time DESC,id DESC LIMIT 1000 OFFSET ?)", s.MaxEvents)
+	return err
+}
 func (s *Store) LocalEvent(e Event) error {
 	raw, _ := json.Marshal(e)
-	_, err := s.Audi.Exec("INSERT INTO events(id,time,data) VALUES(?,?,?) ON CONFLICT(id) DO NOTHING", e.ID, e.Time, raw)
-	return err
+	return s.saveEvent(e, raw, false)
 }
 func (s *Store) GetEvent(id string) (*Event, error) {
 	var raw []byte
@@ -498,8 +530,7 @@ func (s *Store) GetEvent(id string) (*Event, error) {
 }
 func (s *Store) FinishEvent(ev Event) error {
 	raw, _ := json.Marshal(ev)
-	_, err := s.Audi.Exec("UPDATE events SET data=? WHERE id=?", raw, ev.ID)
-	return err
+	return s.saveEvent(ev, raw, true)
 }
 func (s *Store) Events(limit int, before int64) ([]Event, error) {
 	if limit < 1 || limit > 1000 {

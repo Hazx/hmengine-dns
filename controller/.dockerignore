@@ -15,6 +15,10 @@
 !about_test.go
 !admin_test.go
 !apt-mirror.sh
+!audit.go
+!audit_export.go
+!audit_log.go
+!audit_test.go
 !backup_api.go
 !backup_publish_linux.go
 !backup_publish_other.go
@@ -40,6 +44,7 @@
 !go.sum
 !history.go
 !history_test.go
+!internal/audit/audit.go
 !internal/diagnostic/diagnostic.go
 !internal/model/access.go
 !internal/model/access_state.go
@@ -130,6 +135,9 @@
 !web/about.css
 !web/about.js
 !web/app.js
+!web/audit-details.js
+!web/audit.css
+!web/audit.js
 !web/backups.css
 !web/backups.js
 !web/block-tools.css

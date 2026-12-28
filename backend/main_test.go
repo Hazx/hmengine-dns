@@ -20,6 +20,7 @@ import (
 
 	"github.com/hashicorp/raft"
 	"github.com/miekg/dns"
+	"hmengine-dns/backend/internal/audit"
 	"hmengine-dns/backend/internal/model"
 	"hmengine-dns/backend/internal/platform"
 	"hmengine-dns/backend/internal/store"
@@ -258,6 +259,9 @@ func TestConcurrentDNSConfigurationAndAudit(t *testing.T) {
 		if e := b.Store.Drain(); e != nil {
 			t.Error(e)
 		}
+		if result, err := b.Store.AuditRows(context.Background(), audit.Query{Limit: 25}); err != nil || len(result.Rows) != n+2 {
+			t.Error("并发读取操作审计失败", len(result.Rows), err)
+		}
 		if _, e := b.Store.Events(100, 0); e != nil {
 			t.Error(e)
 		}
@@ -265,6 +269,7 @@ func TestConcurrentDNSConfigurationAndAudit(t *testing.T) {
 	}
 	close(stop)
 	wg.Wait()
+	t.Logf("并发处理 %d 次内网查询", queries.Load())
 	if queries.Load() == 0 {
 		t.Fatal("未执行并发查询")
 	}

@@ -60,6 +60,10 @@ func (c *Controller) openJournal(file string) error {
 		db.Close()
 		return err
 	}
+	if err = c.initAudit(db, file); err != nil {
+		db.Close()
+		return err
+	}
 	c.journal = &eventJournal{db: db}
 	if err = c.pruneEvents(time.Now()); err == nil {
 		err = c.loadEvents()
@@ -93,7 +97,7 @@ func (c *Controller) pruneEvents(now time.Time) error {
 			break
 		}
 	}
-	if _, err := j.db.Exec("DELETE FROM node_log WHERE id IN (SELECT id FROM node_log WHERE at<? LIMIT 500) OR id IN (SELECT id FROM node_log ORDER BY at DESC,id DESC LIMIT 500 OFFSET ?)", cutoff, c.Config.EventLimit); err != nil {
+	if err := c.pruneAudit(now); err != nil {
 		return err
 	}
 	j.lastCleanup = now
@@ -216,6 +220,9 @@ func (c *Controller) flushEvents() {
 }
 
 func eventLabels(kind string, source pathSource) (level, category, message string) {
+	if kind == "audit_risk" {
+		return "信息", "操作审计", "高风险操作"
+	}
 	recovered := strings.HasSuffix(kind, "_recovered")
 	base, peer, _ := strings.Cut(strings.TrimSuffix(kind, "_recovered"), "/")
 	category = "节点连接"

@@ -37,6 +37,10 @@ type User struct {
 	PasswordEnv  string `yaml:"password_env" json:"-"`
 }
 type Config struct {
+	AuditDays                  int                 `yaml:"audit_retention_days"`
+	AuditLimit                 int                 `yaml:"audit_max_entries"`
+	LoginDays                  int                 `yaml:"login_audit_retention_days"`
+	LoginLimit                 int                 `yaml:"login_audit_max_entries"`
 	EventDays                  int                 `yaml:"event_retention_days"`
 	EventLimit                 int                 `yaml:"event_max_entries"`
 	BackupDir                  string              `yaml:"backup_dir"`
@@ -87,6 +91,7 @@ type Sample struct {
 	ErrorRate        float64 `json:"error_rate"`
 }
 type session struct {
+	Remote            string
 	DiagnosticSession string
 	User              string
 	Role              string
@@ -104,6 +109,7 @@ type attempt struct {
 	Start time.Time
 }
 type Controller struct {
+	auditing           auditManager
 	diagnosticBusy     atomic.Int32
 	nodeOps            nodeManager
 	journal            *eventJournal
@@ -133,6 +139,9 @@ type Controller struct {
 }
 
 func New(c Config) (*Controller, error) {
+	if e := auditDefaults(&c); e != nil {
+		return nil, e
+	}
 	if c.EventDays == 0 {
 		c.EventDays = 30
 	}
@@ -293,12 +302,14 @@ func (c *Controller) Handler() http.Handler {
 		}
 		platform.JSON(w, 200, map[string]string{"title": title, "remark": c.Config.Remark, "version": Version})
 	})
+	mux.HandleFunc("POST /api/audit", c.auth("read", c.auditAPI))
 	mux.HandleFunc("POST /api/login", c.login)
 	mux.HandleFunc("POST /api/logout", c.auth("read", func(w http.ResponseWriter, r *http.Request, s session) {
 		cookie, _ := r.Cookie("hm_dns")
 		c.mu.Lock()
 		delete(c.sessions, cookie.Value)
 		c.mu.Unlock()
+		c.accessLog(r, s, "logout", "success", "主动退出")
 		http.SetCookie(w, &http.Cookie{Name: "hm_dns", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
 		platform.JSON(w, 200, map[string]bool{"ok": true})
 	}))
@@ -377,11 +388,13 @@ func (c *Controller) withSession(action string, renew bool, h func(http.Response
 		if !now.Before(s.Expires) {
 			delete(c.sessions, cookie.Value)
 			c.mu.Unlock()
+			c.accessLog(r, s, "expire", "success", "会话到期")
 			http.Error(w, "长时间未操作，请重新登录", 401)
 			return
 		}
 		if !platform.Can(s.Role, action) {
 			c.mu.Unlock()
+			c.accessLog(r, s, "permission", "denied", "权限不足")
 			http.Error(w, "权限不足", 403)
 			return
 		}
@@ -393,7 +406,12 @@ func (c *Controller) withSession(action string, renew bool, h func(http.Response
 		if renew {
 			c.setSessionCookie(w, r, cookie.Value)
 		}
-		h(w, r, s)
+		s.Remote = platform.IP(r.RemoteAddr).String()
+		aw := &auditWriter{ResponseWriter: w}
+		h(aw, r, s)
+		if aw.code == 403 {
+			c.accessLog(r, s, "permission", "denied", "操作未获授权")
+		}
 	}
 }
 
@@ -422,6 +440,7 @@ func (c *Controller) login(w http.ResponseWriter, r *http.Request) {
 	c.attempts[ip] = a
 	c.mu.Unlock()
 	if a.Count > 10 {
+		c.accessLog(r, session{}, "limit", "denied", "登录尝试过于频繁")
 		http.Error(w, "登录尝试过多，请稍后重试", 429)
 		return
 	}
@@ -441,26 +460,26 @@ func (c *Controller) login(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			token := hex.EncodeToString(raw)
+			c.expireAuditSessions()
 			c.mu.Lock()
 			now := time.Now()
-			for k, s := range c.sessions {
-				if !now.Before(s.Expires) {
-					delete(c.sessions, k)
-				}
-			}
+
 			if len(c.sessions) >= 2048 {
 				c.mu.Unlock()
+				c.accessLog(r, session{User: v.Name}, "login", "failed", "会话数量已达上限")
 				http.Error(w, "会话数量已达上限", 503)
 				return
 			}
-			s := session{DiagnosticSession: operationID(), User: u.Name, Role: u.Role, Expires: now.Add(c.sessionIdleTimeout)}
+			s := session{Remote: ip, DiagnosticSession: operationID(), User: u.Name, Role: u.Role, Expires: now.Add(c.sessionIdleTimeout)}
 			c.sessions[token] = s
 			c.mu.Unlock()
 			c.setSessionCookie(w, r, token)
+			c.accessLog(r, s, "login", "success", "登录成功")
 			platform.JSON(w, 200, s.status())
 			return
 		}
 	}
+	c.accessLog(r, session{User: v.Name}, "login", "failed", "账号或密码验证失败")
 	http.Error(w, "用户名或密码错误", 401)
 }
 func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
@@ -553,6 +572,10 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 	if path == "/api/backup" && !platform.Can(s.Role, "write") {
 		http.Error(w, "权限不足", 403)
 		return
+	}
+	finishAudit := c.trackProxy(r, s, path, body)
+	if finishAudit != nil {
+		defer func() { finishAudit(w, node.Name) }()
 	}
 	blockQuery := path == "/api/blocks/query" || path == "/api/blocks/stats"
 	recordQuery := blockQuery || path == "/api/policies/query" || path == "/api/views/query" || path == "/api/zones/query" || path == "/api/routing/query" || path == "/api/records/query" || path == "/api/common_records/query"
@@ -694,7 +717,11 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 			return
 		}
 	}
-	code, raw, e := c.call(r.Context(), node, r.Method, path, body, nil)
+	callPath := path
+	if strings.HasSuffix(path, "/apply") || path == "/api/backup/restore" || path == "/api/state" && r.Method == "PUT" {
+		callPath += "?origin=web"
+	}
+	code, raw, e := c.call(r.Context(), node, r.Method, callPath, body, nil)
 	if sw.ID != "" && c.journal != nil {
 		sw.Duration = time.Now().UnixMilli() - sw.Time
 		sw.Result = "unknown"
@@ -721,8 +748,11 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		if group, target, err := c.managementTarget(r.Context(), anchor, action == "write", r.URL.Query().Get("group")); err == nil {
 			node = target
 			setManagementHeaders(w, group)
-			code, raw, e = c.call(r.Context(), node, r.Method, path, body, nil)
+			code, raw, e = c.call(r.Context(), node, r.Method, callPath, body, nil)
 		}
+	}
+	if callPath != path && code == 200 {
+		captureAuditResult(w, raw)
 	}
 	if path == "/api/backup/restore" {
 		log.Printf("备份审计 操作=恢复 用户=%q 节点=%q HTTP=%d 错误=%v", s.User, node.Name, code, e)
@@ -740,6 +770,7 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 	_, _ = w.Write(raw)
 }
 func (c *Controller) CollectOnce(ctx context.Context) {
+	c.expireAuditSessions()
 	c.collectControllerResources()
 	round := time.Now()
 	if c.journal != nil {

@@ -19,6 +19,7 @@ function eventSummary(item) {
   details.append(title);
   if (item.started) details.append(el("div", "触发时间 · " + beijingTime(new Date(item.started))));
   if (item.ended) details.append(el("div", (item.retired ? "结束监测 · " : "恢复时间 · ") + beijingTime(new Date(item.ended))));
+  if(item.kind==="audit_risk")details.append(nodeLink("查看操作审计",()=>auditPage.go(item.node,item.value)));
   const raw = item.value;
   if (typeof raw === "string" && raw && !message.includes(raw)) details.append(el("div", raw));
   if (raw?.backends?.length) details.append(el("div", "返回 SERVFAIL 的后端 · " + raw.backends.join("、")));
@@ -54,7 +55,7 @@ function openEventHistory() {
     return box;
   }
   const level = select("全部级别", ["严重", "异常", "提醒", "恢复", "信息"]);
-  const category = select("全部类型", ["节点连接", "解析错误", "解析延迟", "上游异常", "缓存异常", "数据同步", "存储异常", "定时备份", "记录到期"]);
+  const category = select("全部类型", ["节点连接", "解析错误", "解析延迟", "上游异常", "缓存异常", "数据同步", "存储异常", "定时备份", "记录到期", "操作审计"]);
   const node = select("全部节点", []);
   filters.append(search, level, category, node);
   function date(label) {

@@ -33,6 +33,7 @@ type recordFilter struct {
 	CreatedFrom, CreatedTo, UpdatedFrom, UpdatedTo, ExpiresFrom, ExpiresTo int64
 }
 type recordRequest struct {
+	CopyFrom                      string  `json:"copy_from,omitempty"`
 	PTRMode                       string  `json:"ptr_mode,omitempty"`
 	PTRNetwork                    string  `json:"ptr_network,omitempty"`
 	CommonAction                  string  `json:"common_action,omitempty"`
@@ -269,7 +270,22 @@ func (b *Backend) recordsAPI(w http.ResponseWriter, r *http.Request) {
 		z.CreatedAt = now
 		z.UpdatedAt = now
 	}
-	cmd := store.Command{State: next, Expected: req.Expected, ID: req.ID, Actor: req.Actor, Time: now, TrackRecordHistory: true, RecordFingerprint: fingerprint}
+	action := req.Action
+	if req.CopyFrom != "" && req.Action == "create" {
+		found := false
+		for _, v := range snapshot.Records {
+			if v.ID == req.CopyFrom {
+				found = true
+				break
+			}
+		}
+		if !found {
+			platform.Error(w, 409, errors.New("复制来源不存在"))
+			return
+		}
+		action = "copy"
+	}
+	cmd := store.Command{RecordAction: action, Related: relatedEvent(req.Action, req.Event), State: next, Expected: req.Expected, ID: req.ID, Actor: req.Actor, Time: now, TrackRecordHistory: true, RecordFingerprint: fingerprint}
 	if r.URL.Path == "/api/records/preview" {
 		if preview.Changed > 0 {
 			if err := b.Store.CheckCapacity(cmd); err != nil {

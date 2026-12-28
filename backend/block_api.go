@@ -106,7 +106,7 @@ func (b *Backend) blockAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	report := b.enrichBlockPreview(old, &next, preview, now)
-	cmd := store.Command{ID: q.ID, Actor: q.Actor, Expected: q.Expected, State: next, BlockAction: q.Action, BlockImpact: report.ImpactTotal, RecordFingerprint: fingerprint, Time: now, TrackRecordHistory: true}
+	cmd := store.Command{ID: q.ID, Actor: q.Actor, Expected: q.Expected, State: next, HighRisk: report.HighRisk, Related: relatedEvent(q.Action, q.Event), BlockAction: q.Action, BlockImpact: report.ImpactTotal, RecordFingerprint: fingerprint, Time: now, TrackRecordHistory: true}
 	if previewing {
 		if !report.Blocked && report.Changed > 0 {
 			if err := b.Store.CheckCapacity(cmd); err != nil {

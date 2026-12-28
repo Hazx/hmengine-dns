@@ -352,7 +352,7 @@ func (b *Backend) zonesAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	// 预览跨秒仍有效，在提交时重新检查解析影响、当前业务版本和历史来源。
 	verified := model.Hash([]any{fingerprint, model.Hash(*old), impact, model.DNSHash(model.State{Zones: next.Zones})})
-	cmd := store.Command{ID: q.ID, Actor: q.Actor, Time: now, Expected: q.Expected, State: next, TrackRecordHistory: true, RecordFingerprint: fingerprint, ZoneAction: q.Action}
+	cmd := store.Command{ID: q.ID, Actor: q.Actor, Time: now, Expected: q.Expected, State: next, TrackRecordHistory: true, RecordFingerprint: fingerprint, Related: relatedEvent(q.Action, q.Event), ZoneAction: q.Action}
 	if op == "preview" {
 		if len(changes) > 0 {
 			if e := b.Store.CheckCapacity(cmd); e != nil {

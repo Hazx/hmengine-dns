@@ -73,6 +73,7 @@ function pathEvent({source, value}, kind, recovered) {
 }
 
 function overviewEvent(event) {
+  if(event.kind==="audit_risk")return {level:["信息",""],message:"高风险管理操作 · 查看审计详情"};
   if (["record_expiring","record_expired"].includes(event.kind)) return {
     level:["提醒","warn"], message:(event.kind === "record_expired" ? "域名记录已到期" : "域名记录即将到期") + " · " + event.value,
   };
@@ -121,6 +122,7 @@ function overviewGroups(events) {
 }
 
 function overviewMessage(group, message) {
+  if(group.main.kind==="audit_risk")return nodeLink(message,()=>auditPage.go(group.main.node,group.main.value));
   if (group.entries.length < 2) return el("span", message);
   const details = el("details", undefined, "incident-details");
   details.dataset.incident = group.key;

@@ -37,6 +37,7 @@ func (c *Controller) backupAPI(w http.ResponseWriter, r *http.Request, s session
 		platform.Error(w, 503, fmt.Errorf("备份目录 %s 不可用：%w", c.Config.BackupDir, err))
 		return
 	}
+	defer c.trackBackup(w, r, s, j)()
 	switch r.URL.Path {
 	case "/api/backups/settings":
 		var req struct {

@@ -94,7 +94,7 @@ func (b *Backend) commonAPI(w http.ResponseWriter, r *http.Request) {
 		platform.Error(w, 400, err)
 		return
 	}
-	cmd := store.Command{ID: q.ID, Actor: q.Actor, Expected: q.Expected, State: next, CommonAction: q.Action, CommonTarget: q.Target, RecordFingerprint: fingerprint, Time: now, TrackRecordHistory: true}
+	cmd := store.Command{ID: q.ID, Actor: q.Actor, Expected: q.Expected, State: next, Related: relatedEvent(q.Action, q.Event), CommonAction: q.Action, CommonTarget: q.Target, RecordFingerprint: fingerprint, Time: now, TrackRecordHistory: true}
 	if previewing {
 		if !preview.Blocked && preview.Changed > 0 {
 			if err := b.Store.CheckCapacity(cmd); err != nil {

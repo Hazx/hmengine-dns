@@ -6,9 +6,14 @@ platform_remark: ""
 # backup_dir 仅指定该目录下的备份子目录，使用容器内的绝对路径。
 backup_dir: /var/lib/hmengine-dns/backup
 # 控制器本地事件库，保留天数 1 至 3650，最大条数 1 至 1000000，0 使用默认值
-# 节点操作历史也使用事件库的保留天数与条数限制
 event_retention_days: 30
 event_max_entries: 100000
+# 本控制器操作与节点历史。天数 1 至 3650，操作和节点合计 1 至 1000000 条
+audit_retention_days: 30
+audit_max_entries: 100000
+# 登录、退出及权限审计。天数 1 至 3650，条数 1 至 1000000
+login_audit_retention_days: 30
+login_audit_max_entries: 50000
 # 原始指标历史保留时间，运行总览另保留最近 24 小时的分钟汇总
 history_retention: 6h
 # 指标采样间隔。间隔至少 1s，每节点最多 10000 个样本

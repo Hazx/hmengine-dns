@@ -1,0 +1,244 @@
+// Copyright (c) 2026 Hazx
+// SPDX-License-Identifier: AGPL-3.0-only
+
+"use strict";
+
+const auditPage=(()=>{
+  const tabs={all:"全部操作",business:"业务变更",node:"节点操作",login:"登录审计",backup:"备份与恢复"};
+  const categories={record:"域名记录",common:"常用记录",block:"域名屏蔽",routing:"上游与转发",zone:"解析区域",view:"解析视图",policy:"访问策略",node:"节点操作",login:"登录审计",backup:"备份与恢复",business:"全局配置"};
+  const actions={create:"新增",edit:"修改",update:"更新",save:"保存",copy:"复制",delete:"删除",enable:"启用",disable:"停用",import:"导入",export:"导出",restore:"历史恢复",recover:"回收站恢复",undelete:"回收站恢复",purge:"彻底删除",expire:"调整有效期",expiry:"调整到期时间",replace:"批量替换",owner:"变更负责人",project:"变更项目",bind:"关联",relink:"迁移关联",unlink:"解除关联",merge:"合并",retention:"保留设置",recycle_restore:"回收站恢复",recycle_retention:"回收站设置",recycle_purge:"清空回收站",order:"调整顺序",reorder:"调整优先级",migrate:"迁移",modify:"修改属性",address:"替换地址",ttl:"调整 TTL",update_source:"更新来源",batch_enable:"启用批次",batch_disable:"停用批次",batch_purge:"清理批次",batch_undo:"撤销批次",source:"维护来源",category:"维护分类",source_default:"修改默认访问动作",default:"修改默认动作",disable_all:"全部停用",refresh:"重载解析数据",pause:"暂停服务",resume:"恢复服务",maintenance:"进入维护",clear:"清理缓存",switch:"主备切换",diagnose:"解析诊断",login:"登录",logout:"主动退出",limit:"登录限流",permission:"权限拒绝",manual:"立即备份",auto:"定时备份",download:"下载",settings:"修改备份计划",voter:"调整集群成员"};
+  const named={"recycle.cleanup":"自动清理回收站","state.replace":"更新配置","routing.test":"测试上游","routing.refresh":"刷新引导缓存","routing.update":"修改上游与转发配置","maintenance.resume":"维护到期自动恢复","backup.restore":"恢复全局备份","audit.export":"导出审计记录","audit.restore":"恢复历史配置","record.restore":"历史恢复","node.refresh":"重载解析数据"};
+  const risks={normal:"普通",important:"重要",high:"高风险"};
+  const sources={web:"Web 管理",auto:"自动任务",system:"系统内部",internal:"内部接口",api:"自动化接口"};
+  const results={errors:"失败、拒绝及超时",success:"成功",failed:"失败",running:"执行中",unknown:"待核对",timeout:"超时",denied:"已拒绝",skipped:"未执行"};
+  const columns=[["created_at","操作时间",2],["actor","操作人",2],["category","操作分类",1],["action","操作内容",2],["object","操作对象",2],["ip","来源 IP"],["node","执行节点",1],["source","操作来源"],["count","影响数量",1],["revision","业务版本"],["dns","解析版本"],["duration","操作耗时"],["risk","风险等级"],["result","执行结果",2],["id","操作 ID"]].map(([key,label,n])=>({key,label,initial:!!n,required:n===2}));
+  const windows={"3600":"最近 1 小时","21600":"最近 6 小时","86400":"最近 24 小时","604800":"最近 7 天","2592000":"最近 30 天",all:"全部保留期",custom:"自定义时间"};
+  const labels={actor:"操作人",category:"操作分类",action:"操作动作",risk:"风险等级",result:"执行结果",source:"操作来源",ip:"来源 IP / CIDR",min:"最少影响数量",max:"最多影响数量",low:"最低业务版本",high:"最高业务版本",start:"开始时间",end:"结束时间"};
+  const dictionaries={category:categories,action:actions,risk:risks,result:results,source:sources};
+  const result=r=>nodeFlag(results[r.result]||"待核对",r.result==="success"?"good":["failed","denied","timeout"].includes(r.result)?"bad":"warn");
+  const risk=r=>nodeFlag(risks[r.risk]||"普通",r.risk==="high"?"bad":r.risk==="important"?"warn":"normal");
+  const title=r=>{
+    if(r.action==="expire")return "会话到期";
+    if(Object.hasOwn(named,r.action))return named[r.action];
+    const action=r.action.split(".").at(-1);
+    return Object.hasOwn(actions,action)?actions[action]:"配置变更";
+  };
+  const count=r=>Math.max(r.affected||0,r.count||0);
+  let list,account,filter={},node="",scope="",tab="all",period="86400",ticket="",focus="",loadNow;
+  function clear(){list=account=loadNow=undefined;filter={};node=scope=ticket=focus="";period="86400";tab="all";}
+  function setup(){
+    if(account===user&&list)return;
+    clear();account=user;scope=managementKey||managementGroups[0]?.key||"";
+    list=createList("audit",columns.filter(v=>editable()||v.key!=="ip"));
+    try{const choice=localStorage.getItem(list.prefix+"tab");if(Object.hasOwn(tabs,choice))tab=choice;}catch{}
+  }
+  function go(name="",id=""){
+    setup();node=name;scope=managementGroups.find(x=>x.members.includes(name))?.key||managementKey||"";
+    focus=id;filter={};period=id?"all":"86400";list.search=id;list.page=1;
+    tab=id||nodes.backends.some(n=>n.name===name)?"all":"node";
+    for(const dlg of document.querySelectorAll("dialog[open]"))dlg.close();
+    navigate("audit");
+  }
+  const call=(mode,args={},signal,file=false)=>api("/api/audit",{method:"POST",body:JSON.stringify({mode,group:scope,snapshot:ticket,...args}),signal},file);
+  function conditions(){
+    const f={...filter,search:list.search.trim()};
+    if(period==="custom"){
+      if(f.start)f.from=expirySeconds(f.start)*1000;
+      if(f.end)f.to=expirySeconds(f.end)*1000+59999;
+    }else if(period!=="all")f.from=Date.now()-Number(period)*1000;
+    delete f.start;delete f.end;
+    return f;
+  }
+  function filters(reset){
+    const d=recordModal("筛选操作记录"),form=el("form"),grid=el("div",undefined,"form-grid"),tools=el("div",undefined,"dialog-actions");
+    for(const [key,text] of Object.entries(labels)){
+      if(key==="ip"&&!editable()||["start","end"].includes(key)&&period!=="custom")continue;
+      const dict=dictionaries[key];
+      if(dict)grid.append(recordSelect(text,key,[["","全部"],...Object.entries(dict)],filter[key]||""));
+      else{
+        const type=["min","max","low","high"].includes(key)?"number":["start","end"].includes(key)?"datetime-local":"text";
+        const control=field(type==="datetime-local"?text+"（北京时间）":text,key,filter[key]??"",type);
+        if(type==="number")$("input",control).min="0";
+        grid.append(control);
+      }
+    }
+    const apply=el("button","应用筛选","primary");apply.type="submit";
+    tools.append(button("重置",()=>{filter={};d.close();reset();}),button("取消",()=>d.close()),apply);
+    form.append(grid,tools);d.append(form);
+    form.onsubmit=e=>{
+      e.preventDefault();const next={};
+      for(const [k,v] of new FormData(form))if(v.trim())next[k]=["min","max","low","high"].includes(k)?Number(v):v.trim();
+      if(period==="custom"&&!next.start&&!next.end)return notice("请指定开始或结束时间");
+      filter=next;d.close();reset();
+    };
+    if(period==="custom"&&!filter.start&&!filter.end)d.addEventListener("close",()=>{if(!filter.start&&!filter.end){period="86400";render();}},{once:true});
+  }
+  function select(title,entries,value,change){
+    const x=el("select");x.setAttribute("aria-label",title);
+    for(const [id,name] of entries)x.add(new Option(name,id));
+    x.value=value;x.onchange=()=>change(x.value);return x;
+  }
+  function nodeMenu(reset){
+    const g=managementGroups.find(v=>v.key===scope);
+    const names=[...new Set([...(g?.members||[]),...nodes.gateways.map(x=>x.name)])];
+    return select("执行节点",[["","全部节点"],["controller","当前控制器"],...names.map(n=>[n,n])],node,v=>{node=v;reset();});
+  }
+  async function storage(){
+    const d=recordModal("审计存储状态"),area=el("div",undefined,"au-storage");
+    d.append(el("p","控制器操作和登录审计共用 events.db，展示的文件大小包含 WAL。","help"),area);
+    area.append(el("div",undefined,"dx-shimmer"));
+    const data=await call("info",{},pageController.signal);
+    if(!area.isConnected)return;
+    area.replaceChildren();
+    for(const v of data){
+      const part=el("section");part.append(el("h3",v.name));
+      if(v.error)part.append(el("p",v.error,"zone-warning"));
+      else part.append(detailFacts([["磁盘占用",nodeCapacity(v.bytes)],["记录数 / 上限",v.count+" / "+v.max_entries],["保留期限",v.retention_hours+" 小时"],["待转存 / 上限",v.pending==null?"—":v.pending+" / "+v.max_pending],["最早记录",at(v.first)],["最新记录",at(v.last)],["上次成功清理",at(v.last_cleanup)],["存储状态",v.transfer_error||v.cleanup_error||"正常"]]));
+      area.append(part);
+    }
+  }
+  function exportLogs(total,keys=[...list.selected]){
+    const d=recordModal("导出审计记录"),bar=el("div",undefined,"dialog-actions"),grid=el("div",undefined,"form-grid");
+    const format=recordSelect("文件格式","format",[["csv","CSV 表格"],["json","JSON 完整记录"],["html","HTML 报告"]]);
+    const range=recordSelect("导出范围","scope",[...(keys.length?[["checked","选中 "+keys.length+" 条"]]:[]),["all","筛选结果 "+total+" 条"]]);
+    const l=el("label",undefined,"au-check"),check=el("input");check.type="checkbox";check.checked=true;l.append(check,el("span","脱敏导出"));
+    grid.append(format,range,l);
+    const start=button("导出",async()=>{
+      if(start.disabled)return;
+      const ext=$("select",format).value;
+      start.disabled=true;
+      try{
+        const blob=await call("export",{selected:$("select",range).value==="checked"?keys:[],format:ext,masked:check.checked},pageController.signal,true);
+        if(ext==="json"&&!/"complete":true\s*\}$/.test(await blob.slice(-100).text()))notice("部分明细未能导出，请复核报告的完整标记。");
+        const a=el("a");a.href=URL.createObjectURL(blob);a.download="hmengine-dns-audit-"+expiryInput(Date.now()/1000).replace(/\D/g,"")+"."+ext;
+        a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1200);d.close();
+      }finally{start.disabled=false;}
+    },"primary");
+    bar.append(button("取消",()=>d.close()),start);
+    d.append(grid,el("p","CSV 和 HTML 导出摘要。完整 JSON 包含历史变更，脱敏后省略明细和内部标识。","help"),bar);
+  }
+  const at=ms=>ms?beijingTime(new Date(ms)):"—";
+  const time=r=>at(r.at);
+  function cell(r,key){
+    const value={created_at:time(r),action:title(r),source:sources[r.source],category:categories[r.category],risk:risk(r),result:result(r),count:count(r)||"—",duration:r.duration==null?"—":r.duration+" ms"}[key]??r[key];
+    if(key==="object"||key==="id"){
+      if(key==="object"&&value==="bootstrap_dns")return nodeLink("引导 DNS",()=>details(r));
+      const b=nodeLink(value||r.id,()=>details(r));b.title=value||r.id;return b;
+    }
+    if(key==="result"&&(r.conflict||r.pending||r.partial)){
+      const box=el("div",undefined,"au-result");
+      box.append(value,nodeFlag(r.conflict?"内容冲突":r.pending?"待转存":"部分可见",r.conflict?"bad":"warn"));return box;
+    }
+    return value==="controller"&&key==="node"?"当前控制器":value??"—";
+  }
+  function details(r){
+    const snap=ticket;
+    return auditDetails.open(r,{call:(mode,q,signal)=>call(mode,{...q,snapshot:snap},signal),title,time,risk,result,categories,sources,count,load:()=>loadNow?.(true),exportOne:()=>exportLogs(1,[r.key]),group:scope});
+  }
+  function show(){
+    setup();ticket="";list.selected.clear();
+    if(auditNode){node=auditNode;auditNode="";tab="all";}
+    const root=el("div",undefined,"au"),nav=el("nav",undefined,"routing-nav"),cards=el("div",undefined,"au-cards");
+    const signal=pageController.signal;
+    const tools=el("div",undefined,"au-bar"),meta=el("div",undefined,"au-meta"),area=el("div",undefined,"au-data");
+    let seq=0,request,timer,rows=[],total=0;
+    const active=()=>!signal.aborted&&root.isConnected&&page==="audit"&&account===user;
+    const rememberTab=()=>{try{localStorage.setItem(list.prefix+"tab",tab);}catch{}};
+    const reset=()=>{list.page=1;load(true);};
+    const changeTab=k=>{tab=k;rememberTab();list.page=1;delete filter.category;delete filter.action;render();};
+    for(const [k,label] of Object.entries(tabs)){
+      const b=button(label,()=>changeTab(k),"plain");if(k===tab)b.setAttribute("aria-current","page");nav.append(b);
+    }
+    const windowPick=select("时间范围",Object.entries(windows),period,v=>{
+      period=v;delete filter.start;delete filter.end;
+      if(v==="custom")filters(reset);else reset();
+    });
+    const nodeHost=el("div");nodeHost.append(nodeMenu(reset));
+    const group=select("管理对象",[...managementGroups.map(g=>[g.key,g.label]),["","仅本控制器"]],scope,v=>{
+      scope=v;node="";nodeHost.replaceChildren(nodeMenu(reset));reset();
+    });
+    const p=panel("操作记录",[group,nodeHost,windowPick,...(control()?[button("存储状态",storage)]:[])]);
+    const countText=el("span",undefined,"help"),search=searchBox("搜索操作人、域名、记录值或操作 ID",list.search,v=>{
+      list.search=v;clearTimeout(timer);hold();timer=setTimeout(reset,300);
+    });
+    const download=button("导出",()=>exportLogs(total));
+    tools.append(countText,search,button("筛选",()=>filters(reset)),button("选择列",()=>chooseRecordColumns(draw,list)));
+    if(editable())tools.append(download);
+    const pager=recordPager(()=>load(false),list);pager.element.setAttribute("aria-label","操作审计分页");
+    if(!editable())$(".record-select-all",pager.element)?.remove();
+    pager.selectAll.onchange=()=>{for(const r of rows)pager.selectAll.checked?list.selected.add(r.key):list.selected.delete(r.key);draw();};
+    p.append(tools,meta,area,pager.element);root.append(nav,cards,p);$("#content").append(root);
+    function stats(counts){
+      cards.replaceChildren();
+      ["操作总数","业务变更","失败操作","高风险操作"].forEach((label,i)=>{
+        const b=button("",()=>{
+          filter={};list.search="";node="";tab=i===1?"business":"all";list.page=1;
+          if(i===2)filter.result="errors";if(i===3)filter.risk="high";rememberTab();render();
+        },"au-stat");
+        b.append(el("span",label),el("strong",counts[i].toLocaleString()));cards.append(b);
+      });
+    }
+    function stateText(){
+      const n=rows.filter(r=>list.selected.has(r.key)).length;
+      pager.selectAll.checked=n>0&&n===rows.length;pager.selectAll.indeterminate=n>0&&n<rows.length;
+      countText.textContent="共 "+total.toLocaleString()+" 条"+(list.selected.size?" · 已选 "+list.selected.size+" 条":"");
+      download.disabled=!total;
+    }
+    function sort(k){
+      list.sort={key:k,direction:list.sort.key===k&&list.sort.direction==="desc"?"asc":"desc"};
+      try{localStorage.setItem(list.prefix+"sort",JSON.stringify(list.sort));}catch{}
+      reset();
+    }
+    function draw(){
+      const fields=list.columns.filter(x=>list.visible.has(x.key));
+      const grid=table([...(editable()?[""]:[]),...fields.map(x=>recordSortHeader(x,sort,list.sort)),"操作"],rows.map(r=>{
+        const c=el("input",undefined,"record-selection");c.type="checkbox";c.checked=list.selected.has(r.key);
+        c.setAttribute("aria-label","选择 "+r.id);
+        c.onchange=()=>{c.checked?list.selected.add(r.key):list.selected.delete(r.key);stateText();};
+        return [...(editable()?[c]:[]),...fields.map(x=>cell(r,x.key)),button("详情",()=>details(r))];
+      }));
+      for(const th of grid.querySelectorAll("th:has(button)"))th.classList.add("record-sort-header");
+      for(const tr of grid.querySelectorAll("tbody tr"))fields.forEach((col,k)=>tr.cells[k+(editable()?1:0)].dataset.field=col.label);
+      area.replaceChildren(grid);
+      pager.update(Math.max(1,Math.ceil(total/list.size)));stateText();
+    }
+    function hold(){
+      seq++;request?.abort();ticket="";rows=[];total=0;
+      area.replaceChildren(el("div",undefined,"dx-shimmer dx-wait"));pager.element.hidden=true;
+      countText.textContent="";meta.replaceChildren();download.disabled=true;
+      cards.replaceChildren(...[1,2,3,4].map(()=>el("div",undefined,"dx-shimmer")));
+    }
+    async function load(reload=false){
+      if(!active())return;
+      const prior=reload?"":ticket;hold();
+      if(!prior)list.selected.clear();
+      const current=seq;
+      request=new AbortController();
+      const handle=request;
+      signal.addEventListener("abort",()=>handle.abort(),{once:true,signal:handle.signal});
+      try{
+        const data=await call("list",{snapshot:prior,node,filter:conditions(),tab,page:list.page,size:list.size,sort:list.sort.key,dir:list.sort.direction},handle.signal);
+        if(!active()||seq!==current)return;
+        ticket=data.snapshot;total=data.total;rows=data.rows||[];
+        if(list.page>1&&!rows.length){list.page=Math.max(1,Math.ceil(total/list.size));return load();}
+        pager.element.hidden=false;
+        for(const [key,v] of Object.entries(filter)){
+          const label=dictionaries[key]?.[v]||(v==="errors"?"失败、拒绝及超时":v);
+          meta.append(button(labels[key]+" · "+label+" ×",()=>{delete filter[key];if(key==="start"||key==="end"){period="86400";delete filter.start;delete filter.end;windowPick.value=period;}reset();},"au-chip"));
+        }
+        if(list.search||node||period!=="86400"||Object.keys(filter).length)meta.append(button("重置筛选",()=>{filter={};list.search=node="";period="86400";list.page=1;render();},"plain node-link"));
+        if(data.warnings?.length)meta.append(el("p","记录覆盖不完整 · "+data.warnings.join("，"),"zone-warning"));
+        meta.append(el("small","已读取 "+data.sources.join("、")+" · 北京时间 "+at(data.time)));
+        stats(data.counts);draw();markUpdated();
+        if(focus){const id=focus;focus="";const match=rows.find(r=>r.id===id)||rows.find(r=>r.related===id);if(match)details(match);else notice("关联记录已过保留期或当前节点不可用");}
+      }catch(e){
+        if(!active()||current!==seq||e.name==="AbortError")return;
+        if(prior&&e.status===409){notice("查询快照已过期，已重新读取并取消原选择");return load(true);}
+        cards.replaceChildren();area.replaceChildren(el("p",e.message,"zone-warning"),button("重新读取",reset));notice(e.message);
+      }
+    }
+    signal.addEventListener("abort",()=>{clearTimeout(timer);request?.abort();},{once:true});
+    loadNow=load;load(true);
+  }
+  return {show,go,clear};
+})();

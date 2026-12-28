@@ -67,6 +67,7 @@ type Config struct {
 	MaxUpstream      int                 `yaml:"max_upstream_queries"`
 }
 type Backend struct {
+	auditBusy                   atomic.Int32
 	diagnosticBusy              atomic.Int32
 	publishMu                   sync.Mutex
 	maintenance                 atomic.Pointer[maintenance]
@@ -291,6 +292,8 @@ func (b *Backend) Handler() http.Handler {
 	mux := http.NewServeMux()
 	wrap := platform.NewAuth(b.Config.InternalPassword, b.Config.HTTP.AllowedCIDRs).Wrap
 	b.pairRoutes(mux, wrap)
+	mux.HandleFunc("POST /api/audit/query", wrap(b.auditQuery))
+	mux.HandleFunc("POST /api/audit/restore", wrap(b.auditRestore))
 	mux.HandleFunc("GET /api/control/receipt", wrap(b.controlReceipt))
 	mux.HandleFunc("GET /heartbeat", wrap(func(w http.ResponseWriter, r *http.Request) {
 		healthy := !b.paused.Load() && b.Store.Healthy.Load()
@@ -326,6 +329,7 @@ func (b *Backend) Handler() http.Handler {
 		out["mode"] = b.Config.Cluster.Mode
 		_, policyVersion, _ := b.Engine.AccessPolicy()
 		out["diagnostic_schema"] = 1
+		out["audit_schema"] = 1
 		out["policy_schema"] = 1
 		out["policy_version"] = policyVersion
 		out["data_hash"] = b.Store.Digest(state)
@@ -352,6 +356,9 @@ func (b *Backend) Handler() http.Handler {
 		}
 		if e := b.Store.AuditError.Load(); e != nil {
 			out["audit_error"] = *e
+		}
+		if e := b.Store.CleanupError.Load(); e != nil {
+			out["audit_cleanup_error"] = *e
 		}
 		if pending, e := b.Store.Pending(); e == nil {
 			out["audit_pending"] = pending
@@ -535,6 +542,8 @@ func (b *Backend) putState(w http.ResponseWriter, r *http.Request) {
 	c.State.RecycleBin, c.State.RetentionDays = current.RecycleBin, current.RetentionDays
 	c.State.CommonRecycleBin, c.State.CommonRetentionDays = current.CommonRecycleBin, current.CommonRetentionDays
 	c.RecordFingerprint = ""
+	c.RecoveryKind = ""
+	c.RecordAction, c.Related, c.Origin, c.Executor, c.HighRisk = "", "", "", "", false
 	c.Routing = false
 	c.ZoneAction = ""
 	c.ViewAction = ""
@@ -592,10 +601,20 @@ func (b *Backend) restoreBackup(w http.ResponseWriter, r *http.Request) {
 	})
 }
 func (b *Backend) commitState(w http.ResponseWriter, r *http.Request, c store.Command) {
+	c.Origin = "internal"
+	if r.URL.Query().Get("origin") == "web" {
+		c.Origin = "web"
+	}
 	status, result := b.commitCommand(r.Context(), c)
 	if err, ok := result.(error); ok {
 		platform.Error(w, status, err)
 		return
+	}
+	if success, ok := result.(store.Result); ok && status == 200 && r.URL.Query().Get("origin") == "web" {
+		if info, e := b.Store.AuditSummary(r.Context(), c.ID); e == nil && info.Actor == c.Actor && info.Revision == success.Revision {
+			platform.JSON(w, 200, map[string]any{"revision": success.Revision, "impact": max(info.Affected, info.Count), "risk": info.Risk})
+			return
+		}
 	}
 	platform.JSON(w, status, result)
 }
@@ -606,6 +625,10 @@ func (b *Backend) commitCommand(ctx context.Context, c store.Command) (int, any)
 		return 400, e
 	}
 	c.Time = time.Now().Unix()
+	c.Executor = b.Config.Name
+	if c.Origin == "" {
+		c.Origin = "system"
+	}
 	if !c.Restore && c.ZoneAction == "" && c.RecordFingerprint == "" {
 		if old := b.Store.State.Load(); old.Revision == c.Expected {
 			if err := validateZoneDelta(*old, c.State, c.Time); err != nil {

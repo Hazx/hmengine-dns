@@ -354,6 +354,7 @@ function badge(text, good) {
 }
 function showLogin(message = "") {
   dnsDiagnostic.clear();
+  auditPage.clear();auditNode="";
   ++refreshSerial;
   pageController?.abort();
   disposeTrend();
@@ -641,7 +642,7 @@ function revealPageContent(skeleton) {
 }
 function render() {
   renderHeader();
-  if (page === "audit") return audit();
+
   const skeleton = replacePageContent();
   switch (page) {
     case "overview":
@@ -670,6 +671,9 @@ function render() {
       break;
     case "nodes":
       nodePage();
+      break;
+    case "audit":
+      auditPage.show();
       break;
     case "diagnose":
       dnsDiagnostic.show();
@@ -823,7 +827,7 @@ function recordPager(draw, list) {
   const pageButtons = el("div", undefined, "record-page-buttons");
   pageButtons.append(previous, next);
   controls.append(size, jump, pageStatus, pageButtons);
-  if (["records","blocks","common_records","links","zones","views","policy-source","policy-domain"].includes(list.key)) pager.append(selectLabel);
+  if (["records","blocks","common_records","links","zones","views","policy-source","policy-domain","audit"].includes(list.key)) pager.append(selectLabel);
   pager.append(controls);
   return {
     element: pager,
@@ -984,42 +988,6 @@ function appendRecordMetadata(grid, record) {
   }
 }
 async function previewHASwitch(node){return nodeCommands.switchPreview(node);}
-async function audit() {
-  const signal = pageController?.signal, account = user, pageSerial = refreshSerial;
-  const picker = nodeSelect(auditNode, value => { auditNode = value; load(); });
-  auditNode = picker.querySelector("select").value;
-  const p = panel("节点操作审计", [picker,button("节点操作历史",()=>nodeCommands.history())]);
-  const contents = el("div"); p.append(contents);
-  showPageLoading();
-  let sequence = 0, shown = false;
-  async function load() {
-    const serial = ++sequence, target = auditNode;
-    const active = () => !signal?.aborted && user === account && page === "audit" && pageSerial === refreshSerial && serial === sequence && (!shown || p.isConnected);
-    try {
-      const events = await nodeAPI("/api/audit", {signal}, target);
-      if (!active()) return;
-      contents.replaceChildren(
-        table(
-          ["时间", "操作人", "动作", "配置版本", "结果"],
-          events.map((e) => [
-            recordTime(e.time),
-            e.actor, e.action, e.revision, e.result,
-          ]),
-        ),
-      );
-      const detail = el("details"), summary = el("summary", "查看变更详情");
-      detail.append(summary, el("pre", JSON.stringify(events, null, 2)));
-      contents.append(detail);
-      if (!shown) { revealPageContent(replacePageContent(p)); shown = true; }
-    } catch (err) {
-      if (err.name !== "AbortError" && active()) {
-        if (!shown) { contents.append(el("p", "读取失败，请刷新重试。", "help")); revealPageContent(replacePageContent(p)); shown = true; }
-        notice(err.message);
-      }
-    }
-  }
-  await load();
-}
 function backupRow(title, help, actions) {
   const row = el("section", undefined, "backup-row");
   const description = el("div");

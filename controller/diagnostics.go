@@ -327,7 +327,7 @@ func (c *Controller) diagnosticTarget(ctx context.Context, target platform.Node,
 			row.Skipped = true
 			continue
 		}
-		op := nodeOutcome{ID: operationID(), Name: target.Name, Actor: s.User, Action: "diagnose", Time: time.Now().UnixMilli(), Result: "running", Details: row.Type}
+		op := nodeOutcome{IP: s.Remote, ID: operationID(), Name: target.Name, Actor: s.User, Action: "diagnose", Time: time.Now().UnixMilli(), Result: "running", Details: row.Type}
 		if c.nodeLog(op) != nil {
 			row.Reason = "无法登记诊断审计，本次查询未执行"
 			row.Skipped = true

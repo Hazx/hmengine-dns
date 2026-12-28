@@ -168,7 +168,12 @@ func (s *Store) ExportReplica() (SnapshotData, error) {
 		}
 		seen[event.ID] = true
 	}
-	rows, err := s.Audi.Query("SELECT data FROM events WHERE (json_extract(data,'$.action') IN ('state.replace','backup.restore','routing.update') OR json_extract(data,'$.action') LIKE 'common.%' OR json_extract(data,'$.action') LIKE 'zone.%' OR json_extract(data,'$.action') LIKE 'view.%' OR json_extract(data,'$.action') LIKE 'policy.%') AND json_extract(data,'$.revision')<=? ORDER BY time,id", data.State.Revision)
+	// 与本次快照内的操作回执匹配，避免遗漏新模块或带入另一条提交历史。节点指令没有业务版本。
+	receipts := make(map[string]uint64, len(data.Operations))
+	for _, op := range data.Operations {
+		receipts[op.ID] = op.Revision
+	}
+	rows, err := s.Audi.Query("SELECT e.data FROM audit_catalog c JOIN events e ON e.id=c.id WHERE c.revision>0 AND c.revision<=? ORDER BY c.at,c.id", data.State.Revision)
 	if err != nil {
 		return data, err
 	}
@@ -182,7 +187,7 @@ func (s *Store) ExportReplica() (SnapshotData, error) {
 		if err = json.Unmarshal(raw, &event); err != nil {
 			return data, err
 		}
-		if !seen[event.ID] {
+		if !seen[event.ID] && receipts[event.ID] == event.Revision {
 			data.Pending = append(data.Pending, json.RawMessage(raw))
 			seen[event.ID] = true
 		}

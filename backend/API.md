@@ -29,7 +29,9 @@ PUT | `/api/state` | 管理写入 | 提交完整公共配置
 GET | `/api/backup` | 读取 | 导出带 SHA-256 的配置备份
 POST | `/api/backup/preview` | 管理写入 | 校验备份并预览恢复内容
 POST | `/api/backup/restore` | 管理写入 | 提交预览版本及原备份并恢复记录
-GET | `/api/audit?limit=100&before=时间戳` | 读取 | 分页读取本节点审计历史
+GET | `/api/audit?limit=100&before=时间戳` | 读取 | 兼容接口，按秒读取已归档事件
+POST | `/api/audit/query` | 读取 | 查询审计摘要、明细、导出数据及存储状态
+POST | `/api/audit/restore` | 管理写入 | 审计恢复预览、提交及回执核对
 POST | `/api/control` | 节点控制 | 本地刷新、暂停与恢复
 POST | `/api/cluster/voter` | 管理写入 | 增加或移除投票节点
 POST | `/api/ha/preview` | 主备管理 | 指定 `target`，预览角色切换、数据差异和覆盖方向
@@ -265,7 +267,18 @@ UDP、TCP 上游使用 IP 和端口。DoT 支持域名或 IP，须指定端口�
 
 备份结构为 `{"format":"hmengine-dns/1","state":配置快照,"sha256":"配置快照的校验值"}`。先调用 `/api/backup/preview`，再将完整备份和当前配置版本提交到 `/api/backup/restore`。备份不包含节点专属文件、登录会话或完整审计历史。
 
-审计库与业务库独立。业务变更的最小事件通过 Raft 与业务事务可靠保存，再转存到各节点审计库；完整历史保留属于各节点本地策略。新节点快照同步不等同于复制其他节点全部历史审计，可分别查询所需节点。
+审计依据随业务事务持久化，按部署模式复制，各节点独立转存和清理。主备快照按操作 ID 和业务版本补齐保留期内的业务审计，包括屏蔽规则，保留接收端已有的本地审计。Raft 快照保留待转存依据。不同节点的完整历史覆盖范围可能不同。
+
+`GET /api/status` 返回 `audit_schema=1` 时支持下列内部签名接口。`audit_pending` 为积压数，`audit_error` 和 `audit_cleanup_error` 分别报告转存与清理异常。
+
+`POST /api/audit/query` 的 `mode` | 用法
+---|---
+`list` | 传入 `filter`、`limit`（1 至 4096）。按 `at` 毫秒时间和 `id` 双降序查询，`more` 为真时使用上页返回的 `at` 与 `cursor` 继续。待转存和归档重叠时按 ID 合并。`packed=true` 时返回 gzip 压缩的 JSON
+`detail` | 传入摘要的 `id`、`hash`，以及 `page`、`size`（最多 200）。可附加 `search`、`kind`、`change`。`index` 是原事件内的序号，`current` 为读取时的配置
+`export` | `keys` 是至多 256 组事件 ID 与摘要的映射，返回与摘要匹配的原事件。超出分批容量的项目按明细分页取回
+`info` | 返回审计文件和 WAL 合计字节数、归档数量、首末时间、积压、保留设置、清理和转存状态
+
+`POST /api/audit/restore` 使用 `mode=preview`，附上 `actor`、新操作 `id`、历史 `event` 及 `hash`、当前业务版本 `expected`、原变更序号 `indices`（1 至 200 项）和 `before`。仅允许有完整历史值并通过对应业务校验的条目。预览返回 `at`、`token`、`changes` 和 `warnings`。120 秒内在同一主节点提交 `mode=apply`，保留全部参数并附上预览时间和凭据。无法确定执行结果时用相同参数提交 `mode=result`。恢复产生关联原操作的新事件，不改写历史。
 
 ## 域名记录管理
 

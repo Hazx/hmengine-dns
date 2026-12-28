@@ -208,6 +208,8 @@ func (j *backupJob) start(auto bool, now time.Time) bool {
 func (c *Controller) executeBackup(ctx context.Context, j *backupJob, auto bool, actor string) error {
 	j.mu.Lock()
 	key := j.state.Key
+	prior := append([]backupFile{}, j.state.Files...)
+	start := time.Now()
 	j.mu.Unlock()
 	raw, err := c.exportBackup(ctx, key)
 	var f backupFile
@@ -217,6 +219,31 @@ func (c *Controller) executeBackup(ctx context.Context, j *backupJob, auto bool,
 	err = j.finish(f, err, auto, actor, time.Now())
 	if auto {
 		c.backupAlert(key, err != nil, err == nil)
+		a := newLocal(session{User: actor}, "backup", "backup.auto", f.Name)
+		a.Source = "auto"
+		a.Group = key
+		elapsed := time.Since(start).Milliseconds()
+		a.Duration = &elapsed
+		if err != nil {
+			a.Result = "failed"
+			a.Note = "定时备份失败，请检查备份任务状态"
+		}
+		c.recordLocal(a)
+		j.mu.Lock()
+		remaining := map[string]bool{}
+		for _, v := range j.state.Files {
+			remaining[v.Name] = true
+		}
+		j.mu.Unlock()
+		for _, v := range prior {
+			if v.Auto && !remaining[v.Name] {
+				entry := newLocal(session{User: actor}, "backup", "backup.delete", v.Name)
+				entry.Source = "auto"
+				entry.Group = key
+				entry.Note = "超过自动备份留存数量"
+				c.recordLocal(entry)
+			}
+		}
 	}
 	return err
 }

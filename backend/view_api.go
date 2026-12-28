@@ -182,7 +182,7 @@ func (b *Backend) viewsAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	p.Fingerprint = fingerprint
 	p.Token = model.Hash([]any{fingerprint, model.Hash(*old), model.DNSHash(next), p.Warnings, p.HighRisk, p.Ranges, p.Impact})
-	cmd := store.Command{ID: q.ID, Actor: q.Actor, Expected: old.Revision, Time: now, State: next, TrackRecordHistory: true, ViewAction: q.Action, RecordFingerprint: fingerprint}
+	cmd := store.Command{ID: q.ID, Actor: q.Actor, Expected: old.Revision, Time: now, State: next, TrackRecordHistory: true, HighRisk: p.HighRisk, Related: relatedEvent(q.Action, q.Event), ViewAction: q.Action, RecordFingerprint: fingerprint}
 	if op == "preview" {
 		if len(p.Changes) > 0 {
 			if e = b.Store.CheckCapacity(cmd); e != nil {

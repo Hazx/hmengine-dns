@@ -36,6 +36,9 @@ type nodeOperation struct {
 	Confirm bool            `json:"confirm"`
 }
 type nodeOutcome struct {
+	IP       string `json:"ip,omitempty"`
+	Count    int    `json:"count,omitempty"`
+	High     bool   `json:"high,omitempty"`
 	ID       string `json:"id"`
 	Name     string `json:"name"`
 	Actor    string `json:"actor"`
@@ -84,6 +87,9 @@ func (c *Controller) nodeLog(row nodeOutcome) error {
 		return err
 	}
 	_, err = c.journal.db.Exec("INSERT INTO node_log(id,node,at,data) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data", row.ID, row.Name, row.Time, data)
+	if err == nil && row.Result == "success" && row.High {
+		c.riskNotice(row.Name, row.ID)
+	}
 	return err
 }
 func (c *Controller) nodeOutcome(id string) (nodeOutcome, error) {
@@ -394,6 +400,9 @@ func (c *Controller) executeNode(ctx context.Context, q nodeOperation, s session
 	m.mu.Unlock()
 	defer func() { m.mu.Lock(); delete(m.running, plan.Name); m.mu.Unlock() }()
 	row := plan.nodeOutcome
+	row.IP = s.Remote
+	row.High = plan.Risk
+	row.Count = plan.Count
 	start := time.Now()
 	row.Time = start.UnixMilli()
 	row.Result = "running"
@@ -458,6 +467,7 @@ func (c *Controller) executeNode(ctx context.Context, q nodeOperation, s session
 		return finish("failed", reply.Error)
 	}
 	if plan.Action == "clear" {
+		row.Count = reply.Cleared
 		return finish("success", fmt.Sprintf("清理 %d 条", reply.Cleared))
 	}
 	if !reply.OK || st == nil {
@@ -487,6 +497,11 @@ func (c *Controller) nodeOperationAPI(w http.ResponseWriter, r *http.Request, s 
 	case "history":
 		var list []nodeOutcome
 		list, err = c.nodeLogs(q.Node, q.Page)
+		if s.Role != "admin" {
+			for j := range list {
+				list[j].IP = ""
+			}
+		}
 		out = map[string]any{"items": list[:min(len(list), 25)], "more": len(list) > 25}
 	case "cache":
 		n, ok := c.node(q.Node)
@@ -519,6 +534,10 @@ func (c *Controller) nodeOperationAPI(w http.ResponseWriter, r *http.Request, s 
 		}
 		platform.Error(w, 400, err)
 		return
+	}
+	if row, ok := out.(nodeOutcome); ok && s.Role != "admin" {
+		row.IP = ""
+		out = row
 	}
 	platform.JSON(w, 200, out)
 }

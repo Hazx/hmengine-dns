@@ -26,7 +26,7 @@
 - `POST /api/node-ops` 使用 `op` 选择操作。`history` 按 `node` 和 `page` 查询本控制器的操作日志，`cache` 使用 `node`、`filter`、`page` 和 `size` 查询网关缓存。两者需要读取权限。
 - `preview` 使用 `nodes` 和 `action`，动作包括 `refresh`、`pause`、`resume`、`maintenance`、`clear`。维护使用 `reason`、`until` 和 `auto`，清理使用 `filter`。返回各节点操作 `id`、`impact`、`risk` 和预计清理条数。预览绑定当前账号和本控制器，2 分钟内有效。
 - `execute` 逐个提交预览返回的操作 `id`。有风险的变更需要明确确认并提交 `confirm=true`。状态变动时重新预览。超时后用 `receipt` 和原操作 ID 核对结果。控制请求限管理员及运维用户。控制器从登录会话取得操作员。
-- 主备切换仅限管理员，沿用 `/api/node` 代理的 `/api/ha/preview` 和 `/api/ha/switch`。强制覆盖时使用 `X-HM-Confirm-Primary` 传入按 URL 路径片段编码的保留节点名称。操作历史按控制器实例独立保存，使用本地事件库的保留参数。
+- 主备切换仅限管理员，沿用 `/api/node` 代理的 `/api/ha/preview` 和 `/api/ha/switch`。强制覆盖时使用 `X-HM-Confirm-Primary` 传入按 URL 路径片段编码的保留节点名称。操作历史按控制器实例独立保存，使用 `audit_retention_days` 和 `audit_max_entries`。
 
 ## 访问策略
 
@@ -199,10 +199,25 @@
 - 域名按 IDNA 规范化，允许 SRV 标签。PTR 可填 IPv4 或 IPv6。根域使用 `.`。`rd` 请求递归，`edns` 启用扩展，`size` 为 512 至 4096 字节，`do` 需开启 EDNS，仅表示请求 DNSSEC 信息。
 - 返回 `time` 和 `rows`。按节点、名称、类型、来源或视图的顺序展开。每行含 `node`、`name`、`type`、`source`、`view`、`rcode`、`origin`、`steps`、`links`，以及适用的 `records`、`response`、`attempts`、`gateway` 和版本。`elapsed_ms` 为控制器诊断调用往返时间，批量推演按每节点整批计时。`duration_us` 为节点单项处理时间。`ttl` 是应答记录中最短 TTL，`negative_ttl` 是负应答 SOA 的有效 TTL。网关剩余 TTL 另见 `gateway.remaining`。
 - 节点失败保留其他结果。`reason` 说明原因，`skipped` 表示未执行，`legacy` 表示旧接口。旧版后端仅在明确选择真实查询时调用。离线推演和网关检查不回退至实际 DNS 查询。
-- 真实查询写入本控制器节点操作历史，仅记录操作者、时间、节点、查询类型、耗时及结果。当前标签页保留本次登录的最近 20 次诊断，超长结果刷新后仅保留条件。退出登录清除。完整报告包含原始信息，选择脱敏导出可省略报文和处理明细并替换名称及地址。
+- 真实查询写入本控制器节点操作历史，仅记录操作者、管理连接来源、时间、节点、查询类型、耗时及结果。当前标签页保留本次登录的最近 20 次诊断，超长结果刷新后仅保留条件。退出登录清除。完整报告包含原始信息，选择脱敏导出可省略报文和处理明细并替换名称及地址。
 
 
 `POST /api/diagnose` 的 `block_supported` 表示所选后端是否提供规则详情。支持时，`view` 为查询匹配的视图，`block` 为命中的规则名和规则视图，未命中时为 null。
+
+## 操作审计
+
+`POST /api/audit` 使用登录会话，时间范围为包含两端的 Unix 毫秒，界面使用北京时间。管理对象 `group` 来自 `/api/sync-status`。省略时仅查询本控制器记录。
+
+```json
+{"mode":"list","group":"管理对象标识","tab":"all","page":1,"size":25,"sort":"created_at","dir":"desc","filter":{"search":"app.example.com"}}
+```
+
+- `tab` 可选 `all`、`business`、`node`、`login`、`backup`。可指定 `node`，其中 `controller` 表示控制器。`filter` 支持 `from`、`to`、`search`、`actor`、`category`、`action`、`source`、`result`、`risk`、`ip`、影响数量 `min/max` 和业务版本 `low/high`。管理员可使用精确 IP 或 CIDR。
+- 返回 `rows`、`total`、`counts`（总量、业务、失败类、高风险）、`sources`、`warnings` 和 `snapshot`。列表按全部筛选结果排序。`copies` 表示已读取的后端副本。`pending`、`partial`、`conflict` 标明待转存、覆盖不完整和同一标识内容冲突。控制器按会话暂存查询摘要，3 分钟内翻页携带原 `snapshot` 和 `group`。改变条件或刷新时重新获取。超出缓存容量或已过期返回 409。单页上限 200 条，汇总超过 210000 项时应缩小时间范围。
+- `detail` 传入 `group`、`snapshot` 和行 `key`，可传 `page`、`size`、`kind`、`change` 和 `search`。`info` 返回存储状态，限管理员及运维用户。非管理员仅可查看本人的登录历史，隐藏管理连接来源。
+- `export` 传入 `group`、`snapshot`、`format`（`csv`、`html`、`json`）、`masked` 及可选的 `selected` 行键数组，空数组导出全部筛选结果。最多同时导出两份。完整 JSON 中 `complete` 表明是否完整输出，数据源覆盖情况另见 `unavailable`。
+- `restore` 附加 `group`、`snapshot`、`key` 和 `recovery`。预览传入 `mode=preview`、新操作 `id`、`expected`、`indices`、`before`，提交和回执核对分别使用 `apply`、`result`，附上 `at` 和 `token`。恢复时通过主节点复核原始事件、权限、配置版本及影响。导出和恢复仅限管理员。
+- `events.db` 中的 `admin_audit`、`node_log` 与 `login_audit` 分别保存本控制器管理操作、节点回执、登录和权限事件。登录失败按分钟合并。诊断仅记录操作摘要，不持久化完整查询。运行事件中的 `audit_risk` 属于信息提示，不参与故障告警。
 
 ## 事件历史
 

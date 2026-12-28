@@ -346,7 +346,7 @@ const recordEditor = (() => {
           expires_at:expiry(), disabled:copy ? !data.copy_enabled : !!draft.disabled};
       }
       function command(item) {
-        return {action:create?"create":"edit",record:item,...ptr(),...(expiredIDs.length ? {disable_expired:expiredIDs} : {})};
+        return {action:create?"create":"edit",record:item,...(copy&&initial.record?.id&&synchronization.nodes?.find(n=>n.name===current)?.status?.audit_schema?{copy_from:initial.record.id}:{}),...ptr(),...(expiredIDs.length ? {disable_expired:expiredIDs} : {})};
       }
       function localError(item) {
         if (!item.name) return "请填写域名。";

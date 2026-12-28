@@ -127,6 +127,9 @@ func (s *Store) prepareChange(old *model.State, c *Command, fingerprint string) 
 		c.State.DNSRevision++
 	}
 	action := "state.replace"
+	if c.RecordAction != "" {
+		action = "record." + c.RecordAction
+	}
 	if c.PolicyAction != "" {
 		action = "policy." + c.PolicyAction
 	}
@@ -145,10 +148,16 @@ func (s *Store) prepareChange(old *model.State, c *Command, fingerprint string) 
 	if c.CommonAction != "" {
 		action = "common." + c.CommonAction
 	}
+	if c.RecoveryKind != "" {
+		action = c.RecoveryKind + ".restore"
+	}
 	if c.Restore {
 		action = "backup.restore"
 	}
-	ev := Event{CommonTarget: c.CommonTarget, ID: c.ID, Actor: c.Actor, Time: c.Time, Revision: c.State.Revision, Action: action, Changes: model.Diff(*old, c.State), Result: "success"}
+	ev := Event{DNSRevision: &c.State.DNSRevision, Executor: c.Executor, Origin: c.Origin, Related: c.Related, CommonTarget: c.CommonTarget, ID: c.ID, Actor: c.Actor, Time: c.Time, Revision: c.State.Revision, Action: action, Changes: model.Diff(*old, c.State), Result: "success"}
+	if c.HighRisk {
+		ev.Risk = "high"
+	}
 	ev.AffectedRecords = model.CommonImpact(*old, c.State)
 	if c.BlockAction != "" {
 		ev.AffectedRecords = c.BlockImpact
