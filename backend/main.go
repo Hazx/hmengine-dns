@@ -64,6 +64,7 @@ type ClusterConfig struct {
 	Peers              []Peer        `yaml:"peers"`
 }
 type Config struct {
+	Storage          store.StorageConfig `yaml:"storage"`
 	Checks           serviceConfig       `yaml:"service_checks"`
 	Pool             resolver.PoolConfig `yaml:"upstream_pool"`
 	InternalPassword string              `yaml:"internal_password" json:"-"`
@@ -80,6 +81,8 @@ type Config struct {
 	MaxUpstream      int                 `yaml:"max_upstream_queries"`
 }
 type Backend struct {
+	storage                     storageRuntime
+	directoryLock               *os.File
 	ha                          haRuntime
 	services                    serviceMonitor
 	workspace                   workCatalog
@@ -139,14 +142,25 @@ func Open(c Config) (b *Backend, err error) {
 	if err = validateHA(&c); err != nil {
 		return nil, err
 	}
-	if err = checkDirectory(c); err != nil {
+	c.Storage = c.Storage.Defaults()
+	c.Storage.ProgramVersion = Version
+	if err = c.Storage.Validate(); err != nil {
 		return nil, err
 	}
-	s, err := store.Open(c.DataDir)
+	lock, err := prepareDirectory(&c)
 	if err != nil {
 		return nil, err
 	}
-	b = &Backend{Config: c, Store: s, Engine: resolver.New(), stop: make(chan struct{})}
+	defer func() {
+		if err != nil {
+			lock.Close()
+		}
+	}()
+	s, err := store.OpenWithConfig(c.DataDir, c.Storage)
+	if err != nil {
+		return nil, err
+	}
+	b = &Backend{directoryLock: lock, Config: c, Store: s, Engine: resolver.New(), stop: make(chan struct{})}
 	if b.ha.identity, err = bindStore(c, s); err != nil {
 		s.Close()
 		return nil, err
@@ -190,7 +204,12 @@ func Open(c Config) (b *Backend, err error) {
 			return nil, err
 		}
 	}
-	if err = b.persistBinding(); err != nil {
+	if err = b.persistBinding(); err == nil {
+		if bindErr := b.bindAudit(); bindErr != nil {
+			s.IsolateAudit(bindErr)
+		}
+	}
+	if err != nil {
 		b.Close()
 		return nil, err
 	}
@@ -204,6 +223,7 @@ func Open(c Config) (b *Backend, err error) {
 			go func() { _ = b.Raft.Shutdown().Error() }()
 		}
 	})
+	b.startStorage()
 	b.workers.Add(3)
 	go b.monitorServices()
 	go func() { defer b.workers.Done(); s.AuditLoop(b.stop, c.AuditRetention) }()
@@ -232,7 +252,7 @@ func Open(c Config) (b *Backend, err error) {
 }
 func (b *Backend) startRaft() error {
 	c := b.Config
-	db, e := store.OpenRaft(filepath.Join(c.DataDir, "raft.db"))
+	db, e := store.OpenRaftWithConfig(filepath.Join(c.DataDir, "raft.db"), c.Storage)
 	if e != nil {
 		return e
 	}
@@ -293,6 +313,10 @@ func (b *Backend) startRaft() error {
 }
 func (b *Backend) Close() {
 	b.closeOnce.Do(func() {
+		if b.directoryLock != nil {
+			defer b.directoryLock.Close()
+		}
+		b.stopStorage()
 		if b.pair != nil {
 			b.pair.cancel()
 		}
@@ -371,6 +395,7 @@ func (b *Backend) Handler() http.Handler {
 			fn(w, r)
 		})
 	}
+	b.storageRoutes(mux, wrap)
 	b.pairRoutes(mux, wrap)
 	b.clusterRoutes(mux, wrap)
 	mux.HandleFunc("POST /api/operations/receipt", wrap(b.operationReceipt))
@@ -415,6 +440,7 @@ func (b *Backend) Handler() http.Handler {
 		id, api := b.leader()
 		state := b.Store.State.Load()
 		out := map[string]any{"name": b.Config.Name, "version": Version, "cluster_id": b.Config.ClusterID, "master": id, "master_api": api, "paused": b.paused.Load(), "storage_healthy": b.Store.Healthy.Load(), "revision": state.Revision, "dns_version": b.Engine.Version()}
+		out["storage"] = b.storageSummary()
 		out["mode"] = b.Config.Cluster.Mode
 		_, policyVersion, _ := b.Engine.AccessPolicy()
 		out["diagnostic_schema"] = 1
@@ -450,7 +476,7 @@ func (b *Backend) Handler() http.Handler {
 		if e := b.Store.CleanupError.Load(); e != nil {
 			out["audit_cleanup_error"] = *e
 		}
-		if pending, e := b.Store.Pending(); e == nil {
+		if pending, e := b.Store.PendingLive(); e == nil {
 			out["audit_pending"] = pending
 		}
 		platform.JSON(w, 200, out)
@@ -712,6 +738,10 @@ func (b *Backend) commitCommand(ctx context.Context, c store.Command) (int, any)
 		result = b.Store.ApplyCommand(c)
 	}
 	if result.Error != "" {
+		if strings.HasPrefix(result.Error, "业务提交结果未知") {
+			v := uncertain(c.ID)
+			return v.status, v.data
+		}
 		return 409, result
 	}
 	if b.pair != nil {
@@ -719,6 +749,9 @@ func (b *Backend) commitCommand(ctx context.Context, c store.Command) (int, any)
 	}
 	b.publish()
 	b.wakePair()
+	if b.Engine.LoadError() != "" {
+		return 503, publicationError(c.ID, result.Revision)
+	}
 	return 200, result
 }
 func (b *Backend) control(w http.ResponseWriter, r *http.Request) {
@@ -740,7 +773,7 @@ func (b *Backend) control(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if previous != nil {
-		if previous.Actor != c.Actor || previous.Action != c.Action || previous.Fingerprint != "" && previous.Fingerprint != ev.Fingerprint {
+		if previous.Actor != c.Actor || previous.Action != c.Action || previous.Revision != 0 || previous.Fingerprint != ev.Fingerprint {
 			platform.Error(w, 409, errors.New("操作标识已被其他请求使用"))
 			return
 		}
@@ -875,6 +908,9 @@ func init() {
 func main() {
 	path := flag.String("config", "config.yaml", "节点配置文件")
 	versionOnly := flag.Bool("version", false, "显示程序版本并退出")
+	storageOp := flag.String("storage", "", "本机存储维护操作 backup、verify、restore")
+	input := flag.String("archive", "", "本机归档目录")
+	target := flag.String("target", "", "恢复到新目录")
 	flag.Parse()
 	if *versionOnly {
 		fmt.Printf("HMengine-DNS backend %s\n", Version)
@@ -883,13 +919,19 @@ func main() {
 	if infoCommand() {
 		return
 	}
-	c := Config{
+	c := Config{Storage: store.DefaultStorageConfig(),
 		DNSListen: "0.0.0.0:5353", QueryTimeout: 3 * time.Second,
 		HTTP:    platform.HTTPConfig{Listen: "0.0.0.0:8053", AllowedCIDRs: []string{"127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "::1/128", "fc00::/7"}},
 		Cluster: ClusterConfig{Listen: "0.0.0.0:8750"},
 	}
 	if e := platform.Load(*path, &c); e != nil {
 		log.Fatal(e)
+	}
+	if *storageOp != "" {
+		if e := offlineStorage(c, *storageOp, *input, *target); e != nil {
+			log.Fatal(e)
+		}
+		return
 	}
 	b, e := Open(c)
 	if e != nil {

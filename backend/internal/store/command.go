@@ -25,7 +25,7 @@ func (s *Store) RecordResult(id, actor, fingerprint string) (*Result, error) {
 	}
 	var stored string
 	var result Result
-	err := s.DB.QueryRow("SELECT hash,revision FROM operations WHERE id=?", id).Scan(&stored, &result.Revision)
+	err := s.ReadDB.QueryRow("SELECT hash,revision FROM operations WHERE id=?", id).Scan(&stored, &result.Revision)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -172,23 +172,39 @@ func (s *Store) prepareChange(old *model.State, c *Command, fingerprint string) 
 		}
 	}
 
-	backup := c.State
-	backup.BootstrapDNS = backup.EffectiveBootstrap()
-	payload, err := json.Marshal(model.Backup{Format: "hmengine-dns/1", State: backup, SHA256: model.Hash(backup)})
+	// 业务状态只序列化一次，复用原文计算摘要和恢复请求大小。旧版未配置引导 DNS 时，
+	// 仅补算导出时展开默认值所产生的差额，保留原有业务与复制摘要。
+	raw, err := json.Marshal(c.State)
 	if err != nil {
 		return ReplicaEntry{}, err
 	}
-	// 与备份恢复接口一致，为请求中的操作标识、操作员和预期版本留出空间。
-	if len(payload)+1 > (8<<20)-1024 {
-		return ReplicaEntry{}, fmt.Errorf("变更后完整备份为 %.3f MB，超出 8 MB 恢复请求容量（含封装）。请先清理无用数据、精简记录内容或减小导入量", float64(len(payload)+1)/(1<<20))
+	payloadSize := backupWireSize(c.State, len(raw))
+	if payloadSize > (8<<20)-1024 {
+		return ReplicaEntry{}, fmt.Errorf("变更后完整备份为 %.3f MB，超出 8 MB 恢复请求容量（含封装）。请先清理无用数据、精简记录内容或减小导入量", float64(payloadSize)/(1<<20))
 	}
 	event, err := json.Marshal(ev)
 	if err != nil {
 		return ReplicaEntry{}, err
 	}
 	entry := ReplicaEntry{State: c.State, Operation: Operation{RequestHash: c.RequestHash, ID: c.ID, Hash: fingerprint, Revision: c.State.Revision}, Event: event}
-	if s.Replication {
-		entry.Before, entry.After = model.Hash(*old), model.Hash(c.State)
-	}
+	entry.Before, entry.After = s.Digest(old), digest(raw)
 	return entry, nil
+}
+
+// 用相同的编码器测量固定封装及结尾换行，避免与备份字段标签脱节。
+var backupOverhead = func() int {
+	var empty model.State
+	encoded, _ := json.Marshal(empty)
+	wrapped, _ := json.Marshal(model.Backup{Format: "hmengine-dns/1", State: empty, SHA256: model.Hash(empty)})
+	return len(wrapped) + 1 - len(encoded)
+}()
+
+func backupWireSize(st model.State, rawSize int) int {
+	size := rawSize + backupOverhead
+	if st.BootstrapDNS == nil {
+		base, _ := json.Marshal(model.State{})
+		withBootstrap, _ := json.Marshal(model.State{BootstrapDNS: st.EffectiveBootstrap()})
+		size += len(withBootstrap) - len(base)
+	}
+	return size
 }

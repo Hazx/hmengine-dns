@@ -68,10 +68,6 @@ func TestAtomicMutationAuditAndRecovery(t *testing.T) {
 
 func TestRecordMetadataMigrationAndHistory(t *testing.T) {
 	dir := t.TempDir()
-	s, err := Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
 	legacy := model.Default()
 	legacy.Revision, legacy.DNSRevision = 2, 1
 	legacy.Records = []model.Record{
@@ -83,13 +79,9 @@ func TestRecordMetadataMigrationAndHistory(t *testing.T) {
 		{Name: "orphan.example.", Remark: "孤立备注", Tags: map[string]string{"管理员": "旧值"}},
 	}
 	legacy.TagTypes = []string{"管理员"}
-	raw, _ := json.Marshal(legacy)
-	if _, err = s.DB.Exec("UPDATE state SET data=? WHERE id=1", raw); err != nil {
-		s.Close()
-		t.Fatal(err)
-	}
-	s.Close()
-	s, err = Open(dir)
+	legacyStoreFiles(t, dir, legacy)
+	var raw []byte
+	s, err := Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,16 +174,10 @@ func TestSnapshotPreservesIdempotencyAndPending(t *testing.T) {
 }
 
 func TestAuditAdmissionCannotRejectCommittedReplication(t *testing.T) {
-	s, e := Open(t.TempDir())
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer s.Close()
+	s := raftStore(t, t.TempDir())
 	s.MaxPending = 1
 	c := Command{ID: "one", Actor: "admin", Time: 1, State: *s.State.Load()}
-	if result := s.ApplyCommand(c); result.Error != "" {
-		t.Fatal(result)
-	}
+	applyFrames(t, s, frames(t, s, c, 1, false), 1)
 	c.ID = "two"
 	c.Expected = 1
 	c.State = *s.State.Load()
@@ -199,7 +185,5 @@ func TestAuditAdmissionCannotRejectCommittedReplication(t *testing.T) {
 	if e != nil || admission == nil || admission.Error == "" {
 		t.Fatal("未限制新的管理写入", admission, e)
 	}
-	if result := s.ApplyCommand(c); result.Error != "" || result.Revision != 2 {
-		t.Fatal("本地审计转存进度改变了已提交 Raft 命令的应用结果", result)
-	}
+	applyFrames(t, s, frames(t, s, c, 2, false), 2)
 }

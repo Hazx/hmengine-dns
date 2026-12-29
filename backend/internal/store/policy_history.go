@@ -5,7 +5,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 
@@ -76,13 +75,9 @@ func (s *Store) PolicyHistory(ctx context.Context, id string, page int) ([]Polic
 	return out, e
 }
 func (s *Store) HistoricalPolicy(ctx context.Context, event, id string, before bool) (model.Policy, error) {
-	var raw []byte
-	err := s.DB.QueryRowContext(ctx, "SELECT data FROM outbox WHERE id=?", event).Scan(&raw)
-	if err == sql.ErrNoRows {
-		err = s.Audi.QueryRowContext(ctx, "SELECT data FROM events WHERE id=?", event).Scan(&raw)
-	}
+	raw, err := s.historicalEvent(ctx, event)
 	if err != nil {
-		return model.Policy{}, errors.New("找不到访问策略历史或记录已超过审计保留期限")
+		return model.Policy{}, err
 	}
 	v, e := decodePolicyVersion(raw, id)
 	z := v.After

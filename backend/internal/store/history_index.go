@@ -9,112 +9,206 @@ import (
 	"errors"
 	"net/url"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
-func ensureHistoryIndex(db *sql.DB, source string) error {
-	if source != "events" && source != "outbox" {
-		return errors.New("无效的审计来源")
-	}
-	for _, name := range []string{"record", "common", "block", "routing", "zone", "view", "policy"} {
-		if err := ensureEventIndex(db, source, name); err != nil {
-			return err
-		}
-	}
-	return nil
+var historyKinds = []string{"record", "common", "block", "routing", "zone", "view", "policy"}
+
+// 只展开一次 changes。通过视图将去重后的对象键分派到各分页索引，无需写入暂存表。
+// 空 common 键见证业务历史连续性，@deleted 用于回收站。
+func historyFeed(input string) string {
+	return `INSERT INTO history_feed(kind,event_id,record_id,time,revision)
+ WITH src AS MATERIALIZED (
+  SELECT id,CAST(data AS TEXT) AS body FROM (` + input + `) WHERE json_valid(CAST(data AS TEXT))
+ ), meta AS MATERIALIZED (
+  SELECT id,coalesce(json_extract(body,'$.time'),0) AS t,coalesce(json_extract(body,'$.revision'),0) AS rev,
+   CASE WHEN json_extract(body,'$.action')='common.merge' THEN json_extract(body,'$.common_target') END AS target FROM src
+ ), changes AS MATERIALIZED (
+  SELECT src.id AS event_id,json_extract(j.value,'$.kind') AS k,
+  json_extract(j.value,'$.before.id') AS b,json_extract(j.value,'$.after.id') AS a,
+  json_extract(j.value,'$.before.common_record_id') AS cb,json_extract(j.value,'$.after.common_record_id') AS ca,
+  coalesce(json_type(j.value,'$.after'),'null')='null' AS removed
+  FROM src CROSS JOIN json_each(src.body,'$.changes') AS j WHERE j.type='object'
+ ), keys AS (
+  SELECT CASE k WHEN 'record' THEN 'record' WHEN 'common_record' THEN 'common' WHEN 'block' THEN 'block'
+      WHEN 'view' THEN 'view' WHEN 'zone' THEN 'zone' WHEN 'policy' THEN 'policy' WHEN 'source_rule' THEN 'policy'
+      WHEN 'source_default' THEN 'policy' WHEN 'group' THEN 'routing' WHEN 'forward' THEN 'routing' END AS kind,event_id,
+      CASE side WHEN 0 THEN b ELSE a END AS obj FROM changes CROSS JOIN (SELECT 0 AS side UNION ALL SELECT 1)
+  UNION ALL SELECT 'common',event_id,cb FROM changes WHERE k='record'
+  UNION ALL SELECT 'common',event_id,ca FROM changes WHERE k='record'
+  UNION ALL SELECT 'routing',event_id,'bootstrap_dns' FROM changes WHERE k='bootstrap_dns'
+  UNION ALL SELECT 'common',id,target FROM meta
+  UNION ALL SELECT CASE WHEN k IN ('zone','view') THEN k ELSE 'policy' END,event_id,'@deleted'
+    FROM changes WHERE k IN ('zone','view','source_rule','source_default','policy') AND b IS NOT NULL AND removed
+ )
+ SELECT DISTINCT kind,event_id,obj,t,rev FROM keys JOIN meta ON meta.id=keys.event_id
+ WHERE kind IS NOT NULL AND coalesce(obj,'')<>''
+ UNION ALL SELECT 'common',id,'',t,rev FROM meta WHERE rev>0;`
 }
 
-// 两个库各自维护索引。表名和来源只取自上方固定枚举。已有的域名索引不再回填。
-// 每对事件和条目只写入一行，包括改名、合并、增加和解除关联等情况。
-func ensureEventIndex(db *sql.DB, source, name string) error {
-	tx, err := db.Begin()
+func ensureHistoryIndex(db *sql.DB, source string) error {
+	return rebuildHistory(context.Background(), db, source, false)
+}
+
+func rebuildHistory(ctx context.Context, db *sql.DB, source string, force bool) error {
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	table := name + "_events"
-	var exists bool
-	if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)", table).Scan(&exists); err != nil {
+	if err = buildHistory(ctx, tx, source, force); err != nil {
 		return err
 	}
-	if exists {
-		return tx.Commit()
-	}
-	if _, err = tx.Exec(`CREATE TABLE ` + table + `(
-        event_id TEXT NOT NULL REFERENCES ` + source + `(id) ON DELETE CASCADE,
-        record_id TEXT NOT NULL, time INTEGER NOT NULL, revision INTEGER NOT NULL,
-        PRIMARY KEY(event_id,record_id)
-    ) WITHOUT ROWID`); err != nil {
+	if err = tx.Commit(); err != nil {
 		return err
 	}
-	// 时间、版本和合并目标只提取一次，避免大批量变更的每一行都扫描整段 JSON。
-	indexRows := func(row string) string {
-		from, join := "", ""
-		if row == "src" {
-			from = " FROM " + source + " AS src"
-			join = " CROSS JOIN " + source + " AS src ON src.id=meta.event_id"
-		}
-		raw := "CAST(" + row + ".data AS TEXT)"
-		fields := `(SELECT 'record' AS kind,'$.before.id' AS path UNION ALL SELECT 'record','$.after.id')`
-		target, extra := "", ""
-		if name == "zone" {
-			fields = `(SELECT 'zone' AS kind,'$.before.id' AS path UNION ALL SELECT 'zone','$.after.id')`
-			extra = ` UNION SELECT meta.event_id,'@deleted',meta.time,meta.revision FROM meta` + join + ` CROSS JOIN json_each(` + raw + `,'$.changes') AS change
- WHERE json_extract(change.value,'$.kind')='zone' AND json_extract(change.value,'$.before.id') IS NOT NULL AND json_extract(change.value,'$.after') IS NULL`
-		}
-		if name == "view" {
-			fields = `(SELECT 'view' AS kind,'$.before.id' AS path UNION ALL SELECT 'view','$.after.id')`
-			extra = ` UNION SELECT meta.event_id,'@deleted',meta.time,meta.revision FROM meta` + join + ` CROSS JOIN json_each(` + raw + `,'$.changes') AS change
- WHERE json_extract(change.value,'$.kind')='view' AND json_extract(change.value,'$.before.id') IS NOT NULL AND json_extract(change.value,'$.after') IS NULL`
-		}
-		if name == "policy" {
-			fields = `(SELECT 'source_rule' AS kind,'$.before.id' AS path UNION ALL SELECT 'source_rule' AS kind,'$.after.id' AS path UNION ALL SELECT 'policy' AS kind,'$.before.id' AS path UNION ALL SELECT 'policy' AS kind,'$.after.id' AS path UNION ALL SELECT 'source_default' AS kind,'$.before.id' AS path UNION ALL SELECT 'source_default' AS kind,'$.after.id' AS path)`
-			extra = ` UNION SELECT meta.event_id,'@deleted',meta.time,meta.revision FROM meta` + join + ` CROSS JOIN json_each(` + raw + `,'$.changes') AS change
- WHERE json_extract(change.value,'$.kind') IN ('source_rule','policy','source_default') AND json_extract(change.value,'$.before.id') IS NOT NULL AND json_extract(change.value,'$.after') IS NULL`
-		}
-		if name == "routing" {
-			fields = `(SELECT 'group' AS kind,'$.before.id' AS path UNION ALL SELECT 'group','$.after.id'
- UNION ALL SELECT 'forward','$.before.id' UNION ALL SELECT 'forward','$.after.id'
- UNION ALL SELECT 'bootstrap_dns','$.kind')`
-		}
-		if name == "block" {
-			fields = `(SELECT 'block' AS kind,'$.before.id' AS path UNION ALL SELECT 'block','$.after.id')`
-		}
-		if name == "common" {
-			fields = `(SELECT 'common_record' AS kind,'$.before.id' AS path
-                     UNION ALL SELECT 'common_record','$.after.id'
-                     UNION ALL SELECT 'record','$.before.common_record_id'
-                     UNION ALL SELECT 'record','$.after.common_record_id')`
-			target = `,CASE WHEN json_extract(` + raw + `,'$.action')='common.merge'
-                        THEN json_extract(` + raw + `,'$.common_target') END AS target`
-			// 空 ID 是已保留业务版本的见证。按事件回查时检查版本连续性，再决定能否展示历史关联集。
-			extra = ` UNION SELECT event_id,target,time,revision FROM meta WHERE coalesce(target,'')<>''
-                    UNION SELECT event_id,'',time,revision FROM meta WHERE revision>0`
-		}
-		return `INSERT INTO ` + table + `(event_id,record_id,time,revision)
-            WITH meta AS MATERIALIZED (
-                SELECT ` + row + `.id AS event_id,coalesce(json_extract(` + raw + `,'$.time'),0) AS time,
-                       coalesce(json_extract(` + raw + `,'$.revision'),0) AS revision` + target + from + `
-            )
-            SELECT DISTINCT meta.event_id,json_extract(change.value,side.path),meta.time,meta.revision
-            FROM meta` + join + ` CROSS JOIN json_each(` + raw + `,'$.changes') AS change
-            CROSS JOIN ` + fields + ` AS side
-            WHERE json_extract(change.value,'$.kind')=side.kind
-            AND coalesce(json_extract(change.value,side.path),'')<>''` + extra
-	}
-	for _, stmt := range []string{
-		indexRows("src"),
-		`CREATE INDEX ` + table + `_page ON ` + table + `(record_id,time DESC,revision DESC,event_id DESC)`,
-		`CREATE TRIGGER ` + name + `_event_insert AFTER INSERT ON ` + source + ` BEGIN ` + indexRows("NEW") + `; END`,
-		`CREATE TRIGGER ` + name + `_event_update AFTER UPDATE OF data ON ` + source + ` BEGIN
-            DELETE FROM ` + table + ` WHERE event_id=OLD.id; ` + indexRows("NEW") + `; END`,
-	} {
-		if _, err = tx.Exec(stmt); err != nil {
+	for {
+		done, err := repairHistoryBatch(ctx, db, source)
+		if err != nil || done {
 			return err
 		}
 	}
-	return tx.Commit()
+}
+
+func buildHistory(ctx context.Context, tx *sql.Tx, source string, force bool) error {
+	if source != "outbox" && source != "events" {
+		return errors.New("无效的审计来源")
+	}
+	var expected []string
+	for _, k := range historyKinds {
+		expected = append(expected, k+"_events", k+"_events_page", k+"_event_insert", k+"_event_update")
+	}
+	run := func(sql string) error { _, e := tx.ExecContext(ctx, sql); return e }
+	if err := run("CREATE TABLE IF NOT EXISTS history_repair(id INTEGER PRIMARY KEY, cursor TEXT NOT NULL)"); err != nil {
+		return err
+	}
+	var n, v2, old int
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE name IN ('"+strings.Join(expected, "','")+"')").Scan(&n); err != nil {
+		return err
+	}
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE name IN ('history_feed','history_v2_insert','history_v2_update')").Scan(&v2); err != nil {
+		return err
+	}
+	if n == len(expected) && v2 == 3 && !force {
+		return nil
+	}
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE type='trigger' AND tbl_name=? AND name IN ('"+strings.Join(expected, "','")+"')", source).Scan(&old); err != nil {
+		return err
+	}
+	// 旧七组索引语义不变，完整时仅切换触发器，避免重扫历史原文。
+	legacy := n == len(expected) && v2 == 0 && old == 2*len(historyKinds)
+	if err := run(`DROP TRIGGER IF EXISTS history_v2_insert; DROP TRIGGER IF EXISTS history_v2_update;
+ DROP VIEW IF EXISTS history_feed;
+ CREATE VIEW history_feed(kind,event_id,record_id,time,revision) AS SELECT NULL,NULL,NULL,NULL,NULL WHERE 0;`); err != nil {
+		return err
+	}
+	for _, k := range historyKinds {
+		table := k + "_events"
+		if err := run(`DROP TRIGGER IF EXISTS ` + k + `_event_insert; DROP TRIGGER IF EXISTS ` + k + `_event_update;
+    CREATE TABLE IF NOT EXISTS ` + table + `(
+    event_id TEXT NOT NULL REFERENCES ` + source + `(id) ON DELETE CASCADE,
+    record_id TEXT NOT NULL,time INTEGER NOT NULL,revision INTEGER NOT NULL,
+    PRIMARY KEY(event_id,record_id)) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS ` + table + `_page ON ` + table + `(record_id,time DESC,revision DESC,event_id DESC);
+    CREATE TRIGGER ` + k + `_event_insert INSTEAD OF INSERT ON history_feed WHEN NEW.kind='` + k + `' BEGIN
+      INSERT INTO ` + table + ` VALUES(NEW.event_id,NEW.record_id,NEW.time,NEW.revision); END;
+    CREATE TRIGGER ` + k + `_event_update BEFORE UPDATE OF data ON ` + source + ` BEGIN
+      DELETE FROM ` + table + ` WHERE event_id=OLD.id; END;`); err != nil {
+			return err
+		}
+	}
+	body := historyFeed("SELECT NEW.id AS id,NEW.data AS data")
+	if err := run("CREATE TRIGGER history_v2_insert AFTER INSERT ON " + source + " BEGIN " + body + " END;" +
+		"CREATE TRIGGER history_v2_update AFTER UPDATE OF data ON " + source + " BEGIN " + body + " END;"); err != nil {
+		return err
+	}
+	if legacy && !force {
+		return nil
+	}
+	return run("INSERT OR REPLACE INTO history_repair VALUES(1,'')")
+}
+
+// 原文、抽取和游标推进使用同一个短事务。修复中断会在下次打开时从已提交位置续接；
+// 新增和变更仍由触发器维护，分页读取不会看到单批替换的中间状态。
+func repairHistoryBatch(ctx context.Context, db *sql.DB, source string) (bool, error) {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	cursor := ""
+	err = tx.QueryRowContext(ctx, "SELECT cursor FROM history_repair WHERE id=1").Scan(&cursor)
+	if err == sql.ErrNoRows {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT id,length(data) FROM "+source+" WHERE id>? ORDER BY id LIMIT 128", cursor)
+	if err != nil {
+		return false, err
+	}
+	last := cursor
+	total := 0
+	for rows.Next() {
+		var size int
+		if err = rows.Scan(&last, &size); err != nil {
+			rows.Close()
+			return false, err
+		}
+		total += size
+		if total >= 4<<20 {
+			break
+		}
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return false, err
+	}
+	if last == cursor {
+		if _, err = tx.ExecContext(ctx, "DELETE FROM history_repair WHERE id=1"); err != nil {
+			return false, err
+		}
+		return true, tx.Commit()
+	}
+	for _, k := range historyKinds {
+		if _, err = tx.ExecContext(ctx, "DELETE FROM "+k+"_events WHERE event_id>? AND event_id<=?", cursor, last); err != nil {
+			return false, err
+		}
+	}
+	stmt := historyFeed("SELECT id,data FROM " + source + " WHERE id>? AND id<=?")
+	if _, err = tx.ExecContext(ctx, stmt, cursor, last); err != nil {
+		return false, err
+	}
+	if _, err = tx.ExecContext(ctx, "UPDATE history_repair SET cursor=? WHERE id=1", last); err != nil {
+		return false, err
+	}
+	return false, tx.Commit()
+}
+
+func (s *Store) RebuildAuditIndexes(ctx context.Context, kind string) error {
+	if !s.rebuilding.CompareAndSwap(false, true) {
+		return errors.New("索引正在重建")
+	}
+	defer s.rebuilding.Store(false)
+	switch kind {
+	case "business":
+		if err := rebuildHistory(ctx, s.DB, "outbox", true); err != nil {
+			return err
+		}
+		return s.repairQueue(ctx)
+	case "audit":
+		if err := rebuildHistory(ctx, s.Audi, "events", true); err != nil {
+			return err
+		}
+		return s.refreshCatalog(ctx, true)
+	default:
+		return errors.New("未知的索引来源")
+	}
 }
 
 // 分页仅合并索引列，最后读取本页及下一页的首项。转存期间同一操作只取待转存副本。
@@ -134,15 +228,20 @@ LEFT JOIN audit.events a ON a.id=page.event_id
 ORDER BY page.time DESC,page.revision DESC,page.event_id DESC`
 
 type historyView struct {
-	db *sql.DB
-	tx *sql.Tx
+	db   *sql.DB
+	tx   *sql.Tx
+	stop func()
 }
 
 func (v *historyView) close() {
 	_ = v.tx.Rollback()
 	_ = v.db.Close()
+	v.stop()
 }
 func (s *Store) openHistory(ctx context.Context) (*historyView, error) {
+	if s.AuditUnavailable() {
+		return nil, s.AuditOpenError()
+	}
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
 		return nil, err
@@ -153,7 +252,7 @@ func (s *Store) openHistory(ctx context.Context) (*historyView, error) {
 		}
 	}()
 	db.SetMaxOpenConns(1)
-	if _, err = db.ExecContext(ctx, "PRAGMA busy_timeout=5000"); err != nil {
+	if _, err = db.ExecContext(ctx, "PRAGMA busy_timeout="+strconv.FormatInt(s.Storage.BusyTimeout.Milliseconds(), 10)); err != nil {
 		return nil, err
 	}
 	readOnly := func(file string) string {
@@ -187,9 +286,24 @@ func (s *Store) openHistory(ctx context.Context) (*historyView, error) {
 	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM audit.events)").Scan(&found); err != nil {
 		return nil, err
 	}
-	return &historyView{db, tx}, nil
+	started := time.Now()
+	slow := sync.OnceFunc(func() { s.slowHistory.Add(1) })
+	timer := time.AfterFunc(time.Second, slow)
+	return &historyView{db, tx, func() {
+		timer.Stop()
+		if time.Since(started) >= time.Second {
+			slow()
+		}
+	}}, nil
 }
 func (s *Store) withHistory(ctx context.Context, fn func(*sql.Tx) error) error {
+	// 管理历史查询单独限流，不占用高可用快照的读取名额。
+	select {
+	case s.historyReaders <- struct{}{}:
+		defer func() { <-s.historyReaders }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	v, err := s.openHistory(ctx)
 	if err != nil {
 		return err

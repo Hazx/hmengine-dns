@@ -159,7 +159,11 @@ func (b *Backend) preparePairTask(task pairTask) error {
 	}
 	ev := store.Event{ID: task.ID, Actor: task.Actor, Time: time.Now().Unix(), Action: "pair.switch." + model.Hash(task), Result: "requested", Changes: []model.Change{}}
 	if err = b.Store.LocalEvent(ev); err != nil {
-		return err
+		// 冻结写入后可能在登记交接与持久化 prepared 之间退出。仅续接同一任务的未决登记。
+		previous, e := b.Store.GetEvent(task.ID)
+		if e != nil || previous == nil || previous.Revision != 0 || previous.Actor != ev.Actor || previous.Action != ev.Action || previous.Result != "requested" {
+			return err
+		}
 	}
 	b.writeMu.Lock()
 	defer b.writeMu.Unlock()

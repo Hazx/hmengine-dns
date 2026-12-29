@@ -15,20 +15,13 @@ import (
 
 func TestCommonAtomicChangesAndRestore(t *testing.T) {
 	dir := t.TempDir()
-	s, err := Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	initial := *s.State.Load()
+	initial := model.Default()
 	raw, _ := json.Marshal(initial)
 	if bytes.Contains(raw, []byte("common_record")) {
 		t.Fatal("empty list changed existing state")
 	}
-	if _, err = s.DB.Exec("DROP TABLE common_records"); err != nil {
-		t.Fatal(err)
-	}
-	s.Close()
-	s, err = Open(dir)
+	legacyStoreFiles(t, dir, initial)
+	s, err := Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,10 +99,13 @@ func TestCommonAtomicChangesAndRestore(t *testing.T) {
 		t.Fatal(st)
 	}
 	var stored []byte
-	if err = s.DB.QueryRow("SELECT data FROM state WHERE id=1").Scan(&stored); err != nil || bytes.Contains(stored, []byte("common_records")) || !bytes.Contains(stored, []byte("common_record_id")) {
+	if err = s.DB.QueryRow("SELECT data FROM state WHERE id=1").Scan(&stored); err != nil || bytes.Contains(stored, []byte("common_records")) || bytes.Contains(stored, []byte("common_record_id")) {
 		t.Fatal(err, string(stored))
 	}
 	var count int
+	if err = s.DB.QueryRow("SELECT count(*) FROM dns_records WHERE json_extract(CAST(data AS TEXT),'$.common_record_id') IS NOT NULL").Scan(&count); err != nil || count != 3 {
+		t.Fatal("常用记录关联未分表保存", err, count)
+	}
 	if err = s.DB.QueryRow("SELECT count(*) FROM common_records").Scan(&count); err != nil || count != 2 {
 		t.Fatal(err, count)
 	}

@@ -310,3 +310,10 @@ func readRaftLog(index uint64, raw []byte, l *raft.Log) error {
 	*l = record
 	return nil
 }
+
+func (d *RaftDB) LastWriteMS() int64 {
+	if w := d.writes.Load(); w != nil {
+		return w.LastDurationMS
+	}
+	return 0
+}

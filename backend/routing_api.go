@@ -168,7 +168,7 @@ func (b *Backend) routingManual(w http.ResponseWriter, r *http.Request, op strin
 	b.routingNext = time.Now().Add(300 * time.Millisecond)
 	b.routingMu.Unlock()
 	defer func() { b.routingMu.Lock(); b.routingBusy--; b.routingMu.Unlock() }()
-	event := store.Event{ID: "manual-" + model.Hash([]string{q.Actor, q.ID}), Actor: q.Actor, Action: "routing." + op, Time: time.Now().Unix(), Result: "requested"}
+	event := store.Event{ID: "manual-" + model.Hash([]string{q.Actor, q.ID}), Actor: q.Actor, Action: "routing." + op, Fingerprint: model.Hash(q), Time: time.Now().Unix(), Result: "requested"}
 	if prev, e := b.Store.GetEvent(event.ID); e != nil || prev != nil {
 		platform.Error(w, 409, errors.New("操作标识已使用或审计存储不可用"))
 		return

@@ -123,6 +123,15 @@ func writeSnapshot(tx *sql.Tx, w io.Writer, st *model.State, pos AppliedState) e
 	if _, err = w.Write(body); err != nil {
 		return err
 	}
+	if err = writeHistory(tx, w, h); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(w, `,"checksum":"%x"}`, h.Sum(nil))
+	return err
+}
+
+func writeHistory(tx *sql.Tx, w io.Writer, h hash.Hash) error {
+	var err error
 	if err = emitSeries(tx, w, h, "operations", `SELECT o.id,o.hash,o.revision,coalesce(a.actor,''),coalesce(a.request_hash,'') FROM pending.operations o LEFT JOIN pending.operation_actor a ON a.id=o.id ORDER BY o.revision,o.id`); err != nil {
 		return err
 	}
@@ -135,8 +144,7 @@ func writeSnapshot(tx *sql.Tx, w io.Writer, st *model.State, pos AppliedState) e
  UNION ALL SELECT remote_data FROM preferred`); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(w, `,"checksum":"%x"}`, h.Sum(nil))
-	return err
+	return nil
 }
 func (s *Store) Snapshot() (raft.FSMSnapshot, error) {
 	start := time.Now()
@@ -419,7 +427,7 @@ func (s *Store) Restore(r io.ReadCloser) (restoreErr error) {
 	if err = persistState(tx, d.state, old); err != nil {
 		return err
 	}
-	digest, err := historyDigest(tx, d.state.Revision)
+	digest, err := resetReceiptSeal(tx, d.state.Revision)
 	if err != nil {
 		return err
 	}
@@ -448,25 +456,6 @@ func (s *Store) Restore(r io.ReadCloser) (restoreErr error) {
 	s.restoreAt.Store(time.Now().Unix())
 	return nil
 }
-func historyDigest(tx *sql.Tx, revision uint64) (string, error) {
-	rows, err := tx.Query("SELECT id,hash,revision FROM operations ORDER BY revision,id")
-	if err != nil {
-		return "", err
-	}
-	defer rows.Close()
-	h := ""
-	for rows.Next() {
-		var op Operation
-		if err = rows.Scan(&op.ID, &op.Hash, &op.Revision); err != nil {
-			return "", err
-		}
-		if op.ID == "" || len(op.Hash) != 64 || op.Revision == 0 || op.Revision > revision {
-			return "", errors.New("回执与业务快照版本不符")
-		}
-		h = nextReceipt(h, op)
-	}
-	return h, rows.Err()
-}
 func (s *Store) mergeHistory(tx *sql.Tx, raw []byte, force bool) error {
 	var ev struct {
 		ID, Actor string
@@ -491,7 +480,7 @@ func (s *Store) mergeHistory(tx *sql.Tx, raw []byte, force bool) error {
 		err = tx.QueryRow("SELECT data FROM outbox WHERE id=?", ev.ID).Scan(&known)
 	}
 	if err == sql.ErrNoRows {
-		return mergePending(tx, ev.ID, raw)
+		return s.MergeBackfill(tx, ev.ID, raw)
 	}
 	if err != nil {
 		return err
@@ -556,4 +545,31 @@ func (s *Store) RecoveryConflicts(limit int) ([]RecoveryConflict, error) {
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+// WriteReplica 固定两库读视图，直接生成原三字段主备传输格式。
+func (s *Store) WriteReplica(ctx context.Context, w io.Writer, expected string) error {
+	s.mu.Lock()
+	current := s.State.Load()
+	if s.raftMode || !s.Healthy.Load() || expected != "" && expected != s.Digest(current) {
+		s.mu.Unlock()
+		return errors.New("主备快照状态已变化")
+	}
+	v, err := s.openHistory(ctx)
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	defer v.close()
+	if _, err = io.WriteString(w, `{"state":`); err != nil {
+		return err
+	}
+	if err = json.NewEncoder(w).Encode(current); err != nil {
+		return err
+	}
+	if err = writeHistory(v.tx, w, sha256.New()); err != nil {
+		return err
+	}
+	_, err = io.WriteString(w, "}")
+	return err
 }

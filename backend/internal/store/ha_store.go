@@ -4,6 +4,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -28,6 +29,7 @@ type haState struct {
 	notifications chan struct{}
 	applied       atomic.Pointer[AppliedState]
 	receipts      atomic.Pointer[string]
+	lastWriteMS   atomic.Int64
 	replaying     atomic.Bool
 	raftMode      bool
 	parts         *raftAssembly
@@ -57,43 +59,6 @@ func nextReceipt(prev string, op Operation) string {
 		Previous string
 		Op       Operation
 	}{prev, op})
-}
-func (s *Store) loadHA(st *model.State) error {
-	var data []byte
-	err := s.DB.QueryRow("SELECT data FROM applied_state WHERE id=1").Scan(&data)
-	if err == nil {
-		var v AppliedState
-		if err = json.Unmarshal(data, &v); err != nil {
-			return err
-		}
-		if v.Digest == "" || v.Revision != st.Revision || v.Digest != model.Hash(*st) {
-			return errors.New("Raft 已应用位置与业务数据不匹配")
-		}
-		s.applied.Store(&v)
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	rows, err := s.DB.Query("SELECT id,hash,revision FROM operations ORDER BY revision,id")
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	digest := ""
-	for rows.Next() {
-		var op Operation
-		if err = rows.Scan(&op.ID, &op.Hash, &op.Revision); err != nil {
-			return err
-		}
-		digest = nextReceipt(digest, op)
-	}
-	if err = rows.Err(); err != nil {
-		return err
-	}
-	if known := s.Applied().ReceiptHash; known != "" && known != digest {
-		return errors.New("本地 Raft 操作回执与持久化记录不匹配")
-	}
-	s.receipts.Store(&digest)
-	return nil
 }
 func (s *Store) BeginRaft() error {
 	s.mu.Lock()
@@ -130,42 +95,13 @@ func (s *Store) OperationReceipt(id, actor string) (uint64, bool, error) {
 	if id == "" || actor == "" || len(id) > 128 {
 		return 0, false, errors.New("需要操作标识和操作者")
 	}
-	var rev uint64
-	var who string
-	var raw []byte
-	err := s.DB.QueryRow(`SELECT o.revision, coalesce(a.actor,''), b.data FROM operations o LEFT JOIN operation_actor a ON o.id=a.id LEFT JOIN outbox b ON o.id=b.id WHERE o.id=?`, id).Scan(&rev, &who, &raw)
-	if err == sql.ErrNoRows {
-		return 0, false, nil
-	}
-	if err != nil {
-		return 0, false, err
-	}
-	if who == "" {
-		if len(raw) == 0 {
-			err = s.Audi.QueryRow("SELECT data FROM events WHERE id=?", id).Scan(&raw)
-			if err == sql.ErrNoRows {
-				return 0, false, nil
-			}
-			if err != nil {
-				return 0, false, err
-			}
-		}
-		var ev Event
-		if err = json.Unmarshal(raw, &ev); err != nil {
-			return 0, false, err
-		}
-		if ev.ID != id || ev.Revision != rev || ev.Result != "success" {
-			return 0, false, nil
-		}
-		who = ev.Actor
-	}
-	if who != actor {
-		return 0, false, errors.New("操作回执与操作者不匹配")
-	}
-	return rev, true, nil
+	return s.CheckReceipt(context.Background(), id, actor, "")
 }
 
-func (s *Store) persistChange(old *model.State, entry ReplicaEntry, actor string, guard func() error, a *AppliedState) error {
+func (s *Store) LastWriteMS() int64 { return s.lastWriteMS.Load() }
+func (s *Store) persistChange(old *model.State, entry ReplicaEntry, actor string, guard func() error, a *AppliedState) (persistErr error) {
+	start := time.Now()
+	defer func() { s.lastWriteMS.Store(time.Since(start).Milliseconds()) }()
 	if s.raftMode && a == nil {
 		return fmt.Errorf("%w，Raft 业务写入须经过日志提交", errCommitGuard)
 	}
@@ -177,16 +113,43 @@ func (s *Store) persistChange(old *model.State, entry ReplicaEntry, actor string
 			return err
 		}
 	}
+	// 双节点复制可直接调用此函数。只将明确的存储故障计入节点状态，
+	// 资格变化、冲突、重试和传输限制不应中断已有解析。
+	if s.Replication && a == nil {
+		defer func() {
+			switch ClassifyStorageError(persistErr) {
+			case "full", "readonly", "io", "corrupt", "notadb", "cantopen", "mismatch", "commit_unknown":
+				s.storageFailure(persistErr, false)
+			}
+		}()
+	}
 	digest := nextReceipt(s.ReceiptDigest(), entry.Operation)
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if err = persistState(tx, entry.State, old); err != nil {
+	before, after := s.Digest(old), entry.After
+	if after == "" {
+		after = model.Hash(entry.State)
+	}
+	if entry.Before != "" && entry.Before != before {
+		return ErrStorageMismatch
+	}
+	if err = persistVersion(tx, entry.State, old, before, after); err != nil {
 		return err
 	}
+	seal, sealErr := readReceiptSeal(tx, old.Revision)
+	if sealErr != nil {
+		return sealErr
+	}
+	if seal != s.ReceiptDigest() {
+		return ErrStorageMismatch
+	}
 	if err = saveOperation(tx, entry.Operation, actor); err != nil {
+		return err
+	}
+	if err = appendReceiptSeal(tx, entry.Operation, actor); err != nil {
 		return err
 	}
 	if err = mergePending(tx, entry.Operation.ID, entry.Event); err != nil {
@@ -202,7 +165,7 @@ func (s *Store) persistChange(old *model.State, entry ReplicaEntry, actor string
 	}
 	if a != nil {
 		a.Revision = entry.State.Revision
-		a.Digest = model.Hash(entry.State)
+		a.Digest = after
 		a.ReceiptHash = digest
 		if err = putApplied(tx, *a); err != nil {
 			return err
@@ -214,14 +177,14 @@ func (s *Store) persistChange(old *model.State, entry ReplicaEntry, actor string
 		}
 	}
 	if err = tx.Commit(); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrCommitUnknown, err)
 	}
 	if a != nil {
 		s.applied.Store(a)
 		s.replaying.Store(false)
 	}
 	s.receipts.Store(&digest)
-	s.publishState(&entry.State)
+	s.publishDigest(&entry.State, after)
 	return nil
 }
 func mergePending(tx *sql.Tx, id string, raw []byte) error {

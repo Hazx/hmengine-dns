@@ -13,24 +13,17 @@ import (
 
 func TestBlockHistoryStorageAndRestore(t *testing.T) {
 	dir := t.TempDir()
-	s, err := Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	before := *s.State.Load()
+	before := model.Default()
 	raw, _ := json.Marshal(before)
 	if bytes.Contains(raw, []byte("blocks")) {
 		t.Fatal("empty rules changed legacy checksum")
 	}
 	old := model.Backup{State: before, SHA256: model.Hash(before), Format: "hmengine-dns/1"}
-	if err = old.Validate(); err != nil {
+	if err := old.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.DB.Exec("DROP TABLE domain_blocks"); err != nil {
-		t.Fatal(err)
-	}
-	s.Close()
-	s, err = Open(dir)
+	legacyStoreFiles(t, dir, before)
+	s, err := Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

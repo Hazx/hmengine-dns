@@ -470,3 +470,18 @@ UDP、TCP 上游使用 IP 和端口。DoT 支持域名或 IP，须指定端口�
 `/api/cluster/receipt` 使用原 `id`、`actor` 在原发起节点核对。结果含 `found`、`result`、`message`。结果为 `partial` 时先检查已生效的成员列表并重新预览剩余步骤。没有确切回执不能仅凭后来达成相同的目标判定本次成功。
 
 业务提交超时、失主或连接中断时，向当前可写主节点 `/api/operations/receipt` 提交 `id`、`actor`、`request_hash`。摘要为后端 API 路径（不含查询串）、一个换行符及实际提交的请求体字节依次拼接后的 SHA-256 小写十六进制值。须核对 `found`、`matched`、`revision`。缺少请求摘要的旧回执只供人工核对。未查到不能推断失败。
+
+## 节点存储
+
+接口均需内部签名，只访问指定节点。`GET /api/status` 中的 `storage.schema=1` 标明支持，摘要包含 SQLite 版本、采样时间及按库区分的告警。时间为 Unix 秒，容量以字节传输。`audit_pending` 表示实时队列，回填另计。
+
+| 路径 | 说明 |
+|---|---|
+| `GET /api/storage` | 返回 `databases`、`disk`、`queue`、`receipts`、`inspections`、`migrations`、`backups` 及告警。读取已采样结果 |
+| `POST /api/storage/preview` | 提交 `id`、`actor`、`action`、`database`。重试还需 `event_id`。返回摘要、提醒及有效 120 秒的单次 `token` |
+| `POST /api/storage/execute` | 原请求加预览令牌。核对节点、操作者、参数和业务状态。每个节点同时只执行一项维护 |
+| `POST /api/storage/receipt` | 提交同一 `id`、`actor`，核对该节点的执行结果。返回 `id`、`result`、`message` |
+
+`inspect`、`deep` 和 `reclaim` 针对 `business`、`audit` 或启用的 `raft`。`reindex` 支持业务和审计两库。`retry` 指定审计库的隔离事件。`archive` 用于业务库的主备冲突归档。`backup` 支持 `business`、`audit` 或 `all`。文件保存在目标后端，恢复只能通过[本机命令](STORAGE.md)执行。
+
+长任务返回 HTTP 202 和 `running`。结果为 `unknown` 时保留原操作 ID 并核对节点状态。成功和失败分别为 `success`、`failed`。过期预览、节点变化或操作标识冲突返回 409。业务提交成功但解析发布失败时，写入响应会明确标记 `committed=true` 和 `result=partial`，应先核对回执，避免重复提交。

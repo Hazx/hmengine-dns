@@ -5,7 +5,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 
@@ -76,13 +75,9 @@ func (s *Store) ZoneHistory(ctx context.Context, id string, page int) ([]ZoneVer
 	return out, e
 }
 func (s *Store) HistoricalZone(ctx context.Context, event, id string, before bool) (model.Zone, error) {
-	var raw []byte
-	err := s.DB.QueryRowContext(ctx, "SELECT data FROM outbox WHERE id=?", event).Scan(&raw)
-	if err == sql.ErrNoRows {
-		err = s.Audi.QueryRowContext(ctx, "SELECT data FROM events WHERE id=?", event).Scan(&raw)
-	}
+	raw, err := s.historicalEvent(ctx, event)
 	if err != nil {
-		return model.Zone{}, errors.New("找不到区域历史或记录已超过审计保留期限")
+		return model.Zone{}, err
 	}
 	v, e := decodeZoneVersion(raw, id)
 	z := v.After

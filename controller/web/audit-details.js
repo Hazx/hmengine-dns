@@ -98,13 +98,17 @@ const auditDetails=(()=>{
           if(originalRevision!=null&&detail.revision!==originalRevision){selected.clear();notice("当前业务版本已变化，请重新核对恢复项。");}
           originalRevision=detail.revision;
           area.replaceChildren();
+          if(detail.note){
+            if(!items.some(x=>x.can_before||x.can_after))selected.clear();
+            area.append(el("p",detail.note,"help"));
+          }
           if(i===3){
             const pre=el("pre",JSON.stringify({event:row,detail},null,2));
             const actions=el("div",undefined,"au-tools");
             actions.append(button("复制本页",()=>copyNodeField(pre)));
             if(editable())actions.append(button("下载完整 JSON",()=>{d.close();api.exportOne();}));
             area.append(actions,pre);
-          }else if(!items.length)area.append(el("div",detail.note||"没有符合条件的字段变更","empty"));
+          }else if(!items.length&&!detail.note)area.append(el("div","没有符合条件的字段变更","empty"));
           else for(const x of items){
             const item=el("details",undefined,"au-change"),heading=el("summary");
             const check=el("input",undefined,"record-selection");check.type="checkbox";check.checked=selected.has(x.index);

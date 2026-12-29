@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -23,25 +24,53 @@ import (
 )
 
 type eventJournal struct {
-	db          *sql.DB
-	writer      sync.Mutex
-	pending     []map[string]any // 由 metricsMu 保护，关联同一轮的转发事件后发布
-	collecting  bool
-	lastCleanup time.Time
+	sqliteVersion string
+	db            *sql.DB
+	writer        sync.Mutex
+	pending       []map[string]any // 由 metricsMu 保护，关联同一轮的转发事件后发布
+	collecting    bool
+	lastCleanup   time.Time
+}
+
+// 驱动对每个物理连接执行 _pragma，断线重建后仍采用相同设置。
+// 读取历史走独立的只读句柄，避免长查询占用事件写入连接。
+func journalConnection(file string, readOnly bool) (*sql.DB, error) {
+	path, err := filepath.Abs(file)
+	if err != nil {
+		return nil, err
+	}
+	u := url.URL{Path: filepath.ToSlash(path)}
+	params := url.Values{"_pragma": {"busy_timeout(3000)", "foreign_keys(ON)", "synchronous(FULL)"}}
+	if readOnly {
+		params.Set("mode", "ro")
+		params.Add("_pragma", "query_only(ON)")
+	} else {
+		params.Add("_pragma", "journal_mode(WAL)")
+	}
+	db, err := sql.Open("sqlite", "file:"+u.EscapedPath()+"?"+params.Encode())
+	if err == nil {
+		db.SetMaxOpenConns(1)
+	}
+	return db, err
 }
 
 func (c *Controller) openJournal(file string) error {
 	if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
 		return err
 	}
-	db, err := sql.Open("sqlite", file)
+	db, err := journalConnection(file, false)
 	if err != nil {
 		return err
 	}
-	db.SetMaxOpenConns(1)
-	_, err = db.Exec(`PRAGMA busy_timeout=3000;
- PRAGMA journal_mode=WAL;
- CREATE TABLE IF NOT EXISTS node_log(id TEXT PRIMARY KEY,node TEXT NOT NULL,at INTEGER NOT NULL,data BLOB NOT NULL);
+	var version, mode string
+	if err = db.QueryRow("SELECT sqlite_version(), journal_mode FROM pragma_journal_mode").Scan(&version, &mode); err != nil || mode != "wal" {
+		db.Close()
+		if err != nil {
+			return err
+		}
+		return errors.New("事件库未启用 WAL，请检查数据目录和写入权限")
+	}
+	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS node_log(id TEXT PRIMARY KEY,node TEXT NOT NULL,at INTEGER NOT NULL,data BLOB NOT NULL);
  CREATE INDEX IF NOT EXISTS node_log_order ON node_log(at DESC,id DESC);
  CREATE INDEX IF NOT EXISTS node_log_name ON node_log(node,at DESC);
  CREATE TABLE IF NOT EXISTS expiry_notice (scope TEXT NOT NULL,cycle TEXT NOT NULL,expires INTEGER NOT NULL, PRIMARY KEY(scope,cycle));
@@ -64,7 +93,7 @@ func (c *Controller) openJournal(file string) error {
 		db.Close()
 		return err
 	}
-	c.journal = &eventJournal{db: db}
+	c.journal = &eventJournal{db: db, sqliteVersion: version}
 	if err = c.pruneEvents(time.Now()); err == nil {
 		err = c.loadEvents()
 		if err == nil {
@@ -235,7 +264,17 @@ func eventLabels(kind string, source pathSource) (level, category, message strin
 		return "信息", "操作审计", "高风险操作"
 	}
 	recovered := strings.HasSuffix(kind, "_recovered")
-	base, peer, _ := strings.Cut(strings.TrimSuffix(kind, "_recovered"), "/")
+	plain := strings.TrimSuffix(kind, "_recovered")
+	if label := storageLabel(plain); label != "" {
+		if recovered {
+			return "恢复", "存储异常", label + " · 已解除"
+		}
+		if strings.HasSuffix(plain, "_critical") {
+			return "严重", "存储异常", label
+		}
+		return "提醒", "存储异常", label
+	}
+	base, peer, _ := strings.Cut(plain, "/")
 	category = "节点连接"
 	level = "异常"
 	switch base {
@@ -351,6 +390,9 @@ func saveEvents(db *sql.DB, events []map[string]any) error {
 		src, _ := e["source"].(pathSource)
 		at := e["time"].(time.Time).UnixMilli()
 		level, category, message := eventLabels(kind, src)
+		if detail, ok := e["value"].(string); ok && category == "存储异常" && detail != "" && detail != message {
+			message += " · " + detail
+		}
 		base := strings.TrimSuffix(strings.TrimSuffix(kind, "_recovered"), "_critical")
 		key, _ := json.Marshal(alertKey{Node: node, Kind: base, Source: src})
 		if e["retired"] == true {

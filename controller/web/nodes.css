@@ -451,3 +451,43 @@
 #ha-switch-preview .ha-difference{border-top:1px solid var(--border);padding-top:6px}
 #ha-switch-preview .ha-difference summary{font-weight:600;color:inherit;overflow-wrap:anywhere}
 #ha-switch-preview .ha-difference .au-value{overflow-wrap:anywhere}
+
+/* 节点存储详情 */
+.storage-panel {min-width:0}
+.storage-note {display:flex;align-items:baseline;gap:8px;margin:6px 0;font-size:13px}
+.storage-panel li {margin-block:6px;line-height:1.65;font-size:13px}
+#record-review:has(.storage-review) {width:min(620px,94vw)}
+.storage-review .common-facts dl {grid-template-columns:minmax(0,1fr);gap:10px}
+.nm-data.storage-review .common-facts dl>div,.nm-data.storage-panel .common-facts .fact-wide {grid-template-columns:minmax(88px,23%) minmax(0,1fr)}
+.storage-panel .zone-warning,.storage-review .zone-warning {color:#925314;background:#fff5e6;padding:10px 12px;border-radius:7px}
+.storage-review .help {margin:14px 0 8px}
+.storage-panel[aria-busy=true] {opacity:.7}
+.storage-heading,.storage-tools {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.storage-heading {justify-content:space-between}
+.storage-tools {margin:8px 0 14px}
+.storage-panel button {padding:7px 12px;font-size:12px;white-space:nowrap}
+@media (min-width:681px) {
+ .storage-panel .storage-body th {white-space:nowrap}
+ .storage-panel .storage-body td[data-label="操作"] {width:1%;white-space:nowrap}
+ .storage-panel .storage-body td:is([data-label="事件 ID"],[data-label="校验值"]) {width:26%;overflow-wrap:anywhere}
+}
+.storage-panel .help,.storage-review p {line-height:1.7;margin:5px 0 12px}
+.storage-cards {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px;margin:16px 0}
+.storage-cards article {display:flex;flex-direction:column;gap:10px;padding:15px;border:1px solid var(--border);border-radius:9px}
+.storage-cards b {font-size:19px;font-weight:600;font-variant-numeric:tabular-nums}
+.storage-cards small {font-size:12px;color:var(--muted)}
+.storage-cards button {align-self:start;margin-top:auto}
+.storage-panel .storage-section {border-top:1px solid var(--border);min-width:0}
+.storage-panel .storage-section summary {padding:12px 1px;font-weight:600;font-size:13px}
+.storage-body {padding-bottom:14px}
+.storage-body td {font-variant-numeric:tabular-nums}
+.storage-panel h3 {font-size:14px}
+.storage-panel .table-wrap {margin:8px 0}
+.storage-panel .common-facts {margin-bottom:12px}
+@media (max-width:680px) {
+ .storage-panel .table-wrap :is(table,tbody,tr){display:block;width:100%;min-width:0}
+ .storage-panel .table-wrap thead {display:none}
+ .storage-panel .table-wrap tr {padding:7px 0;border-top:1px solid var(--border)}
+ .storage-panel .table-wrap td {display:grid;grid-template-columns:32% minmax(0,1fr);align-items:start;gap:6px;padding:5px 0;border:0}
+ .storage-panel .table-wrap td::before {content:attr(data-label);color:var(--muted)}
+}

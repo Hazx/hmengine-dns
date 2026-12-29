@@ -38,7 +38,10 @@ func (c *Controller) alertStart(k alertKey, t time.Time) {
 }
 func (c *Controller) notice(k alertKey, now int64) alertNotice {
 	start := c.console.starts[k]
-	level, _, msg := eventLabels(k.Kind, k.Source)
+	level, category, msg := eventLabels(k.Kind, k.Source)
+	if detail, ok := c.alerts[k].(string); ok && category == "存储异常" && detail != "" && detail != msg {
+		msg += " · " + detail
+	}
 	id := model.Hash([]any{k, start, level})
 	mark := c.console.dispositions[id]
 	if mark.Until != 0 && mark.Until <= now {
@@ -182,6 +185,9 @@ func (c *Controller) consoleHealth(s session) map[string]any {
 		return out
 	}
 	out["online"] = online
+	if c.journal != nil {
+		out["sqlite_version"] = c.journal.sqliteVersion
+	}
 	if path := c.auditing.file; path != "" {
 		root := filepath.Dir(path)
 		if s.Role == "admin" {

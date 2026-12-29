@@ -96,7 +96,12 @@ func TestRecordHistoryIndexMigrationAndPagination(t *testing.T) {
 	if err = s.Audi.QueryRow("SELECT count(*) FROM record_events").Scan(&count); err != nil || count != 52 {
 		t.Fatal(count, err)
 	}
-	if err = s.FinishEvent(Event{ID: "op-02", Time: 101, Actor: "admin"}); err != nil {
+	if err = s.FinishEvent(Event{ID: "op-02", Time: 120, Actor: "other", Action: "pause", Result: "success"}); err == nil {
+		t.Fatal("节点操作不得覆盖业务审计")
+	}
+	// 用旧库 SQL 模拟内容更改，继续覆盖更新触发器的索引回收路径。
+	replacement, _ := json.Marshal(Event{ID: "op-02", Time: 120, Actor: "other"})
+	if _, err = s.Audi.Exec("UPDATE events SET data=? WHERE id=?", replacement, "op-02"); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.Audi.QueryRow("SELECT count(*) FROM record_events").Scan(&count); err != nil || count != 51 {

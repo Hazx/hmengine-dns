@@ -6,7 +6,6 @@ package main
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -182,42 +181,11 @@ func (c *Controller) proxyHA(w http.ResponseWriter, r *http.Request, s session, 
 	}
 	row.Binding = model.Hash([]string{g.Key, original, string(body)})
 	row.Before = describeNode(index[original].Status)
-	if c.journal == nil {
-		platform.Error(w, 503, errors.New("缺少操作审计，未执行交接"))
+	release := c.reserveNodeCommand(w, row)
+	if release == nil {
 		return
 	}
-	c.nodeOps.mu.Lock()
-	old, err := c.nodeOutcome(row.ID)
-	if err == nil {
-		c.nodeOps.mu.Unlock()
-		if old.Binding != row.Binding || old.Actor != s.User || old.Name != original || old.Action != row.Action {
-			platform.Error(w, 409, errors.New("操作 ID 与原请求不一致"))
-			return
-		}
-		platform.JSON(w, 200, old)
-		return
-	}
-	if !errors.Is(err, sql.ErrNoRows) || c.nodeOps.running[original] {
-		c.nodeOps.mu.Unlock()
-		platform.Error(w, 409, errors.New("请先核对同一节点的操作记录"))
-		return
-	}
-	if c.nodeOps.running == nil {
-		c.nodeOps.running = map[string]bool{}
-	}
-	// 同一控制器的跨节点操作 ID 先原子占用，不能由并发请求覆写原始任务。
-	data, err := json.Marshal(row)
-	if err == nil {
-		_, err = c.journal.db.Exec("INSERT INTO node_log(id,node,at,data) VALUES(?,?,?,?)", row.ID, row.Name, row.Time, data)
-	}
-	if err != nil {
-		c.nodeOps.mu.Unlock()
-		platform.Error(w, 503, errors.New("无法登记唯一操作 ID，未下发"))
-		return
-	}
-	c.nodeOps.running[original] = true
-	c.nodeOps.mu.Unlock()
-	defer func() { c.nodeOps.mu.Lock(); delete(c.nodeOps.running, original); c.nodeOps.mu.Unlock() }()
+	defer release()
 	start := time.Now()
 	code, raw, callErr := c.call(r.Context(), node, http.MethodPost, path, body, nil)
 	c.syncVersion.Add(1)
@@ -248,7 +216,7 @@ func (c *Controller) proxyHA(w http.ResponseWriter, r *http.Request, s session, 
 			row = prior
 		}
 	}
-	if err = c.nodeLog(row); err != nil {
+	if err := c.nodeLog(row); err != nil {
 		platform.Error(w, 503, errors.New("集群回执保存失败，请核对当前节点状态"))
 		return
 	}

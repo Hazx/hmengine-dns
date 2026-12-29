@@ -31,6 +31,21 @@
 - 清理回执按节点提供 `expected`（预计）、`count`（实际清理）、`skipped`（跳过）和支持时的 `freed_bytes`。故障模式切换导致分段清理提前停止时，`result` 为 `partial`。请先核对实际清理结果，再创建新的预览。
 - `GET /api/sync-status` 的分组增加 `master`、`writable`、`reason`、`modern`、`candidates`。主节点必须确认自身角色，新版 Raft 同时检查任期、多数派和写入资格，候选与退役节点不计入在役成员。解析索引发布滞后时不会标为已同步。
 
+### 节点存储
+
+使用 `/api/node?node=<节点>&path=<接口>` 指定纳管后端。控制器验证节点身份，按登录账号填写 `actor`。存储维护始终在指定节点执行，不传 `scope=management`。
+
+| 目标接口 | 方法与权限 | 用途 |
+| --- | --- | --- |
+| `/api/storage` | GET 管理员、运维 | 返回存储采样时间 `at`、`sqlite_version`、各库 `databases`、磁盘 `disk`、审计转存 `queue`、回执 `receipts`、告警 `alerts`、巡检 `inspections`、迁移 `migrations` 及备份 `backups` |
+| `/api/storage/preview` | POST 管理员 | 传入唯一 `id`、`database`、`action`。重试隔离事件时带 `event_id`。核对预览说明和警告，保留 `token` |
+| `/api/storage/execute` | POST 管理员 | 提交原参数、`token` 和 `confirm=true`。网页长按 3 秒确认。返回节点操作回执，含 `id`、`result` 和 `message` |
+| `/api/storage/receipt` | POST 管理员 | 提交原 `id` 核对本控制器登记的存储操作，或在 `/api/node-ops` 使用 `op=receipt` 核对。回执不明确时禁止盲目重新提交 |
+
+`inspect`、`deep`、`reclaim` 面向已启用的 `business`、`audit`、`raft`。`reindex` 只用于业务库和审计库。`backup` 接受 `business`、`audit`、`all`。`retry` 仅用于审计库，`archive` 仅用于业务库的冲突审计。物理库恢复采用[后端离线流程](../backend/STORAGE.md)。
+
+普通采集只读取 `/api/status` 的 `storage` 摘要。未报告 `storage.schema=1` 的节点仍可查看基础状态，不开放存储维护，也不能作为审计恢复的确认节点。存储接口时间使用 Unix 秒，控制器节点操作回执的 `time` 与 `duration` 使用毫秒。
+
 ### 集群管理
 
 以下操作只允许管理员使用 `POST /api/node?node=<节点>&path=<接口>&group=<管理组标识>`。浏览器只传业务字段，控制器以登录身份注入操作者，由服务端对已纳管目标签名调用。成员变更需指向当前可写的 Raft 主节点，主备切换指向需要保留的目标。原操作 ID 不得用于其他命令。

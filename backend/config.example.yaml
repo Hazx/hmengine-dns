@@ -37,6 +37,31 @@ service_checks:
 audit_retention: 720h
 # 审计事件最大保留数
 audit_max_events: 100000
+
+# 本节点的数据库维护策略。audit_max_size 为 0MB 时只按时间和条数保留。
+storage:
+  busy_timeout: 5s
+  max_readers: 8
+  checkpoint_interval: 5m
+  wal_warning_size: 64MB
+  wal_critical_size: 256MB
+  integrity_check_enabled: true
+  integrity_check_interval: 24h
+  integrity_check_timeout: 5m
+  disk_warning_percent: 85
+  disk_critical_percent: 95
+  min_free_space: 1GB
+  free_page_warning_percent: 30
+  audit_flush_interval: 1s
+  audit_batch_entries: 100
+  audit_batch_size: 8MB
+  audit_pending_warning_entries: 1000
+  audit_pending_max_size: 256MB
+  audit_backfill_batch_entries: 100
+  audit_backfill_interval: 2s
+  audit_max_size: 0MB
+  snapshot_warning_percent: 75
+
 # 待转存审计事件达到此阈值时拒绝新管理写入
 audit_max_pending: 10000
 http:

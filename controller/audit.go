@@ -13,9 +13,8 @@ import (
 	"io"
 	"net/http"
 	"net/netip"
-	"net/url"
 	"os"
-	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -512,16 +511,10 @@ func boolInt(v bool) int64 {
 }
 
 func (c *Controller) auditReadDB() (*sql.DB, error) {
-	path, err := filepath.Abs(c.auditing.file)
-	if err != nil || c.journal == nil {
+	if c.journal == nil || c.auditing.file == "" {
 		return nil, errors.New("审计库不可用")
 	}
-	u := url.URL{Path: filepath.ToSlash(path)}
-	db, err := sql.Open("sqlite", "file:"+u.EscapedPath()+"?mode=ro")
-	if err == nil {
-		db.SetMaxOpenConns(1)
-	}
-	return db, err
+	return journalConnection(c.auditing.file, true)
 }
 func (c *Controller) localRows(ctx context.Context, q auditRequest, s session, g managementGroup, emit func(*auditEntry) error) error {
 	db, e := c.auditReadDB()
@@ -614,6 +607,19 @@ func (c *Controller) localRows(ctx context.Context, q auditRequest, s session, g
 	}
 	return nil
 }
+
+const legacyAuditNote = "该节点缺少当前业务分支校验能力，升级后端后方可从审计恢复"
+
+func auditRecoveryBlock(group managementGroup, name string, st map[string]any) string {
+	if haNumber(haObject(st["storage"])["schema"]) != 1 {
+		return legacyAuditNote
+	}
+	if group.ReadOnly || group.Master != name || st["writable"] != true || st["storage_healthy"] == false || !sameManagementGroup(group, syncNode{Name: name, Status: st}) {
+		return "仅可查看此副本的审计，恢复需要当前可写主节点核对记录与业务分支"
+	}
+	return ""
+}
+
 func (c *Controller) auditDetail(ctx context.Context, q auditRequest, x *auditSnapshot, v *auditEntry, admin bool) (audit.Detail, error) {
 	var out audit.Detail
 	if v.Legacy {
@@ -665,16 +671,32 @@ func (c *Controller) auditDetail(ctx context.Context, q auditRequest, x *auditSn
 		out.Total = len(out.Changes)
 		return out, nil
 	}
-	for _, copy := range v.Copies {
+	// 同一操作的副本可能属于不同历史分支。优先取当前主节点的详情，副本只提供查看。
+	copies := slices.Clone(v.Copies)
+	for i, cp := range copies {
+		if cp.Name == x.group.Master {
+			copies[0], copies[i] = copies[i], copies[0]
+			break
+		}
+	}
+	for _, copy := range copies {
 		st, e := c.liveNode(ctx, copy.Name)
 		if e != nil || !sameManagementGroup(x.group, syncNode{Name: copy.Name, Status: st}) {
 			continue
 		}
 		req := audit.Query{Mode: "detail", ID: v.ID, Hash: v.Hash, Page: q.Page, Size: q.Size, Search: q.Search, Change: q.Change, Kind: q.Kind}
+		out = audit.Detail{}
 		if c.auditCall(ctx, copy.Name, req, &out) != nil {
 			continue
 		}
-		if !admin || v.Conflict || x.group.ReadOnly {
+		reason := auditRecoveryBlock(x.group, copy.Name, st)
+		if v.Revision > 0 && admin && reason != "" {
+			if out.Note != "" {
+				out.Note += " · "
+			}
+			out.Note += reason
+		}
+		if !admin || v.Conflict || reason != "" {
 			for i := range out.Changes {
 				out.Changes[i].CanBefore = false
 				out.Changes[i].CanAfter = false
@@ -692,6 +714,15 @@ func (c *Controller) recoverAudit(w http.ResponseWriter, r *http.Request, q audi
 	group, n, e := c.managementTarget(r.Context(), x.group.Anchor, true, x.group.Key)
 	if e != nil || group.Key != x.group.Key {
 		platform.Error(w, 409, errors.New("无法确认可写主节点"))
+		return
+	}
+	st, err := c.liveNode(r.Context(), n.Name)
+	if err != nil {
+		platform.Error(w, 409, errors.New("无法核对当前主节点及历史分支"))
+		return
+	}
+	if reason := auditRecoveryBlock(group, n.Name, st); reason != "" {
+		platform.Error(w, 409, errors.New(reason))
 		return
 	}
 	req := q.Recovery
@@ -757,7 +788,7 @@ func (c *Controller) auditInfo(w http.ResponseWriter, r *http.Request, q auditRe
 			platform.Error(w, 503, e)
 			return
 		}
-		item := map[string]any{"name": label, "bytes": size, "count": count, "first": lo, "last": hi, "retention_hours": 24 * days, "max_entries": limit, "last_cleanup": c.auditing.cleanup.Load()}
+		item := map[string]any{"name": label, "sqlite_version": c.journal.sqliteVersion, "bytes": size, "count": count, "first": lo, "last": hi, "retention_hours": 24 * days, "max_entries": limit, "last_cleanup": c.auditing.cleanup.Load()}
 		if msg := c.auditing.problem.Load(); msg != nil {
 			item["transfer_error"] = *msg
 		}

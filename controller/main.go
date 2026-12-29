@@ -318,7 +318,7 @@ func (c *Controller) call(ctx context.Context, node platform.Node, method, path 
 		req.Header.Set(k, v)
 	}
 	client := c.Client
-	if haRoute(path) || strings.HasPrefix(path, "/api/workspace") || strings.HasPrefix(path, "/api/backup/restore") {
+	if haRoute(path) || storageRoute(path) || strings.HasPrefix(path, "/api/workspace") || strings.HasPrefix(path, "/api/backup/restore") {
 		client = &http.Client{Transport: c.Client.Transport, Timeout: 20 * time.Second, CheckRedirect: c.Client.CheckRedirect}
 	}
 	resp, e := client.Do(req)
@@ -538,6 +538,10 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		return
 	}
 	path := r.URL.Query().Get("path")
+	if storageRoute(path) {
+		c.proxyStorage(w,r,s,node,path)
+		return
+	}
 	if path == "/api/backup/restore" {
 		platform.Error(w, 409, errors.New("请通过备份与恢复进行安全预览并提交"))
 		return

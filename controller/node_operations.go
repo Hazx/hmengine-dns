@@ -90,6 +90,47 @@ func operationID() string {
 	}
 	return hex.EncodeToString(raw[:])
 }
+
+// 高可用操作和存储维护共用节点互斥及唯一请求登记。相同请求返回已记录的结果。
+func (c *Controller) reserveNodeCommand(w http.ResponseWriter, row nodeOutcome) func() {
+	if c.journal == nil {
+		platform.Error(w, 503, errors.New("缺少操作审计，未下发指令"))
+		return nil
+	}
+	c.nodeOps.mu.Lock()
+	old, err := c.nodeOutcome(row.ID)
+	if err == nil {
+		c.nodeOps.mu.Unlock()
+		if old.Binding != row.Binding || old.Actor != row.Actor || old.Name != row.Name || old.Action != row.Action {
+			platform.Error(w, 409, errors.New("操作 ID 与原请求不一致"))
+			return nil
+		}
+		platform.JSON(w, 200, old)
+		return nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) || c.nodeOps.running[row.Name] {
+		c.nodeOps.mu.Unlock()
+		platform.Error(w, 409, errors.New("请先核对同一节点的操作记录"))
+		return nil
+	}
+	if c.nodeOps.running == nil {
+		c.nodeOps.running = map[string]bool{}
+	}
+	// 同一控制器的跨节点操作 ID 先原子占用，不能由并发请求覆写原始任务。
+	data, err := json.Marshal(row)
+	if err == nil {
+		_, err = c.journal.db.Exec("INSERT INTO node_log(id,node,at,data) VALUES(?,?,?,?)", row.ID, row.Name, row.Time, data)
+	}
+	if err != nil {
+		c.nodeOps.mu.Unlock()
+		platform.Error(w, 503, errors.New("无法登记唯一操作 ID，未下发"))
+		return nil
+	}
+	c.nodeOps.running[row.Name] = true
+	c.nodeOps.mu.Unlock()
+	return func() { c.nodeOps.mu.Lock(); delete(c.nodeOps.running, row.Name); c.nodeOps.mu.Unlock() }
+}
+
 func (c *Controller) nodeLog(row nodeOutcome) error {
 	if c.journal == nil {
 		return errors.New("节点审计库不可用")
@@ -373,6 +414,12 @@ func (c *Controller) checkOperation(ctx context.Context, id string, user session
 	}
 	if row.Action == "diagnose" || row.Result != "unknown" && row.Result != "timeout" && row.Result != "running" {
 		return row, nil
+	}
+	if strings.HasPrefix(row.Action, "storage.") {
+		if user.Role != "admin" {
+			return nodeOutcome{}, errors.New("仅管理员可核对存储维护操作")
+		}
+		return c.checkStorage(ctx, row)
 	}
 	if row.Action == "switch" || strings.HasPrefix(row.Action, "ha.") || strings.HasPrefix(row.Action, "raft.") {
 		if user.Role != "admin" {

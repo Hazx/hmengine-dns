@@ -190,14 +190,7 @@ func (b *Backend) buildSync(local, peer pairStatus) (pairSync, error) {
 		if !ok {
 			return v, errPairHistory
 		}
-		data, e := b.Store.ExportReplica()
-		if e != nil {
-			return v, e
-		}
-		if data.State.Revision != local.Revision || model.Hash(data.State) != local.Hash {
-			return v, errPairChanged
-		}
-		manifest, e := b.createPairTransferLocked(data)
+		manifest, e := b.createPairTransferLocked(replicaSource(local.Hash))
 		v.Transfer = &manifest
 		return v, e
 	}
@@ -332,8 +325,14 @@ func (b *Backend) applySync(v pairSync, reverse bool, epoch uint64) error {
 	}()
 	if v.Snapshot != nil {
 		data := v.Snapshot
-		if v.Entry != nil || data.State.Revision != v.Sender.Revision || model.Hash(data.State) != v.Sender.Hash {
+		if len(v.Batch) > 0 || v.Entry != nil || data.State.Revision != v.Sender.Revision || model.Hash(data.State) != v.Sender.Hash {
 			return errPairChanged
+		}
+		if v.Sender.Schema >= 2 && store.SnapshotReceiptDigest(*data) != v.Sender.ReceiptHash {
+			return errors.New("主备快照与对端回执摘要不符")
+		}
+		if err := b.Store.CheckPrefix(*data, st.Revision); err != nil {
+			return err
 		}
 		if err := b.Store.InstallReplica(*data, nil); err != nil {
 			return err

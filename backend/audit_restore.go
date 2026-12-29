@@ -63,13 +63,13 @@ func (b *Backend) auditRestore(w http.ResponseWriter, r *http.Request) {
 		fail(errors.New("版本变化或预览已过期，请重新核对"))
 		return
 	}
-	ev, changes, err := b.Store.AuditItem(r.Context(), q.Event, q.Hash)
+	ev, changes, currentBranch, err := b.Store.AuditDetail(r.Context(), q.Event, q.Hash)
 	if err != nil {
 		fail(err)
 		return
 	}
-	if ev.Revision == 0 || ev.Result != "success" {
-		fail(errors.New("仅可恢复已提交的业务变更"))
+	if !currentBranch || ev.Revision == 0 || ev.Result != "success" {
+		fail(errors.New("仅可恢复当前分支已核实的业务变更"))
 		return
 	}
 	next := commonCandidate(*old)

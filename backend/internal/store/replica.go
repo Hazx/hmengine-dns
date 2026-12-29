@@ -222,7 +222,7 @@ func (s *Store) InstallReplicaWithRecovery(data SnapshotData, meta any, force bo
 			return err
 		}
 	}
-	h, err := historyDigest(tx, data.State.Revision)
+	h, err := resetReceiptSeal(tx, data.State.Revision)
 	if err != nil {
 		return err
 	}

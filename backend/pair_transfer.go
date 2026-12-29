@@ -22,6 +22,7 @@ import (
 	"hmengine-dns/backend/internal/store"
 )
 
+type replicaSource string
 type pairManifest struct {
 	Token string `json:"token"`
 	Size  int    `json:"size"`
@@ -116,7 +117,12 @@ func (b *Backend) createPairTransferLocked(data any) (pairManifest, error) {
 	hash := sha256.New()
 	bounded := &pairLimitWriter{dest: io.MultiWriter(f, hash)}
 	buf := bufio.NewWriterSize(bounded, 128<<10)
-	if err = encodePairSnapshot(buf, data); err == nil {
+	if source, ok := data.(replicaSource); ok {
+		err = b.Store.WriteReplica(p.ctx, buf, string(source))
+	} else {
+		err = encodePairSnapshot(buf, data)
+	}
+	if err == nil {
 		err = buf.Flush()
 	}
 	if e := f.Close(); err == nil {
@@ -264,12 +270,7 @@ func (b *Backend) readTransferBlob(ctx context.Context, manifest pairManifest, d
 }
 func (b *Backend) pairTransferRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) http.HandlerFunc) {
 	mux.HandleFunc("POST /api/ha/snapshot/start", guard(func(w http.ResponseWriter, r *http.Request) {
-		data, err := b.Store.ExportReplica()
-		if err != nil {
-			platform.Error(w, 503, err)
-			return
-		}
-		manifest, err := b.createPairTransferLocked(data)
+		manifest, err := b.createPairTransferLocked(replicaSource(""))
 		if err != nil {
 			platform.Error(w, 503, err)
 			return

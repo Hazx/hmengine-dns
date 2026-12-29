@@ -262,6 +262,15 @@ func (b *Backend) dnsBlock() string {
 	return ""
 }
 func (b *Backend) writeReason() string {
+	if reason := b.Store.ManagementFault.Load(); reason != nil {
+		return *reason
+	}
+	if b.Store.AuditUnavailable() {
+		return "审计库不可用，暂停管理写入"
+	}
+	if b.Store.StorageError() != "" {
+		return "业务存储异常，暂停管理写入"
+	}
 	if !b.Store.Healthy.Load() {
 		return "业务存储异常"
 	}
@@ -507,9 +516,9 @@ func (b *Backend) haFields(out map[string]any) {
 	out["dns_ready"] = reason == ""
 	out["dns_reason"] = reason
 	reason = b.writeReason()
-	if reason == "" && b.Store.MaxPending > 0 {
-		if n, e := b.Store.Pending(); e != nil || n >= b.Store.MaxPending {
-			reason = "待转存审计状态异常或达到上限"
+	if reason == "" {
+		if e := b.Store.AuditPressure(); e != nil {
+			reason = "审计不可用或待转存条数、容量达到上限"
 		}
 	}
 	out["writable"] = reason == ""

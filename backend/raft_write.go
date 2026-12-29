@@ -42,13 +42,17 @@ func (b *Backend) operationReceipt(w http.ResponseWriter, r *http.Request) {
 		platform.Error(w, 409, errors.New(reason))
 		return
 	}
-	rev, ok, err := b.Store.OperationReceipt(q.ID, q.Actor)
-	if err != nil {
-		platform.Error(w, 409, err)
+	rev, ok, err := b.Store.CheckReceipt(r.Context(), q.ID, q.Actor, q.Hash)
+	if errors.Is(err, store.ErrReceiptEvidence) {
+		platform.JSON(w, 200, map[string]any{"id": q.ID, "found": false, "result": "unknown", "message": err.Error()})
 		return
 	}
-	if ok && q.Hash != "" && !b.Store.MatchRequest(q.ID, q.Hash) {
-		platform.Error(w, 409, errors.New("无法确认原请求与回执匹配"))
+	if err != nil {
+		code := 503
+		if errors.Is(err, store.ErrReceiptConflict) {
+			code = 409
+		}
+		platform.Error(w, code, err)
 		return
 	}
 	state, msg := "unknown", "尚无可确认的提交回执，请保留原操作 ID 核对"
@@ -200,5 +204,11 @@ func (b *Backend) raftWrite(ctx context.Context, c store.Command) writeReply {
 	if b.Engine.State().Revision != b.Store.State.Load().Revision {
 		b.publish()
 	}
+	if b.Engine.LoadError() != "" {
+		return writeReply{503, publicationError(c.ID, result.Revision)}
+	}
 	return writeReply{200, result}
+}
+func publicationError(id string, rev uint64) map[string]any {
+	return map[string]any{"result": "partial", "committed": true, "id": id, "revision": rev, "error": "已提交，解析索引发布失败，请核对节点状态并刷新，切勿重复提交"}
 }

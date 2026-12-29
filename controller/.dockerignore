@@ -149,6 +149,8 @@
 !record_expiry_test.go
 !record_import.go
 !routing_test.go
+!storage.go
+!storage_test.go
 !synchronization.go
 !synchronization_test.go
 !version.go
@@ -212,6 +214,7 @@
 !web/routing-config.js
 !web/routing.css
 !web/routing.js
+!web/storage.js
 !web/style.css
 !web/trend.js
 !web/update.js

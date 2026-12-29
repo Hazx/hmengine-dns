@@ -203,7 +203,7 @@ const workspace=(()=>{
    ["CPU",Number.isFinite(r.cpu_percent)?r.cpu_percent.toFixed(1)+"%":"—"],["内存",gb(r.rss_bytes)],["Goroutine",r.goroutines],["文件描述符",r.fd_count===undefined?"—":r.fd_count+" / "+r.fd_limit],
    ["指标采集",fmt(h.collected)],["同步状态采集",fmt(h.sync)],["备份调度心跳",fmt(h.scheduler)],["当前任务",h.backup.busy||0],
    ["数据目录",h.root||"—"],["磁盘可用 / 总量",gb(h.free)+" / "+gb(h.total)],
-   ["事件数据库",h.db_ok?"正常":"异常"],["审计写入与清理",h.audit_ok?"正常":"异常"],["数据库 / WAL",gb(h.db)+" / "+gb(h.wal||0)],
+   ["SQLite 内核",h.sqlite_version||"—"],["事件数据库",h.db_ok?"正常":"异常"],["审计写入与清理",h.audit_ok?"正常":"异常"],["数据库 / WAL",gb(h.db)+" / "+gb(h.wal||0)],
    ["已登记备份占用",gb(h.backup_bytes)+(h.incomplete?"（部分）":"")],["最近写入",fmt(h.stored)],["事件清理",fmt(h.cleaned)],["审计清理",fmt(h.audit_pruned)]
   ];
  }
@@ -339,6 +339,7 @@ const workspace=(()=>{
  const scopeNames={ha:"主备交接",raft:"Raft",record:"域名记录",common:"常用记录",block:"域名屏蔽",zone:"解析区域",routing:"上游与转发",view:"解析视图",policy:"访问策略",backup:"备份",node:"节点",audit:"审计",console:"控制器",session:"会话",alert:"告警"};
  const taskNames={join:"加入非投票成员",promote:"升为投票成员",transfer:"转移领导权",replace:"替换投票成员",remove:"移除成员",cancel:"取消",update:"更新",edit:"编辑",save:"保存",add:"添加",create:"创建",delete:"删除",clear:"清理缓存",control:"运行控制",refresh:"刷新",resume:"恢复",pause:"暂停",maintenance:"维护",restore:"恢复",verify:"校验",manual:"手动备份",auto:"定时备份",switch:"主备切换",apply:"提交",execute:"执行",export:"导出",download:"下载",settings:"修改计划",pre:"恢复前备份",import:"导入",batch:"批量变更",scan:"扫描",report:"导出报告",check:"配置检查",zip:"打包下载",enable:"启用",disable:"停用",note:"备注",protect:"保护",confirm:"核对",ack:"确认",mute:"静默",revoke:"注销"};
  function taskName(raw){
+  if(raw.startsWith("storage.")&&typeof storageUI!=="undefined")return storageUI.names[raw]||"存储维护";
   const pair=raw.split(".");
   return (pair.length>1?(scopeNames[pair[0]]||pair[0])+" · ":"")+(taskNames[pair.at(-1)]||pair.at(-1));
  }
@@ -349,9 +350,9 @@ const workspace=(()=>{
  async function request(path,opt,file,send){
   const owner=user,route=path.startsWith("/api/node?")?new URLSearchParams(path.split("?")[1]).get("path"):path.split("?")[0];
   let data={};if(opt.body&&typeof opt.body==="string")try{data=JSON.parse(opt.body)}catch{}
-  const write=route.endsWith("/apply")||route==="/api/state"&&opt.method==="PUT"||["/api/ha/switch","/api/ha/resume","/api/ha/cancel"].includes(route)||route==="/api/backups/settings"||route==="/api/backups/run"||route==="/api/backups/manage"&&["apply","delete","repair","verify","verify_all","protect","note"].includes(data.op)||route==="/api/node-ops"&&data.op==="execute"||route==="/api/audit"&&data.recovery?.mode==="apply";
+  const write=route==="/api/storage/execute"||route.endsWith("/apply")||route==="/api/state"&&opt.method==="PUT"||["/api/ha/switch","/api/ha/resume","/api/ha/cancel"].includes(route)||route==="/api/backups/settings"||route==="/api/backups/run"||route==="/api/backups/manage"&&["apply","delete","repair","verify","verify_all","protect","note"].includes(data.op)||route==="/api/node-ops"&&data.op==="execute"||route==="/api/audit"&&data.recovery?.mode==="apply";
   const track=write||file||data.mode==="export"||["report","check","zip"].includes(data.op);
-  const slow=track||route.startsWith("/api/ha/")||route.startsWith("/api/cluster/")||route.includes("backup")||route.includes("audit")||route.includes("diagnos")||route.includes("import")||route==="/api/console"&&data.op==="links";
+  const slow=track||route.startsWith("/api/storage")||route.startsWith("/api/ha/")||route.startsWith("/api/cluster/")||route.includes("backup")||route.includes("audit")||route.includes("diagnos")||route.includes("import")||route==="/api/console"&&data.op==="links";
   const abort=new AbortController(),cancel=()=>abort.abort();
   if(opt.signal?.aborted)cancel();
   opt.signal?.addEventListener("abort",cancel,{once:true});
@@ -363,6 +364,10 @@ const workspace=(()=>{
   if(track&&owner){
    const action=route.split("/")[2]||"";
    task={id:id||newID(),at:Date.now(),actor:user.name,target:activeGroup()?.label||"控制器",result:"running",action:data.action||data.op||data.mode||(action==="backups"?"backup.manual":file?"export":"update")};
+   if(action==="storage"){
+    task.target=new URLSearchParams(path.split("?")[1]).get("node");
+    task.action="storage."+data.action;
+   }
    cache.unshift(task);if(cache.length>60)cache.pop();jobBadge();
    if(write)desk.delta(1);
   }

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"hmengine-dns/backend/internal/model"
 	"hmengine-dns/backend/internal/platform"
+	"hmengine-dns/backend/internal/resolver"
 	"hmengine-dns/backend/internal/store"
 	"net/http"
 	"os"
@@ -98,10 +99,15 @@ func (b *Backend) checkMaintenance() {
 	if m == nil || !m.Auto || m.Until > time.Now().Unix() {
 		return
 	}
-	ev := store.Event{ID: "auto-" + model.Hash(m.ID), Time: time.Now().Unix(), Actor: m.Actor, Action: "maintenance.resume", Result: "requested", Detail: "定时恢复 · " + m.Reason}
+	ev := store.Event{ID: "auto-" + model.Hash(m.ID), Time: time.Now().Unix(), Actor: m.Actor, Action: "maintenance.resume", Fingerprint: model.Hash(m), Result: "requested", Detail: "定时恢复 · " + m.Reason}
 	if err := b.Store.LocalEvent(ev); err != nil {
-		b.maintenanceError.Store(err.Error())
-		return
+		prior, e := b.Store.GetEvent(ev.ID)
+		if e != nil || prior == nil || prior.Revision != 0 || prior.Action != ev.Action || prior.Actor != ev.Actor || prior.Fingerprint != ev.Fingerprint || prior.Result != "requested" {
+			b.maintenanceError.Store(err.Error())
+			return
+		}
+		// 自动恢复可能在登记后中断，按相同维护任务继续幂等清除。
+		ev = *prior
 	}
 	if err := b.setMaintenance(nil); err != nil {
 		b.maintenanceError.Store(err.Error())
@@ -139,11 +145,23 @@ func (b *Backend) runControl(c nodeCommand) error {
 		}
 		b.maintenanceError.Store("")
 	case "refresh":
-		if err := b.Store.Reload(); err != nil {
+		if err := b.Store.ReloadValidated(func(candidate model.State) error {
+			test := resolver.New()
+			defer test.Close()
+			test.Set(candidate)
+			if msg := test.LoadError(); msg != "" {
+				return errors.New(msg)
+			}
+			return nil
+		}); err != nil {
 			b.loadError.Store(err.Error())
 			return err
 		}
 		b.publish()
+		if msg := b.Engine.LoadError(); msg != "" {
+			b.loadError.Store(msg)
+			return errors.New(msg)
+		}
 		b.loadError.Store("")
 	}
 	return nil

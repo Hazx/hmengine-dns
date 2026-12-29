@@ -54,7 +54,7 @@ func (b *Backend) auditQuery(w http.ResponseWriter, r *http.Request) {
 			response = report
 		}
 	case "detail":
-		ev, changes, e := b.Store.AuditItem(ctx, q.ID, q.Hash)
+		ev, changes, currentBranch, e := b.Store.AuditDetail(ctx, q.ID, q.Hash)
 		if e != nil {
 			err = e
 			break
@@ -62,6 +62,9 @@ func (b *Backend) auditQuery(w http.ResponseWriter, r *http.Request) {
 
 		st := b.Store.State.Load()
 		v := audit.Detail{Page: max(q.Page, 1), Revision: st.Revision, Note: ev.Detail, Result: ev.Result}
+		if ev.Revision > 0 && !currentBranch {
+			v.Note = "当前分支无法确认该审计依据，仅供查看和导出。" + v.Note
+		}
 		size := min(max(q.Size, 1), 200)
 		if v.Page > 1000000 {
 			err = errors.New("无效页码")
@@ -89,7 +92,7 @@ func (b *Backend) auditQuery(w http.ResponseWriter, r *http.Request) {
 			}
 			switch c.Kind {
 			case "record", "common_record", "block", "group", "forward", "zone", "view", "policy", "source_rule", "source_default", "bootstrap_dns":
-				eligible := exists || c.Kind == "zone" || c.Kind == "view" || current["bin/"+key] != nil
+				eligible := currentBranch && (exists || c.Kind == "zone" || c.Kind == "view" || current["bin/"+key] != nil)
 				delta.CanBefore = eligible && audit.Present(c.Before)
 				delta.CanAfter = eligible && audit.Present(c.After)
 			}

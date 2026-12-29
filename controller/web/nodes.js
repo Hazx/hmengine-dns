@@ -56,7 +56,7 @@ async function copyNodeField(value) {
 const backendColumns=[["name","节点"],["version","版本"],["mode","运行模式"],["role","角色"],["state","状态"],["revision","数据版本"],["sync","同步状态"],["last","最后同步"],["actions","操作"]];
 const gatewayColumns=[["name","节点"],["version","版本"],["state","状态"],["links","后端连接"],["rules","规则同步"],["memory","缓存用量"],["entries","缓存条数"],["evictions","淘汰次数"],["actions","操作"]];
 let nodeLists={},nodeAccount,nodeFaults=false,nodeGrids=[],nodeReport;
-const nodeActionNames={diagnose:"解析诊断",refresh:"重载",pause:"暂停",resume:"恢复",maintenance:"维护模式",clear:"清理缓存",switch:"主备切换","ha.cancel":"取消交接","ha.resume":"续接交接","raft.join":"加入非投票成员","raft.promote":"提升投票资格","raft.transfer":"转移领导权","raft.remove":"移除成员","raft.replace":"替换投票成员"};
+const nodeActionNames={...storageUI.names,diagnose:"解析诊断",refresh:"重载",pause:"暂停",resume:"恢复",maintenance:"维护模式",clear:"清理缓存",switch:"主备切换","ha.cancel":"取消交接","ha.resume":"续接交接","raft.join":"加入非投票成员","raft.promote":"提升投票资格","raft.transfer":"转移领导权","raft.remove":"移除成员","raft.replace":"替换投票成员"};
 const nodeResults={cancelled:"已取消",partial:"部分完成",running:"执行中",success:"成功",failed:"失败",skipped:"未执行",timeout:"超时",unknown:"结果不确定",pending:"等待执行"};
 const nodeOp=(op,data={},signal)=>api("/api/node-ops",{method:"POST",signal,body:JSON.stringify({op,...data})});
 const nodeFlag=(text,color)=>el("span",text,"badge node-"+color);
@@ -97,7 +97,11 @@ function nodeInfo(name,backend){
   const rules=ruleError?["同步异常","bad"]:pending?["同步中","warn"]:!peers.length||peers.some(x=>!x.healthy||!x.policy_applied||!x.block_applied)?["待核对","neutral"]:["已同步","good"];
   if(!status)issue(error?"离线":"暂无数据",error?"bad":"neutral",error);
   if(status?.retired)issue("已退役","warn","该节点已从集群移除");
-  if(status?.storage_healthy===false)issue("存储异常","bad");
+  const storageIssues=Array.isArray(status?.storage?.alerts)?status.storage.alerts:[];
+  if(storageIssues.length||status?.storage_healthy===false){
+    const severe=status?.storage_healthy===false||storageIssues.some(a=>a.severity==="critical");
+    issue(severe?"存储异常":"存储提醒",severe?"bad":"warn",storageIssues.map(a=>a.message).filter(Boolean).join("、"));
+  }
   if(ha?.sync==="conflict"||sync[0]==="数据不一致")issue("数据冲突","bad",reason);
   if(expired)issue("数据已过期","bad",nodeTime(checked));
   if(!expired&&oldMetrics)issue("指标过期","warn",nodeTime(sample.time));

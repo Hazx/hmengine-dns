@@ -5,7 +5,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 
@@ -23,13 +22,9 @@ type RecordVersion struct {
 
 // 单条恢复从审计原文读取，客户端只指定事件、记录和变更侧。
 func (s *Store) HistoricalRecord(ctx context.Context, event, id string, before bool) (model.Record, error) {
-	var raw []byte
-	err := s.DB.QueryRowContext(ctx, "SELECT data FROM outbox WHERE id=?", event).Scan(&raw)
-	if err == sql.ErrNoRows {
-		err = s.Audi.QueryRowContext(ctx, "SELECT data FROM events WHERE id=?", event).Scan(&raw)
-	}
+	raw, err := s.historicalEvent(ctx, event)
 	if err != nil {
-		return model.Record{}, errors.New("审计事件不存在或已超出保留期")
+		return model.Record{}, err
 	}
 	v, err := readVersion(raw, id)
 	if err != nil {

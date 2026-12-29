@@ -6,6 +6,7 @@ package store
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"hmengine-dns/backend/internal/model"
@@ -34,11 +35,10 @@ func TestCommonHistoryMigrationAndPagination(t *testing.T) {
 	if _, err = audit.Exec("CREATE TABLE events(id TEXT PRIMARY KEY,time INTEGER NOT NULL,data BLOB NOT NULL)"); err != nil {
 		t.Fatal(err)
 	}
-	if err = ensureEventIndex(db, "outbox", "record"); err != nil {
-		t.Fatal(err)
-	}
-	if err = ensureEventIndex(audit, "events", "record"); err != nil {
-		t.Fatal(err)
+	for _, conn := range []*sql.DB{db, audit} {
+		if _, err = conn.Exec("CREATE TABLE record_events(event_id TEXT NOT NULL,record_id TEXT NOT NULL,time INTEGER NOT NULL,revision INTEGER NOT NULL,PRIMARY KEY(event_id,record_id)) WITHOUT ROWID"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	before := model.Record{ID: "host", Name: "site.example.", Type: "A", Value: "192.0.2.2", CommonRecordID: "a"}
 	after := before
@@ -90,7 +90,12 @@ func TestCommonHistoryMigrationAndPagination(t *testing.T) {
 	if _, err = s.Audi.Exec("DELETE FROM events WHERE id='op-1'"); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.FinishEvent(Event{ID: "op-2", Time: 120, Actor: "other"}); err != nil {
+	if err = s.FinishEvent(Event{ID: "op-2", Time: 120, Actor: "other", Action: "pause", Result: "success"}); err == nil {
+		t.Fatal("节点操作不得覆盖业务审计")
+	}
+	// 用旧库 SQL 模拟内容更改，继续覆盖更新触发器的索引回收路径。
+	replacement, _ := json.Marshal(Event{ID: "op-2", Time: 120, Actor: "other"})
+	if _, err = s.Audi.Exec("UPDATE events SET data=? WHERE id=?", replacement, "op-2"); err != nil {
 		t.Fatal(err)
 	}
 	var count int

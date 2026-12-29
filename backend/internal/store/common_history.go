@@ -155,6 +155,8 @@ const historyRange = `WITH refs AS (
     SELECT event_id,revision FROM audit.common_events WHERE record_id=?1 AND revision BETWEEN ?2 AND ?3
 ), retained AS (
     SELECT r.event_id,r.revision FROM refs r JOIN pending.operations op ON op.id=r.event_id AND op.revision=r.revision
+    WHERE NOT EXISTS(SELECT 1 FROM pending.recovery_conflicts c WHERE c.id=r.event_id AND c.selected=1)
+    AND NOT EXISTS(SELECT 1 FROM pending.audit_queue q WHERE q.id=r.event_id AND q.retries>0)
 ) `
 
 func commonRecordAt(tx *sql.Tx, ctx context.Context, event string) ([]byte, error) {
@@ -164,7 +166,50 @@ func commonRecordAt(tx *sql.Tx, ctx context.Context, event string) ([]byte, erro
 	if err == sql.ErrNoRows {
 		return nil, errors.New("审计事件不存在或已超出保留期")
 	}
-	return raw, err
+	if err != nil {
+		return nil, err
+	}
+	var e struct {
+		ID, Actor, Result string
+		Revision          uint64
+	}
+	if json.Unmarshal(raw, &e) != nil || e.ID != event || e.Result != "success" || e.Revision == 0 {
+		return nil, errors.New("需要有效的已提交业务审计")
+	}
+	ok, err := branchMatches(ctx, tx, event, e.Actor, e.Revision)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, errors.New("当前分支无法核实该事件，禁止据此恢复或推算历史关联")
+	}
+	return raw, nil
+}
+
+// 在同一个只读快照核对回执和两个库的原文。发生覆盖交接时失选分支仍可通过审计查看，不能作为恢复输入。
+func branchMatches(ctx context.Context, tx *sql.Tx, id, actor string, revision uint64) (bool, error) {
+	if actor == "" || id == "" || revision == 0 {
+		return false, nil
+	}
+	var ok bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM pending.operations o LEFT JOIN pending.operation_actor a ON a.id=o.id
+ WHERE o.id=? AND o.revision=? AND coalesce(a.actor,?)=? AND o.hash<>''
+ AND NOT EXISTS(SELECT 1 FROM pending.recovery_conflicts c WHERE c.id=o.id AND c.selected=1)
+ AND NOT EXISTS(SELECT 1 FROM pending.audit_queue q WHERE q.id=o.id AND q.retries>0)
+ AND NOT EXISTS(SELECT 1 FROM pending.outbox p JOIN audit.events e ON p.id=e.id WHERE p.id=o.id AND p.data<>e.data))`, id, revision, actor, actor).Scan(&ok)
+	return ok, err
+}
+
+func (s *Store) historicalEvent(ctx context.Context, event string) (raw []byte, err error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	err = s.withHistory(ctx, func(tx *sql.Tx) error {
+		var e error
+		raw, e = commonRecordAt(tx, ctx, event)
+		return e
+	})
+	return
 }
 
 func (s *Store) CommonHistoryDetail(ctx context.Context, id, event string, current model.State, before bool) (CommonHistoryDetail, error) {
@@ -303,13 +348,9 @@ func (s *Store) CommonHistoryDetail(ctx context.Context, id, event string, curre
 	return out, nil
 }
 func (s *Store) HistoricalCommon(ctx context.Context, event, id string, before bool) (model.CommonRecord, error) {
-	var raw []byte
-	err := s.DB.QueryRowContext(ctx, "SELECT data FROM outbox WHERE id=?", event).Scan(&raw)
-	if err == sql.ErrNoRows {
-		err = s.Audi.QueryRowContext(ctx, "SELECT data FROM events WHERE id=?", event).Scan(&raw)
-	}
+	raw, err := s.historicalEvent(ctx, event)
 	if err != nil {
-		return model.CommonRecord{}, errors.New("审计事件不存在或已超出保留期")
+		return model.CommonRecord{}, err
 	}
 	v, ok, err := readCommonVersion(raw, id)
 	if err != nil {

@@ -5,7 +5,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 
@@ -76,13 +75,9 @@ func (s *Store) ViewHistory(ctx context.Context, id string, page int) ([]ViewVer
 	return out, e
 }
 func (s *Store) HistoricalView(ctx context.Context, event, id string, before bool) (model.ViewSnapshot, error) {
-	var raw []byte
-	err := s.DB.QueryRowContext(ctx, "SELECT data FROM outbox WHERE id=?", event).Scan(&raw)
-	if err == sql.ErrNoRows {
-		err = s.Audi.QueryRowContext(ctx, "SELECT data FROM events WHERE id=?", event).Scan(&raw)
-	}
+	raw, err := s.historicalEvent(ctx, event)
 	if err != nil {
-		return model.ViewSnapshot{}, errors.New("找不到视图历史或记录已超过审计保留期限")
+		return model.ViewSnapshot{}, err
 	}
 	v, e := decodeViewVersion(raw, id)
 	z := v.After

@@ -8,13 +8,13 @@
 
 # 组件版本
 
-- 本组件版本：`1.26-r0`
-- 默认镜像：`hazx/hmengine-dns:backend-1.26-r0`
+- 本组件版本：`1.27-r0`
+- 默认镜像：`hazx/hmengine-dns:backend-1.27-r0`
 
-- Go 语言基线：1.24；镜像编译阶段使用基础发行版提供的 `golang-go`
+- Go 语言基线为 1.25，镜像编译阶段使用基础发行版提供的 `golang-go`
 - DNS 协议库：`github.com/miekg/dns v1.1.68`
 - Raft：`github.com/hashicorp/raft v1.7.3`
-- SQLite 驱动：`modernc.org/sqlite v1.38.2`，不依赖 CGO
+- SQLite 驱动：`modernc.org/sqlite v1.52.0`，不依赖 CGO
 - YAML：`go.yaml.in/yaml/v3 v3.0.4`
 - 编译与运行基础镜像：`ubuntu:resolute-20261123`
 
@@ -50,7 +50,7 @@ docker run -d \
     -v /path/to/hmengine-dns/data-backend:/var/lib/hmengine-dns \
     --network host \
     --restart unless-stopped \
-    hazx/hmengine-dns:backend-1.26-r0
+    hazx/hmengine-dns:backend-1.27-r0
 ```
 
 示例使用宿主机网络。跨主机部署时，使用可访问的后端 API 地址。双节点只需要互通后端 API。Raft 成员还须互通 Raft 端口。
@@ -77,6 +77,7 @@ docker run -d \
 `audit_retention` | 审计历史保留时间 | Go 时间字符串 | `720h`
 `audit_max_events` | 审计历史数量清理目标，定期分批清理 | 正整数 | `100000`
 `audit_max_pending` | 接收新管理写入的待转存事件阈值，达到时拒绝新变更 | 正整数 | `10000`
+`storage` | 数据库连接、审计转存、巡检及磁盘保护 | [详细参数与维护步骤](STORAGE.md) | 见配置模板
 `http.listen` | API 监听地址 | IP:端口 | `0.0.0.0:8053`
 `http.cert` / `http.key` | HTTPS 证书与私钥 | 文件路径，同时设置 | 空
 `http.allowed_cidrs` | API 来源网段 | CIDR 列表 | 内网及回环
@@ -221,6 +222,8 @@ Raft 使用 TLS 1.3 双向证书认证并加密传输，集群信任根由 `inte
 
 ## 记录恢复与审计
 
+每个节点独占数据目录。首次打开旧格式数据库前会保存迁移副本，请预留磁盘空间。数据库备份、离线恢复和监控见[后端存储维护](STORAGE.md)。
+
 删除的域名记录和被删除或合并的常用记录分别进入各自的回收站。两个保留期限默认均为 30 天，可在控制器相应栏目独立调整。过期快照不提供恢复，由可写主节点定期清理。回收站与保留设置参与同步和全局备份，不参与 DNS 查询。
 
 控制器可通过[审计接口](API.md#备份与审计)检索当前节点的业务变更和本地操作。后端将业务变更和审计依据写入同一事务，后台转入 `audit.db`。首次建立摘要索引会分批读取保留的历史，启动时间受历史规模及磁盘性能影响。主备快照带入有相应操作回执的业务审计，节点本地操作独立保留。全局配置备份不包含完整审计库。
@@ -235,14 +238,14 @@ Raft 使用 TLS 1.3 双向证书认证并加密传输，集群信任根由 `inte
 
 ```shell
 bash build.sh
-bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:backend-1.26-r0
+bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:backend-1.27-r0
 ```
 
 参数 | 功能 | 默认值
 ---|---|---
 `--base-image` / `BASE_IMAGE` | 编译和运行基础镜像 | `ubuntu:resolute-20261123`
 `--image-path` / `IMAGE_PATH` | 镜像路径 | `hazx/hmengine-dns`
-`--image-tag` / `IMAGE_TAG` | 组件与版本 tag | `backend-1.26-r0`
+`--image-tag` / `IMAGE_TAG` | 组件与版本 tag | `backend-1.27-r0`
 `--image` / `IMAGE_REF` | 完整镜像引用，拆分为路径与 tag | 按上述两项组合
 `--source-url` / `SOURCE_URL` | 本次构建的公开源码地址 | 空，按 Git 状态判断
 `--output` / `OUTPUT_DIR` | 镜像、源码及清单导出目录 | 本组件 `build.sh` 同级的 `output/`
@@ -256,14 +259,14 @@ bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengi
 
 ```shell
 IMAGE_PATH=${IMAGE_PATH:-hazx/hmengine-dns}
-IMAGE_TAG=${IMAGE_TAG:-backend-1.26-r0}
+IMAGE_TAG=${IMAGE_TAG:-backend-1.27-r0}
 ```
 
 支持 `--image-path`、`--image-tag`，以及对应环境变量；也可使用 `--image` 或 `IMAGE_REF` 指定包含 tag 的完整镜像引用。命令行按出现顺序覆盖环境中的对应配置。
 
-tag 必须符合 `backend-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-backend-1.26-r0-<架构>.tar.gz`。
+tag 必须符合 `backend-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-backend-1.27-r0-<架构>.tar.gz`。
 
-默认版本保持 `1.26-r0`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-backend -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.26-r0"` 显式指定版本。
+默认版本保持 `1.27-r0`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-backend -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.27-r0"` 显式指定版本。
 
 ## 源码归档与构建清单
 
@@ -271,14 +274,14 @@ tag 必须符合 `backend-大版本号.小版本号-r修订版本号`。程序�
 
 每次构建在输出目录生成以下配套文件。
 
-- `hmengine-dns-backend-1.26-r0-<架构>.tar.gz` 为 Docker 镜像，可交给 `docker load`。
-- `hmengine-dns-backend-1.26-r0-source-<SHA256>.tar.gz` 为组件源码，解压后可在该目录运行 `bash build.sh`。
-- `hmengine-dns-backend-1.26-r0-<架构>-build.json` 记录镜像 ID、源码信息、构建时间和两份归档的 SHA-256。重新构建相同 tag 会更新镜像归档和清单，可按 `source_digest` 区分源码。
+- `hmengine-dns-backend-1.27-r0-<架构>.tar.gz` 为 Docker 镜像，可交给 `docker load`。
+- `hmengine-dns-backend-1.27-r0-source-<SHA256>.tar.gz` 为组件源码，解压后可在该目录运行 `bash build.sh`。
+- `hmengine-dns-backend-1.27-r0-<架构>-build.json` 记录镜像 ID、源码信息、构建时间和两份归档的 SHA-256。重新构建相同 tag 会更新镜像归档和清单，可按 `source_digest` 区分源码。
 
 `SOURCE_URL` 默认留空，也可在构建时指定用户可访问的 HTTP(S) 源码地址，命令行参数优先。该地址会公开显示，请使用固定版本的地址，不含账号、密码、查询参数或片段。
 
 ```shell
-bash build.sh --source-url https://example.org/releases/backend-1.26-r0/source/
+bash build.sh --source-url https://example.org/releases/backend-1.27-r0/source/
 ```
 
 在官方仓库中构建时，脚本核对工作区、远端跟踪引用和快照内容。能确认提交且未指定地址时使用该提交的 GitHub 目录。独立目录或存在本地修改时仍可构建，无法确认的提交号留空。脚本不会上传文件。分发前请核对实际源码获取渠道及第三方材料，`source_digest` 仅校验本次生成的源码包。
@@ -312,7 +315,7 @@ bash build.sh
 # 离线查询
 
 ```shell
-docker run --rm hazx/hmengine-dns:backend-1.26-r0 -about
+docker run --rm hazx/hmengine-dns:backend-1.27-r0 -about
 ```
 
 用 `-version` 仅查看版本，`-build-info` 输出构建信息 JSON，`-license` 输出许可正文，`-notices` 输出第三方声明和许可材料，`-source` 查看源码获取方式。以上命令均支持双连字符，无需配置文件，不启动服务。

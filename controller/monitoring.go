@@ -157,13 +157,8 @@ func (c *Controller) measure(name string, s *Sample, hist []Sample, h latencyHis
 		}
 		c.alert(name, "stale_cache_mode", len(backs) > 0 && !healthy, "所有后端心跳不健康")
 	}
-	issue := s.Status["audit_error"]
-	if issue == nil {
-		issue = s.Status["audit_cleanup_error"]
-	}
-	c.alert(name, "audit_transfer", issue != nil, issue)
-	c.alert(name, "storage_error", s.Status["storage_healthy"] == false, nil)
 	if s.Error == "" && c.isBackend(name) {
+		c.storageAlerts(name, s.Status)
 		expiry, _ := s.Metrics["certificate_expiry"].(float64)
 		c.alert(name, "engine_certificate", expiry > 0 && int64(expiry) <= s.Time.Unix()+int64(c.Config.CertWarnDays)*86400, int64(expiry))
 		c.alert(name, "engine_index", s.Status["load_error"] != nil && s.Status["load_error"] != "", nil)
