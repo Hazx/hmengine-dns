@@ -27,7 +27,7 @@
 ```shell
 docker run -d \
     --name dns-gateway-1 \
-    -v /path/to/hmengine-dns/gateway-data:/var/lib/hmengine-dns \
+    -v /path/to/hmengine-dns/data-gateway:/var/lib/hmengine-dns \
     -v /path/to/hmengine-dns/config-gateway.yaml:/etc/hmengine-dns/config.yaml:ro \
     --network host \
     --restart unless-stopped \
