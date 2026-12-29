@@ -271,7 +271,7 @@ func (e *Engine) answerChanged(i *Index, receipt *model.AccessReceipt) bool {
 
 func (e *Engine) resolveAt(ctx context.Context, i *Index, q *dns.Msg, source netip.Addr, view string, forwarded *bool, receipt *model.AccessReceipt) (*dns.Msg, *model.BlockRule, error) {
 	now := time.Now().Unix()
-	*receipt = model.AccessReceipt{Scope: 2, Version: i.accessVersion, CacheStamp: i.CacheVersion, Epoch: i.access.Epoch(now)}
+	*receipt = model.AccessReceipt{PublishedRevision: i.State.Revision, Scope: 2, Version: i.accessVersion, CacheStamp: i.CacheVersion, Epoch: i.access.Epoch(now)}
 	allowed, sourceRule := i.access.Source(source, now)
 	if !allowed {
 		return Failure(q, dns.RcodeRefused), nil, nil

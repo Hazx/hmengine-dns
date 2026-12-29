@@ -21,7 +21,7 @@ func (g *Gateway) exchange(ctx context.Context, n int, q *dns.Msg, source, key s
 	if end, ok := ctx.Deadline(); ok {
 		limit = min(limit, time.Until(end))
 	}
-	token := strconv.FormatUint(g.Cache.clearEpoch.Load(), 10) + "/" + strconv.Itoa(n) + "\x00" + h.Cluster + "\x00" + h.cacheGeneration() + "\x00" + h.PolicyApplied + "\x00" + h.BlockVersion + "\x00" + key
+	token := strconv.FormatUint(g.Cache.clearEpoch.Load(), 10) + "/" + strconv.Itoa(n) + "/" + strconv.FormatUint(h.identityEpoch, 10) + "\x00" + h.Cluster + "\x00" + h.cacheGeneration() + "\x00" + h.PolicyApplied + "\x00" + h.BlockVersion + "\x00" + key
 	result, err, joined := g.exchangeCalls.DoBounded(ctx, token, limit, g.Config.WaitPerKey, g.Config.WaitTotal, func(work context.Context) (any, error) {
 		select {
 		case g.slots <- struct{}{}:
@@ -34,7 +34,11 @@ func (g *Gateway) exchange(ctx context.Context, n int, q *dns.Msg, source, key s
 		}
 		r := forwardedReply{backend: n}
 		var err error
-		r.message, r.version, r.cluster, r.hit, err = g.forward(work, n, q, source, &r.receipt)
+		r.message, r.version, r.cluster, r.hit, err = g.forward(work, n, q, source, h, &r.receipt)
+		if err == nil && !g.readHealth()[n].sameLink(h) {
+			err = errPeerChanged
+		}
+		g.peers[n].observe(err, background)
 		return r, err
 	})
 	if joined && !background {
@@ -48,6 +52,9 @@ func (g *Gateway) exchange(ctx context.Context, n int, q *dns.Msg, source, key s
 
 func (h health) rejectResponse(start health, r forwardedReply) bool {
 	// 落后副本只有追上已知版本才可重新提供新答案。允许后端先于下一轮心跳更新。
+	if h.identityEpoch != start.identityEpoch || h.Instance != start.Instance || h.ResolveSchema >= 2 && r.receipt.PublishedRevision < start.PublishedRevision {
+		return true
+	}
 	if h.outdated() && r.receipt.CacheStamp != h.floor.generation {
 		return true
 	}

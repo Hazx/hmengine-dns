@@ -8,8 +8,8 @@
 
 # 组件版本
 
-- 本组件版本：`1.41-r0`
-- 默认镜像：`hazx/hmengine-dns:controller-1.41-r0`
+- 本组件版本：`1.42-r0`
+- 默认镜像：`hazx/hmengine-dns:controller-1.42-r0`
 
 - Go 语言基线：1.25
 - DNS 协议库：`github.com/miekg/dns v1.1.68`，用于解析诊断
@@ -32,7 +32,7 @@ docker run -d \
     -v /path/to/hmengine-dns/data-controller:/var/lib/hmengine-dns \
     --network host \
     --restart unless-stopped \
-    hazx/hmengine-dns:controller-1.41-r0
+    hazx/hmengine-dns:controller-1.42-r0
 ```
 
 默认通过 `http://服务器地址:8080` 登录。需要 HTTPS 时配置 `http.cert`、`http.key` 并挂载相应文件。
@@ -64,6 +64,10 @@ docker run -d \
 ```
 
 按上面的挂载示例，备份保存在宿主机的 `/path/to/hmengine-dns/data-controller/backup/` 下。重建容器时沿用原宿主机目录，确保控制器进程有读写权限。备份包含内部域名和公共配置，请限制其他用户对数据目录的访问。
+
+### 内部通信
+
+模板密码仅作占位，启动前必须替换。可以用 `internal_password_file` 指定只读密码文件，同时将 `internal_password` 留空。默认基础模式支持兼容版本。增强模式要求独立的组件证书和双向 TLS。各项连接、证书、认证容量和轮换设置见[组件通信与认证](COMMUNICATION.md)。
 
 # 配置参数
 
@@ -125,8 +129,16 @@ docker run -d \
 `http.allowed_cidrs` | 允许访问平台的来源网段 | CIDR 列表 | 内网及回环
 `backends` | 所有纳管后端，包含名称、URL | 节点列表 | 必填
 `gateways` | 所有纳管网关，包含名称、URL | 节点列表 | 空
-`internal_password` | 与纳管网关、后端一致的内部连接密码 | 24 至 1024 字节 | 必填
-`admin_password` | 内置 admin 账户的登录密码 | 12 至 72 字节 | 必填
+`internal_password` | 与纳管网关、后端一致的内部连接密码 | 24 至 1024 字节 | 与密码文件二选一
+`name` | 本机通信名称 | 各实例分别命名 | `controller-1`
+`admin_password` | 内置 admin 账户的登录密码 | 12 至 72 字节 | 与密码文件二选一
+`admin_password_file` | 只读管理员密码文件 | 单行密码 | 空
+`rpc.read_timeout` / `rpc.write_timeout` | 普通读取和写入超时 | 100ms 至小于 30s | `5s` / `15s`
+`rpc.task_timeout` / `rpc.collect_timeout` | 维护任务及采集时限 | 100ms 至小于 30s | `20s` / `8s`
+`rpc.clock_warning` / `clock_critical` / `clock_limit` | 按估计时差递增提醒 | 低于 30s 认证窗口 | `5s` / `15s` / `25s`
+`rpc.connection_alert_after` / `connection_recover_after` | 连续异常及恢复次数 | 1 至 100 | `3` / `2`
+`rpc.replay_warning_percent` / `replay_critical_percent` | 防重放分片占用告警 | 1 至 100 | `75` / `90`
+`rpc.cert_warning_days` | 证书到期提醒天数 | 1 至 365 | `14`
 `session_idle_timeout` | 登录后无操作的超时时长 | 至少 `1s`，可使用 `30m`、`24h` 等时长 | `72h`（3 天）
 `users` | 其他平台用户、角色和密码来源，不包含内置 admin | 用户列表 | 空
 
@@ -135,13 +147,15 @@ docker run -d \
 
 # 用户与权限
 
-内置账户名固定为 `admin`，密码由本控制器 `config.yaml` 的 `admin_password` 配置，启动时生成 bcrypt 哈希。网页和管理 API 不提供修改、重命名或删除该账户的入口；修改密码须编辑配置文件并重启控制器，原进程会话随重启失效。`users` 中不允许重复定义 admin（不区分大小写）。
+内置账户名固定为 `admin`，密码由本控制器 `config.yaml` 的 `admin_password` 或 `admin_password_file` 配置，启动时生成 bcrypt 哈希。网页和管理 API 不提供修改、重命名或删除该账户的入口；修改密码须编辑配置文件并重启控制器，原进程会话随重启失效。`users` 中不允许重复定义 admin（不区分大小写）。
 
 ```yaml
 internal_password: "replace-with-one-shared-internal-password"
 admin_password: "replace-with-your-admin-password"
 users: []
 ```
+
+在「节点管理 → 组件通信」查看各节点出站链路、流量、身份、时差、证书及轮换状态。写入已提交但解析发布失败时，请按原操作 ID 核对回执及发布版本。
 
 控制器自动签名内部 API 请求并校验节点响应，内部密码不发送给浏览器。浏览器登录继续使用会话 Cookie，与组件间认证分别处理。
 
@@ -156,7 +170,7 @@ users: []
 ```shell
 docker run --rm \
     -e HM_DNS_PASSWORD=替换为至少12字符的密码 \
-    hazx/hmengine-dns:controller-1.41-r0 -hash-password
+    hazx/hmengine-dns:controller-1.42-r0 -hash-password
 ```
 
 将结果填入用户的 `password_hash`，不同时设置 `password_env`。登录使用 HttpOnly、SameSite=Strict 会话 Cookie，HTTPS 下增加 Secure。服务端检查角色，修改请求执行来源和内容类型检查。
@@ -321,10 +335,10 @@ CSV、HTML 导出摘要，JSON 支持完整变更。脱敏导出会去除来源�
 
 ```shell
 bash build.sh
-bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:controller-1.41-r0
+bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:controller-1.42-r0
 ```
 
-支持 `--base-image`、`--image-path`、`--image-tag`、`--image`、`--output`、`--source-url`，以及对应的 `BASE_IMAGE`、`IMAGE_PATH`、`IMAGE_TAG`、`IMAGE_REF`、`OUTPUT_DIR`、`SOURCE_URL` 环境变量。默认镜像为 `hazx/hmengine-dns:controller-1.41-r0`，归档默认导出至本组件 `build.sh` 同级的 `output/`。Docker 上下文只使用本目录，其中排除 `output/`。
+支持 `--base-image`、`--image-path`、`--image-tag`、`--image`、`--output`、`--source-url`，以及对应的 `BASE_IMAGE`、`IMAGE_PATH`、`IMAGE_TAG`、`IMAGE_REF`、`OUTPUT_DIR`、`SOURCE_URL` 环境变量。默认镜像为 `hazx/hmengine-dns:controller-1.42-r0`，归档默认导出至本组件 `build.sh` 同级的 `output/`。Docker 上下文只使用本目录，其中排除 `output/`。
 
 构建阶段继承打包节点的大小写 HTTP 代理环境变量；基础镜像拉取由 Docker daemon/BuildKit 配置控制，构建代理不自动进入运行容器。
 
@@ -335,14 +349,14 @@ bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengi
 
 ```shell
 IMAGE_PATH=${IMAGE_PATH:-hazx/hmengine-dns}
-IMAGE_TAG=${IMAGE_TAG:-controller-1.41-r0}
+IMAGE_TAG=${IMAGE_TAG:-controller-1.42-r0}
 ```
 
 支持 `--image-path`、`--image-tag`，以及对应环境变量；也可使用 `--image` 或 `IMAGE_REF` 指定包含 tag 的完整镜像引用。命令行按出现顺序覆盖环境中的对应配置。
 
-tag 必须符合 `controller-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-controller-1.41-r0-<架构>.tar.gz`。
+tag 必须符合 `controller-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-controller-1.42-r0-<架构>.tar.gz`。
 
-默认版本保持 `1.41-r0`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-controller -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.41-r0"` 显式指定版本。
+默认版本保持 `1.42-r0`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-controller -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.42-r0"` 显式指定版本。
 
 ## 源码归档与构建清单
 
@@ -350,14 +364,14 @@ tag 必须符合 `controller-大版本号.小版本号-r修订版本号`。程�
 
 每次构建在输出目录生成以下配套文件。
 
-- `hmengine-dns-controller-1.41-r0-<架构>.tar.gz` 为 Docker 镜像，可交给 `docker load`。
-- `hmengine-dns-controller-1.41-r0-source-<SHA256>.tar.gz` 为组件源码，解压后可在该目录运行 `bash build.sh`。
-- `hmengine-dns-controller-1.41-r0-<架构>-build.json` 记录镜像 ID、源码信息、构建时间和两份归档的 SHA-256。重新构建相同 tag 会更新镜像归档和清单，可按 `source_digest` 区分源码。
+- `hmengine-dns-controller-1.42-r0-<架构>.tar.gz` 为 Docker 镜像，可交给 `docker load`。
+- `hmengine-dns-controller-1.42-r0-source-<SHA256>.tar.gz` 为组件源码，解压后可在该目录运行 `bash build.sh`。
+- `hmengine-dns-controller-1.42-r0-<架构>-build.json` 记录镜像 ID、源码信息、构建时间和两份归档的 SHA-256。重新构建相同 tag 会更新镜像归档和清单，可按 `source_digest` 区分源码。
 
 `SOURCE_URL` 默认留空，也可在构建时指定用户可访问的 HTTP(S) 源码地址，命令行参数优先。该地址可通过 `-source` 和公开的 `/api/about` 查询，请使用固定版本的地址，不含账号、密码、查询参数或片段。
 
 ```shell
-bash build.sh --source-url https://example.org/releases/controller-1.41-r0/source/
+bash build.sh --source-url https://example.org/releases/controller-1.42-r0/source/
 ```
 
 在官方仓库中构建时，脚本核对工作区、远端跟踪引用和快照内容。能确认提交且未指定地址时使用该提交的 GitHub 目录。独立目录或存在本地修改时仍可构建，无法确认的提交号留空。脚本不会上传文件。分发前请核对实际源码获取渠道及第三方材料，`source_digest` 仅校验本次生成的源码包。
@@ -391,7 +405,7 @@ bash build.sh
 # 离线查询
 
 ```shell
-docker run --rm hazx/hmengine-dns:controller-1.41-r0 -about
+docker run --rm hazx/hmengine-dns:controller-1.42-r0 -about
 ```
 
 用 `-version` 仅查看版本，`-build-info` 输出构建信息 JSON，`-license` 输出许可正文，`-notices` 输出第三方声明和许可材料，`-source` 查看源码获取方式。以上命令均支持双连字符，无需配置文件，不启动服务。

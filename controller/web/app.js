@@ -140,7 +140,15 @@ async function apiFetch(path, options = {}, asFile = false) {
     if (requestingUser === user) showLogin(expired || user ? message : "");
     throw Error(message);
   }
-  if (!r.ok) throw Object.assign(Error(value.error || `请求失败 ${r.status}`), {status:r.status});
+  if (!r.ok) {
+    const partial=r.status===503&&value.result==="partial"&&value.committed===true&&typeof value.id==="string"&&Number.isSafeInteger(value.revision);
+    if(partial&&path.startsWith("/api/node?")){
+      const node=r.headers.get("X-HM-Sync-Node")||current;
+      syncTargets.set(node,Math.max(syncTargets.get(node)||0,value.revision));
+      showSyncStatus("syncing");updateSynchronization();
+    }
+    throw Object.assign(Error(value.error || `请求失败 ${r.status}`), {status:r.status,errorCode:value.error_code,committed:partial,revision:value.revision,id:value.id});
+  }
   if (path.startsWith("/api/node?")) {
     const query = new URLSearchParams(path.split("?")[1]);
     if (query.get("scope") === "management" && query.get("node") === current && (!query.get("group") || query.get("group") === managementKey)) {

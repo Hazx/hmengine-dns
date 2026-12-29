@@ -93,6 +93,18 @@ func (c *Controller) openJournal(file string) error {
 		db.Close()
 		return err
 	}
+	if c.Links != nil {
+		if _, err = db.Exec("CREATE TABLE IF NOT EXISTS controller_identity (id INTEGER PRIMARY KEY CHECK(id=1), instance TEXT NOT NULL); INSERT OR IGNORE INTO controller_identity(id,instance) VALUES(1,lower(hex(randomblob(16))))"); err != nil {
+			db.Close()
+			return err
+		}
+		var id string
+		if err = db.QueryRow("SELECT instance FROM controller_identity WHERE id=1 AND length(instance)=32 AND instance NOT GLOB '*[^0-9a-f]*'").Scan(&id); err != nil {
+			db.Close()
+			return errors.New("控制器实例身份无效")
+		}
+		c.Links.SetInstance(id)
+	}
 	c.journal = &eventJournal{db: db, sqliteVersion: version}
 	if err = c.pruneEvents(time.Now()); err == nil {
 		err = c.loadEvents()
@@ -265,6 +277,15 @@ func eventLabels(kind string, source pathSource) (level, category, message strin
 	}
 	recovered := strings.HasSuffix(kind, "_recovered")
 	plain := strings.TrimSuffix(kind, "_recovered")
+	if label := commLabel(plain); label != "" {
+		if recovered {
+			return "恢复", "节点连接", label + " · 已解除"
+		}
+		if strings.HasSuffix(plain, "_critical") {
+			return "严重", "节点连接", label
+		}
+		return "提醒", "节点连接", label
+	}
 	if label := storageLabel(plain); label != "" {
 		if recovered {
 			return "恢复", "存储异常", label + " · 已解除"

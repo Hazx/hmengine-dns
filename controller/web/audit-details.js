@@ -173,6 +173,7 @@ const auditDetails=(()=>{
           hold.disabled=true;
           try{await invoke("apply");success();}
           catch(e){
+            if(e.committed){check.close();d.close();notice(e.message);updateSynchronization();return}
             if(e.status&&e.status<500){notice(e.message);return;}
             summary.append(el("p","提交结果待核对 · 操作 ID "+req.id,"zone-warning"));
             buttons.append(button("核对回执",verify));await verify();

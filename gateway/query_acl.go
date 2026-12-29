@@ -16,6 +16,7 @@ type queryACL struct {
 }
 
 type heartbeatACL struct {
+	Digest   string   `json:"policy_digest,omitempty"`
 	Revision *uint64  `json:"revision"`
 	CIDRs    []string `json:"allowed_cidrs"`
 }

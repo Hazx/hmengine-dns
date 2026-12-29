@@ -31,6 +31,7 @@ const retiredRecord = "hmengine/retired/2"
 const readyRecord = "hmengine/confirmed/2"
 
 type roster struct {
+	Removed []string `json:"removed,omitempty"`
 	Index   uint64
 	Servers []raft.Server
 }
@@ -66,6 +67,7 @@ type confirmation struct {
 	at   time.Time
 }
 type haRuntime struct {
+	security                    *raftSecurity
 	pending                     atomic.Pointer[roster]
 	identity                    nodeBinding
 	client                      *http.Client
@@ -109,6 +111,16 @@ func (b *Backend) installRoster(index uint64, conf raft.Configuration) {
 		return
 	}
 	set := &roster{Index: index, Servers: slices.Clone(conf.Servers)}
+	if cur := b.ha.committed.Load(); cur != nil {
+		set.Removed = slices.Clone(cur.Removed)
+		for _, server := range cur.Servers {
+			id := string(server.ID)
+			if _, ok := set.member(id); !ok && !slices.Contains(set.Removed, id) {
+				set.Removed = append(set.Removed, id)
+			}
+		}
+	}
+
 	raw, e := json.Marshal(set)
 	if e != nil || b.raftDB.Set([]byte(memberRecord), raw) != nil {
 		b.ha.pending.Store(set)
@@ -125,6 +137,13 @@ func (b *Backend) installRoster(index uint64, conf raft.Configuration) {
 		}
 	}
 	b.ha.committed.Store(set)
+	if b.ha.security != nil {
+		// 成员提交回调只投递通知，关闭旧连接不阻塞 Raft 状态机。
+		select {
+		case b.ha.security.recheck <- struct{}{}:
+		default:
+		}
+	}
 	b.ha.pending.Store(nil)
 	b.ha.rosterError.Store(false)
 }
@@ -134,7 +153,7 @@ func (b *Backend) setupRaft(has bool, snaps raft.SnapshotStore) error {
 	h.busy = make(chan struct{}, 1)
 	h.checks = make(chan struct{}, 2)
 	h.previews = make(map[string]memberPlan)
-	h.client = &http.Client{Transport: platform.NewTransport(b.Config.InternalPassword, &http.Transport{MaxIdleConns: 32, MaxIdleConnsPerHost: 2, IdleConnTimeout: time.Minute}), Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	h.client = &http.Client{Transport: b.Links.Transport(), Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	list := slices.Clone(b.Config.Cluster.Peers)
 	slices.SortFunc(list, func(l, r Peer) int { return strings.Compare(l.ID, r.ID) })
 	h.directory = model.Hash(list)
@@ -328,13 +347,17 @@ func (b *Backend) queryPeer(ctx context.Context, id string) (peerInfo, error) {
 	if err != nil {
 		return v, err
 	}
+	platform.Expect(req, "backend", id, b.Config.ClusterID, peer.InstanceID)
 	resp, err := b.ha.client.Do(req)
 	if err != nil {
 		return v, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != 200 || json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&v) != nil || v.Schema != 2 || v.Name != id || v.Instance == "" || v.Instance == b.ha.identity.Instance || v.Cluster != b.Config.ClusterID || v.Address != peer.Raft {
+	if resp.StatusCode != 200 || json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&v) != nil || v.Schema != 2 || v.Name != id || v.Instance == "" || v.Instance == b.ha.identity.Instance || v.Cluster != b.Config.ClusterID || v.Address != peer.Raft || !validHAInstance(v.Instance) || peer.InstanceID != "" && v.Instance != peer.InstanceID {
 		return v, errors.New("成员身份、地址或协议不匹配")
+	}
+	if b.ha.security != nil && !b.ha.security.confirmPeer(id, v.Instance) {
+		return peerInfo{}, errors.New("成员实例与已登记身份不一致")
 	}
 	return v, nil
 }
@@ -503,6 +526,7 @@ func (b *Backend) raftIO() map[string]any {
 	return map[string]any{"log_stats": h.logStats.Load(), "log_entries": h.logCount.Load(), "log_bytes": h.logBytes.Load(), "snapshot_at": m["last_success"], "snapshot_bytes": m["bytes"], "snapshot_ms": m["duration_ms"], "snapshot_error": m["last_error"], "snapshot_limit": m["limit_bytes"], "replaying": m["replaying"], "snapshot_index": m["index"], "write_us": h.lastWriteUS.Load(), "write_bytes": h.lastWriteBytes.Load(), "disk_low": haDiskLow(b.Config.DataDir)}
 }
 func (b *Backend) haFields(out map[string]any) {
+	b.securityFields(out)
 	out["ha_schema"] = 2
 	out["retired"] = b.ha.retired.Load()
 	if b.pair != nil {
@@ -635,6 +659,10 @@ func (b *Backend) legacyCaughtUp(ctx context.Context, v peerInfo) bool {
 	if err != nil {
 		return false
 	}
+	if b.Links.Strict() || b.Config.Cluster.RaftRequireIdentity || p.InstanceID != "" {
+		return false
+	}
+	platform.Expect(old, "backend", p.ID, b.Config.ClusterID, "")
 	res, e := b.ha.client.Do(old)
 	if e != nil {
 		return false

@@ -15,6 +15,11 @@ func TestExampleConfigurationAndPasswordValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.DataDir = t.TempDir()
+	if b, err := Open(cfg); err == nil {
+		b.Close()
+		t.Fatal("示例密码仍可直接启动")
+	}
+	cfg.InternalPassword = testToken
 	b, err := Open(cfg)
 	if err != nil {
 		t.Fatal(err)

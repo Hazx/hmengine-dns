@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strings"
 	"time"
 
 	"hmengine-dns/backend/internal/model"
@@ -43,7 +42,7 @@ func (b *Backend) pairReplicate() {
 		b.writeMu.Unlock()
 		return
 	}
-	ctx, cancel := context.WithCancel(p.ctx)
+	ctx, cancel := context.WithTimeout(p.ctx, b.Config.Cluster.TransferTimeout)
 	p.workCancel = cancel
 	b.writeMu.Unlock()
 	defer cancel()
@@ -54,6 +53,9 @@ func (b *Backend) pairReplicate() {
 	reverse := peer.Revision > local.Revision
 	if reverse {
 		out := local
+		if peer.Instance == "" {
+			out.Instance = ""
+		}
 		if peer.Schema < 2 {
 			out = local.legacy()
 		}
@@ -86,7 +88,7 @@ func (b *Backend) pairReplicate() {
 	if err != nil {
 		p.replicationErr = err.Error()
 		var remote *pairHTTPError
-		if errors.Is(err, errPairHistory) || errors.As(err, &remote) && remote.Code == 409 && strings.Contains(remote.Message, errPairHistory.Error()) {
+		if errors.Is(err, errPairHistory) || errors.As(err, &remote) && remote.Code == 409 && remote.Reason == "HISTORY_CONFLICT" {
 			// 探测已向前推进时，过时请求的分叉结论不能覆盖后续探测。
 			if p.observed.Revision == peer.Revision && p.observed.Hash == peer.Hash {
 				p.ready = false
@@ -173,6 +175,9 @@ func (b *Backend) buildSync(local, peer pairStatus) (pairSync, error) {
 	if local.Revision <= peer.Revision {
 		return v, errPairChanged
 	}
+	if peer.Instance == "" {
+		v.Sender.Instance = ""
+	}
 	next := b.Store.ReplicaNextV2
 	if peer.Schema < 2 {
 		v.Sender = local.legacy()
@@ -246,12 +251,12 @@ func (b *Backend) serveCatchup(w http.ResponseWriter, r *http.Request) {
 	local := b.pairStatusLocked()
 	b.writeMu.Unlock()
 	if !b.validPeer(peer) || peer.Primary != local.Primary || peer.Generation != local.Generation || peer.Name != local.Primary || local.busy() || peer.busy() || local.Diverged || local.Unhealthy {
-		platform.Error(w, 409, errPairChanged)
+		pairReplyError(w, errPairChanged)
 		return
 	}
 	v, e := b.buildSync(local, peer)
 	if e != nil {
-		platform.Error(w, 409, e)
+		pairReplyError(w, e)
 		return
 	}
 	platform.JSON(w, 200, v)
@@ -290,11 +295,11 @@ func (b *Backend) receivePairSync(w http.ResponseWriter, r *http.Request) {
 	b.pair.method = v.method()
 	b.writeMu.Unlock()
 	if err := b.receiveTransfer(r.Context(), &v); err != nil {
-		platform.Error(w, 409, err)
+		pairReplyError(w, err)
 		return
 	}
 	if err := b.applySync(v, false, epoch); err != nil {
-		platform.Error(w, 409, err)
+		pairReplyError(w, err)
 		return
 	}
 	b.writeMu.Lock()

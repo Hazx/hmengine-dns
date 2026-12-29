@@ -37,6 +37,10 @@ type User struct {
 	PasswordEnv  string `yaml:"password_env" json:"-"`
 }
 type Config struct {
+	platform.LinkConfig        `yaml:",inline" json:"-"`
+	RPC                        rpcConfig        `yaml:"rpc"`
+	Name                       string           `yaml:"name"`
+	AdminPasswordFile          string           `yaml:"admin_password_file" json:"-"`
 	HAAlerts                   haAlertConfig    `yaml:"ha_alerts"`
 	CacheAlerts                cacheAlertConfig `yaml:"cache_alerts"`
 	CertWarnDays               int              `yaml:"upstream_certificate_warning_days"`
@@ -120,6 +124,10 @@ type attempt struct {
 	Start time.Time
 }
 type Controller struct {
+	communications map[string]*commSeries
+	Links          *platform.Links
+	identities     identityIndex
+
 	haWatch            map[string]*haWatch
 	cacheWatch         map[string]*cacheWatch
 	console            consoleState
@@ -206,8 +214,19 @@ func New(c Config) (*Controller, error) {
 	if len(c.Backends) == 0 || len(c.Backends)+len(c.Gateways) > 256 {
 		return nil, errors.New("必须配置后端，总节点数不能超过 256")
 	}
-	if err := platform.ValidatePassword(c.InternalPassword); err != nil {
+	if err := c.RPC.defaults(); err != nil {
 		return nil, err
+	}
+	if c.Name == "" {
+		c.Name = "controller-1"
+	}
+	var resolveErr error
+	c.AdminPassword, resolveErr = platform.ResolveSecret(c.AdminPassword, c.AdminPasswordFile)
+	if resolveErr != nil {
+		return nil, resolveErr
+	}
+	if c.AdminPassword == "replace-with-your-admin-password" {
+		return nil, errors.New("请替换示例管理员密码")
 	}
 	if len(c.AdminPassword) < 12 || len(c.AdminPassword) > 72 || strings.TrimSpace(c.AdminPassword) == "" {
 		return nil, errors.New("admin_password 必须为 12 至 72 字节的非空白密码")
@@ -246,6 +265,9 @@ func New(c Config) (*Controller, error) {
 			return nil, errors.New("用户名重复或角色无效")
 		}
 		seen[u.Name] = true
+		if u.PasswordEnv != "" && u.PasswordHash != "" {
+			return nil, errors.New("用户密码环境变量和哈希只能设置一项")
+		}
 		if u.PasswordEnv != "" {
 			p := os.Getenv(u.PasswordEnv)
 			if len(p) < 12 {
@@ -261,24 +283,29 @@ func New(c Config) (*Controller, error) {
 			return nil, fmt.Errorf("用户 %s 密码哈希无效", u.Name)
 		}
 	}
-	seen = map[string]bool{}
+	links, err := platform.OpenLinks(&c.LinkConfig, &c.InternalPassword, "controller", c.Name, "", "", &c.HTTP)
+	if err != nil {
+		return nil, err
+	}
+	seen = map[string]bool{c.Name: true}
+	addresses := map[string]bool{}
 	for _, group := range [][]platform.Node{c.Backends, c.Gateways} {
 		for _, node := range group {
-			u, e := url.Parse(node.URL)
-			if e != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || node.Name == "" || seen[node.Name] {
-				return nil, errors.New("纳管节点名称重复、地址无效")
+			if e := links.ValidateEndpoint(node.URL); e != nil {
+				return nil, e
+			}
+			if node.Name == "" || strings.TrimSpace(node.Name) != node.Name || len(node.Name) > 128 || seen[node.Name] || addresses[endpointID(node.URL)] {
+				return nil, errors.New("纳管节点名称或地址重复、名称无效")
 			}
 			seen[node.Name] = true
+			addresses[endpointID(node.URL)] = true
 		}
 	}
 	return &Controller{
-		Config:  c,
+		Config: c, Links: links,
 		console: consoleState{started: time.Now()},
 		Client: &http.Client{
-			Timeout: 5 * time.Second,
-			Transport: platform.NewTransport(c.InternalPassword, &http.Transport{
-				MaxIdleConns: 256, MaxIdleConnsPerHost: 8, IdleConnTimeout: 60 * time.Second,
-			}),
+			Transport:     links.Transport(),
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return errors.New("不跟随节点重定向") },
 		},
 		sessionIdleTimeout: idleTimeout,
@@ -307,7 +334,9 @@ func (c *Controller) isBackend(name string) bool {
 	return false
 }
 func (c *Controller) call(ctx context.Context, node platform.Node, method, path string, body []byte, headers map[string]string) (int, []byte, error) {
-	req, e := http.NewRequestWithContext(ctx, method, strings.TrimRight(node.URL, "/")+path, bytes.NewReader(body))
+	deadline, cancel := context.WithTimeout(ctx, c.rpcTimeout(method, path))
+	defer cancel()
+	req, e := http.NewRequestWithContext(deadline, method, strings.TrimRight(node.URL, "/")+path, bytes.NewReader(body))
 	if e != nil {
 		return 0, nil, e
 	}
@@ -317,16 +346,17 @@ func (c *Controller) call(ctx context.Context, node platform.Node, method, path 
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	client := c.Client
-	if haRoute(path) || storageRoute(path) || strings.HasPrefix(path, "/api/workspace") || strings.HasPrefix(path, "/api/backup/restore") {
-		client = &http.Client{Transport: c.Client.Transport, Timeout: 20 * time.Second, CheckRedirect: c.Client.CheckRedirect}
-	}
-	resp, e := client.Do(req)
+	c.bindRPC(req, node)
+	resp, e := c.Client.Do(req)
 	if e != nil {
 		return 0, nil, e
 	}
 	defer resp.Body.Close()
-	raw, e := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	raw, e := platform.VerifiedBody(resp.Body, 16<<20)
+	if e == nil && resp.StatusCode == http.StatusUnauthorized {
+		// 组件身份核对失败不能注销浏览器中的管理员会话。
+		return 0, nil, errors.New("节点拒绝内部认证")
+	}
 	return resp.StatusCode, raw, e
 }
 func (c *Controller) Handler() http.Handler {
@@ -359,6 +389,7 @@ func (c *Controller) Handler() http.Handler {
 	}))
 	mux.HandleFunc("GET /api/events", c.auth("read", c.eventResponse))
 	mux.HandleFunc("GET /api/history", c.auth("read", c.historyResponse))
+	mux.HandleFunc("GET /api/communication", c.auth("read", c.communicationPage))
 	mux.HandleFunc("GET /api/node-status", c.auth("read", c.nodeSummary))
 	mux.HandleFunc("GET /api/node-resources", c.auth("read", c.nodeTrendData))
 	mux.HandleFunc("POST /api/node-ops", c.auth("read", c.nodeOperationAPI))
@@ -457,7 +488,7 @@ func (c *Controller) withSession(action string, renew bool, h func(http.Response
 		defer c.console.leave(s.User, r)
 		s.Remote = platform.IP(r.RemoteAddr).String()
 		aw := &auditWriter{ResponseWriter: w}
-		h(aw, r, s)
+		h(aw, r.WithContext(context.WithValue(r.Context(), actorKey{}, principal{s.User, s.Role})), s)
 		if aw.code == 403 {
 			c.accessLog(r, s, "permission", "denied", "操作未获授权")
 		}
@@ -539,80 +570,25 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 	}
 	path := r.URL.Query().Get("path")
 	if storageRoute(path) {
-		c.proxyStorage(w,r,s,node,path)
+		c.proxyStorage(w, r, s, node, path)
 		return
 	}
 	if path == "/api/backup/restore" {
 		platform.Error(w, 409, errors.New("请通过备份与恢复进行安全预览并提交"))
 		return
 	}
-	action := "read"
-	allowed := false
-	if r.Method == "GET" {
-		switch path {
-		case "/api/upstream-stats":
-			allowed = c.isBackend(node.Name)
-		case "/api/state", "/api/status", "/api/metrics", "/api/audit", "/api/backup", "/api/cache", "/api/about", "/api/notices":
-			allowed = true
-		}
-	} else {
-		switch {
-		case (strings.HasPrefix(path, "/api/policies/") || strings.HasPrefix(path, "/api/views/") || strings.HasPrefix(path, "/api/zones/")) && r.Method == "POST":
-			allowed = c.isBackend(node.Name) && r.URL.Query().Get("scope") == "management" && r.URL.Query().Get("group") != "" && managementPath(path)
-			if strings.HasSuffix(path, "/preview") || strings.HasSuffix(path, "/apply") {
-				action = "write"
-			}
-		case (path == "/api/routing/query" || path == "/api/routing/preview" || path == "/api/routing/apply") && r.Method == "POST":
-			allowed = c.isBackend(node.Name) && r.URL.Query().Get("scope") == "management" && r.URL.Query().Get("group") != ""
-			if path != "/api/routing/query" {
-				action = "write"
-			}
-		case (path == "/api/routing/stats" || path == "/api/routing/test" || path == "/api/routing/refresh") && r.Method == "POST":
-			// 手动操作要求管理员权限，但只能在所选节点执行，不能由主节点代执行。
-			allowed = c.isBackend(node.Name) && r.URL.Query().Get("scope") == ""
-			if path != "/api/routing/stats" && !platform.Can(s.Role, "write") {
-				http.Error(w, "权限不足", 403)
-				return
-			}
-		case (strings.HasPrefix(path, "/api/blocks/") || strings.HasPrefix(path, "/api/records/") || strings.HasPrefix(path, "/api/common_records/")) && r.Method == "POST":
-			allowed = c.isBackend(node.Name) && r.URL.Query().Get("scope") == "management" && managementPath(path)
-			if !strings.HasSuffix(path, "/query") && path != "/api/blocks/match" && path != "/api/blocks/stats" {
-				action = "write"
-			}
-		case path == "/api/state" && r.Method == "PUT":
-			allowed = true
-			action = "write"
-		case (path == "/api/preview" || path == "/api/backup/preview" || path == "/api/backup/restore") && r.Method == "POST":
-			allowed = true
-			action = "write"
-		case path == "/api/control" && r.Method == "POST":
-			allowed = true
-			action = "control"
-		case path == "/api/cache/clear" && r.Method == "POST":
-			allowed = true
-			action = "control"
-		case haRoute(path) && r.Method == "POST":
-			allowed = c.isBackend(node.Name)
-			action = "write"
-		}
-	}
-	if !allowed {
-		http.Error(w, "接口不允许", 400)
+	rule, ok := matchRoute(r.Method, path)
+	scope := r.URL.Query().Get("scope")
+	if !ok || !rule.allowed(c.isBackend(node.Name), scope, r.URL.Query().Get("group")) {
+		platform.Error(w, 400, errors.New("请求路径、节点类型或管理范围不允许"))
 		return
 	}
-	if !platform.Can(s.Role, action) {
-		http.Error(w, "权限不足", 403)
+	if !platform.Can(s.Role, rule.permission) {
+		platform.Error(w, 403, errors.New("权限不足"))
 		return
 	}
-	managed := r.URL.Query().Get("scope") == "management"
-	if scope := r.URL.Query().Get("scope"); scope != "" && scope != "management" {
-		platform.Error(w, 400, errors.New("管理范围无效"))
-		return
-	}
-	if managed && (!c.isBackend(node.Name) || !managementPath(path)) {
-		platform.Error(w, 400, errors.New("该接口不属于公共配置管理"))
-		return
-	}
+	action := rule.permission
+	managed := scope == "management"
 	var body []byte
 	if r.Body != nil {
 		r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
@@ -623,17 +599,13 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 			return
 		}
 	}
-	if path == "/api/backup" && !platform.Can(s.Role, "write") {
-		http.Error(w, "权限不足", 403)
-		return
-	}
 	if !haRoute(path) {
 		if finishAudit := c.trackProxy(r, s, path, body); finishAudit != nil {
 			defer func() { finishAudit(w, node.Name) }()
 		}
 	}
 	blockQuery := path == "/api/blocks/query" || path == "/api/blocks/stats"
-	recordQuery := blockQuery || path == "/api/policies/query" || path == "/api/views/query" || path == "/api/zones/query" || path == "/api/routing/query" || path == "/api/records/query" || path == "/api/common_records/query"
+	recordQuery := rule.query
 	if recordQuery {
 		var query struct{ Mode string }
 		if err := json.Unmarshal(body, &query); err != nil {
@@ -666,7 +638,7 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		}
 		body, _ = json.Marshal(cmd)
 	}
-	if recordQuery || strings.HasPrefix(path, "/api/policies/") || strings.HasPrefix(path, "/api/views/") || strings.HasPrefix(path, "/api/zones/") || strings.HasPrefix(path, "/api/routing/") || path == "/api/blocks/apply" || path == "/api/blocks/preview" || path == "/api/control" || path == "/api/backup/restore" || haRoute(path) || path == "/api/records/apply" || path == "/api/records/preview" || path == "/api/common_records/apply" || path == "/api/common_records/preview" {
+	if rule.actor {
 		var obj map[string]json.RawMessage
 		if e := json.Unmarshal(body, &obj); e != nil || obj == nil {
 			if e == nil {
@@ -695,6 +667,13 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		obj["actor"], _ = json.Marshal(s.User)
 		body, _ = json.Marshal(obj)
 	}
+	timeout := c.rpcTimeout(r.Method, path)
+	if action == "write" && timeout < c.Config.RPC.WriteTimeout {
+		timeout = c.Config.RPC.WriteTimeout
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	defer cancel()
+	r = r.WithContext(ctx)
 	if haRoute(path) {
 		c.proxyHA(w, r, s, node, path, body)
 		return
@@ -757,7 +736,7 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		path += "?limit=100"
 	}
 	callPath := path
-	if strings.HasSuffix(path, "/apply") || path == "/api/backup/restore" || path == "/api/state" && r.Method == "PUT" {
+	if rule.track {
 		callPath += "?origin=web"
 	}
 	code, raw, e := c.call(r.Context(), node, r.Method, callPath, body, nil)
@@ -770,8 +749,9 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 	if managed && code == 409 && e == nil {
 		var rejected struct {
 			Error string `json:"error"`
+			Code  string `json:"error_code"`
 		}
-		if json.Unmarshal(raw, &rejected) == nil && rejected.Error == "not_master" {
+		if json.Unmarshal(raw, &rejected) == nil && (rejected.Error == "not_master" || rejected.Code == "NOT_MASTER") {
 			retryDiscovery = true
 		}
 	}
@@ -783,14 +763,22 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 			code, raw, e = c.call(r.Context(), node, r.Method, callPath, body, nil)
 		}
 	}
-	if callPath != path && code == 200 {
-		captureAuditResult(w, raw)
+	if rule.track && e == nil {
+		if code == 200 {
+			captureAuditResult(w, raw)
+		}
+		if code == 503 {
+			captureCommit(w, raw)
+			if aw, ok := w.(*auditWriter); ok && aw.committed != nil {
+				c.syncVersion.Add(1)
+			}
+		}
 	}
 	if path == "/api/backup/restore" {
 		log.Printf("备份审计 操作=恢复 用户=%q 节点=%q HTTP=%d 错误=%v", s.User, node.Name, code, e)
 	}
 	if e != nil {
-		platform.Error(w, 502, e)
+		rpcProblem(w, e, rule.track)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -811,42 +799,25 @@ func (c *Controller) CollectOnce(ctx context.Context) {
 		c.journal.collecting = true
 		c.metricsMu.Unlock()
 	}
+	c.sampleCommunication(c.Config.Name, round, c.Links.Snapshot(), nil, "")
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 16)
+	sampling, cancel := context.WithTimeout(ctx, c.Config.RPC.CollectTimeout)
+	defer cancel()
 	for _, group := range [][]platform.Node{c.Config.Backends, c.Config.Gateways} {
 		for _, node := range group {
 			wg.Add(1)
 			go func(n platform.Node) {
 				defer wg.Done()
-				select {
-				case sem <- struct{}{}:
-					defer func() { <-sem }()
-				case <-ctx.Done():
-					return
+				sample := c.sampleNode(sampling, n, sem)
+				full := haObject(sample.Metrics["communication"])
+				if full == nil {
+					full = haObject(sample.Status["communication"])
 				}
-				sample := Sample{Time: time.Now()}
-				code, raw, e := c.call(ctx, n, "GET", "/api/metrics", nil, nil)
-				if e == nil && code == 200 {
-					e = json.Unmarshal(raw, &sample.Metrics)
-					if _, ok := sample.Metrics["requests"].(float64); e == nil && !ok {
-						e = errors.New("指标缺少请求数")
-					}
-				} else if e == nil {
-					e = fmt.Errorf("指标 HTTP %d", code)
-				}
-				if e != nil {
-					sample.Error = e.Error()
-				}
-				code, raw, e = c.call(ctx, n, "GET", "/api/status", nil, nil)
-				if e != nil || code != 200 || json.Unmarshal(raw, &sample.Status) != nil || sample.Status == nil {
-					if sample.Error == "" {
-						sample.Error = "节点状态采集失败"
-					}
-					sample.Status = nil
-				} else if name, ok := sample.Status["name"]; ok && name != n.Name {
-					sample.Error = "节点身份与纳管配置不一致"
-					sample.Status = nil
-				}
+				c.sampleCommunication(n.Name, sample.Time, full, &sample, sample.Error)
+				// 详细链路只保留最新一份。常规滚动样本只包含概要和业务指标。
+				delete(sample.Metrics, "communication")
+				delete(sample.Metrics, "backend_forward")
 				paths := readPaths(sample.Metrics)
 				histogram := readHistogram(sample.Metrics)
 				c.metricsMu.Lock()
@@ -900,14 +871,14 @@ func (c *Controller) signalEvent(key alertKey, value any) {
 	}
 }
 func (c *Controller) Collect(ctx context.Context) {
-	for {
+	ticker := time.NewTicker(c.Config.Interval)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
 		c.CollectOnce(ctx)
-		t := time.NewTimer(c.Config.Interval)
 		select {
 		case <-ctx.Done():
-			t.Stop()
 			return
-		case <-t.C:
+		case <-ticker.C:
 		}
 	}
 }
@@ -951,6 +922,7 @@ func main() {
 	if e != nil {
 		log.Fatal(e)
 	}
+	defer c.Links.CloseIdleConnections()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if e = c.openJournal(eventDatabase); e != nil {
@@ -974,7 +946,7 @@ func main() {
 		defer close(backupDone)
 		c.runBackups(ctx)
 	}()
-	srv, e := platform.Serve(cfg.HTTP, c.Handler())
+	srv, e := platform.Serve(c.Config.HTTP, c.Handler())
 	if e != nil {
 		log.Fatal(e)
 	}

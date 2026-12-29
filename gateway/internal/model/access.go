@@ -369,13 +369,14 @@ func (a *AccessIndex) Alias(q, m *dns.Msg, view string, now int64) *Policy {
 }
 
 type AccessReceipt struct {
-	Scope      int    `json:"scope,omitempty"`
-	HardUntil  int64  `json:"valid_until,omitempty"`
-	CacheStamp string `json:"stamp,omitempty"`
-	Group      string `json:"group,omitempty"`
-	Order      string `json:"order,omitempty"`
-	Owner      string `json:"owner,omitempty"`
-	SetID      string `json:"set_id,omitempty"`
+	PublishedRevision uint64 `json:"-"`
+	Scope             int    `json:"scope,omitempty"`
+	HardUntil         int64  `json:"valid_until,omitempty"`
+	CacheStamp        string `json:"stamp,omitempty"`
+	Group             string `json:"group,omitempty"`
+	Order             string `json:"order,omitempty"`
+	Owner             string `json:"owner,omitempty"`
+	SetID             string `json:"set_id,omitempty"`
 
 	Version string     `json:"version"`
 	Epoch   int        `json:"epoch"`

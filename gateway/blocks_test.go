@@ -51,7 +51,9 @@ func TestBlockPolicyCacheOutageAndSync(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	g, err := New(Config{InternalPassword: password, Name: "g", Backends: []platform.Node{{Name: "a", URL: server.URL}, {Name: "b", URL: server.URL}}, HTTP: platform.HTTPConfig{Listen: "127.0.0.1:0"}})
+	peer := httptest.NewServer(server.Config.Handler)
+	defer peer.Close()
+	g, err := New(Config{InternalPassword: password, Name: "g", Backends: []platform.Node{{Name: "a", URL: server.URL}, {Name: "b", URL: peer.URL}}, HTTP: platform.HTTPConfig{Listen: "127.0.0.1:0"}})
 	if err != nil {
 		t.Fatal(err)
 	}

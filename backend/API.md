@@ -61,6 +61,8 @@ POST | `/api/ha/switch` | 主备管理 | 提交预览参数、唯一 `id` 及 `a
 
 # 内部 API 认证
 
+基础签名适用于兼容模式和增强模式。增强模式还要求第 2 版身份声明及证书身份校验。部署和轮换设置见[组件通信与认证](COMMUNICATION.md)。
+
 调用方发送 `X-HM-Time`（Unix 秒）、`X-HM-Nonce`（32 字节随机数的十六进制编码）及 `X-HM-Signature`（HMAC-SHA256 的十六进制编码）。服务器接受前后 30 秒内的时间戳，并使用分片有界 nonce 表拒绝重复请求；容量达到上限时拒绝新的请求，过期记录自动回收。
 
 签名输入为以下字符串数组的紧凑 JSON 编码，UTF-8 编码及转义规则采用 Go `encoding/json.Marshal`；正文摘要为 SHA-256 的小写十六进制编码。
@@ -68,9 +70,23 @@ POST | `/api/ha/switch` | 主备管理 | 提交预览参数、唯一 `id` 及 `a
 - 请求：`["hmengine-dns/request/1", 时间戳, nonce, HTTP方法, Host, 原始路径及查询串, Content-Type, X-DNS-Client-IP, 正文摘要]`。
 - 响应：`["hmengine-dns/response/1", 请求签名, HTTP状态码, Content-Type, X-DNS-Version, X-DNS-Cluster, X-DNS-View, 正文摘要]`。
 
-数组元素均为字符串，缺少的字段使用空字符串。响应头的 `X-HM-Signature` 绑定本次请求和响应正文，调用方先校验响应再使用结果，包括非 2xx 的业务响应。未通过请求认证时返回 401，来源限制返回 403，这些拒绝响应不带签名。内部请求正文上限为 8MB，响应正文上限为 16MB，容量按 1024 进位。
+数组元素均为字符串，缺少的字段使用空字符串。响应头的 `X-HM-Signature` 绑定本次请求和响应正文，调用方先校验响应再使用结果，包括非 2xx 的业务响应。无有效签名及来源不允许等情况下可能收到未签名拒绝。此类内容不能确认为目标节点的业务结果。已确认请求签名后的时间、容量或身份异常可返回有签名的拒绝及 `error_code`。通用请求、响应上限为 8MB、16MB，特定接口执行更小的限制。
 
-各组件自动完成上述签名及验证。API HTTPS 按 `http.cert`、`http.key` 配置；签名用于认证与完整性校验，HTTPS 用于传输加密。
+### 身份和版本协商
+
+新版请求增加 `X-HM-Identity` 和 `X-HM-Proof`。身份字段为无填充 Base64URL 编码的 JSON，包含 `component`、`name`、`instance_id`、`boot_id`、`protocol_version`、`minimum_version`、`time_ms` 和与 nonce 一致的 `request_id`，按需携带 `cluster_id`、`target`、操作者及轮换状态。调用方已确认的目标组件、名称、集群和实例通过 `target` 传递。收到声明的目标先核对本机身份，再执行业务。响应声明使用同一请求标识及本节点身份。证明按上述字符串数组方式计算，请求包含 `hmengine-dns/identity-request/2`、请求签名和本次请求的身份字段。响应包含 `hmengine-dns/identity-response/2`、请求证明、响应签名和本次响应的身份字段。不得使用未验证的对端时钟校正系统时间。
+
+兼容模式下双方继续校验第 1 版基础签名。收到新版身份时须验证证明并确认目标，要求新版协议时不接受无声明的响应。状态和指标的 `communication` 提供支持版本及能力。身份版本、解析消息版本和各项业务能力分别协商。
+
+### 解析及心跳
+
+网关使用 `acl_schema=2` 时，支持完整策略快照的后端在 `query_acl` 返回修订号和 `policy_digest`，旧请求继续获取网段列表。心跳中的 `resolve_schema=2` 表示支持新解析响应。请求 DNS 报文仍为原始 wire，最多 65535 字节。
+
+请求 `POST /api/resolve?resolve_schema=2&details=1&blocks=2&policies=1` 可获得 `application/vnd.hmengine.dns.resolve-v2`。签名正文由 4 字节大端元数据长度、最多 65536 字节 JSON 元数据和 DNS 报文组成。元数据包括节点名、实例、集群、解析版本、实际发布修订、访问回执及适用的屏蔽命中信息。不请求新版时保持原消息格式。
+
+### 错误处理
+
+已认证的错误可通过 `error_code` 区分 `CLOCK_SKEW`、`AUTH_CAPACITY`、`PROTOCOL_INCOMPATIBLE`、`IDENTITY_MISMATCH`、`CLUSTER_MISMATCH`、`HISTORY_CONFLICT` 等。对端认证无法证明时，本机记录 `RESPONSE_UNVERIFIED`。详细的请求认证、重放、容量和来源拒绝按接收端指标统计。业务拒绝与连接故障分别显示。
 
 # 配置与版本
 

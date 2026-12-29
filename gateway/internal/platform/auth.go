@@ -12,10 +12,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"hmengine-dns/gateway/internal/model"
@@ -38,28 +40,40 @@ func ValidatePassword(password string) error {
 	return nil
 }
 
-type replayEntry struct {
-	nonce   [32]byte
-	expires time.Time
-}
-type replayShard struct {
-	sync.Mutex
-	seen  map[[32]byte]struct{}
-	queue []replayEntry
-	head  int
-}
-
-// Authenticator 的 nonce 表分片、有界；同一 Handler 实例在所有路由间共享。
 type Authenticator struct {
-	key     []byte
-	allowed []string
-	replay  [64]replayShard
+	key      []byte
+	allowed  []string
+	link     *Links
+	replay   replayTable
+	counters struct {
+		accepted, rejected, previous atomic.Uint64
+		mu                           sync.Mutex
+		failures                     map[string]uint64
+	}
 }
 
 func NewAuth(password string, allowed []string) *Authenticator {
-	return &Authenticator{key: []byte(password), allowed: allowed}
+	a := &Authenticator{key: []byte(password), allowed: allowed}
+	a.replay.init(replayCapacity * replayShards)
+	a.counters.failures = map[string]uint64{}
+	return a
 }
-
+func (a *Authenticator) reject(code string) {
+	a.counters.rejected.Add(1)
+	a.counters.mu.Lock()
+	a.counters.failures[code]++
+	a.counters.mu.Unlock()
+}
+func (a *Authenticator) describe() map[string]any {
+	data := a.replay.describe()
+	data["accepted"] = a.counters.accepted.Load()
+	data["rejected"] = a.counters.rejected.Load()
+	data["previous"] = a.counters.previous.Load()
+	a.counters.mu.Lock()
+	data["failures"] = maps.Clone(a.counters.failures)
+	a.counters.mu.Unlock()
+	return data
+}
 func mac(key []byte, fields ...string) string {
 	raw, _ := json.Marshal(fields)
 	h := hmac.New(sha256.New, key)
@@ -99,69 +113,15 @@ func readBounded(r io.Reader, limit int64) ([]byte, error) {
 	return raw, nil
 }
 
-// SignRequest 用于内部客户端；密码本身不进入 HTTP 头或正文。
-func (a *Authenticator) SignRequest(r *http.Request) error {
-	if err := ValidatePassword(string(a.key)); err != nil {
-		return err
-	}
-	raw, err := readBounded(r.Body, requestLimit)
-	if r.Body != nil {
-		_ = r.Body.Close()
-	}
-	if err != nil {
-		return err
-	}
-	r.Body = io.NopCloser(bytes.NewReader(raw))
-	r.ContentLength = int64(len(raw))
-	var nonce [32]byte
-	if _, err = rand.Read(nonce[:]); err != nil {
-		return errors.New("内部认证随机数生成失败")
-	}
-	r.Header.Del("Authorization")
-	r.Header.Set(TimeHeader, strconv.FormatInt(time.Now().Unix(), 10))
-	r.Header.Set(NonceHeader, hex.EncodeToString(nonce[:]))
-	r.Header.Set(SignatureHeader, requestSignature(a.key, r, raw))
-	return nil
-}
-func (a *Authenticator) verify(r *http.Request, raw []byte) bool {
-	stamp, err := strconv.ParseInt(r.Header.Get(TimeHeader), 10, 64)
-	now := time.Now()
-	if err != nil || stamp < now.Add(-authWindow).Unix() || stamp > now.Add(authWindow).Unix() {
-		return false
-	}
-	nonce, err := hex.DecodeString(r.Header.Get(NonceHeader))
-	if err != nil || len(nonce) != 32 || !equalSignature(r.Header.Get(SignatureHeader), requestSignature(a.key, r, raw)) {
-		return false
-	}
-	var id [32]byte
-	copy(id[:], nonce)
-	s := &a.replay[id[0]%64]
-	s.Lock()
-	defer s.Unlock()
-	if s.seen == nil {
-		s.seen = make(map[[32]byte]struct{})
-	}
-	for s.head < len(s.queue) && !now.Before(s.queue[s.head].expires) {
-		delete(s.seen, s.queue[s.head].nonce)
-		s.head++
-	}
-	if _, exists := s.seen[id]; exists || len(s.seen) >= replayCapacity {
-		return false
-	}
-	if s.head > 0 && (s.head >= len(s.queue)/2 || len(s.queue) >= 2*replayCapacity) {
-		copy(s.queue, s.queue[s.head:])
-		s.queue = s.queue[:len(s.queue)-s.head]
-		s.head = 0
-	}
-	s.seen[id] = struct{}{}
-	// 未来时间戳允许 30 秒偏差，保留 61 秒覆盖其完整有效期。
-	s.queue = append(s.queue, replayEntry{id, now.Add(2*authWindow + time.Second)})
-	return true
+func (w *signedWriter) SetWriteDeadline(v time.Time) error {
+	return http.NewResponseController(w.dest).SetWriteDeadline(v)
 }
 
 type signedWriter struct {
+	dest     http.ResponseWriter
+	limit    int
 	header   http.Header
-	body     bytes.Buffer
+	body     *bytes.Buffer
 	status   int
 	overflow bool
 }
@@ -176,16 +136,87 @@ func (w *signedWriter) Write(p []byte) (int, error) {
 	if w.status == 0 {
 		w.status = http.StatusOK
 	}
-	if w.overflow || len(p) > responseLimit-w.body.Len() {
+	if w.overflow || len(p) > w.limit-w.body.Len() {
 		w.overflow = true
 		return 0, errors.New("内部 API 响应超过容量限制")
 	}
 	return w.body.Write(p)
 }
 
+func (a *Authenticator) SignRequest(r *http.Request) error {
+	return sign(r, a.key)
+}
+func sign(r *http.Request, key []byte) error {
+	if err := ValidatePassword(string(key)); err != nil {
+		return err
+	}
+	limit, _ := limits(r.URL.Path)
+	if r.ContentLength > limit {
+		if r.Body != nil {
+			_ = r.Body.Close()
+		}
+		return errors.New("内部请求超过接口容量")
+	}
+	raw, e := VerifiedBody(r.Body, limit)
+	if r.Body != nil {
+		_ = r.Body.Close()
+	}
+	if e != nil {
+		return e
+	}
+	r.Body = verified(raw)
+	if len(raw) == 0 {
+		r.Body = http.NoBody
+	}
+	r.ContentLength = int64(len(raw))
+	var id [32]byte
+	if _, e = rand.Read(id[:]); e != nil {
+		return errors.New("内部认证随机数生成失败")
+	}
+	for _, h := range []string{"Authorization", "Cookie", "Proxy-Authorization", identityHeader, proofHeader} {
+		r.Header.Del(h)
+	}
+	r.Header.Set(TimeHeader, strconv.FormatInt(time.Now().Unix(), 10))
+	r.Header.Set(NonceHeader, hex.EncodeToString(id[:]))
+	r.Header.Set(SignatureHeader, requestSignature(key, r, raw))
+	return nil
+}
+func (a *Authenticator) check(r *http.Request, raw []byte) (*http.Request, []byte, bool, string) {
+	stamp, err := strconv.ParseInt(r.Header.Get(TimeHeader), 10, 64)
+	now := time.Now()
+	if err != nil || !validMarker(r.Header.Get(NonceHeader), 32) || !validMarker(r.Header.Get(SignatureHeader), 32) {
+		return r, nil, false, "AUTH_FAILED"
+	}
+	key := a.key
+	previous := false
+	if !equalSignature(r.Header.Get(SignatureHeader), requestSignature(key, r, raw)) {
+		if !a.link.checkRotation() {
+			return r, nil, false, "AUTH_FAILED"
+		}
+		key = []byte(a.link.previous)
+		previous = true
+		if !equalSignature(r.Header.Get(SignatureHeader), requestSignature(key, r, raw)) {
+			return r, nil, false, "AUTH_FAILED"
+		}
+	}
+	req, reason := a.link.inbound(r, key)
+	if reason != "" {
+		return r, key, previous, reason
+	}
+	if stamp < now.Add(-authWindow).Unix() || stamp > now.Add(authWindow).Unix() {
+		return req, key, previous, "CLOCK_SKEW"
+	}
+	var id [32]byte
+	_, _ = hex.Decode(id[:], []byte(r.Header.Get(NonceHeader)))
+	return req, key, previous, a.replay.reserve(r.URL.Path, id, now)
+}
+
+var replyBuffers = sync.Pool{New: func() any { return new(bytes.Buffer) }}
+
 func (a *Authenticator) Wrap(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !model.Allowed(a.allowed, IP(r.RemoteAddr)) {
+			a.reject("SOURCE_DENIED")
 			http.Error(w, "来源不允许", 403)
 			return
 		}
@@ -193,40 +224,98 @@ func (a *Authenticator) Wrap(h http.HandlerFunc) http.HandlerFunc {
 			http.Error(w, "内部认证不可用", 503)
 			return
 		}
-		raw, err := readBounded(r.Body, requestLimit)
+		if a.link != nil && a.link.cfg.Authentication.RequireClientCert && (r.TLS == nil || len(r.TLS.VerifiedChains) == 0) {
+			a.reject("TLS_REQUIRED")
+			http.Error(w, "内部双向认证不可用", 403)
+			return
+		}
+		if a.link != nil && a.link.cfg.Authentication.RequireTLS && r.TLS == nil {
+			a.reject("TLS_REQUIRED")
+			http.Error(w, "需要加密连接", 403)
+			return
+		}
+		reqLimit, respLimit := limits(r.URL.Path)
+		if r.ContentLength > reqLimit {
+			a.reject("MESSAGE_SIZE")
+			http.Error(w, "请求超过接口容量", 413)
+			return
+		}
+		if a.link != nil && (r.ContentLength > 256<<10 || purpose(r.URL.Path) == "snapshot" || r.ContentLength < 0 && reqLimit > 256<<10) {
+			select {
+			case a.link.runtime.heavy <- struct{}{}:
+				defer func() { <-a.link.runtime.heavy }()
+			default:
+				a.reject("BUSY")
+				http.Error(w, "节点繁忙", 429)
+				return
+			}
+		}
+		raw, err := readBounded(r.Body, reqLimit)
 		if r.Body != nil {
 			_ = r.Body.Close()
 		}
 		if err != nil {
-			http.Error(w, "内部 API 请求超过容量限制或无法读取", 413)
+			a.reject("MESSAGE_SIZE")
+			http.Error(w, "内部请求过大或无法读取", 413)
 			return
 		}
-		if !a.verify(r, raw) {
-			http.Error(w, "内部连接认证失败", 401)
-			return
+		req, key, old, code := a.check(r, raw)
+		if code != "" {
+			a.reject(code)
+			if key == nil || a.link == nil || code == "AUTH_FAILED" || code == "REPLAY_REJECTED" {
+				http.Error(w, "内部连接认证失败", 401)
+				return
+			}
 		}
-		r.Body = io.NopCloser(bytes.NewReader(raw))
-		capture := &signedWriter{header: make(http.Header)}
-		h(capture, r)
+		req.Body = verified(raw)
+		buf := replyBuffers.Get().(*bytes.Buffer)
+		buf.Reset()
+		defer func() {
+			if buf.Cap() <= 64<<10 {
+				buf.Reset()
+				replyBuffers.Put(buf)
+			}
+		}()
+		capture := &signedWriter{dest: w, header: make(http.Header), body: buf, limit: int(respLimit)}
+		if code != "" {
+			status := 403
+			if code == "AUTH_CAPACITY" {
+				status = 429
+			}
+			JSON(capture, status, map[string]string{"error": "节点拒绝请求", "error_code": code})
+		} else {
+			a.counters.accepted.Add(1)
+			if old {
+				a.counters.previous.Add(1)
+			}
+			h(capture, req)
+		}
 		if capture.overflow {
-			capture = &signedWriter{header: make(http.Header)}
-			http.Error(capture, "内部 API 响应超过容量限制", 500)
+			buf.Reset()
+			capture = &signedWriter{dest: w, header: make(http.Header), body: buf, limit: 1024}
+			http.Error(capture, "内部 API 响应超过接口容量", 500)
 		}
 		if capture.status == 0 {
-			capture.status = http.StatusOK
+			capture.status = 200
 		}
-		if capture.body.Len() > 0 && capture.header.Get("Content-Type") == "" {
-			capture.header.Set("Content-Type", http.DetectContentType(capture.body.Bytes()))
+		if buf.Len() > 0 && capture.header.Get("Content-Type") == "" {
+			capture.header.Set("Content-Type", http.DetectContentType(buf.Bytes()))
 		}
-		if r.Method == http.MethodHead || capture.status == http.StatusNoContent || capture.status == http.StatusNotModified {
-			capture.body.Reset()
+		if r.Method == "HEAD" || capture.status == 204 || capture.status == 304 {
+			buf.Reset()
 		}
 		for k, v := range capture.header {
 			w.Header()[k] = append([]string(nil), v...)
 		}
-		w.Header().Set(SignatureHeader, responseSignature(a.key, r.Header.Get(SignatureHeader), capture.status, capture.header, capture.body.Bytes()))
+		sig := responseSignature(key, r.Header.Get(SignatureHeader), capture.status, capture.header, buf.Bytes())
+		w.Header().Set(SignatureHeader, sig)
+		if a.link != nil && r.Header.Get(proofHeader) != "" {
+			token := a.link.encode(req, old, r.TLS != nil && len(r.TLS.VerifiedChains) > 0)
+			w.Header().Set(identityHeader, token)
+			w.Header().Set(proofHeader, mac(key, "hmengine-dns/identity-response/2", req.Header.Get(proofHeader), sig, token))
+		}
 		w.WriteHeader(capture.status)
-		_, _ = w.Write(capture.body.Bytes())
+		_, _ = w.Write(buf.Bytes())
 	}
 }
 
@@ -237,32 +326,76 @@ type signedTransport struct {
 
 func NewTransport(password string, base http.RoundTripper) http.RoundTripper {
 	if base == nil {
-		base = http.DefaultTransport
+		base = &http.Transport{MaxIdleConns: 64, MaxIdleConnsPerHost: 8, MaxConnsPerHost: 32, IdleConnTimeout: time.Minute, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 30 * time.Second}
 	}
 	return &signedTransport{NewAuth(password, nil), base}
 }
-func (t *signedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+func (t *signedTransport) RoundTrip(req *http.Request) (out *http.Response, err error) {
 	r := req.Clone(req.Context())
-	if err := t.auth.SignRequest(r); err != nil {
+	a := t.auth
+	l := a.link
+	key := a.key
+	var sample *exchangeSample
+	var resp *http.Response
+	base := t.base
+	old := false
+	if l != nil {
+		class := purpose(req.URL.Path)
+		expect, _ := req.Context().Value(expectedKey).(LinkIdentity)
+		sample = l.trace(r, class, expect)
+		defer func() { sample.record(resp, err) }()
+		if l.cfg.Authentication.RequireTLS && req.URL.Scheme != "https" {
+			if req.Body != nil {
+				_ = req.Body.Close()
+			}
+			return nil, &LinkError{"TLS_REQUIRED", "内部节点要求 HTTPS"}
+		}
+		base = l.pool(class, expect)
+		var chosen string
+		chosen, old = l.signingKey()
+		key = []byte(chosen)
+	}
+	if err = sign(r, key); err != nil {
 		return nil, err
 	}
-	resp, err := t.base.RoundTrip(r)
+	if l != nil {
+		token := l.encode(r, old, false)
+		r.Header.Set(identityHeader, token)
+		r.Header.Set(proofHeader, mac(key, "hmengine-dns/identity-request/2", r.Header.Get(SignatureHeader), token))
+		sample.old = old
+		sample.sent = int(r.ContentLength)
+	}
+	resp, err = base.RoundTrip(r)
 	if err != nil {
 		return nil, err
 	}
-	raw, err := readBounded(resp.Body, responseLimit)
+	_, limit := limits(r.URL.Path)
+	raw, e := readBounded(resp.Body, limit)
 	_ = resp.Body.Close()
-	if err != nil {
+	if e != nil {
+		return nil, e
+	}
+	if sample != nil {
+		sample.received = len(raw)
+	}
+	sig := resp.Header.Get(SignatureHeader)
+	if len(sig) != 64 || !equalSignature(sig, responseSignature(key, r.Header.Get(SignatureHeader), resp.StatusCode, resp.Header, raw)) {
+		return nil, &LinkError{"RESPONSE_UNVERIFIED", "内部连接响应认证失败"}
+	}
+	if err = l.checkResponse(r, resp, key, sig, sample); err != nil {
 		return nil, err
 	}
-	if !equalSignature(resp.Header.Get(SignatureHeader), responseSignature(t.auth.key, r.Header.Get(SignatureHeader), resp.StatusCode, resp.Header, raw)) {
-		return nil, errors.New("内部连接响应认证失败")
+	if sample != nil {
+		sample.code = ClassifyResponse(raw, resp.StatusCode)
 	}
-	resp.Body = io.NopCloser(bytes.NewReader(raw))
+	resp.Body = verified(raw)
 	return resp, nil
 }
-
 func (t *signedTransport) CloseIdleConnections() {
+	if l := t.auth.link; l != nil {
+		l.CloseIdleConnections()
+		return
+	}
 	if closer, ok := t.base.(interface{ CloseIdleConnections() }); ok {
 		closer.CloseIdleConnections()
 	}

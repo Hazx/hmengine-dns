@@ -36,51 +36,67 @@ import (
 )
 
 type Peer struct {
-	ID   string `yaml:"id"`
-	Raft string `yaml:"raft"`
-	API  string `yaml:"api"`
+	InstanceID string `yaml:"instance_id" json:"-"`
+	ID         string `yaml:"id"`
+	Raft       string `yaml:"raft"`
+	API        string `yaml:"api"`
 }
 type ClusterConfig struct {
-	WriteTimeout       time.Duration `yaml:"write_timeout"`
-	SnapshotInterval   time.Duration `yaml:"snapshot_interval"`
-	SnapshotThreshold  uint64        `yaml:"snapshot_threshold"`
-	TrailingLogs       uint64        `yaml:"trailing_logs"`
-	InitialVoters      []string      `yaml:"initial_voters"`
-	WarningEntries     int           `yaml:"replication_warning_entries"`
-	WarningTime        time.Duration `yaml:"replication_warning_time"`
-	MaxPending         int           `yaml:"replication_max_pending"`
-	MaxDelay           time.Duration `yaml:"replication_max_delay"`
-	Mode               string        `yaml:"mode"`
-	Primary            string        `yaml:"primary"`
-	ProbeInterval      time.Duration `yaml:"probe_interval"`
-	ProbeTimeout       time.Duration `yaml:"probe_timeout"`
-	ReplicationTimeout time.Duration `yaml:"replication_timeout"`
-	FailureTimeout     time.Duration `yaml:"failure_timeout"`
-	LogEntries         int           `yaml:"log_entries"`
-	Enabled            bool          `yaml:"enabled"`
-	Bootstrap          bool          `yaml:"bootstrap"`
-	Listen             string        `yaml:"listen"`
-	Advertise          string        `yaml:"advertise"`
-	Peers              []Peer        `yaml:"peers"`
+	RaftPasswordFile         string        `yaml:"raft_password_file" json:"-"`
+	RaftPreviousPasswordFile string        `yaml:"raft_previous_password_file" json:"-"`
+	RaftSignPrevious         bool          `yaml:"raft_sign_previous"`
+	RaftPreviousUntil        string        `yaml:"raft_previous_until"`
+	RaftCertificateTTL       time.Duration `yaml:"raft_certificate_ttl"`
+	RaftRenewBefore          time.Duration `yaml:"raft_renew_before"`
+	RaftRequireIdentity      bool          `yaml:"raft_require_identity"`
+	PairRequireIdentity      bool          `yaml:"pair_require_identity"`
+	TransferTimeout          time.Duration `yaml:"transfer_timeout"`
+	TransferIdleTimeout      time.Duration `yaml:"transfer_idle_timeout"`
+	TransferRate             string        `yaml:"transfer_rate"`
+	TransferConcurrency      int           `yaml:"transfer_concurrency"`
+	TransferRetries          *int          `yaml:"transfer_retries"`
+	WriteTimeout             time.Duration `yaml:"write_timeout"`
+	SnapshotInterval         time.Duration `yaml:"snapshot_interval"`
+	SnapshotThreshold        uint64        `yaml:"snapshot_threshold"`
+	TrailingLogs             uint64        `yaml:"trailing_logs"`
+	InitialVoters            []string      `yaml:"initial_voters"`
+	WarningEntries           int           `yaml:"replication_warning_entries"`
+	WarningTime              time.Duration `yaml:"replication_warning_time"`
+	MaxPending               int           `yaml:"replication_max_pending"`
+	MaxDelay                 time.Duration `yaml:"replication_max_delay"`
+	Mode                     string        `yaml:"mode"`
+	Primary                  string        `yaml:"primary"`
+	ProbeInterval            time.Duration `yaml:"probe_interval"`
+	ProbeTimeout             time.Duration `yaml:"probe_timeout"`
+	ReplicationTimeout       time.Duration `yaml:"replication_timeout"`
+	FailureTimeout           time.Duration `yaml:"failure_timeout"`
+	LogEntries               int           `yaml:"log_entries"`
+	Enabled                  bool          `yaml:"enabled"`
+	Bootstrap                bool          `yaml:"bootstrap"`
+	Listen                   string        `yaml:"listen"`
+	Advertise                string        `yaml:"advertise"`
+	Peers                    []Peer        `yaml:"peers"`
 }
 type Config struct {
-	Storage          store.StorageConfig `yaml:"storage"`
-	Checks           serviceConfig       `yaml:"service_checks"`
-	Pool             resolver.PoolConfig `yaml:"upstream_pool"`
-	InternalPassword string              `yaml:"internal_password" json:"-"`
-	Name             string              `yaml:"name"`
-	ClusterID        string              `yaml:"cluster_id"`
-	DataDir          string              `yaml:"data_dir"`
-	DNSListen        string              `yaml:"dns_listen"`
-	HTTP             platform.HTTPConfig `yaml:"http"`
-	Cluster          ClusterConfig       `yaml:"cluster"`
-	AuditRetention   time.Duration       `yaml:"audit_retention"`
-	QueryTimeout     time.Duration       `yaml:"query_timeout"`
-	MaxPending       int                 `yaml:"audit_max_pending"`
-	AuditMaxEvents   int                 `yaml:"audit_max_events"`
-	MaxUpstream      int                 `yaml:"max_upstream_queries"`
+	platform.LinkConfig `yaml:",inline" json:"-"`
+	Storage             store.StorageConfig `yaml:"storage"`
+	Checks              serviceConfig       `yaml:"service_checks"`
+	Pool                resolver.PoolConfig `yaml:"upstream_pool"`
+	InternalPassword    string              `yaml:"internal_password" json:"-"`
+	Name                string              `yaml:"name"`
+	ClusterID           string              `yaml:"cluster_id"`
+	DataDir             string              `yaml:"data_dir"`
+	DNSListen           string              `yaml:"dns_listen"`
+	HTTP                platform.HTTPConfig `yaml:"http"`
+	Cluster             ClusterConfig       `yaml:"cluster"`
+	AuditRetention      time.Duration       `yaml:"audit_retention"`
+	QueryTimeout        time.Duration       `yaml:"query_timeout"`
+	MaxPending          int                 `yaml:"audit_max_pending"`
+	AuditMaxEvents      int                 `yaml:"audit_max_events"`
+	MaxUpstream         int                 `yaml:"max_upstream_queries"`
 }
 type Backend struct {
+	Links                       *platform.Links
 	storage                     storageRuntime
 	directoryLock               *os.File
 	ha                          haRuntime
@@ -127,7 +143,8 @@ func Open(c Config) (b *Backend, err error) {
 	if c.Name == "" || c.ClusterID == "" || c.DataDir == "" {
 		return nil, errors.New("必须配置节点名称、cluster_id 和 data_dir")
 	}
-	if err := platform.ValidatePassword(c.InternalPassword); err != nil {
+	links, err := platform.OpenLinks(&c.LinkConfig, &c.InternalPassword, "backend", c.Name, c.ClusterID, "", &c.HTTP)
+	if err != nil {
 		return nil, err
 	}
 	if err = c.HTTP.Validate(); err != nil {
@@ -160,11 +177,12 @@ func Open(c Config) (b *Backend, err error) {
 	if err != nil {
 		return nil, err
 	}
-	b = &Backend{directoryLock: lock, Config: c, Store: s, Engine: resolver.New(), stop: make(chan struct{})}
+	b = &Backend{Links: links, directoryLock: lock, Config: c, Store: s, Engine: resolver.New(), stop: make(chan struct{})}
 	if b.ha.identity, err = bindStore(c, s); err != nil {
 		s.Close()
 		return nil, err
 	}
+	links.SetInstance(b.ha.identity.Instance)
 	if c.MaxPending > 0 {
 		s.MaxPending = c.MaxPending
 	}
@@ -267,12 +285,6 @@ func (b *Backend) startRaft() error {
 			return e
 		}
 	}
-	stream, e := newRaftStream(c.Cluster.Listen, advertised, c.InternalPassword, c.ClusterID)
-	if e != nil {
-		return e
-	}
-	transport := raft.NewNetworkTransport(stream, 5, 5*time.Second, os.Stderr)
-	b.transport = transport
 	snaps, e := raft.NewFileSnapshotStore(c.DataDir, 3, os.Stderr)
 	if e != nil {
 		return e
@@ -289,6 +301,12 @@ func (b *Backend) startRaft() error {
 	if e = b.setupRaft(has, snaps); e != nil {
 		return e
 	}
+	stream, e := b.newClusterStream(advertised)
+	if e != nil {
+		return e
+	}
+	transport := raft.NewNetworkTransport(stream, 5, 5*time.Second, os.Stderr)
+	b.transport = transport
 	if !has && c.Cluster.Bootstrap {
 		conf := raft.Configuration{}
 		for _, p := range c.Cluster.Peers {
@@ -313,6 +331,7 @@ func (b *Backend) startRaft() error {
 }
 func (b *Backend) Close() {
 	b.closeOnce.Do(func() {
+		defer b.Links.CloseIdleConnections()
 		if b.directoryLock != nil {
 			defer b.directoryLock.Close()
 		}
@@ -380,7 +399,10 @@ func (b *Backend) leader() (string, string) {
 }
 func (b *Backend) Handler() http.Handler {
 	mux := http.NewServeMux()
-	auth := platform.NewAuth(b.Config.InternalPassword, b.Config.HTTP.AllowedCIDRs)
+	auth := b.Links.Auth(b.Config.HTTP.AllowedCIDRs)
+	if b.Links == nil {
+		auth = platform.NewAuth(b.Config.InternalPassword, b.Config.HTTP.AllowedCIDRs)
+	}
 	wrap := func(fn http.HandlerFunc) http.HandlerFunc {
 		return auth.Wrap(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == "PUT" || r.Method == "POST" && (strings.HasSuffix(r.URL.Path, "/apply") || r.URL.Path == "/api/audit/restore" || r.URL.Path == "/api/backup/restore") {
@@ -416,13 +438,20 @@ func (b *Backend) Handler() http.Handler {
 		if changes != nil && changes.Policies && params.Get("cache_schema") != "2" {
 			changes = nil
 		}
-		platform.JSON(w, status, map[string]any{
+		heartbeat := map[string]any{
 			"ha_schema": 2, "instance_id": b.ha.identity.Instance, "retired": b.ha.retired.Load(), "dns_ready": healthy, "dns_reason": reason, "published_revision": state.Revision, "healthy": healthy, "paused": b.paused.Load(), "maintenance": b.maintenance.Load() != nil, "storage_healthy": b.Store.Healthy.Load(), "name": b.Config.Name, "cluster_id": b.Config.ClusterID,
 			"version": version, "program_version": Version, "block_version": blockVersion, "cache_version": cacheVersion, "changes": changes, "cache_schema": 2, "engine_schema": 1, "policy_version": policyVersion, "policy_schema": 1,
-			"query_acl": map[string]any{
-				"revision": state.DNSRevision, "allowed_cidrs": append([]string{}, state.AllowedCIDRs...),
-			},
-		})
+			"resolve_schema": 2,
+		}
+		// 新网关使用已签名的完整访问策略快照，摘要覆盖来源规则，心跳不重复传输旧列表。
+		acl := map[string]any{"revision": state.DNSRevision}
+		if params.Get("acl_schema") == "2" && policyVersion != "" {
+			acl["policy_digest"] = policyVersion
+		} else {
+			acl["allowed_cidrs"] = append([]string{}, state.AllowedCIDRs...)
+		}
+		heartbeat["query_acl"] = acl
+		platform.JSON(w, status, heartbeat)
 	}))
 	mux.HandleFunc("GET /api/policies/snapshot", wrap(func(w http.ResponseWriter, r *http.Request) {
 		snapshot, version, rev := b.Engine.AccessPolicy()
@@ -440,6 +469,7 @@ func (b *Backend) Handler() http.Handler {
 		id, api := b.leader()
 		state := b.Store.State.Load()
 		out := map[string]any{"name": b.Config.Name, "version": Version, "cluster_id": b.Config.ClusterID, "master": id, "master_api": api, "paused": b.paused.Load(), "storage_healthy": b.Store.Healthy.Load(), "revision": state.Revision, "dns_version": b.Engine.Version()}
+		out["communication"] = b.Links.Summary()
 		out["storage"] = b.storageSummary()
 		out["mode"] = b.Config.Cluster.Mode
 		_, policyVersion, _ := b.Engine.AccessPolicy()
@@ -483,6 +513,7 @@ func (b *Backend) Handler() http.Handler {
 	}))
 	mux.HandleFunc("GET /api/metrics", wrap(func(w http.ResponseWriter, r *http.Request) {
 		out := b.Engine.MetricsSnapshot()
+		out["communication"] = b.Links.Snapshot()
 		out["engine"] = b.Engine.Runtime()
 		if b.Raft != nil {
 			out["raft_io"] = b.raftIO()
@@ -809,7 +840,7 @@ func (b *Backend) resolveHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "解析服务暂停或存储异常", 503)
 		return
 	}
-	raw, e := io.ReadAll(io.LimitReader(r.Body, 65536))
+	raw, e := platform.VerifiedBody(r.Body, 65535)
 	if e != nil {
 		platform.Error(w, 400, e)
 		return
@@ -868,6 +899,17 @@ func (b *Backend) resolveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/api/diagnose" && r.URL.Query().Get("details") == "1" {
 		platform.JSON(w, 200, map[string]any{"wire": data, "view": view, "block": hit})
+		return
+	}
+	if r.URL.Path == "/api/resolve" && r.URL.Query().Get("resolve_schema") == "2" {
+		meta := model.ResolveMeta{Schema: 2, Backend: b.Config.Name, Instance: b.ha.identity.Instance, Cluster: b.Config.ClusterID, Published: receipt.PublishedRevision, Version: version, View: view, Receipt: receipt, Rule: hit}
+		body, err := meta.Pack(data)
+		if err != nil {
+			platform.Error(w, 500, err)
+			return
+		}
+		w.Header().Set("Content-Type", model.ResolveMedia)
+		_, _ = w.Write(body)
 		return
 	}
 	contentType := "application/dns-message"
@@ -938,7 +980,7 @@ func main() {
 		log.Fatal(e)
 	}
 	defer b.Close()
-	server, e := platform.Serve(c.HTTP, b.Handler())
+	server, e := platform.Serve(b.Config.HTTP, b.Handler())
 	if e != nil {
 		log.Fatal(e)
 	}

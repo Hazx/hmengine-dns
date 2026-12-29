@@ -3,6 +3,7 @@
 !.dockerignore
 !.gitignore
 !API.md
+!COMMUNICATION.md
 !COPYRIGHT
 !Dockerfile
 !LICENSE
@@ -41,6 +42,7 @@
 !cache_monitor_test.go
 !cache_window.go
 !cache_window_test.go
+!communication.go
 !config.example.yaml
 !config_test.go
 !console.go
@@ -91,10 +93,18 @@
 !internal/model/zones.go
 !internal/platform/auth.go
 !internal/platform/auth_test.go
+!internal/platform/certificates.go
+!internal/platform/link_runtime.go
+!internal/platform/link_stats.go
+!internal/platform/links.go
+!internal/platform/links_test.go
 !internal/platform/platform.go
+!internal/platform/protocol.go
+!internal/platform/replay.go
 !internal/platform/resources.go
 !internal/platform/resources_linux.go
 !internal/platform/resources_other.go
+!internal/platform/verified_body.go
 !latency_paths.go
 !latency_paths_test.go
 !latency_test.go
@@ -149,6 +159,8 @@
 !record_expiry_test.go
 !record_import.go
 !routing_test.go
+!rpc.go
+!rpc_test.go
 !storage.go
 !storage_test.go
 !synchronization.go
@@ -172,6 +184,7 @@
 !web/collaboration.js
 !web/common.css
 !web/common.js
+!web/communication.js
 !web/console.css
 !web/console.js
 !web/desk.js

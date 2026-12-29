@@ -1,5 +1,49 @@
 # 内部通信密码，所有组件及节点需要配置一致，24 至 1024 字节
 internal_password: "replace-with-one-shared-internal-password"
+# 也可仅设置密码文件，使用时清空 internal_password。文件只读挂载，内容为单行密码
+internal_password_file: ""
+authentication:
+  # basic 兼容旧节点。enhanced 要求双向 TLS、组件证书身份与第 2 版协议
+  mode: basic
+  # 限制内部连接只使用 HTTPS。controller 的网页登录证书独立由 http 配置
+  require_tls: false
+  # 仅接受支持双向签名身份声明的内部协议
+  require_v2: false
+  # 要求内部双向 TLS。启用时必须同时设置 CA、客户端证书和私钥
+  require_client_cert: false
+  # 内网 CA 文件，留空时客户端使用系统信任库
+  ca_file: ""
+  # 对外连接的客户端证书和私钥，必须成对配置
+  client_cert: ""
+  client_key: ""
+  # 证书及 CA 按需复读周期，1s 至 24h
+  reload_interval: 1m
+  # 密码轮换。新密码放在正常密码配置中，旧密码仅从文件读取
+  rotation_enabled: false
+  previous_password_file: ""
+  # 固定开始时间，启用轮换时填写含时区的 RFC3339 时间。重启不延长截止时间
+  rotation_started_at: ""
+  # 过渡期为 1m 至 720h，到期仅使用新密码
+  rotation_grace_period: 24h
+  # 过渡期内仍用旧密码发送，新旧双方都能验签后设为 false
+  sign_previous: false
+  # 防重放总槽位，1024 的倍数。按解析、心跳、复制、管理分别保留
+  replay_capacity: 1048576
+  # 防重放表内存预算，整数 MB 或 GB，按每槽 80 字节校验
+  replay_memory: 128MB
+communication:
+  # 内网直连超时、TLS 握手、响应头及空闲连接时限
+  connect_timeout: 2s
+  handshake_timeout: 3s
+  header_timeout: 30s
+  idle_timeout: 1m
+  # 每个目标各类连接池分别限额，管理和指标分别使用 max_connections
+  max_connections: 32
+  resolve_connections: 512
+  heartbeat_connections: 8
+  bulk_connections: 8
+  # 单节点同时处理的大请求及快照上限
+  max_bulk: 4
 # 集群名称，所有组件及节点需要配置一致
 cluster_id: company-dns
 # 节点名称
@@ -73,6 +117,26 @@ http:
   # API 默认允许内网及回环来源。[] 表示不按来源过滤
   allowed_cidrs: [127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, "::1/128", "fc00::/7"]
 cluster:
+  # 主备对端必须提供新版身份，实例替换在 peers 中显式核对
+  pair_require_identity: false
+  # 快照传输整笔期限、无进展时限及单块额外重试次数
+  transfer_timeout: 5m
+  transfer_idle_timeout: 15s
+  transfer_retries: 2
+  # 快照速率（每秒整数 MB 或 GB，0MB 不限速）和并发传输上限
+  transfer_rate: 0MB
+  transfer_concurrency: 2
+  # Raft 独立根凭据文件，留空沿用本机内部凭据
+  raft_password_file: ""
+  # 独立根轮换，旧根文件、是否仍签发旧证书及旧根的 RFC3339 截止时间
+  raft_previous_password_file: ""
+  raft_sign_previous: false
+  raft_previous_until: ""
+  # Raft 成员证书有效期及提前续期时间
+  raft_certificate_ttl: 720h
+  raft_renew_before: 168h
+  # 要求成员证书提供本组、节点及实例身份
+  raft_require_identity: false
   # auto 按 enabled 和成员数选择模式。也可指定 standalone、pair 或 raft
   mode: auto
   # auto 模式下启用集群。两个成员采用主备，三个及以上采用 Raft
@@ -112,5 +176,6 @@ cluster:
   peers: []
   # peers:
   #   - id: backend-1
+  #     instance_id: ""  # 可选，固定已确认的持久化实例
   #     raft: "10.0.0.11:8750"
   #     api: "http://10.0.0.11:8053"

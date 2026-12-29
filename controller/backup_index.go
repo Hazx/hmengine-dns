@@ -133,7 +133,7 @@ func (f backupFile) kind() string {
 }
 func (j *backupJob) reserved(name string) bool {
 	for _, r := range j.state.Receipts {
-		if r.Result == "unknown" && (r.Pre == name || r.Source == name) {
+		if r.pending() && (r.Pre == name || r.Source == name) {
 			return true
 		}
 	}

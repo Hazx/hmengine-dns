@@ -1,5 +1,69 @@
 # 内部通信密码，所有组件及节点需要配置一致，24 至 1024 字节
 internal_password: "replace-with-one-shared-internal-password"
+# 也可仅设置密码文件，使用时清空 internal_password。文件只读挂载，内容为单行密码
+internal_password_file: ""
+authentication:
+  # basic 兼容旧节点。enhanced 要求双向 TLS、组件证书身份与第 2 版协议
+  mode: basic
+  # 限制内部连接只使用 HTTPS。controller 的网页登录证书独立由 http 配置
+  require_tls: false
+  # 仅接受支持双向签名身份声明的内部协议
+  require_v2: false
+  # 要求内部双向 TLS。启用时必须同时设置 CA、客户端证书和私钥
+  require_client_cert: false
+  # 内网 CA 文件，留空时客户端使用系统信任库
+  ca_file: ""
+  # 对外连接的客户端证书和私钥，必须成对配置
+  client_cert: ""
+  client_key: ""
+  # 证书及 CA 按需复读周期，1s 至 24h
+  reload_interval: 1m
+  # 密码轮换。新密码放在正常密码配置中，旧密码仅从文件读取
+  rotation_enabled: false
+  previous_password_file: ""
+  # 固定开始时间，启用轮换时填写含时区的 RFC3339 时间。重启不延长截止时间
+  rotation_started_at: ""
+  # 过渡期为 1m 至 720h，到期仅使用新密码
+  rotation_grace_period: 24h
+  # 过渡期内仍用旧密码发送，新旧双方都能验签后设为 false
+  sign_previous: false
+  # 防重放总槽位，1024 的倍数。按解析、心跳、复制、管理分别保留
+  replay_capacity: 1048576
+  # 防重放表内存预算，整数 MB 或 GB，按每槽 80 字节校验
+  replay_memory: 128MB
+communication:
+  # 内网直连超时、TLS 握手、响应头及空闲连接时限
+  connect_timeout: 2s
+  handshake_timeout: 3s
+  header_timeout: 30s
+  idle_timeout: 1m
+  # 每个目标各类连接池分别限额，管理和指标分别使用 max_connections
+  max_connections: 32
+  resolve_connections: 512
+  heartbeat_connections: 8
+  bulk_connections: 8
+  # 单节点同时处理的大请求及快照上限
+  max_bulk: 4
+# 控制器实例名称，多个控制器应分别命名
+name: controller-1
+rpc:
+  # 读取、业务写入、维护任务和一轮指标采集的时限
+  read_timeout: 5s
+  write_timeout: 15s
+  task_timeout: 20s
+  collect_timeout: 8s
+  # 节点时间偏差的提醒、警告及严重阈值
+  clock_warning: 5s
+  clock_critical: 15s
+  clock_limit: 25s
+  # 通信异常和恢复所需的连续次数
+  connection_alert_after: 3
+  connection_recover_after: 2
+  # 防重放最高分片使用率的提醒及严重阈值（百分比）
+  replay_warning_percent: 75
+  replay_critical_percent: 90
+  # 证书到期提前提醒天数
+  cert_warning_days: 14
 # 可选平台备注，空值使用默认标题
 platform_remark: ""
 # 每个控制器实例独立读写挂载整个数据根目录 /var/lib/hmengine-dns。
@@ -115,6 +179,8 @@ gateways:
 
 # 管理员密码，12 至 72 字节
 admin_password: "replace-with-your-admin-password"
+# 如改用单行密码文件，请先清空 admin_password
+admin_password_file: ""
 # 登录后无操作的超时时间，默认 72h（3 天）
 session_idle_timeout: 72h
 # 默认只有内置 admin。其他用户角色为 admin、operator 或 readonly。

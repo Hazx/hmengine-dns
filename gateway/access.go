@@ -4,11 +4,9 @@
 package main
 
 import (
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"net/http"
 	"net/netip"
 	"strconv"
 	"strings"
@@ -38,56 +36,6 @@ func (g *Gateway) latestAccess(cluster string) *policySnapshot {
 	return nil
 }
 
-func (g *Gateway) loadAccess(ctx context.Context, base, cluster, version string, rev uint64) *policySnapshot {
-	g.mu.RLock()
-	old := g.latestAccess(cluster)
-	g.mu.RUnlock()
-	if version == "" || old != nil && old.revision > rev {
-		return old
-	}
-	if old != nil && old.applied == version {
-		if old.revision == rev && old.failure == "" {
-			return old
-		}
-		return &policySnapshot{revision: rev, version: version, scope: old.scope, applied: version, at: old.at, index: old.index}
-	}
-	next := &policySnapshot{revision: rev, version: version}
-	value, err, _ := g.policyLoads.Do(cluster+"/"+version, func() (any, error) {
-		req, e := http.NewRequestWithContext(ctx, "GET", strings.TrimRight(base, "/")+"/api/policies/snapshot", nil)
-		if e != nil {
-			return nil, e
-		}
-		resp, e := g.Client.Do(req)
-		if e != nil {
-			return nil, errors.New("策略下载失败")
-		}
-		defer resp.Body.Close()
-		var body struct {
-			Cluster string               `json:"cluster_id"`
-			Version string               `json:"version"`
-			Data    model.AccessSnapshot `json:"snapshot"`
-		}
-		if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&body) != nil || body.Cluster != cluster || body.Version != version || body.Data.Version() != version {
-			return nil, errors.New("策略快照内容或版本校验失败")
-		}
-		idx, err := body.Data.Compile()
-		if err != nil {
-			return nil, err
-		}
-		body.Data.Views = nil
-		return &policySnapshot{scope: body.Data.Version(), index: idx}, nil
-	})
-	if err != nil {
-		next.failure = err.Error()
-	} else {
-		next.index = value.(*policySnapshot).index
-		next.scope = value.(*policySnapshot).scope
-		next.applied = version
-		next.at = time.Now().Unix()
-	}
-	return next
-}
-
 // 仅安装同组最新快照；下载失败保留上一次有效快照，不改变心跳健康。
 func (g *Gateway) installAccess(cluster string, x *policySnapshot) *policySnapshot {
 	old := g.latestAccess(cluster)
@@ -95,7 +43,7 @@ func (g *Gateway) installAccess(cluster string, x *policySnapshot) *policySnapsh
 		return old
 	}
 	if old != nil {
-		if old.revision > x.revision || old.revision == x.revision && old.failure == "" {
+		if old.revision > x.revision || old.revision == x.revision && old.failure == "" && old.applied == old.version {
 			return old
 		}
 		if x.index == nil {
@@ -122,7 +70,7 @@ func (h *health) assignAccess(x *policySnapshot) {
 	}
 	h.PolicyApplied = x.applied
 	h.PolicyUpdated = x.at
-	h.PolicyPending = x.failure != "" || h.PolicyVersion != x.version
+	h.PolicyPending = x.failure != "" || x.applied != x.version || h.PolicyVersion != x.version
 	h.PolicyError = x.failure
 }
 func (h health) allows(ip netip.Addr) bool {

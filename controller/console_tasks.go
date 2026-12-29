@@ -79,7 +79,7 @@ func (c *Controller) consoleTasks(ctx context.Context, me session) (any, error) 
 		if me.Role != "admin" && t.Actor != me.User {
 			continue
 		}
-		if t.Result != "unknown" && t.Result != "timeout" && t.Result != "running" {
+		if t.Result != "unknown" && t.Result != "timeout" && t.Result != "running" && !(t.Result == "partial" && (t.Check == "business" || t.Check == "restore")) {
 			t.Check = ""
 		}
 		list = append(list, t)
@@ -100,6 +100,7 @@ func (c *Controller) taskReceipt(ctx context.Context, q consoleQuery, s session)
 	}
 	var result struct {
 		Committed bool   `json:"committed"`
+		Published *bool  `json:"published,omitempty"`
 		Revision  uint64 `json:"revision"`
 	}
 	var target string
@@ -123,10 +124,19 @@ func (c *Controller) taskReceipt(ctx context.Context, q consoleQuery, s session)
 		target = node.Name
 	}
 	if result.Committed {
+		status, err := c.liveNode(ctx, target)
+		published := err == nil && haModern(status) && haPublication(status) && haNumber(status["published_revision"]) >= result.Revision
+		if a.Result == "partial" || err == nil && haModern(status) {
+			result.Published = &published
+		}
 		op := newLocal(s, "business", "task.confirm", audit.Short(a.Action, 64))
 		op.Group = a.Group
 		op.Request = a.Request
 		op.Node = target
+		if result.Published != nil && !*result.Published {
+			op.Result = "partial"
+			op.Note = "业务已提交，解析发布待核对"
+		}
 		op.Revision = result.Revision
 		op.At = time.Now().UnixMilli()
 		if c.recordLocal(op) != nil {

@@ -92,6 +92,7 @@ function pathEvent({source, value}, kind, recovered) {
 }
 
 function overviewEvent(event) {
+  if(event.kind.startsWith("rpc_"))return communicationUI.event(event);
   if(event.kind.startsWith("storage_")&&event.kind.includes("/"))return storageUI.event(event);
   if(event.kind.startsWith("engine_")){
     const k=event.kind.replace(/_recovered$/,""),done=k!==event.kind;

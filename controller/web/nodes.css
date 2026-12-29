@@ -491,3 +491,38 @@
  .storage-panel .table-wrap td {display:grid;grid-template-columns:32% minmax(0,1fr);align-items:start;gap:6px;padding:5px 0;border:0}
  .storage-panel .table-wrap td::before {content:attr(data-label);color:var(--muted)}
 }
+
+.rpc-tabs {display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:16px}
+.rpc-tabs button {padding:8px 15px}
+#content:has(>.rpc-host)>:not(.rpc-tabs,.rpc-host) {display:none}
+.rpc-area,.rpc-facts,.rpc-plot {min-width:0}
+.rpc-controls {display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:15px}
+.rpc-controls select {max-width:100%;width:auto;min-width:105px}
+.rpc-controls .help {margin-left:auto}
+.rpc-area h3,.rpc-facts h3 {font-size:15px;margin:21px 0 12px}
+.rpc-facts .help,.rpc-area .help {font-size:12px;line-height:1.7}
+.rpc-facts .zone-warning {padding:9px 13px;background:#fff4e5;color:#925314;border-radius:7px}
+.rpc-kpis {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(172px,100%),1fr));gap:12px}
+.rpc-kpis>div {display:grid;align-content:start;gap:7px;padding:15px;border:1px solid var(--border);border-radius:9px;overflow-wrap:anywhere}
+.rpc-kpis strong {font-size:18px;font-weight:600;font-variant-numeric:tabular-nums}
+.rpc-kpis small {font-size:12px;color:var(--muted)}
+.rpc-facts .table-wrap {overflow:auto}
+.rpc-facts .rpc-table table {width:100%;table-layout:auto;white-space:normal;font-variant-numeric:tabular-nums}
+.rpc-facts .rpc-table :is(th,td) {overflow-wrap:anywhere;padding:10px}
+.rpc-facts .rpc-table th,.rpc-facts .rpc-table button {white-space:nowrap}
+.rpc-facts .rpc-table :is(th,td):last-child {text-align:right}
+.rpc-facts .rpc-table button {font-size:12px}
+.rpc-facts .common-facts dl>div {grid-template-columns:minmax(100px,30%) minmax(0,1fr);font-variant-numeric:tabular-nums}
+.rpc-facts .common-facts .fact-wide {grid-template-columns:minmax(100px,15%) minmax(0,1fr)}
+.rpc-plot>.trend-panel {margin:0 0 16px}
+.rpc-area {container:rpc / inline-size}
+@container rpc (width < 720px) {
+ .rpc-facts .rpc-table :is(table,tbody,tr) {display:block;width:100%;min-width:0}
+ .rpc-facts .rpc-table thead {display:none}
+ .rpc-facts .rpc-table tr {padding:7px 0;border-top:1px solid var(--border)}
+ .rpc-facts .rpc-table td {display:grid;grid-template-columns:32% minmax(0,1fr);align-items:start;gap:6px;padding:5px 0;border:0}
+ .rpc-facts .rpc-table td::before {content:attr(data-label);color:var(--muted)}
+ .rpc-facts .rpc-table tr td:last-child {text-align:left}
+ .rpc-facts .rpc-table td>button {justify-self:start;padding:1px}
+ .rpc-facts .common-facts dl>div {grid-template-columns:minmax(88px,35%) minmax(0,1fr)}
+}

@@ -113,6 +113,9 @@ func (b *Backend) persistBinding() error {
 
 func validateHA(c *Config) error {
 	cc := &c.Cluster
+	if err := checkClusterSecurity(c); err != nil {
+		return err
+	}
 	if cc.WriteTimeout == 0 {
 		cc.WriteTimeout = 10 * time.Second
 	}

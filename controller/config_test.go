@@ -14,6 +14,14 @@ func TestExampleConfigurationIncludesFixedAdmin(t *testing.T) {
 	if err := platform.Load("config.example.yaml", &cfg); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := New(cfg); err == nil {
+		t.Fatal("示例凭据不应允许直接启动")
+	}
+	cfg.AdminPassword = "unique-admin-password"
+	if _, err := New(cfg); err == nil {
+		t.Fatal("示例内部密码不应允许直接启动")
+	}
+	cfg.InternalPassword = "secret-backend-token-12345678"
 	c, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)

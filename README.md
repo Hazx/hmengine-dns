@@ -18,7 +18,9 @@ controller | 提供 Web 管理台，配置解析规则并监控节点 | [控制�
 
 # 项目说明
 
-先部署后端，再部署网关和控制器。将客户端的 DNS 服务器地址指向网关，网关默认监听 `53/TCP` 和 `53/UDP`。网关及控制器填写可访问的后端 API 地址，控制器也可纳管网关。相互连接的组件使用相同的 `internal_password`，内置 `admin` 的登录密码由控制器的 `admin_password` 设置。
+先部署后端，再部署网关和控制器。将客户端的 DNS 服务器地址指向网关，网关默认监听 `53/TCP` 和 `53/UDP`。网关及控制器填写可访问的后端 API 地址，控制器也可纳管网关。相互连接的组件使用一致的内部凭据，内置 `admin` 的密码由控制器单独配置。两者均可使用只读密码文件。
+
+部署时请分别挂载各节点的独立数据目录。网关只保存实例标识，DNS 缓存仍在内存中。内网 CA、组件授权、双向 TLS 和滚动轮换见[组件通信与认证](backend/COMMUNICATION.md)。
 
 在控制器的「访问策略」中设置客户端来源、域名匹配规则和默认动作。新部署默认允许所有来源。控制器离线期间，网关和后端继续使用已生效的配置提供解析。
 
@@ -34,9 +36,9 @@ controller | 提供 Web 管理台，配置解析规则并监控节点 | [控制�
 
 组件 | 默认镜像
 ---|---
-gateway | `hazx/hmengine-dns:gateway-1.13-r0`
-backend | `hazx/hmengine-dns:backend-1.27-r0`
-controller | `hazx/hmengine-dns:controller-1.41-r0`
+gateway | `hazx/hmengine-dns:gateway-1.14-r0`
+backend | `hazx/hmengine-dns:backend-1.28-r0`
+controller | `hazx/hmengine-dns:controller-1.42-r0`
 
 镜像路径和 tag 在各组件的 `build.sh` 前部配置。启动日志显示版本、版权和项目许可。用 `docker run --rm <镜像引用> -about` 可直接查看构建信息，无需挂载配置。
 

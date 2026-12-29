@@ -241,7 +241,7 @@ func (c *Controller) backupSignals(j *backupJob) {
 		bad = bad || f.Status != "" && f.Status != "ok" && f.Status != "unchecked"
 	}
 	for _, r := range s.Receipts {
-		unknown = unknown || r.Result == "unknown"
+		unknown = unknown || r.pending()
 	}
 	planned := s.Next
 	if s.Missed != 0 {
@@ -409,7 +409,7 @@ func (c *Controller) backupList(j *backupJob, q backupListRequest) map[string]an
 	s.Receipts = nil
 	var pending []restoreReceipt
 	for _, v := range receipts {
-		if v.Result == "unknown" {
+		if v.pending() {
 			v.Fingerprint = ""
 			pending = append(pending, v)
 		}

@@ -25,7 +25,7 @@ var cachePeer = netip.MustParseAddr("192.0.2.71")
 
 func newPairCache(t *testing.T) (*Gateway, *dns.Msg) {
 	t.Helper()
-	g, err := New(Config{InternalPassword: cacheTestSecret, Name: "gateway", Backends: []platform.Node{{Name: "alpha", URL: "http://127.0.0.1:1"}, {Name: "beta", URL: "http://127.0.0.1:1"}}, HTTP: platform.HTTPConfig{Listen: "127.0.0.1:0"}})
+	g, err := New(Config{InternalPassword: cacheTestSecret, Name: "gateway", Backends: []platform.Node{{Name: "alpha", URL: "http://127.0.0.1:1"}, {Name: "beta", URL: "http://127.0.0.1:2"}}, HTTP: platform.HTTPConfig{Listen: "127.0.0.1:0"}})
 	if err != nil {
 		t.Fatal(err)
 	}

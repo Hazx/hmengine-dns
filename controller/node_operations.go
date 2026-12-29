@@ -73,14 +73,16 @@ type nodeTicket struct {
 	targets  []string
 }
 type nodeManager struct {
-	pauses  sync.Mutex
-	mu      sync.Mutex
-	tickets map[string]nodeTicket
-	running map[string]bool
-	refresh sync.Mutex
-	freshAt time.Time
-	fresh   map[string]map[string]any
-	local   []resourcePoint
+	pauses     sync.Mutex
+	mu         sync.Mutex
+	tickets    map[string]nodeTicket
+	running    map[string]bool
+	refresh    sync.Mutex
+	refreshGen uint64
+	flight     *liveSample
+	freshAt    time.Time
+	fresh      map[string]map[string]any
+	local      []resourcePoint
 }
 
 func operationID() string {
@@ -189,7 +191,7 @@ func (c *Controller) liveNode(ctx context.Context, name string) (map[string]any,
 	}
 	code, raw, err := c.call(ctx, node, "GET", "/api/status", nil, nil)
 	var st map[string]any
-	if err != nil || code != 200 || json.Unmarshal(raw, &st) != nil || st["name"] != name {
+	if err != nil || code != 200 || json.Unmarshal(raw, &st) != nil || c.checkIdentity(name, st) != nil {
 		return nil, errors.New("无法确认当前节点身份和状态")
 	}
 	return st, nil
@@ -533,6 +535,7 @@ func (c *Controller) executeNode(ctx context.Context, q nodeOperation, s session
 	c.syncVersion.Add(1)
 	m.refresh.Lock()
 	m.freshAt = time.Time{}
+	m.refreshGen++
 	m.refresh.Unlock()
 	st, _ := c.liveNode(ctx, plan.Name)
 	row.After = describeNode(st)

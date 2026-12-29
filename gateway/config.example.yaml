@@ -1,7 +1,57 @@
 # 内部通信密码，所有组件及节点需要配置一致，24 至 1024 字节
 internal_password: "replace-with-one-shared-internal-password"
+# 也可仅设置密码文件，使用时清空 internal_password。文件只读挂载，内容为单行密码
+internal_password_file: ""
+authentication:
+  # basic 兼容旧节点。enhanced 要求双向 TLS、组件证书身份与第 2 版协议
+  mode: basic
+  # 限制内部连接只使用 HTTPS。controller 的网页登录证书独立由 http 配置
+  require_tls: false
+  # 仅接受支持双向签名身份声明的内部协议
+  require_v2: false
+  # 要求内部双向 TLS。启用时必须同时设置 CA、客户端证书和私钥
+  require_client_cert: false
+  # 内网 CA 文件，留空时客户端使用系统信任库
+  ca_file: ""
+  # 对外连接的客户端证书和私钥，必须成对配置
+  client_cert: ""
+  client_key: ""
+  # 证书及 CA 按需复读周期，1s 至 24h
+  reload_interval: 1m
+  # 密码轮换。新密码放在正常密码配置中，旧密码仅从文件读取
+  rotation_enabled: false
+  previous_password_file: ""
+  # 固定开始时间，启用轮换时填写含时区的 RFC3339 时间。重启不延长截止时间
+  rotation_started_at: ""
+  # 过渡期为 1m 至 720h，到期仅使用新密码
+  rotation_grace_period: 24h
+  # 过渡期内仍用旧密码发送，新旧双方都能验签后设为 false
+  sign_previous: false
+  # 防重放总槽位，1024 的倍数。按解析、心跳、复制、管理分别保留
+  replay_capacity: 1048576
+  # 防重放表内存预算，整数 MB 或 GB，按每槽 80 字节校验
+  replay_memory: 128MB
+communication:
+  # 内网直连超时、TLS 握手、响应头及空闲连接时限
+  connect_timeout: 2s
+  handshake_timeout: 3s
+  header_timeout: 30s
+  idle_timeout: 1m
+  # 每个目标各类连接池分别限额，管理和指标分别使用 max_connections
+  max_connections: 32
+  resolve_connections: 512
+  heartbeat_connections: 8
+  bulk_connections: 8
+  # 单节点同时处理的大请求及快照上限
+  max_bulk: 4
+# 快照后台同步的单次超时、并发上限和失败重试间隔
+snapshot_timeout: 10s
+snapshot_concurrency: 4
+snapshot_retry_interval: 2s
 # 节点名称
 name: gateway-1
+# 只保存网关的持久实例标识，容器重建时建议保留所在目录，解析缓存仍在内存
+instance_id_file: /var/lib/hmengine-dns/gateway.id
 # 网关 DNS 监听地址，支持 TCP 与 UDP
 listen: 0.0.0.0:53
 # 心跳间隔

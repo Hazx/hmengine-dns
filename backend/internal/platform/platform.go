@@ -20,6 +20,7 @@ import (
 )
 
 type HTTPConfig struct {
+	links        *Links
 	Listen       string   `yaml:"listen"`
 	Cert         string   `yaml:"cert"`
 	Key          string   `yaml:"key"`
@@ -61,7 +62,7 @@ func JSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 func Error(w http.ResponseWriter, status int, e error) {
-	JSON(w, status, map[string]string{"error": e.Error()})
+	JSON(w, status, map[string]string{"error": e.Error(), "error_code": protocolCode(status, e)})
 }
 func Decode(w http.ResponseWriter, r *http.Request, v any) error {
 	r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
@@ -119,6 +120,10 @@ func Serve(c HTTPConfig, h http.Handler) (*http.Server, error) {
 	s := &http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
 	if c.Cert != "" {
 		s.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{certificate}}
+		if c.links != nil {
+			s.TLSConfig = c.links.inboundTLS(s.TLSConfig)
+		}
+
 	}
 	go func() {
 		var e error

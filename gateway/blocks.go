@@ -4,12 +4,8 @@
 package main
 
 import (
-	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
-	"fmt"
-	"net/http"
 	"net/netip"
 	"strings"
 	"time"
@@ -37,68 +33,6 @@ func (g *Gateway) latestBlocks(cluster string) *blockSnapshot {
 		}
 	}
 	return nil
-}
-
-// 只在快照摘要变化时读取独立接口。网络与索引构建均在健康状态锁外完成。
-func (g *Gateway) loadBlocks(ctx context.Context, base, cluster, version string, revision uint64) *blockSnapshot {
-	g.mu.RLock()
-	old := g.latestBlocks(cluster)
-	g.mu.RUnlock()
-	// 兼容未提供屏蔽能力的后端。
-	if version == "" {
-		return old
-	}
-	if old != nil && (old.revision > revision || old.revision == revision && old.identified && !old.pending) {
-		return old
-	}
-	next := &blockSnapshot{revision: revision, version: version, appliedVersion: version, appliedRevision: revision, appliedAt: time.Now().Unix()}
-	if old != nil && old.appliedVersion == version {
-		next.index, next.appliedAt, next.identified = old.index, old.appliedAt, old.identified
-		return next
-	}
-	if version == "none" {
-		return next
-	}
-	result, err, _ := g.blockLoads.Do(cluster+"/"+version, func() (any, error) {
-		req, err := http.NewRequestWithContext(ctx, "GET", strings.TrimRight(base, "/")+"/api/blocks?blocks=2", nil)
-		if err != nil {
-			return nil, err
-		}
-		resp, err := g.Client.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("屏蔽规则 HTTP %d", resp.StatusCode)
-		}
-		var data struct {
-			Cluster string            `json:"cluster_id"`
-			Version string            `json:"block_version"`
-			Policy  model.BlockPolicy `json:"policy"`
-		}
-		if err = json.NewDecoder(resp.Body).Decode(&data); err != nil {
-			return nil, err
-		}
-		if data.Cluster != cluster || data.Version != version || data.Policy.Version() != version {
-			return nil, errors.New("域名屏蔽快照归属或版本不匹配")
-		}
-		idx, err := data.Policy.Compile()
-		if err != nil {
-			return nil, err
-		}
-		return &blockSnapshot{index: idx, identified: len(data.Policy.Rules) > 0 && data.Policy.Rules[0].ID != ""}, nil
-	})
-	if err != nil {
-		next.failure = err.Error()
-		next.pending = true
-		next.appliedVersion, next.appliedRevision, next.appliedAt = "", 0, 0
-	} else {
-		loaded := result.(*blockSnapshot)
-		next.index, next.identified = loaded.index, loaded.identified
-		next.appliedAt = time.Now().Unix()
-	}
-	return next
 }
 
 // 同集群共用最新快照，落后副本和晚到的失败结果不能覆盖已应用的规则。

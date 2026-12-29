@@ -112,7 +112,7 @@ const backupCenter=(()=>{
       }
       warning.replaceChildren();
       for(const text of [data.problem,data.disk.error,j.warning,a.error&&"自动备份 · "+a.error,m.error&&"手动备份 · "+m.error])if(text)warning.append(el("p",text,"zone-warning"));
-      for(const r of data.pending||[])warning.append(el("span","恢复结果待核对 · "+r.id),button("核对结果",()=>dialogs.receipt(r.id)));
+      for(const r of data.pending||[])warning.append(el("span",(r.result==="partial"?"已恢复，解析发布待核对 · ":"恢复结果待核对 · ")+r.id),button("核对结果",()=>dialogs.receipt(r.id)));
     }
     async function load(){
       if(!active())return;
@@ -289,7 +289,7 @@ const backupCenter=(()=>{
       const reset=()=>{jobs.page=1;load();};
       bar.append(searchBox("搜索任务 ID、文件名或操作人",jobs.search,v=>{jobs.search=v;clearTimeout(delay);delay=setTimeout(reset,300);}),
         drop("全部任务",opNames,jobs.filters.kind,v=>{jobs.filters.kind=v;reset();}),
-        drop("全部结果",{success:"成功",failed:"失败",denied:"拒绝",unknown:"待核对"},jobs.filters.status,v=>{jobs.filters.status=v;reset();}));
+        drop("全部结果",{success:"成功",failed:"失败",denied:"拒绝",partial:"部分成功",unknown:"待核对"},jobs.filters.status,v=>{jobs.filters.status=v;reset();}));
       p.append(bar,area,pager.element);body.append(p);
       draw=async()=>{
         const serial=++ticket;
@@ -299,7 +299,7 @@ const backupCenter=(()=>{
           const grid=table(["执行时间","类型","操作人","文件或对象","大小","耗时","结果","说明","操作"],result.items.map(x=>{
             const kind=x.action.split(".").at(-1);
             return [beijingTime(new Date(x.at)),x.attempt?"自动重试 "+x.attempt:opNames[kind]||kind,x.actor,x.object,bytes(x.bytes),x.duration==null?"—":x.duration+" ms",
-              nodeFlag(({success:"成功",failed:"失败",unknown:"待核对",denied:"拒绝"})[x.result]||x.result,x.result==="success"?"good":"bad"),x.note,
+              nodeFlag(({success:"成功",failed:"失败",unknown:"待核对",partial:"部分成功",denied:"拒绝"})[x.result]||x.result,x.result==="success"?"good":"bad"),x.note,
               nodeLink("操作审计",()=>auditPage.go(x.node,x.request||x.id))];
           }));
           area.replaceChildren(grid);pager.update(Math.max(1,Math.ceil(result.total/jobs.size)));

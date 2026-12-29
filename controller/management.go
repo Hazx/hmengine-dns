@@ -28,14 +28,6 @@ type managementGroup struct {
 	Reason   string   `json:"reason"`
 }
 
-func managementPath(path string) bool {
-	switch path {
-	case "/api/policies/query", "/api/policies/match", "/api/policies/compare", "/api/policies/check", "/api/policies/preview", "/api/policies/apply", "/api/policies/stats", "/api/views/query", "/api/views/preview", "/api/views/apply", "/api/views/check", "/api/views/match", "/api/views/compare", "/api/zones/query", "/api/zones/preview", "/api/zones/apply", "/api/zones/match", "/api/zones/check", "/api/routing/query", "/api/routing/preview", "/api/routing/apply", "/api/blocks/query", "/api/blocks/match", "/api/blocks/preview", "/api/blocks/apply", "/api/blocks/stats", "/api/common_records/query", "/api/common_records/preview", "/api/common_records/apply", "/api/records/query", "/api/records/preview", "/api/records/apply", "/api/state", "/api/preview", "/api/backup", "/api/backup/preview", "/api/backup/restore":
-		return true
-	}
-	return false
-}
-
 func setManagementHeaders(w http.ResponseWriter, group managementGroup) {
 	w.Header().Set("X-HM-Management-Key", group.Key)
 	w.Header().Set("X-HM-Management-Master", group.Master)

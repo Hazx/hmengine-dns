@@ -73,7 +73,11 @@ func TestVerifiedHeartbeatIdentityAndAliases(t *testing.T) {
 		platform.JSON(w, 200, map[string]any{"healthy": true, "name": "actual", "instance_id": "instance", "ha_schema": 2, "version": "1", "cluster_id": "group", "query_acl": aclReport(1)})
 	}))
 	defer s.Close()
-	g, e := New(Config{InternalPassword: cacheTestSecret, Name: "gw", Backends: []platform.Node{{Name: "wrong", URL: s.URL}, {Name: "alias", ExpectedName: "actual", URL: s.URL}, {Name: "actual", URL: s.URL}}, HeartbeatTimeout: 2 * time.Second, HTTP: platform.HTTPConfig{Listen: "127.0.0.1:0"}})
+	alias := httptest.NewServer(s.Config.Handler)
+	defer alias.Close()
+	actual := httptest.NewServer(s.Config.Handler)
+	defer actual.Close()
+	g, e := New(Config{InternalPassword: cacheTestSecret, Name: "gw", Backends: []platform.Node{{Name: "wrong", URL: s.URL}, {Name: "alias", ExpectedName: "actual", URL: alias.URL}, {Name: "actual", URL: actual.URL}}, HeartbeatTimeout: 2 * time.Second, HTTP: platform.HTTPConfig{Listen: "127.0.0.1:0"}})
 	if e != nil {
 		t.Fatal(e)
 	}

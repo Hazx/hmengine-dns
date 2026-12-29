@@ -16,6 +16,10 @@ func TestExampleConfigurationAndLegacyCredentialRejection(t *testing.T) {
 	if err := platform.Load("config.example.yaml", &cfg); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := New(cfg); err == nil {
+		t.Fatal("必须替换模板内部密码")
+	}
+	cfg.InternalPassword = cacheTestSecret
 	if _, err := New(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -38,5 +42,19 @@ func TestExampleConfigurationAndLegacyCredentialRejection(t *testing.T) {
 	cfg.InternalPassword = ""
 	if _, err := New(cfg); err == nil {
 		t.Fatal("内部密码为空仍允许启动")
+	}
+}
+
+func TestRejectEquivalentBackendAddresses(t *testing.T) {
+	for _, urls := range [][2]string{
+		{"http://LOCAL.test", "http://local.test.:80/"},
+		{"https://example.test:0443/", "https://example.test"},
+		{"http://[2001:db8::1]", "http://[2001:db8:0:0:0:0:0:1]:80/"},
+		{"http://[::ffff:192.0.2.1]:8053", "http://192.0.2.1:8053"},
+	} {
+		cfg := Config{Name: "gateway", InternalPassword: cacheTestSecret, HTTP: platform.HTTPConfig{Listen: "127.0.0.1:0"}, Backends: []platform.Node{{Name: "a", URL: urls[0]}, {Name: "b", URL: urls[1]}}}
+		if _, e := New(cfg); e == nil {
+			t.Fatalf("接受了重复地址 %v", urls)
+		}
 	}
 }

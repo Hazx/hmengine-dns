@@ -215,7 +215,7 @@ function nodePage(){
   header.append(bar,filters,nodeLink("版本核对",nodeTools.versions),nodeLink("操作历史",()=>nodeCommands.history()));
   const report=el("div");report.id="node-results";report.hidden=true;
   $("#content").append(header,report);nodeCommands.results();haUI.setup();
-  nodeGrids=[nodeSection(true),nodeSection(false)];workspace.controllerPanel();
+  nodeGrids=[nodeSection(true),nodeSection(false)];workspace.controllerPanel();communicationUI.tabs();
   updateNodeStatuses();
 }
 function nodeSection(backend){

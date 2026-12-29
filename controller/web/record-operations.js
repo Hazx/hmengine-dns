@@ -160,7 +160,7 @@ async function submitRecordCommand(command,preview,signal,call,query) {
   try {
     return await call("apply",command,signal);
   } catch(error){
-    if (signal.aborted || (error.status && error.status<500))throw error;
+    if (signal.aborted || error.committed || (error.status && error.status<500))throw error;
     const unknown="提交结果暂时无法确认，请核对记录或操作审计后再处理。操作 ID "+command.id;
     if (!preview.fingerprint)throw Error(unknown);
     for (const delay of [200,650,1200]) {

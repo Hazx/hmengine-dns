@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"hmengine-dns/backend/internal/model"
+	"hmengine-dns/backend/internal/platform"
 )
 
 // 旧节点严格拒绝未知字段。探测请求始终使用公共字段，能力以签名应答为准。
@@ -76,7 +77,7 @@ func (b *Backend) pairExtraLocked() pairExtra {
 	_, seconds, warn, held := b.pairDebtLocked()
 	m := p.meta
 	ext := pairExtra{
-		Schema: 2, PendingSeconds: seconds, Warning: warn, Protected: held, OldestPending: p.pendingSince,
+		Schema: 2, Instance: b.ha.identity.Instance, PendingSeconds: seconds, Warning: warn, Protected: held, OldestPending: p.pendingSince,
 		LastReplication: m.LastReplication, ProbeError: p.err, ReplicationError: p.replicationErr, SyncMethod: p.method,
 		Checkpoint: m.Checkpoint, CheckpointHash: m.CheckpointHash, ReceiptHash: b.Store.ReceiptDigest(),
 		LastSnapshot: m.LastSnapshot, SnapshotBytes: m.SnapshotBytes,
@@ -151,6 +152,9 @@ func (b *Backend) probeTransport() {
 	err := b.pairCall(p.ctx, "POST", "/api/ha/probe", *local, &proof.peer)
 	proof.received = time.Now()
 	if err != nil {
+		var remote *pairHTTPError
+		code := platform.ErrorCode(err)
+		proof.invalid = code == "IDENTITY_MISMATCH" || code == "CLUSTER_MISMATCH" || errors.As(err, &remote) && (remote.Reason == "IDENTITY_MISMATCH" || remote.Reason == "CLUSTER_MISMATCH")
 		proof.failure = err.Error()
 	} else if !b.validPeer(proof.peer) {
 		proof.invalid = true
@@ -218,6 +222,7 @@ func (b *Backend) verifyProbe() {
 	if peer.Applying || evidence.started.Before(p.observedAt) {
 		return
 	}
+	p.chunkProof.Store(peer.Instance != "")
 	p.observed, p.observedAt = peer, received
 	if !peer.Connected {
 		p.ready = false
@@ -264,6 +269,12 @@ func (b *Backend) verifyProbe() {
 			p.ready = false
 			p.replicationErr = err.Error()
 			p.sync = "error"
+			return
+		}
+		if e := b.rememberPeerLocked(peer.Instance); e != nil {
+			p.ready = false
+			p.sync = "error"
+			p.replicationErr = "持久化对端实例身份失败"
 			return
 		}
 		if !p.meta.Confirmed {

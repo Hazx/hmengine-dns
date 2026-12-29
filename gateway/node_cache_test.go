@@ -134,7 +134,11 @@ func TestNodeCacheConcurrentScans(t *testing.T) {
 }
 
 func TestNodeReadinessIndependentOfHeartbeat(t *testing.T) {
-	g := &Gateway{Cache: NewCache(10000, 0), health: []health{{Name: "node", Healthy: true, PolicyPending: true, access: &policySnapshot{failure: "同步异常"}}}, Config: Config{Name: "gateway", InternalPassword: "123456789012345678901234"}}
+	g, err := New(Config{Name: "gateway", InternalPassword: "123456789012345678901234", Backends: []platform.Node{{Name: "node", URL: "http://localhost:8053"}}, HTTP: platform.HTTPConfig{Listen: "127.0.0.1:0"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.health[0] = health{Name: "node", Healthy: true, PolicyPending: true, access: &policySnapshot{failure: "同步异常"}}
 	req := httptest.NewRequest("GET", "http://localhost/api/status", nil)
 	if err := platform.NewAuth(g.Config.InternalPassword, nil).SignRequest(req); err != nil {
 		t.Fatal(err)

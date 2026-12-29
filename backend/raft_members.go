@@ -63,6 +63,10 @@ func (b *Backend) clusterRoutes(mux *http.ServeMux, wrap func(http.HandlerFunc) 
 			platform.Error(w, 409, errors.New("本节点不是 Raft 成员"))
 			return
 		}
+		if !b.raftCaller(r) {
+			platform.Error(w, 403, errors.New("集群成员身份不匹配"))
+			return
+		}
 		platform.JSON(w, 200, b.selfInfo())
 	}))
 	for _, mode := range []string{"preview", "apply", "receipt"} {

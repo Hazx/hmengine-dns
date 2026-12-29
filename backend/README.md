@@ -8,8 +8,8 @@
 
 # 组件版本
 
-- 本组件版本：`1.27-r0`
-- 默认镜像：`hazx/hmengine-dns:backend-1.27-r0`
+- 本组件版本：`1.28-r0`
+- 默认镜像：`hazx/hmengine-dns:backend-1.28-r0`
 
 - Go 语言基线为 1.25，镜像编译阶段使用基础发行版提供的 `golang-go`
 - DNS 协议库：`github.com/miekg/dns v1.1.68`
@@ -50,10 +50,14 @@ docker run -d \
     -v /path/to/hmengine-dns/data-backend:/var/lib/hmengine-dns \
     --network host \
     --restart unless-stopped \
-    hazx/hmengine-dns:backend-1.27-r0
+    hazx/hmengine-dns:backend-1.28-r0
 ```
 
 示例使用宿主机网络。跨主机部署时，使用可访问的后端 API 地址。双节点只需要互通后端 API。Raft 成员还须互通 Raft 端口。
+
+### 内部通信
+
+模板密码仅作占位，启动前必须替换。可以用 `internal_password_file` 指定只读密码文件，同时将 `internal_password` 留空。默认基础模式支持兼容版本。增强模式要求独立的组件证书和双向 TLS。各项连接、证书、认证容量和轮换设置见[组件通信与认证](COMMUNICATION.md)。
 
 # 配置参数
 
@@ -81,8 +85,9 @@ docker run -d \
 `http.listen` | API 监听地址 | IP:端口 | `0.0.0.0:8053`
 `http.cert` / `http.key` | HTTPS 证书与私钥 | 文件路径，同时设置 | 空
 `http.allowed_cidrs` | API 来源网段 | CIDR 列表 | 内网及回环
-`internal_password` | 内部 API 与 Raft 双向认证密码 | 24 至 1024 字节 | 必填
+`internal_password` | 内部 API 密码，默认也用于 Raft 组信任 | 24 至 1024 字节 | 与密码文件二选一
 `cluster.enabled` | auto 模式下启用后端集群 | 布尔值 | `false`
+`cluster` 传输与认证 | 实例确认、分块传输、独立 Raft 凭据及证书续期 | [参数与操作步骤](HIGH-AVAILABILITY.md) | 见配置模板
 `cluster.mode` | 运行模式，auto 在启用集群后按成员数选择 | `auto`、`standalone`、`pair`、`raft` | `auto`
 `cluster.primary` | 主备双方相同的初始主节点名称 | pair 模式必填 | 空
 `cluster.probe_interval` | 主备相互探测间隔 | 正时间字符串 | `2s`
@@ -106,7 +111,7 @@ docker run -d \
 
 `config.yaml` 在进程启动时读取。公共解析配置通过管理 API 持久化到业务库，不将节点名称或监听地址同步到其他节点。
 
-内部 API 对请求及响应进行 HMAC-SHA256 签名校验，覆盖正文、原始客户端来源及 DNS 数据版本，拒绝过期和重复请求。节点时钟需保持同步，允许的请求时间偏差为 30 秒。通过内部密码认证的组件可调用内部 API，Web 用户的管理员、运维和只读权限由控制器服务端执行，内部密码不下发给浏览器。修改配置文件后重启对应组件生效。
+内部 API 对请求及响应进行 HMAC-SHA256 签名校验，覆盖正文、原始客户端来源及 DNS 数据版本，拒绝过期和重复请求。节点时钟需保持同步，允许的请求时间偏差为 30 秒。增强模式进一步校验证书身份和组件权限。控制器服务端按 Web 用户角色授权，内部密码不下发给浏览器。修改配置文件后重启对应组件生效。
 
 # 高可用集群
 
@@ -150,7 +155,7 @@ cluster:
 
 只有获得多数派提交的公共变更才会应用。失去多数派时停止业务写入，已有解析数据继续提供查询。暂停 DNS 服务时，心跳返回不可承接解析，API 和 Raft 继续运行，以便恢复及同步。
 
-Raft 使用 TLS 1.3 双向证书认证并加密传输，集群信任根由 `internal_password` 与 `cluster_id` 共同建立，节点证书自动生成；不同密码或集群标识不能建立 Raft 连接。API 的 HTTPS 证书仍通过 `http.cert`、`http.key` 单独配置。各节点不共享 SQLite 文件或数据目录。
+Raft 使用 TLS 1.3 双向证书认证并加密传输，默认以内部密码与 `cluster_id` 建立集群信任根，可另用独立的后端凭据。节点证书自动生成和续期。详见[高可用运维](HIGH-AVAILABILITY.md)。API 的 HTTPS 证书仍通过 `http.cert`、`http.key` 单独配置。各节点不共享 SQLite 文件或数据目录。
 
 # 节点维护
 
@@ -238,14 +243,14 @@ Raft 使用 TLS 1.3 双向证书认证并加密传输，集群信任根由 `inte
 
 ```shell
 bash build.sh
-bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:backend-1.27-r0
+bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:backend-1.28-r0
 ```
 
 参数 | 功能 | 默认值
 ---|---|---
 `--base-image` / `BASE_IMAGE` | 编译和运行基础镜像 | `ubuntu:resolute-20261123`
 `--image-path` / `IMAGE_PATH` | 镜像路径 | `hazx/hmengine-dns`
-`--image-tag` / `IMAGE_TAG` | 组件与版本 tag | `backend-1.27-r0`
+`--image-tag` / `IMAGE_TAG` | 组件与版本 tag | `backend-1.28-r0`
 `--image` / `IMAGE_REF` | 完整镜像引用，拆分为路径与 tag | 按上述两项组合
 `--source-url` / `SOURCE_URL` | 本次构建的公开源码地址 | 空，按 Git 状态判断
 `--output` / `OUTPUT_DIR` | 镜像、源码及清单导出目录 | 本组件 `build.sh` 同级的 `output/`
@@ -259,14 +264,14 @@ bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengi
 
 ```shell
 IMAGE_PATH=${IMAGE_PATH:-hazx/hmengine-dns}
-IMAGE_TAG=${IMAGE_TAG:-backend-1.27-r0}
+IMAGE_TAG=${IMAGE_TAG:-backend-1.28-r0}
 ```
 
 支持 `--image-path`、`--image-tag`，以及对应环境变量；也可使用 `--image` 或 `IMAGE_REF` 指定包含 tag 的完整镜像引用。命令行按出现顺序覆盖环境中的对应配置。
 
-tag 必须符合 `backend-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-backend-1.27-r0-<架构>.tar.gz`。
+tag 必须符合 `backend-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-backend-1.28-r0-<架构>.tar.gz`。
 
-默认版本保持 `1.27-r0`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-backend -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.27-r0"` 显式指定版本。
+默认版本保持 `1.28-r0`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-backend -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.28-r0"` 显式指定版本。
 
 ## 源码归档与构建清单
 
@@ -274,14 +279,14 @@ tag 必须符合 `backend-大版本号.小版本号-r修订版本号`。程序�
 
 每次构建在输出目录生成以下配套文件。
 
-- `hmengine-dns-backend-1.27-r0-<架构>.tar.gz` 为 Docker 镜像，可交给 `docker load`。
-- `hmengine-dns-backend-1.27-r0-source-<SHA256>.tar.gz` 为组件源码，解压后可在该目录运行 `bash build.sh`。
-- `hmengine-dns-backend-1.27-r0-<架构>-build.json` 记录镜像 ID、源码信息、构建时间和两份归档的 SHA-256。重新构建相同 tag 会更新镜像归档和清单，可按 `source_digest` 区分源码。
+- `hmengine-dns-backend-1.28-r0-<架构>.tar.gz` 为 Docker 镜像，可交给 `docker load`。
+- `hmengine-dns-backend-1.28-r0-source-<SHA256>.tar.gz` 为组件源码，解压后可在该目录运行 `bash build.sh`。
+- `hmengine-dns-backend-1.28-r0-<架构>-build.json` 记录镜像 ID、源码信息、构建时间和两份归档的 SHA-256。重新构建相同 tag 会更新镜像归档和清单，可按 `source_digest` 区分源码。
 
 `SOURCE_URL` 默认留空，也可在构建时指定用户可访问的 HTTP(S) 源码地址，命令行参数优先。该地址会公开显示，请使用固定版本的地址，不含账号、密码、查询参数或片段。
 
 ```shell
-bash build.sh --source-url https://example.org/releases/backend-1.27-r0/source/
+bash build.sh --source-url https://example.org/releases/backend-1.28-r0/source/
 ```
 
 在官方仓库中构建时，脚本核对工作区、远端跟踪引用和快照内容。能确认提交且未指定地址时使用该提交的 GitHub 目录。独立目录或存在本地修改时仍可构建，无法确认的提交号留空。脚本不会上传文件。分发前请核对实际源码获取渠道及第三方材料，`source_digest` 仅校验本次生成的源码包。
@@ -315,7 +320,7 @@ bash build.sh
 # 离线查询
 
 ```shell
-docker run --rm hazx/hmengine-dns:backend-1.27-r0 -about
+docker run --rm hazx/hmengine-dns:backend-1.28-r0 -about
 ```
 
 用 `-version` 仅查看版本，`-build-info` 输出构建信息 JSON，`-license` 输出许可正文，`-notices` 输出第三方声明和许可材料，`-source` 查看源码获取方式。以上命令均支持双连字符，无需配置文件，不启动服务。

@@ -387,7 +387,7 @@ const workspace=(()=>{
    if(out?.revision&&write&&managementPages.has(page))desk.clearChange();
    return out
   }catch(e){
-   if(task){task.result=e.status<500?"failed":write?"unknown":abort.signal.aborted?"canceled":"failed";task.message=e.message}
+   if(task){task.result=e.committed&&e.id===id?"partial":e.status<500?"failed":write?"unknown":abort.signal.aborted?"canceled":"failed";task.message=e.message}
    if(abort.signal.reason?.name==="TimeoutError")throw Error(write?"操作结果待核对，请先查看任务和操作审计":"读取超时，请稍后重试");
    throw e
   }finally{
@@ -409,7 +409,11 @@ const workspace=(()=>{
    else if(t.check==="restore"){
     const g=managementGroups.find(v=>v.key===t.group);if(!g)throw Error("原管理对象不可用");
     ok=(await api("/api/backups/manage?"+new URLSearchParams({group:g.key,node:g.anchor}),{signal,method:"POST",body:JSON.stringify({op:"result",id:t.id})})).result;
-   }else ok=(await call("receipt",{id:t.key},signal)).committed?"success":"unknown";
+   }else {
+    const receipt=await call("receipt",{id:t.key},signal);
+    ok=receipt.committed?(receipt.published===false?"partial":"success"):"unknown";
+    if(ok==="partial")t.message="已提交，解析发布尚未核实";
+   }
    t.result=ok;if(ok==="success"){t.check="";for(const x of cache)if(t.id===x.id)x.result=ok;jobBadge()}draw();notice(ok==="success"?"已确认执行成功":"核对结果 · "+(statuses[ok]||ok),ok==="success")
   }
   function draw(){
@@ -435,8 +439,8 @@ const workspace=(()=>{
    const data=await call("tasks",{},signal);
    if(!valid())return;
    const ids=new Set(data.items.map(v=>v.id));
-   const confirmed=new Set(data.items.filter(t=>t.action==="task.confirm").map(t=>t.id));
-   for(const t of data.items)if(t.check==="business"&&confirmed.has(t.id)){t.result="success";t.check=""}
+   const confirmed=new Set(data.items.filter(t=>t.action==="task.confirm"&&t.result==="success").map(t=>JSON.stringify([t.group,t.actor,t.id])));
+   for(const t of data.items)if(t.check==="business"&&confirmed.has(JSON.stringify([t.group,t.actor,t.id]))){t.result="success";t.check=""}
    all=[...cache.filter(t=>!ids.has(t.id)),...data.items];
    draw();
   }

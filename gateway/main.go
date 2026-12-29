@@ -10,7 +10,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"log"
 	"math/rand/v2"
 	"net/http"
@@ -33,30 +32,38 @@ import (
 )
 
 type Config struct {
-	BackendTimeout   time.Duration       `yaml:"backend_timeout"`
-	Attempts         int                 `yaml:"max_backend_attempts"`
-	PrefetchRatio    float64             `yaml:"prefetch_ratio"`
-	PrefetchMinHits  int                 `yaml:"prefetch_min_hits"`
-	RetryMin         time.Duration       `yaml:"prefetch_retry_min"`
-	RetryMax         time.Duration       `yaml:"prefetch_retry_max"`
-	WaitPerKey       int                 `yaml:"max_waiters_per_key"`
-	WaitTotal        int                 `yaml:"max_waiters"`
-	PrefetchLimit    int                 `yaml:"max_prefetch"`
-	BlockTopDomains  bool                `yaml:"block_top_domains"`
-	InternalPassword string              `yaml:"internal_password" json:"-"`
-	Name             string              `yaml:"name"`
-	Listen           string              `yaml:"listen"`
-	HTTP             platform.HTTPConfig `yaml:"http"`
-	Backends         []platform.Node     `yaml:"backends"`
-	Heartbeat        time.Duration       `yaml:"heartbeat_interval"`
-	HeartbeatTimeout time.Duration       `yaml:"heartbeat_timeout"`
-	QueryTimeout     time.Duration       `yaml:"query_timeout"`
-	CacheEntries     int                 `yaml:"cache_entries"`
-	CacheMemory      string              `yaml:"cache_memory"`
-	MaxInflight      int                 `yaml:"max_inflight"`
-	Prefetch         time.Duration       `yaml:"prefetch_before"`
+	InstanceFile        string `yaml:"instance_id_file"`
+	platform.LinkConfig `yaml:",inline" json:"-"`
+	SnapshotTimeout     time.Duration       `yaml:"snapshot_timeout"`
+	SnapshotConcurrency int                 `yaml:"snapshot_concurrency"`
+	SnapshotRetry       time.Duration       `yaml:"snapshot_retry_interval"`
+	BackendTimeout      time.Duration       `yaml:"backend_timeout"`
+	Attempts            int                 `yaml:"max_backend_attempts"`
+	PrefetchRatio       float64             `yaml:"prefetch_ratio"`
+	PrefetchMinHits     int                 `yaml:"prefetch_min_hits"`
+	RetryMin            time.Duration       `yaml:"prefetch_retry_min"`
+	RetryMax            time.Duration       `yaml:"prefetch_retry_max"`
+	WaitPerKey          int                 `yaml:"max_waiters_per_key"`
+	WaitTotal           int                 `yaml:"max_waiters"`
+	PrefetchLimit       int                 `yaml:"max_prefetch"`
+	BlockTopDomains     bool                `yaml:"block_top_domains"`
+	InternalPassword    string              `yaml:"internal_password" json:"-"`
+	Name                string              `yaml:"name"`
+	Listen              string              `yaml:"listen"`
+	HTTP                platform.HTTPConfig `yaml:"http"`
+	Backends            []platform.Node     `yaml:"backends"`
+	Heartbeat           time.Duration       `yaml:"heartbeat_interval"`
+	HeartbeatTimeout    time.Duration       `yaml:"heartbeat_timeout"`
+	QueryTimeout        time.Duration       `yaml:"query_timeout"`
+	CacheEntries        int                 `yaml:"cache_entries"`
+	CacheMemory         string              `yaml:"cache_memory"`
+	MaxInflight         int                 `yaml:"max_inflight"`
+	Prefetch            time.Duration       `yaml:"prefetch_before"`
 }
 type health struct {
+	ResolveSchema     int               `json:"resolve_schema,omitempty"`
+	Forward           map[string]uint64 `json:"forward,omitempty"`
+	identityEpoch     uint64
 	Retired           bool   `json:"retired,omitempty"`
 	HASchema          int    `json:"ha_schema,omitempty"`
 	Instance          string `json:"instance_id,omitempty"`
@@ -101,45 +108,62 @@ type health struct {
 	BlockPending          bool `json:"block_pending,omitempty"`
 }
 type Gateway struct {
-	prefetchSeed    uint64
-	published       atomic.Pointer[[]health]
-	counters        cacheCounters
-	modeEpoch       atomic.Uint64
-	exchangeCalls   resolver.Flights
-	jobs            []chan reclaim
-	order           resolver.Orderer
-	engine          engineMeter
-	prefetchSlots   chan struct{}
-	diagnosticBusy  atomic.Int32
-	cacheAdmin      cacheManager
-	policyStats     accessStats
-	policyLoads     singleflight.Group
-	Config          Config
-	Client          *http.Client
-	Cache           *Cache
-	Metrics         platform.Metrics
-	cacheLatency    platform.Latency
-	forwardSuccess  platform.Latency
-	forwardFailures platform.Latency
-	failedVia       []platform.Latency
-	cacheWindow     *cacheWindow
-	mu              sync.RWMutex
-	health          []health
-	next            atomic.Uint64
-	flights         resolver.Flights
-	blockLoads      singleflight.Group
-	blocked         atomic.Uint64
-	blockStats      *blockStats
-	refused         atomic.Uint64
-	slots           chan struct{}
-	prefetching     sync.Map
+	Links                           *platform.Links
+	heartbeatClient, snapshotClient *http.Client
+	snapshotSlots                   chan struct{}
+	peers                           []peerMeter
+	prefetchSeed                    uint64
+	published                       atomic.Pointer[[]health]
+	counters                        cacheCounters
+	modeEpoch                       atomic.Uint64
+	exchangeCalls                   resolver.Flights
+	jobs                            []chan reclaim
+	order                           resolver.Orderer
+	engine                          engineMeter
+	prefetchSlots                   chan struct{}
+	diagnosticBusy                  atomic.Int32
+	cacheAdmin                      cacheManager
+	policyStats                     accessStats
+	policyLoads                     singleflight.Group
+	Config                          Config
+	Client                          *http.Client
+	Cache                           *Cache
+	Metrics                         platform.Metrics
+	cacheLatency                    platform.Latency
+	forwardSuccess                  platform.Latency
+	forwardFailures                 platform.Latency
+	failedVia                       []platform.Latency
+	cacheWindow                     *cacheWindow
+	mu                              sync.RWMutex
+	health                          []health
+	next                            atomic.Uint64
+	flights                         resolver.Flights
+	blockLoads                      singleflight.Group
+	blocked                         atomic.Uint64
+	blockStats                      *blockStats
+	refused                         atomic.Uint64
+	slots                           chan struct{}
+	prefetching                     sync.Map
 }
 
 func New(c Config) (*Gateway, error) {
 	if c.Name == "" || len(c.Backends) == 0 || len(c.Backends) > 128 {
 		return nil, errors.New("必须配置网关名称及 1 至 128 个后端")
 	}
-	if err := platform.ValidatePassword(c.InternalPassword); err != nil {
+	if c.SnapshotTimeout == 0 {
+		c.SnapshotTimeout = 10 * time.Second
+	}
+	if c.SnapshotRetry == 0 {
+		c.SnapshotRetry = 2 * time.Second
+	}
+	if c.SnapshotConcurrency == 0 {
+		c.SnapshotConcurrency = 4
+	}
+	if c.SnapshotTimeout < time.Millisecond || c.SnapshotTimeout > 5*time.Minute || c.SnapshotRetry < 100*time.Millisecond || c.SnapshotRetry > time.Minute || c.SnapshotConcurrency < 1 || c.SnapshotConcurrency > 64 {
+		return nil, errors.New("快照超时、并发数或重试间隔无效")
+	}
+	links, err := platform.OpenLinks(&c.LinkConfig, &c.InternalPassword, "gateway", c.Name, "", "", &c.HTTP)
+	if err != nil {
 		return nil, err
 	}
 	if e := c.HTTP.Validate(); e != nil {
@@ -198,13 +222,27 @@ func New(c Config) (*Gateway, error) {
 		c.MaxInflight = 4096
 	}
 	seen := map[string]bool{}
+	addresses := map[string]bool{}
 	for _, n := range c.Backends {
-		if n.Name == "" || seen[n.Name] || (!strings.HasPrefix(n.URL, "http://") && !strings.HasPrefix(n.URL, "https://")) {
+		if strings.TrimSpace(n.Name) == "" || strings.TrimSpace(n.Name) != n.Name || strings.TrimSpace(n.ExpectedName) != n.ExpectedName || seen[n.Name] || links.ValidateEndpoint(n.URL) != nil {
 			return nil, errors.New("后端名称、地址或凭据无效")
 		}
+		address, e := backendAddress(n.URL)
+		if e != nil {
+			return nil, e
+		}
+		if addresses[address] {
+			return nil, errors.New("重复配置同一后端地址")
+		}
+		addresses[address] = true
 		seen[n.Name] = true
 	}
-	g := &Gateway{prefetchSlots: make(chan struct{}, min(c.PrefetchLimit, max(0, c.MaxInflight/4))), Config: c, Client: &http.Client{Timeout: c.QueryTimeout, Transport: platform.NewTransport(c.InternalPassword, &http.Transport{MaxIdleConns: 256, MaxIdleConnsPerHost: 128, IdleConnTimeout: 60 * time.Second}), CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return errors.New("不跟随后端重定向") }}, Cache: NewCache(cacheBudget, c.CacheEntries), health: make([]health, len(c.Backends)), slots: make(chan struct{}, c.MaxInflight)}
+	g := &Gateway{prefetchSlots: make(chan struct{}, min(c.PrefetchLimit, max(0, c.MaxInflight/4))), Config: c, Client: &http.Client{Transport: links.Transport(), CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return errors.New("不跟随后端重定向") }}, Cache: NewCache(cacheBudget, c.CacheEntries), health: make([]health, len(c.Backends)), slots: make(chan struct{}, c.MaxInflight)}
+	g.Links = links
+	g.peers = make([]peerMeter, len(c.Backends))
+	g.snapshotSlots = make(chan struct{}, c.SnapshotConcurrency)
+	g.heartbeatClient = &http.Client{Transport: g.Client.Transport, CheckRedirect: g.Client.CheckRedirect}
+	g.snapshotClient = &http.Client{Transport: g.Client.Transport, CheckRedirect: g.Client.CheckRedirect}
 	g.prefetchSeed = rand.Uint64()
 	g.exchangeCalls.ShareWaitLimit(&g.flights)
 	g.policyStats.since = time.Now().Unix()
@@ -214,17 +252,23 @@ func New(c Config) (*Gateway, error) {
 	return g, nil
 }
 func (g *Gateway) check(ctx context.Context, n int) {
+	g.probe(ctx, n)
+	g.syncSnapshot(ctx, n, policyKind)
+	g.syncSnapshot(ctx, n, blockKind)
+}
+
+func (g *Gateway) probe(ctx context.Context, n int) {
 	node := g.Config.Backends[n]
 	g.mu.RLock()
 	since := g.health[n].CacheVersion
 	g.mu.RUnlock()
-	tail := "/heartbeat?blocks=2&cache_schema=2"
+	tail := "/heartbeat?blocks=2&cache_schema=2&acl_schema=2"
 	if since != "" {
 		tail += "&since=" + url.QueryEscape(since)
 	}
 	ctx, cancel := context.WithTimeout(ctx, g.Config.HeartbeatTimeout)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, "GET", strings.TrimRight(node.URL, "/")+tail, nil)
+	req, e := http.NewRequestWithContext(ctx, "GET", strings.TrimRight(node.URL, "/")+tail, nil)
 	var report struct {
 		health
 		Paused      bool          `json:"paused"`
@@ -233,20 +277,38 @@ func (g *Gateway) check(ctx context.Context, n int) {
 		QueryACL    *heartbeatACL `json:"query_acl"`
 	}
 	var reportedACL *queryACL
-	resp, e := g.Client.Do(req)
+	var resp *http.Response
+	if e == nil {
+		platform.Expect(req, "backend", expectedName(node), "", "")
+		resp, e = g.heartbeatClient.Do(req)
+	}
+	if code := platform.ErrorCode(e); code == "IDENTITY_MISMATCH" || code == "CLUSTER_MISMATCH" {
+		report.IdentityError = "后端签名身份与目标不匹配"
+	}
 	if e == nil {
 		defer resp.Body.Close()
-		if resp.StatusCode == 200 {
-			e = json.NewDecoder(resp.Body).Decode(&report)
+		raw, readErr := platform.VerifiedBody(resp.Body, 8<<20)
+		if readErr != nil {
+			e = readErr
+		} else if resp.StatusCode == 200 {
+			e = json.Unmarshal(raw, &report)
 			if e == nil && (!report.Healthy || report.Cluster == "" || report.Version == "") {
 				e = errors.New("心跳缺少数据归属或版本")
 			}
 			if e == nil {
-				reportedACL, e = report.QueryACL.parse()
+				if report.QueryACL != nil && report.QueryACL.Digest != "" {
+					if report.QueryACL.Revision == nil || report.PolicyVersion != report.QueryACL.Digest || report.QueryACL.CIDRs != nil {
+						e = errors.New("心跳来源策略摘要无效")
+					} else {
+						reportedACL = &queryACL{revision: *report.QueryACL.Revision}
+					}
+				} else {
+					reportedACL, e = report.QueryACL.parse()
+				}
 			}
 		} else {
 			e = fmt.Errorf("心跳 HTTP %d", resp.StatusCode)
-			if resp.StatusCode == 503 && json.NewDecoder(resp.Body).Decode(&report) == nil {
+			if resp.StatusCode == 503 && json.Unmarshal(raw, &report) == nil {
 				switch {
 				case report.Storage != nil && !*report.Storage:
 					report.Reason = "存储异常"
@@ -259,12 +321,13 @@ func (g *Gateway) check(ctx context.Context, n int) {
 		}
 	}
 	report.ReportedName = report.Name
-	expected := node.ExpectedName
-	if expected == "" {
-		expected = node.Name
-	}
+	expected := expectedName(node)
 	if e == nil && (report.Name != "" && report.Name != expected || report.HASchema >= 2 && (report.Name == "" || report.Instance == "") || node.ExpectedName != "" && report.Name == "") {
 		report.IdentityError = "实际后端身份与配置不匹配"
+		e = errors.New(report.IdentityError)
+	}
+	if e == nil && report.ResolveSchema >= 2 && (report.Name == "" || report.Instance == "") {
+		report.IdentityError = "解析协议缺少后端实例身份"
 		e = errors.New(report.IdentityError)
 	}
 	if e == nil && report.DNSReady != nil && !*report.DNSReady {
@@ -276,12 +339,6 @@ func (g *Gateway) check(ctx context.Context, n int) {
 	}
 	if report.Reason == "" && report.DNSReason != "" {
 		report.Reason = report.DNSReason
-	}
-	var snapshot *blockSnapshot
-	var access *policySnapshot
-	if e == nil {
-		snapshot = g.loadBlocks(ctx, node.URL, report.Cluster, report.BlockVersion, reportedACL.revision)
-		access = g.loadAccess(ctx, node.URL, report.Cluster, report.PolicyVersion, reportedACL.revision)
 	}
 	h := report.health
 	h.reportedBlockVersion = report.BlockVersion
@@ -317,6 +374,11 @@ func (g *Gateway) check(ctx context.Context, n int) {
 		}
 		h.LastOK = old.LastOK
 		h.Program = old.Program
+		if h.IdentityError == "" {
+			h.Instance = old.Instance
+			h.ReportedName = old.ReportedName
+			h.ResolveSchema = old.ResolveSchema
+		}
 		h.Error = e.Error()
 		h.Cluster = old.Cluster
 		h.Version = old.Version
@@ -333,20 +395,24 @@ func (g *Gateway) check(ctx context.Context, n int) {
 	} else {
 		h.LastOK = h.Checked.Unix()
 		h.reportedBlockRevision = reportedACL.revision
-		h.blocks = g.installBlocks(h.Cluster, snapshot)
-		h.assignAccess(g.installAccess(h.Cluster, access))
+		g.advertiseSnapshots(&h)
 	}
 	h.BlockPending = h.blocks != nil && h.blocks.pending
 	h.namespace = old.namespace
+	h.identityEpoch = old.identityEpoch
+	replaced := old.Cluster != "" && h.Healthy && (h.Cluster != old.Cluster || h.Instance != old.Instance || h.ReportedName != old.ReportedName || h.ResolveSchema != old.ResolveSchema || old.IdentityError != "")
+	if replaced || h.IdentityError != old.IdentityError {
+		h.identityEpoch++
+	}
 	if h.Cluster == old.Cluster {
 		h.floor = old.floor
 	}
-	invalidate := h.Healthy && old.Version != "" && (old.cacheGeneration() != h.cacheGeneration() || old.Cluster != h.Cluster || old.CacheSchema != h.CacheSchema)
+	invalidate := h.Healthy && old.Version != "" && (replaced || old.cacheGeneration() != h.cacheGeneration() || old.Cluster != h.Cluster || old.CacheSchema != h.CacheSchema)
 	var until uint64
 	var delta *updateFilter
 	if invalidate {
 		until = g.Cache.watermark()
-		if old.CacheSchema == h.CacheSchema {
+		if !replaced && old.CacheSchema == h.CacheSchema {
 			delta = compileChange(h.Changes, old, h, until)
 		}
 		if delta != nil {
@@ -369,6 +435,9 @@ func (g *Gateway) check(ctx context.Context, n int) {
 	}
 	g.publishHealth()
 	g.mu.Unlock()
+	if replaced {
+		g.Links.CloseIdleConnections()
+	}
 	if invalidate {
 		r := reclaim{idx: n, h: h, until: until}
 		if g.jobs == nil {
@@ -395,11 +464,22 @@ func (g *Gateway) Heartbeat(ctx context.Context) {
 		queue := make(chan reclaim, 1)
 		g.jobs[n] = queue
 		go g.drain(ctx, queue)
+		wakePolicy, wakeBlocks := make(chan struct{}, 1), make(chan struct{}, 1)
+		go g.snapshotLoop(ctx, n, policyKind, wakePolicy)
+		go g.snapshotLoop(ctx, n, blockKind, wakeBlocks)
 		go func(n int) {
 			ticker := time.NewTicker(g.Config.Heartbeat)
 			defer ticker.Stop()
 			for {
-				g.check(ctx, n)
+				g.probe(ctx, n)
+				select {
+				case wakePolicy <- struct{}{}:
+				default:
+				}
+				select {
+				case wakeBlocks <- struct{}{}:
+				default:
+				}
 				select {
 				case <-ctx.Done():
 					return
@@ -522,7 +602,8 @@ func (g *Gateway) query(ctx context.Context, q *dns.Msg, source string, began ti
 			g.failedVia[n].ObserveDuration(elapsed)
 		}
 	}()
-	ctx, cancel := context.WithTimeout(ctx, g.Config.QueryTimeout)
+	deadline := began.Add(g.Config.QueryTimeout)
+	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	var token strings.Builder
 	token.WriteString(strconv.FormatUint(g.Cache.clearEpoch.Load(), 10))
@@ -531,6 +612,8 @@ func (g *Gateway) query(ctx context.Context, q *dns.Msg, source string, began ti
 	token.WriteByte(0)
 	for _, j := range healthy {
 		token.WriteString(strconv.Itoa(j))
+		token.WriteByte(0)
+		token.WriteString(strconv.FormatUint(hs[j].identityEpoch, 10))
 		token.WriteByte(0)
 		token.WriteString(hs[j].PolicyApplied)
 		token.WriteByte(0)
@@ -541,7 +624,7 @@ func (g *Gateway) query(ctx context.Context, q *dns.Msg, source string, began ti
 		token.WriteString(hs[j].accessKey())
 		token.WriteByte(0)
 	}
-	val, flightErr, joined := g.flights.DoBounded(ctx, token.String()+prefix, g.Config.QueryTimeout, g.Config.WaitPerKey, g.Config.WaitTotal, func(ctx context.Context) (any, error) {
+	val, flightErr, joined := g.flights.DoBounded(ctx, token.String()+prefix, time.Until(deadline), g.Config.WaitPerKey, g.Config.WaitTotal, func(ctx context.Context) (any, error) {
 		attempts := 0
 		var last error
 		var refusedBy []int
@@ -550,6 +633,10 @@ func (g *Gateway) query(ctx context.Context, q *dns.Msg, source string, began ti
 			g.mu.RLock()
 			current := g.health[n]
 			g.mu.RUnlock()
+			if !current.sameLink(hs[n]) {
+				last = errPeerChanged
+				continue
+			}
 			if !current.canForward() {
 				last = errors.New("后端尚未满足转发条件")
 				continue
@@ -584,6 +671,9 @@ func (g *Gateway) query(ctx context.Context, q *dns.Msg, source string, began ti
 			key := keyFor(n)
 			guard := cacheGuard{epoch: g.Cache.clearEpoch.Load(), guarded: true}
 			before := g.Cache.watermark()
+			if attempts > 1 {
+				g.peers[n].retried.Add(1)
+			}
 			r, e := g.exchange(attempt, n, q, source, key, current, false)
 			m, version, cluster, hit, receipt := r.message, r.version, r.cluster, r.hit, r.receipt
 			end()
@@ -598,6 +688,7 @@ func (g *Gateway) query(ctx context.Context, q *dns.Msg, source string, began ti
 			g.mu.RLock()
 			current = g.health[n]
 			if current.Cluster != cluster || !current.accepts(receipt) || current.rejectResponse(hs[n], r) {
+				g.peers[n].discarded.Add(1)
 				g.mu.RUnlock()
 				last = errors.New("后端解析数据归属已变化")
 				continue
@@ -628,6 +719,9 @@ func (g *Gateway) query(ctx context.Context, q *dns.Msg, source string, began ti
 				g.commitAnswer(q, clientIP, n, key, m, version, receipt, current, ttl, guard)
 			}
 			g.mu.RUnlock()
+			if attempts > 1 {
+				g.peers[n].recovered.Add(1)
+			}
 			return forwardedReply{version: version, receipt: receipt, hit: hit, message: m, backend: n, cluster: cluster}, nil
 		}
 		if last == nil {
@@ -656,7 +750,7 @@ func (g *Gateway) query(ctx context.Context, q *dns.Msg, source string, began ti
 		meter.selectNode(current, reply.backend)
 		meter.mark = reply.receipt.Hit
 		meter.receipt = reply.receipt
-		if current.Cluster != reply.cluster || reply.message != nil && (!current.accepts(reply.receipt) || current.rejectResponse(hs[reply.backend], reply)) {
+		if !current.sameLink(hs[reply.backend]) || current.Cluster != reply.cluster || reply.message != nil && (!current.accepts(reply.receipt) || current.rejectResponse(hs[reply.backend], reply)) {
 			return resolver.Failure(q, dns.RcodeServerFailure), errors.New("后端解析数据归属已变化")
 		}
 		if !current.allows(clientIP) {
@@ -685,17 +779,24 @@ func (g *Gateway) query(ctx context.Context, q *dns.Msg, source string, began ti
 func cacheableAccess(r model.AccessReceipt) bool {
 	return r.Hit.Action == "" || r.Hit.Action == "allow" || r.Hit.Action == "forward"
 }
-func (g *Gateway) forward(ctx context.Context, n int, q *dns.Msg, source string, receipt *model.AccessReceipt) (*dns.Msg, string, string, *model.BlockRule, error) {
+func (g *Gateway) forward(ctx context.Context, n int, q *dns.Msg, source string, h health, receipt *model.AccessReceipt) (*dns.Msg, string, string, *model.BlockRule, error) {
 	node := g.Config.Backends[n]
 	raw, e := q.Copy().Pack()
 	if e != nil {
 		return nil, "", "", nil, e
 	}
 	tail := "/api/resolve?details=1&blocks=2&policies=1"
+	if h.ResolveSchema >= 2 {
+		tail += "&resolve_schema=2"
+	}
 	if deadline, ok := ctx.Deadline(); ok {
 		tail += "&budget_ms=" + strconv.FormatInt(max(1, time.Until(deadline).Milliseconds()-5), 10)
 	}
-	req, _ := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(node.URL, "/")+tail, bytes.NewReader(raw))
+	req, e := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(node.URL, "/")+tail, bytes.NewReader(raw))
+	if e != nil {
+		return nil, "", "", nil, errors.New("后端地址无效")
+	}
+	platform.Expect(req, "backend", expectedName(node), h.Cluster, h.Instance)
 	req.Header.Set("Content-Type", "application/dns-message")
 	req.Header.Set("X-DNS-Client-IP", source)
 	g.Metrics.Forwarded.Add(1)
@@ -707,9 +808,34 @@ func (g *Gateway) forward(ctx context.Context, n int, q *dns.Msg, source string,
 	if resp.StatusCode != 200 {
 		return nil, "", "", nil, fmt.Errorf("后端 HTTP %d", resp.StatusCode)
 	}
-	raw, e = io.ReadAll(io.LimitReader(resp.Body, 65536))
+	limit := int64(dns.MaxMsgSize)
+	if h.ResolveSchema >= 2 {
+		limit = model.ResolveMaxBytes
+	}
+	raw, e = platform.VerifiedBody(resp.Body, limit)
 	if e != nil {
 		return nil, "", "", nil, e
+	}
+	var hit *model.BlockRule
+	version, cluster := resp.Header.Get("X-DNS-Version"), resp.Header.Get("X-DNS-Cluster")
+	if h.ResolveSchema >= 2 {
+		if resp.Header.Get("Content-Type") != model.ResolveMedia {
+			return nil, "", "", nil, errPeerChanged
+		}
+		meta, wire, e := model.UnpackResolve(raw)
+		if e != nil {
+			return nil, "", "", nil, e
+		}
+		if meta.Cluster != h.Cluster || meta.Instance != h.Instance || meta.Backend != h.ReportedName || meta.Published < h.PublishedRevision {
+			return nil, "", "", nil, errPeerChanged
+		}
+		raw, version, cluster, hit, *receipt = wire, meta.Version, meta.Cluster, meta.Rule, meta.Receipt
+	} else {
+		content, e := extractPolicy(resp.Header.Get("Content-Type"), receipt)
+		if e != nil {
+			return nil, "", "", nil, e
+		}
+		hit = backendBlock(content)
 	}
 	m := new(dns.Msg)
 	if e = m.Unpack(raw); e != nil {
@@ -721,8 +847,7 @@ func (g *Gateway) forward(ctx context.Context, n int, q *dns.Msg, source string,
 	if m.Rcode == dns.RcodeServerFailure {
 		return nil, "", "", nil, errBackendServfail
 	}
-	content, err := extractPolicy(resp.Header.Get("Content-Type"), receipt)
-	return m, resp.Header.Get("X-DNS-Version"), resp.Header.Get("X-DNS-Cluster"), backendBlock(content), err
+	return m, version, cluster, hit, nil
 }
 func (g *Gateway) ServeDNS(w dns.ResponseWriter, q *dns.Msg) {
 	start := time.Now()
@@ -762,12 +887,15 @@ func (g *Gateway) forwardSnapshot() map[string]any {
 
 func (g *Gateway) Handler() http.Handler {
 	mux := http.NewServeMux()
-	wrap := platform.NewAuth(g.Config.InternalPassword, g.Config.HTTP.AllowedCIDRs).Wrap
+	wrap := g.Links.Auth(g.Config.HTTP.AllowedCIDRs).Wrap
 	mux.HandleFunc("POST /api/diagnostics", wrap(g.diagnostics))
 	mux.HandleFunc("GET /api/about", wrap(aboutHTTP))
 	mux.HandleFunc("GET /api/notices", wrap(noticesHTTP))
 	mux.HandleFunc("GET /api/status", wrap(func(w http.ResponseWriter, r *http.Request) {
 		status := g.Cache.stats()
+		communication := g.Links.Summary()
+		status["communication"] = communication
+		status["instance_id"] = communication["instance_id"]
 		status["name"] = g.Config.Name
 		status["version"] = Version
 		status["diagnostic_schema"] = 1
@@ -784,6 +912,7 @@ func (g *Gateway) Handler() http.Handler {
 		healthy, ready := 0, 0
 		for i := range peers {
 			x := &peers[i]
+			x.Forward = g.peers[i].snapshot()
 			if x.blocks != nil {
 				x.BlockApplied = x.blocks.appliedVersion
 				x.BlockError = x.blocks.failure
@@ -818,6 +947,12 @@ func (g *Gateway) Handler() http.Handler {
 	}))
 	mux.HandleFunc("GET /api/metrics", wrap(func(w http.ResponseWriter, r *http.Request) {
 		metrics := g.Metrics.Snapshot()
+		metrics["communication"] = g.Links.Snapshot()
+		forward := map[string]any{}
+		for i, node := range g.Config.Backends {
+			forward[node.Name] = g.peers[i].snapshot()
+		}
+		metrics["backend_forward"] = forward
 		metrics["engine"] = g.engineMetrics()
 		metrics["cache_detail"] = g.cacheDetail()
 		metrics["resources"] = platform.Resources()
@@ -880,7 +1015,7 @@ func main() {
 	if infoCommand() {
 		return
 	}
-	c := Config{
+	c := Config{InstanceFile: "/var/lib/hmengine-dns/gateway.id",
 		Listen: "0.0.0.0:53", Prefetch: 5 * time.Second,
 		HTTP: platform.HTTPConfig{Listen: "0.0.0.0:8054", AllowedCIDRs: []string{"127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "::1/128", "fc00::/7"}},
 	}
@@ -893,10 +1028,14 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if e = g.bindInstance(); e != nil {
+		log.Fatal(e)
+	}
 	go g.Heartbeat(ctx)
 	go g.collectCacheWindow(ctx)
 	go g.maintainCache(ctx)
-	server, e := platform.Serve(c.HTTP, g.Handler())
+	defer g.Links.CloseIdleConnections()
+	server, e := platform.Serve(g.Config.HTTP, g.Handler())
 	if e != nil {
 		log.Fatal(e)
 	}

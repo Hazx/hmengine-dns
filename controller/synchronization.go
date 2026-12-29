@@ -115,8 +115,9 @@ func (c *Controller) sampleBackends(flight *syncSample) {
 				value.Error = err.Error()
 				return
 			}
-			if value.Status["name"] != node.Name {
-				value.Error = "节点名称与纳管配置不一致"
+			if e := c.checkIdentity(node.Name, value.Status); e != nil {
+				value.Error = e.Error()
+				value.Status = nil
 			}
 		}(i, node)
 	}

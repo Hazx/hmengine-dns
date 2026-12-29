@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -202,6 +201,14 @@ func (b *Backend) probeLeader() (string, string) {
 	return b.leader()
 }
 func (b *Backend) authorizeSheet(w http.ResponseWriter, r *http.Request) {
+	if b.pair != nil && !b.pairCaller(r) || b.Raft != nil && !b.raftCaller(r) {
+		platform.Error(w, http.StatusForbidden, errors.New("检查结果调用方身份不匹配"))
+		return
+	}
+	if sender, ok := platform.Caller(r); ok && b.ha.security != nil && b.ha.security.retired(sender.Name) {
+		platform.Error(w, http.StatusForbidden, errors.New("已退出集群的成员不能同步检查结果"))
+		return
+	}
 	name, _ := b.probeLeader()
 	sheet := b.sheet()
 	if name != b.Config.Name || sheet.Leader != name || sheet.Version != b.Engine.Version() || sheet.Epoch != b.serviceEpoch() {
@@ -213,7 +220,7 @@ func (b *Backend) authorizeSheet(w http.ResponseWriter, r *http.Request) {
 func (b *Backend) monitorServices() {
 	defer b.workers.Done()
 	cfg := b.Config.Checks
-	client := &http.Client{Transport: platform.NewTransport(b.Config.InternalPassword, nil), Timeout: cfg.Sync, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{Transport: b.Links.Transport(), Timeout: cfg.Sync, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	defer client.CloseIdleConnections()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -306,12 +313,22 @@ func (b *Backend) monitorServices() {
 			if e != nil {
 				continue
 			}
+			p, ok := b.registered(leader)
+			if !ok {
+				b.healthIssue("未登记当前主节点身份")
+				continue
+			}
+			pin := p.InstanceID
+			if b.pair != nil {
+				pin = b.pairExpectedInstance()
+			}
+			platform.Expect(req, "backend", leader, b.Config.ClusterID, pin)
 			resp, e := client.Do(req)
 			if e != nil {
 				b.healthIssue("获取主节点检查结果失败")
 				continue
 			}
-			raw, e := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+			raw, e := platform.VerifiedBody(resp.Body, 4<<20)
 			resp.Body.Close()
 			if e != nil || resp.StatusCode != 200 || json.Unmarshal(raw, &next) != nil || next.Epoch != epoch || next.Version != version || next.Leader != leader || next.Cluster != b.Config.ClusterID || next.Time < time.Now().Unix()-int64(cfg.Sync.Seconds())-15 {
 				b.healthIssue("检查结果过期、代次不符或内容不可用")

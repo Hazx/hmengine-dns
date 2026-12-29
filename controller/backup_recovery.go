@@ -62,6 +62,10 @@ func (c *Controller) restoreCall(ctx context.Context, node platform.Node, q reco
 		return errors.New("恢复通信失败，需核对当前节点和操作回执")
 	}
 	if code != 200 {
+		var response commitReply
+		if code == 503 && q.Mode == "apply" && json.Unmarshal(data, &response) == nil && response.publicationPending(q.ID) {
+			return publicationPending{response.Revision}
+		}
 		var out struct{ Error string }
 		_ = json.Unmarshal(data, &out)
 		if out.Error != "" {
@@ -370,7 +374,7 @@ func (j *backupJob) saveReceipt(rec restoreReceipt, pre *backupFile) error {
 	st := j.state
 	out := []restoreReceipt{rec}
 	for _, v := range st.Receipts {
-		if v.ID != rec.ID && (len(out) < 100 || v.Result == "unknown") {
+		if v.ID != rec.ID && (len(out) < 100 || v.pending()) {
 			out = append(out, v)
 		}
 	}
@@ -419,7 +423,7 @@ func (c *Controller) finishRecovery(ctx context.Context, j *backupJob, g managem
 		if rec.Actor != s.User {
 			return nil, errors.New("仅原操作者可查询回执")
 		}
-		if rec.Result == "unknown" {
+		if rec.pending() {
 			n, e := c.backupTarget(ctx, g.Key)
 			if e != nil {
 				return nil, e
@@ -433,6 +437,13 @@ func (c *Controller) finishRecovery(ctx context.Context, j *backupJob, g managem
 				return nil, e
 			}
 			if response.Committed {
+				if rec.Result == "partial" {
+					state, e := c.liveNode(ctx, n.Name)
+					if e != nil || !haModern(state) || !haPublication(state) || response.Revision != rec.Revision || haNumber(state["published_revision"]) < rec.Revision {
+						rec.Fingerprint = ""
+						return rec, nil
+					}
+				}
 				rec.Result = "success"
 				rec.Revision = response.Revision
 				if e = j.saveReceipt(rec, nil); e != nil {
@@ -505,7 +516,12 @@ func (c *Controller) finishRecovery(ctx context.Context, j *backupJob, g managem
 		c.syncVersion.Add(1)
 	} else {
 		var known refusal
-		if errors.As(e, &known) {
+		var committed publicationPending
+		if errors.As(e, &committed) && committed.revision == m.revision+1 {
+			rec.Result = "partial"
+			rec.Revision = committed.revision
+			c.syncVersion.Add(1)
+		} else if errors.As(e, &known) {
 			rec.Result = "failed"
 		}
 	}
@@ -516,6 +532,9 @@ func (c *Controller) finishRecovery(ctx context.Context, j *backupJob, g managem
 	op.Revision = rec.Revision
 	op.Result = rec.Result
 	op.Note = "恢复前备份 " + rec.Pre
+	if rec.Result == "partial" {
+		op.Note += " · 恢复已提交，解析发布待核对"
+	}
 	op.Count = len(m.diffs.Changes)
 	ms := time.Since(start).Milliseconds()
 	op.Duration = &ms
@@ -529,6 +548,11 @@ func (c *Controller) finishRecovery(ctx context.Context, j *backupJob, g managem
 	}
 	return rec, nil
 }
+
+type publicationPending struct{ revision uint64 }
+
+func (publicationPending) Error() string { return "业务提交成功，解析发布待核对" }
+func (r restoreReceipt) pending() bool   { return r.Result == "unknown" || r.Result == "partial" }
 
 type refusal string
 

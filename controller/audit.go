@@ -733,6 +733,7 @@ func (c *Controller) recoverAudit(w http.ResponseWriter, r *http.Request, q audi
 		a := newLocal(s, "business", "audit.restore", v.Object)
 		a.Group = group.Key
 		a.Request = req.ID
+		a.RequestHash = receiptHash("/api/audit/restore", raw)
 		a.Related = v.ID
 		a.Node = n.Name
 		a.Count = len(req.Indices)
@@ -742,9 +743,13 @@ func (c *Controller) recoverAudit(w http.ResponseWriter, r *http.Request, q audi
 		if e != nil {
 			a.Result = "unknown"
 		}
-		var reply struct{ Revision uint64 }
+		var reply commitReply
 		if json.Unmarshal(data, &reply) == nil {
 			a.Revision = reply.Revision
+			if e == nil && code == 503 && reply.publicationPending(req.ID) {
+				a.Result = "partial"
+				a.Note = "恢复已提交，解析发布待核对"
+			}
 		}
 		c.recordLocal(a)
 		c.syncVersion.Add(1)

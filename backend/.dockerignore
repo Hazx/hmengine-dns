@@ -3,6 +3,7 @@
 !.dockerignore
 !.gitignore
 !API.md
+!COMMUNICATION.md
 !COPYRIGHT
 !Dockerfile
 !HIGH-AVAILABILITY.md
@@ -52,6 +53,8 @@
 !ha_disk_windows.go
 !ha_identity.go
 !ha_runtime.go
+!ha_security.go
+!ha_security_test.go
 !internal/audit/audit.go
 !internal/diagnostic/diagnostic.go
 !internal/model/access.go
@@ -70,6 +73,7 @@
 !internal/model/model.go
 !internal/model/model_test.go
 !internal/model/record_import.go
+!internal/model/resolve_wire.go
 !internal/model/routing.go
 !internal/model/rrset.go
 !internal/model/upstream.go
@@ -80,11 +84,19 @@
 !internal/model/zones.go
 !internal/platform/auth.go
 !internal/platform/auth_test.go
+!internal/platform/certificates.go
+!internal/platform/link_runtime.go
+!internal/platform/link_stats.go
+!internal/platform/links.go
+!internal/platform/links_test.go
 !internal/platform/metrics_test.go
 !internal/platform/platform.go
+!internal/platform/protocol.go
+!internal/platform/replay.go
 !internal/platform/resources.go
 !internal/platform/resources_linux.go
 !internal/platform/resources_other.go
+!internal/platform/verified_body.go
 !internal/resolver/access_test.go
 !internal/resolver/block_local.go
 !internal/resolver/block_policy_test.go
@@ -220,6 +232,7 @@
 !raft_auth.go
 !raft_auth_test.go
 !raft_members.go
+!raft_security.go
 !raft_write.go
 !record_insights.go
 !record_insights_test.go
@@ -229,6 +242,7 @@
 !records_test.go
 !recycle.go
 !recycle_test.go
+!resolve_wire_test.go
 !routing_api.go
 !routing_api_test.go
 !routing_plan.go

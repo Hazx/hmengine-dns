@@ -44,6 +44,7 @@ type localAudit struct {
 	Changes []audit.Change `json:"changes,omitempty"`
 }
 type auditWriter struct {
+	committed   *commitReply
 	requestHash string
 	http.ResponseWriter
 	code    int
@@ -382,7 +383,11 @@ func (c *Controller) trackProxy(r *http.Request, s session, path string, body []
 		code := statusOf(w)
 		a.Result = auditResult(code)
 		a.Note = fmt.Sprintf("HTTP %d", code)
-		if code >= 400 {
+		if aw, ok := w.(*auditWriter); ok && aw.committed != nil && aw.committed.ID == request {
+			a.Result = "partial"
+			a.Revision = aw.committed.Revision
+			a.Note = fmt.Sprintf("业务版本 %d 已提交，解析发布待核对", a.Revision)
+		} else if code >= 400 {
 			a.Note += map[int]string{400: " · 请求校验未通过", 403: " · 权限不足", 409: " · 版本、预览或配置冲突", 429: " · 操作过于频繁", 502: " · 节点通信异常", 503: " · 服务不可用"}[code]
 		}
 		d := time.Since(start).Milliseconds()

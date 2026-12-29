@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"slices"
 	"strconv"
@@ -89,15 +90,49 @@ func (c *Controller) nodeSummary(w http.ResponseWriter, r *http.Request, _ sessi
 	c.metricsMu.RUnlock()
 	out := map[string]any{"latest": latest, "now": now.Unix(), "last_success": success, "interval_ms": c.Config.Interval.Milliseconds(), "controller_version": Version}
 	if r.URL.Query().Get("fresh") == "1" {
-		m := &c.nodeOps
-		m.refresh.Lock()
-		if time.Since(m.freshAt) > 500*time.Millisecond {
-			m.fresh = c.liveNodes(r.Context())
-			m.freshAt = time.Now()
-		}
-		out["live"] = m.fresh
-		out["live_at"] = m.freshAt
-		m.refresh.Unlock()
+		out["live"], out["live_at"] = c.refreshNodes(r.Context())
 	}
 	platform.JSON(w, 200, out)
+}
+
+type liveSample struct {
+	done       chan struct{}
+	generation uint64
+}
+
+func (c *Controller) refreshNodes(ctx context.Context) (map[string]map[string]any, time.Time) {
+	m := &c.nodeOps
+	for ctx.Err() == nil {
+		m.refresh.Lock()
+		if !m.freshAt.IsZero() && time.Since(m.freshAt) < 500*time.Millisecond {
+			data, at := m.fresh, m.freshAt
+			m.refresh.Unlock()
+			return data, at
+		}
+		doing := m.flight
+		if doing == nil {
+			doing = &liveSample{done: make(chan struct{}), generation: m.refreshGen}
+			m.flight = doing
+			go func() {
+				work, stop := context.WithTimeout(context.Background(), c.Config.RPC.ReadTimeout)
+				defer stop()
+				data := c.liveNodes(work)
+				m.refresh.Lock()
+				if doing.generation == m.refreshGen {
+					m.fresh = data
+					m.freshAt = time.Now()
+				}
+				m.flight = nil
+				close(doing.done)
+				m.refresh.Unlock()
+			}()
+		}
+		m.refresh.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, time.Time{}
+		case <-doing.done:
+		}
+	}
+	return nil, time.Time{}
 }

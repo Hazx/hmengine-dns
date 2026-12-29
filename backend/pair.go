@@ -8,8 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -45,6 +43,7 @@ type pairPoint struct {
 }
 
 type pairMeta struct {
+	PeerInstance    string      `json:"peer_instance_id,omitempty"`
 	Awaiting        bool        `json:"awaiting,omitempty"`
 	Confirmed       bool        `json:"confirmed,omitempty"`
 	Checkpoints     []pairPoint `json:"checkpoints,omitempty"`
@@ -65,6 +64,7 @@ type pairMeta struct {
 }
 
 type pairExtra struct {
+	Instance         string `json:"instance_id,omitempty"`
 	Applying         bool   `json:"applying,omitempty"`
 	Schema           int    `json:"schema,omitempty"`
 	LastProbe        int64  `json:"last_probe,omitempty"`
@@ -115,29 +115,35 @@ type pairStatus struct {
 }
 
 type pairRuntime struct {
-	creating                     int
-	recent                       atomic.Pointer[pairStatus]
-	stageMu                      sync.Mutex
-	switchCancel                 context.CancelFunc
-	dnsReady                     atomic.Bool
-	frozen                       atomic.Uint64
-	probeSeq                     atomic.Uint64
-	verifiedSeq                  uint64
-	evidence                     atomic.Pointer[pairEvidence]
-	verifyWake                   chan struct{}
-	workCancel                   context.CancelFunc
-	probeWake, switchWake        chan struct{}
-	observedAt                   time.Time
-	replicationErr, method       string
-	pendingSince                 int64
-	protected                    bool
-	logEntries                   int
-	logBytes                     int64
-	transferTotal, transferBytes atomic.Int64
-	transferMu                   sync.Mutex
-	previewMu                    sync.Mutex
-	previews                     map[string]*pairPreview
-	previewBusy                  atomic.Bool
+	senders, receivers                chan struct{}
+	rateMu                            sync.Mutex
+	nextChunk                         time.Time
+	chunkProof                        atomic.Bool
+	instance                          atomic.Pointer[string]
+	transferRetries, transferTimeouts atomic.Uint64
+	creating                          int
+	recent                            atomic.Pointer[pairStatus]
+	stageMu                           sync.Mutex
+	switchCancel                      context.CancelFunc
+	dnsReady                          atomic.Bool
+	frozen                            atomic.Uint64
+	probeSeq                          atomic.Uint64
+	verifiedSeq                       uint64
+	evidence                          atomic.Pointer[pairEvidence]
+	verifyWake                        chan struct{}
+	workCancel                        context.CancelFunc
+	probeWake, switchWake             chan struct{}
+	observedAt                        time.Time
+	replicationErr, method            string
+	pendingSince                      int64
+	protected                         bool
+	logEntries                        int
+	logBytes                          int64
+	transferTotal, transferBytes      atomic.Int64
+	transferMu                        sync.Mutex
+	previewMu                         sync.Mutex
+	previews                          map[string]*pairPreview
+	previewBusy                       atomic.Bool
 
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -239,6 +245,9 @@ func normalizeMode(c *Config) error {
 }
 
 func (b *Backend) startPair() error {
+	if err := b.validatePeerLinks(); err != nil {
+		return err
+	}
 	if err := b.Store.InitReplica(); err != nil {
 		return err
 	}
@@ -249,7 +258,7 @@ func (b *Backend) startPair() error {
 	}
 	identity := model.Hash([]string{b.Config.ClusterID, ids[0], ids[1], b.Config.Cluster.Primary})
 	p := &pairRuntime{meta: pairMeta{Identity: identity, Primary: b.Config.Cluster.Primary, Generation: 1}, sync: "checking",
-		client: &http.Client{Transport: platform.NewTransport(b.Config.InternalPassword, nil), CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}}
+		client: &http.Client{Transport: b.Links.Transport(), CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}}
 	for _, peer := range peers {
 		if peer.ID != b.Config.Name {
 			p.peer = peer
@@ -273,8 +282,16 @@ func (b *Backend) startPair() error {
 			return err
 		}
 	}
+	if pin := p.meta.PeerInstance; pin != "" {
+		if !validHAInstance(pin) || pin == b.ha.identity.Instance {
+			return errors.New("主备实例记录无效")
+		}
+		p.instance.Store(&pin)
+	}
 	b.pair = p
 	p.identity = identity
+	p.senders = make(chan struct{}, b.Config.Cluster.TransferConcurrency)
+	p.receivers = make(chan struct{}, b.Config.Cluster.TransferConcurrency)
 	p.wake = make(chan struct{}, 1)
 	p.ctx, p.cancel = context.WithCancel(context.Background())
 	p.transfers = map[string]pairTransfer{}
@@ -401,6 +418,8 @@ func (b *Backend) haStatus() any {
 
 func (b *Backend) pairCall(ctx context.Context, method, route string, body any, out any) error {
 	if method == "GET" && route == "/api/ha/snapshot" {
+		ctx, stop := context.WithTimeout(ctx, b.Config.Cluster.TransferTimeout)
+		defer stop()
 		var manifest pairManifest
 		if err := b.pairCall(ctx, "POST", "/api/ha/snapshot/start", struct{}{}, &manifest); err != nil {
 			return err
@@ -417,6 +436,13 @@ func (b *Backend) pairCall(ctx context.Context, method, route string, body any, 
 	}
 	var raw []byte
 	timeout := b.Config.Cluster.ReplicationTimeout
+	large := longPairRoute(route)
+	if v, ok := body.(pairSync); ok {
+		large = v.Transfer != nil || v.Large != nil
+	}
+	if large {
+		timeout = b.Config.Cluster.TransferTimeout
+	}
 	if route == "/api/ha/probe" {
 		timeout = b.Config.Cluster.ProbeTimeout
 	}
@@ -441,17 +467,18 @@ func (b *Backend) pairCall(ctx context.Context, method, route string, body any, 
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	platform.Expect(req, "backend", b.pair.peer.ID, b.Config.ClusterID, b.pairExpectedInstance())
 	resp, err := b.pair.client.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
-	raw, err = io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	raw, err = platform.VerifiedBody(resp.Body, 16<<20)
 	if err != nil {
 		return err
 	}
 	if resp.StatusCode != 200 {
-		return &pairHTTPError{Code: resp.StatusCode, Message: fmt.Sprintf("对端接口 %s 返回 %d: %s", route, resp.StatusCode, raw)}
+		return pairRemoteError(resp.StatusCode, raw)
 	}
 	if out != nil {
 		return json.Unmarshal(raw, out)
@@ -460,6 +487,7 @@ func (b *Backend) pairCall(ctx context.Context, method, route string, body any, 
 }
 
 type pairHTTPError struct {
+	Reason  string
 	Code    int
 	Message string
 }
@@ -499,7 +527,7 @@ func savePairBackup(file string, raw []byte) error {
 }
 
 func (b *Backend) validPeer(peer pairStatus) bool {
-	return peer.Name == b.pair.peer.ID && peer.Cluster == b.Config.ClusterID && peer.Identity == b.pair.identity
+	return peer.Name == b.pair.peer.ID && peer.Cluster == b.Config.ClusterID && peer.Identity == b.pair.identity && b.checkPairInstance(peer.Instance)
 }
 
 func (b *Backend) wakePair() {
@@ -534,6 +562,13 @@ func (b *Backend) pairRoutes(mux *http.ServeMux, wrap func(http.HandlerFunc) htt
 				return
 			default:
 			}
+			if !b.pairCaller(r) {
+				pairReplyError(w, errPairIdentity)
+				return
+			}
+			if longPairRoute(r.URL.Path) {
+				_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(b.Config.Cluster.TransferTimeout + 5*time.Second))
+			}
 			fn(w, r)
 		})
 	}
@@ -544,8 +579,11 @@ func (b *Backend) pairRoutes(mux *http.ServeMux, wrap func(http.HandlerFunc) htt
 			platform.Error(w, 400, err)
 			return
 		}
+		if sender, ok := platform.Caller(r); ok && peer.Instance == "" {
+			peer.Instance = sender.Instance
+		}
 		if !b.validPeer(peer) {
-			platform.Error(w, 409, errors.New("主备身份不匹配"))
+			pairReplyError(w, errPairIdentity)
 			return
 		}
 		// 不让长事务拖住对端的存活检测。忙时只返回上一份已确认状态，禁止把旧状态解释成当前可写。

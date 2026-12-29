@@ -183,12 +183,12 @@ function backupDialogs(optionsAPI){
   function resultView(body,r,summary){
     body.replaceChildren();
     const success=r.result==="success";
-    body.append(nodeFlag(success?"恢复提交成功":r.result==="failed"?"未提交":"结果待核对",success?"good":"warn"));
+    body.append(nodeFlag(success?"恢复提交成功":r.result==="partial"?"恢复已提交，解析发布待核对":r.result==="failed"?"未提交":"结果待核对",success?"good":"warn"));
     const c=summary?.counts;
     body.append(detailFacts([["操作 ID",r.id,true],["目标节点",r.target],["新业务版本",r.revision?String(r.revision):"—"],["恢复前备份",r.pre,true],
       ...(c?[["变更范围","新增 "+(c.create||0)+" · 修改 "+(c.edit||0)+" · 删除 "+(c.delete||0),true]]:[])]));
     if(!success){
-      body.append(el("p","请先按原操作 ID 核对主节点回执，未能确认前请勿重复提交。","zone-warning"),button("核对结果",async()=>resultView(body,await call("result",{id:r.id}),summary)));return;
+      body.append(el("p",r.result==="partial"?"业务数据已恢复，请先核对节点解析状态，勿重复提交。":"请先按原操作 ID 核对主节点回执，未能确认前请勿重复提交。","zone-warning"),button("核对结果",async()=>resultView(body,await call("result",{id:r.id}),summary)));return;
     }
     const state=el("div"),actions=bar(button("查看操作审计",()=>auditPage.go(r.target,r.id)));
     body.append(state,actions);
