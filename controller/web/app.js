@@ -73,7 +73,7 @@ function libraryColumns() {
   return [
     ["name", "名称"], ["type", "类型"], ["value", "记录"], ["owner", "负责人"],
     ["project", "项目"], ["remark", "备注"], ["references", "关联数量"],
-    ["created_by", "操作员"], ["status", "状态"], ["created_at", "创建时间"], ["updated_at", "修改时间"],
+    ["created_by", "操作员"], ["status", "关联状态"], ["created_at", "创建时间"], ["updated_at", "修改时间"],
   ].map(([key, label]) => ({
     key, label,
     required: ["type", "value", "references", "status"].includes(key),
@@ -147,7 +147,8 @@ async function apiFetch(path, options = {}, asFile = false) {
       syncTargets.set(node,Math.max(syncTargets.get(node)||0,value.revision));
       showSyncStatus("syncing");updateSynchronization();
     }
-    throw Object.assign(Error(value.error || `请求失败 ${r.status}`), {status:r.status,errorCode:value.error_code,committed:partial,revision:value.revision,id:value.id});
+    const failure={400:"请检查输入和操作范围",403:"当前账号没有权限",409:"内容已变化，请重新核对",429:"操作过于频繁，请稍后重试",502:"节点连接异常，请检查节点状态",503:"服务暂时不可用，请核对操作结果",504:"操作超时，请先核对结果"};
+    throw Object.assign(Error(value.error || failure[r.status]||"无法完成操作，请稍后重试"), {status:r.status,errorCode:value.error_code,committed:partial,revision:value.revision,id:value.id});
   }
   if (path.startsWith("/api/node?")) {
     const query = new URLSearchParams(path.split("?")[1]);
@@ -179,10 +180,28 @@ async function apiFetch(path, options = {}, asFile = false) {
 function showSyncStatus(status, details = "") {
   const popup = $("#sync-status");
   if (!popup) return;
-  const labels = { syncing: "正在同步", checking: "正在核对数据", offline: "节点失联", conflict: "数据不一致", error: "同步异常", unknown: "同步状态未知" };
-  popup.hidden = status === "synced";workspace.syncing(!popup.hidden);
-  popup.dataset.state = ["syncing", "checking"].includes(status) ? "pending" : "error";
-  $("#sync-status-text").textContent = labels[status] || "同步状态未知";
+  const labels = { syncing:"正在同步",checking:"正在核对数据",offline:"节点失联",conflict:"数据冲突，需人工处理",error:"同步失败",unknown:"同步状态未知" };
+  const affected = (synchronization.groups || []).filter(g=>g.state!=="synced"||g.nodes.some(n=>syncTargets.has(n)));
+  const group = affected.find(v=>v.state===status)||affected[0];
+  const entry = group&&managementGroups.find(g=>g.members.some(name=>group.nodes.includes(name)));
+  const context = affected.length>1 ? affected.length+" 组 · " : entry&&managementGroups.length>1 ? entry.label+" · " : "";
+  let title = labels[status] || "同步状态未知";
+  const pending = status==="syncing";
+  if(pending && group) {
+    const rows=(synchronization.nodes||[]).filter(x=>group.nodes.includes(x.name));
+    const latest=Math.max(group.revision||0,...rows.map(x=>Math.max(x.status?.revision||0,syncTargets.get(x.name)||0)));
+    const ready=rows.filter(v=>!v.error&&v.status?.revision===latest).length;
+    if(ready<group.nodes.length)title+=" "+ready+"/"+group.nodes.length;
+    const delayed=rows.filter(v=>v.status?.ha?.warning||v.status?.ha?.protected);
+    if(delayed.length)title="节点同步延迟 · "+delayed.length;
+  }
+  popup.hidden=status==="synced";
+  workspace.syncing(!popup.hidden);
+  popup.dataset.state=["syncing","checking"].includes(status)&&!title.includes("延迟")?"pending":["error","conflict"].includes(status)?"critical":"error";
+  popup.dataset.group=entry?.key||"";
+  const text=context+title;
+  if($("#sync-status-text").textContent!==text)$("#sync-status-text").textContent=text;
+  popup.setAttribute("aria-label",text+"，查看同步状态");
   popup.title = details;
   document.body.classList.toggle("has-sync-status", !popup.hidden);
 }
@@ -264,6 +283,7 @@ function syncMessageSurface() {
   if (messagePopup.parentElement !== parent) parent.append(messagePopup);
 }
 function notice(text, success = false) {
+  if(!success&&/^(?:signal is aborted without reason|the operation was aborted[.]?|this operation was aborted)$/i.test(text||""))return;
   clearMessageTimers();
   syncMessageSurface();
   messageText.textContent = text;
@@ -353,7 +373,7 @@ function button(text, fn, cls) {
   b.onclick = () =>
     Promise.resolve()
       .then(fn)
-      .catch((e) => notice(e.message));
+      .catch((e) => {if(e.name!=="AbortError")notice(e.message)});
   return b;
 }
 function panel(title, actions = []) {
@@ -395,7 +415,7 @@ function table(head, rows) {
   });
   t.append(body);
   wrap.append(t);
-  if (!rows.length) wrap.append(el("div", "没有匹配的数据", "empty"));
+  if (!rows.length) wrap.append(el("div", "暂无可显示的条目", "empty"));
   return wrap;
 }
 function badge(text, good) {
@@ -413,7 +433,7 @@ function showLogin(message = "") {
   disposeTrend();
   cancelPageReveal();
   summary = { latest: {}, events: [] }; trend = undefined;
-  webUpdate.signedOut();desk.logout();
+  ui.closeMenu();ui.showNav(false);webUpdate.signedOut();desk.logout();
   managementGroups = []; managementKey = ""; current = ""; state = null;
   managementReadOnly = true; managementReason = "正在确认主节点";
   clearTimeout(syncTimer);
@@ -508,14 +528,15 @@ async function start() {
   await updateSynchronization();
   if(user!==signed)return;
   desk.start();workspace.bind();
-  $("#identity").textContent = user.name;
+  $("#identity").replaceChildren(el("span",user.name),ui.icon("down"));
   $("#nav").replaceChildren(
-    ...pages.filter(p=>p[0]!=="backup"||editable()).map(([id, icon, title]) => {
+    ...pages.filter(p=>p[0]!=="backup"||editable()).flatMap(([id,,title]) => {
       const b = el("a");b.href="#/"+id;
       b.onclick=e=>{if(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;e.preventDefault();navigate(id)};
       b.dataset.page = id;
-      b.append(el("span", icon), el("span", title));
-      return b;
+      b.append(ui.icon(id),el("span",title));
+      const section={records:"解析管理",nodes:"系统运维"}[id];
+      return section?[el("div",section,"nav-heading"),b]:[b];
     }),
   );
   $("#login").hidden = true;
@@ -580,13 +601,13 @@ async function refresh({background = false, force = false} = {}) {
     if (!valid()) return;
     if(!["backup","audit","diagnose"].includes(activePage)&&!(background&&activePage==="overview"&&$("dialog[open]")))markUpdated();
     if(background&&managementPages.has(activePage)&&($("dialog[open]")||desk.dirty()))return;
-    if (background && activePage === "nodes" && $(".nm-summary")) updateNodeStatuses();
+    if (background && activePage === "nodes" && $(".nm-summary")) {updateNodeStatuses();if(force&&$(".rpc-host"))communicationUI.refresh()}
     else if (background && activePage === "overview" && !$("dialog[open]") && trendChart) overview();
     else if (!background || !$("dialog[open]")) {await render();if(valid())workspace.entered(activePage,background);}
   } catch (err) {
     if (!valid() || err.name === "AbortError") return;
     if(activePage==="nodes"&&background)updateNodeStatuses();
-    if (!background && !$("dialog[open]")) showPageLoading("加载失败，请点击刷新重试。");
+    if (!background && !$("dialog[open]")) showPageLoading(err.status===403?"当前账号没有查看权限，请在账号与会话中核对权限。":(err.message||"无法读取数据，请检查节点连接。"));
     throw err;
   } finally {
     if (serial === refreshSerial) {
@@ -606,9 +627,11 @@ function markUpdated() {
 }
 function navigate(id) {
   return desk.guard(()=>{
+    ui.closeMenu();ui.showNav(false);
     dnsDiagnostic.navigating(id);
     libraryNavigation(id);
-    desk.route(id);
+    desk.route(id);renderHeader();
+    $("#page-title").focus({preventScroll:true});
     refresh().catch(err => notice(err.message));
   });
 }
@@ -632,7 +655,7 @@ function showPageLoading(message = "") {
   $("#updated").textContent="";
   if (message) {
     const error = el("p", message, "help"); error.setAttribute("role", "alert");
-    $("#content").replaceChildren(error,button("重试",()=>refresh()));
+    $("#content").replaceChildren(error,message.includes("权限")?button("查看我的权限",()=>workspace.account()):button("重新读取",()=>refresh()));
     $("#content").removeAttribute("aria-busy");
     return;
   }
@@ -839,7 +862,7 @@ function recordPager(draw, list) {
   const selectAll = el("input", undefined, "record-selection");
   selectAll.type = "checkbox";
   const selectLabel = el("label", undefined, "record-select-all");
-  selectLabel.append(selectAll, el("span", "全选"));
+  selectLabel.append(selectAll, el("span", "全选本页"));
 
   const controls = el("div", undefined, "record-page-controls");
   const size = el("select", undefined, "record-page-size");
@@ -994,8 +1017,9 @@ function field(label, name, value = "", type = "text", full = false) {
   l.append(input);
   return l;
 }
-function openEditor(recordLayout = false, identity="") {
+function openEditor(recordLayout = false, identity="", submitLabel="保存变更") {
   const editor = $("#editor");
+  editor.querySelector("[type=submit]").textContent=submitLabel;
   webUpdate.beginEdit();desk.begin(identity);
   editor.querySelector("[type=submit]").disabled = !businessEditable();
   editor.classList.toggle("record-dialog", recordLayout);
@@ -1125,8 +1149,7 @@ document.addEventListener("invalid", (event) => {
     const field = invalidField;
     invalidField = undefined;
     if (!field.isConnected || field.validity.valid) return;
-    field.focus();
-    notice(field.validationMessage);
+    ui.invalid(field,field.validationMessage);notice(field.validationMessage);
   }, 0);
 }, true);
 for (const event of ["pointerdown", "keydown", "input", "wheel"]) {

@@ -32,8 +32,11 @@ const auditPage=(()=>{
     list=createList("audit",columns.filter(v=>editable()||v.key!=="ip"));
     try{const choice=desk.prefs.getItem(list.prefix+"tab");if(Object.hasOwn(tabs,choice))tab=choice;}catch{}
   }
-  function go(name="",id="",searchOnly=false){
-    setup();node=name;scope=managementGroups.find(x=>x.members.includes(name))?.key||managementKey||"";
+  function go(name="",id="",searchOnly=false,group=""){
+    setup();
+    const owner=group?managementGroups.find(x=>x.key===group):managementGroups.find(x=>x.members.includes(name));
+    if(group&&!owner)return notice("原管理对象无法访问，不能核对这条审计记录");
+    node=name;scope=owner?.key||managementKey||"";
     focus=searchOnly?"":id;filter={};period=id?"all":"86400";list.search=id;list.page=1;
     tab=id||nodes.backends.some(n=>n.name===name)?"all":"node";
     for(const dlg of document.querySelectorAll("dialog[open]"))dlg.close();
@@ -99,13 +102,14 @@ const auditPage=(()=>{
       area.append(part);
     }
   }
-  function exportLogs(total,keys=[...list.selected]){
+  function exportLogs(total,keys=[...list.selected],single=false){
     const d=recordModal("导出审计记录"),bar=el("div",undefined,"dialog-actions"),grid=el("div",undefined,"form-grid");
     const format=recordSelect("文件格式","format",[["csv","CSV 表格"],["json","JSON 完整记录"],["html","HTML 报告"]]);
-    const range=recordSelect("导出范围","scope",[...(keys.length?[["checked","选中 "+keys.length+" 条"]]:[]),["all","筛选结果 "+total+" 条"]]);
+    const range=recordSelect("导出范围","scope",[...(keys.length?[["checked","选中 "+keys.length+" 条"]]:[]),...(single?[]:[["all","全部筛选结果 "+total+" 条"]])]);
     const l=el("label",undefined,"au-check"),check=el("input");check.type="checkbox";check.checked=true;l.append(check,el("span","脱敏导出"));
+    if(single){$("select",format).value="json";$("select",range).disabled=true;}
     grid.append(format,range,l);
-    const start=button("导出",async()=>{
+    const start=button("下载审计记录",async()=>{
       if(start.disabled)return;
       const ext=$("select",format).value;
       start.disabled=true;
@@ -135,12 +139,12 @@ const auditPage=(()=>{
   }
   function details(r){
     const snap=ticket;
-    return auditDetails.open(r,{call:(mode,q,signal)=>call(mode,{...q,snapshot:snap},signal),title,time,risk,result,categories,sources,count,load:()=>loadNow?.(true),exportOne:()=>exportLogs(1,[r.key]),group:scope});
+    return auditDetails.open(r,{call:(mode,q,signal)=>call(mode,{...q,snapshot:snap},signal),title,time,risk,result,categories,sources,count,load:()=>loadNow?.(true),exportOne:()=>exportLogs(1,[r.key],true),group:scope});
   }
   function show(){
     setup();ticket="";list.selected.clear();
     if(auditNode){node=auditNode;auditNode="";tab="all";}
-    const root=el("div",undefined,"au"),nav=el("nav",undefined,"routing-nav"),cards=el("div",undefined,"au-cards");
+    const root=el("div",undefined,"au"),nav=el("nav",undefined,"routing-nav ui-tabs"),cards=el("div",undefined,"au-cards");
     const signal=pageController.signal;
     const tools=el("div",undefined,"au-bar"),meta=el("div",undefined,"au-meta"),area=el("div",undefined,"au-data");
     let seq=0,request,timer,rows=[],total=0;
@@ -159,12 +163,14 @@ const auditPage=(()=>{
     const group=select("管理对象",[...managementGroups.map(g=>[g.key,g.label]),["","仅本控制器"]],scope,v=>{
       scope=v;node="";nodeHost.replaceChildren(nodeMenu(reset));reset();
     });
-    const p=panel("操作记录",[group,nodeHost,windowPick,...(control()?[button("存储状态",storage)]:[])]);
+    const p=panel("操作记录",[group,nodeHost,windowPick,...(control()?[button("操作进度",workspace.tasks),button("审计存储",storage)]:[])]);
     const countText=el("span",undefined,"help"),search=searchBox("搜索操作人、域名、记录值或操作 ID",list.search,v=>{
       list.search=v;clearTimeout(timer);hold();timer=setTimeout(reset,300);
     });
-    const download=button("导出",()=>exportLogs(total));
-    tools.append(countText,search,button("筛选",()=>filters(reset)),button("选择列",()=>chooseRecordColumns(draw,list)));
+    const download=button("导出审计",()=>exportLogs(total));
+    const filterBtn=button("筛选",()=>filters(reset));
+    const clearAll=()=>{filter={};list.search=node="";period="86400";list.page=1;render()};
+    tools.append(countText,search,filterBtn,button("选择列",()=>chooseRecordColumns(draw,list)));
     if(editable())tools.append(download);
     const pager=recordPager(()=>load(false),list);pager.element.setAttribute("aria-label","操作审计分页");
     if(!editable())$(".record-select-all",pager.element)?.remove();
@@ -185,6 +191,7 @@ const auditPage=(()=>{
       pager.selectAll.checked=n>0&&n===rows.length;pager.selectAll.indeterminate=n>0&&n<rows.length;
       countText.textContent="共 "+total.toLocaleString()+" 条"+(list.selected.size?" · 已选 "+list.selected.size+" 条":"");
       download.disabled=!total;
+      download.textContent=list.selected.size?"导出已选 ("+list.selected.size+")":"导出审计";
     }
     function sort(k){
       list.sort={key:k,direction:list.sort.key===k&&list.sort.direction==="desc"?"asc":"desc"};
@@ -197,10 +204,11 @@ const auditPage=(()=>{
         const c=el("input",undefined,"record-selection");c.type="checkbox";c.checked=list.selected.has(r.key);
         c.setAttribute("aria-label","选择 "+r.id);
         c.onchange=()=>{c.checked?list.selected.add(r.key):list.selected.delete(r.key);stateText();};
-        return [...(editable()?[c]:[]),...fields.map(x=>cell(r,x.key)),button("详情",()=>details(r))];
+        return [...(editable()?[c]:[]),...fields.map(x=>cell(r,x.key)),button("审计详情",()=>details(r))];
       }));
       for(const th of grid.querySelectorAll("th:has(button)"))th.classList.add("record-sort-header");
       for(const tr of grid.querySelectorAll("tbody tr"))fields.forEach((col,k)=>tr.cells[k+(editable()?1:0)].dataset.field=col.label);
+      if(!rows.length)ui.empty(grid,"当前范围内没有操作记录",list.search||node||period!=="86400"||Object.keys(filter).length?button("清空筛选",clearAll):null);
       area.replaceChildren(grid);
       pager.update(Math.max(1,Math.ceil(total/list.size)));stateText();
     }
@@ -224,15 +232,16 @@ const auditPage=(()=>{
         ticket=data.snapshot;total=data.total;rows=data.rows||[];
         if(list.page>1&&!rows.length){list.page=Math.max(1,Math.ceil(total/list.size));return load();}
         pager.element.hidden=false;
-        for(const [key,v] of Object.entries(filter)){
-          const label=dictionaries[key]?.[v]||(v==="errors"?"失败、拒绝及超时":v);
-          meta.append(button(labels[key]+" · "+label+" ×",()=>{delete filter[key];if(key==="start"||key==="end"){period="86400";delete filter.start;delete filter.end;windowPick.value=period;}reset();},"au-chip"));
-        }
-        if(list.search||node||period!=="86400"||Object.keys(filter).length)meta.append(button("重置筛选",()=>{filter={};list.search=node="";period="86400";list.page=1;render();},"plain node-link"));
+        const chips=Object.entries(filter).map(([key,v])=>({
+          label:labels[key]+" · "+(dictionaries[key]?.[v]??v),
+          remove:()=>{delete filter[key];if(key==="start"||key==="end"){period="86400";delete filter.start;delete filter.end;windowPick.value=period;}reset();}
+        }));
+        meta.append(ui.chips(filterBtn,chips,clearAll));
+        if(!chips.length&&(list.search||node||period!=="86400"))meta.append(button("清空筛选",clearAll,"plain node-link"));
         if(data.warnings?.length)meta.append(el("p","记录覆盖不完整 · "+data.warnings.join("，"),"zone-warning"));
         meta.append(el("small","已读取 "+data.sources.join("、")+" · 北京时间 "+at(data.time)));
         stats(data.counts);draw();markUpdated();
-        if(focus){const id=focus;focus="";const match=rows.find(r=>r.id===id)||rows.find(r=>r.related===id);if(match)details(match);else notice("关联记录已过保留期或当前节点不可用");}
+        if(focus){const id=focus;focus="";const match=rows.find(r=>r.id===id)||rows.find(r=>r.related===id);if(match)details(match);else notice("当前范围未找到对应审计，可能尚未归档或记录已过保留期");}
       }catch(e){
         if(!active()||current!==seq||e.name==="AbortError")return;
         if(prior&&e.status===409){notice("查询快照已过期，已重新读取并取消原选择");return load(true);}

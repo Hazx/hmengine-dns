@@ -29,7 +29,7 @@ const viewPage=(()=>{
     pageRows(area,["恢复前","恢复后"],rows,c=>[parts(c.before),parts(c.after)],"viewrestore");
     host.append(item);
   }
-  function review(p,hold,title,signal){
+  function review(p,hold,title,signal,change){
     const dialog=recordModal(title||"确认视图变更",true);
     const box=el("div",undefined,"zone-preview view-summary");
     const changes=p.changes.filter(c=>c.kind==="view"),other=[];
@@ -90,8 +90,9 @@ const viewPage=(()=>{
     return new Promise(resolve=>{
       const bar=el("div",undefined,"dialog-actions");
       const accept=()=>dialog.close("ok");
-      const apply=hold||p.high_risk?recordHoldButton("长按 3 秒确认",accept,guard.signal):button("确认保存",accept);
-      apply.classList.add("primary");
+      const verb=({reorder:"应用新顺序",migrate:change.remove?"迁移并删除视图":"迁移关联",enable:"启用视图",disable:"停用视图",delete:"删除视图",modify:"修改视图信息",restore:"恢复视图",import:"导入视图",save:hold?"批量新增视图":"保存视图"})[change.action]||"应用视图变更";
+      const apply=hold||p.high_risk?recordHoldButton("长按 3 秒"+verb,accept,guard.signal):button("确认"+verb,accept);
+      apply.classList.add(change.remove||change.action==="delete"?"danger":"primary");
       bar.append(button("取消",()=>dialog.close()),apply);
       dialog.returnValue="";
       dialog.append(box,bar);
@@ -111,7 +112,7 @@ const viewPage=(()=>{
       const p=await collaboration.preview(call,cmd,signal,state);
       if(!valid()||(parent?!parent.open||!origin?.isConnected:$("dialog[open]")))return;
       if(!p.changes?.length)return notice("视图配置没有变化");
-      if(!await review(p,hold,title,signal)||!valid())return;
+      if(!await review(p,hold,title,signal,change)||!valid())return;
       requireBusinessWrite();
       const result=await submitRecordCommand({...cmd,token:p.token},p,signal,call,query);
       if(!valid())return;
@@ -171,17 +172,19 @@ const viewPage=(()=>{
       const view={name:data.get("name").trim(),cidrs:data.getAll("cidr").map(x=>x.trim()).filter(Boolean),
         disabled:data.get("status")==="off",priority:Number(data.get("priority")),
         owner:data.get("owner"),project:data.get("project"),remark:data.get("remark")};
-      if(!view.name)throw Error("请输入视图名称");
-      if(!view.disabled&&!view.cidrs.length)throw Error("启用视图至少需要一个网段");
+      if(!view.name){ui.invalid(input,"请输入视图名称");throw Error("请输入视图名称");}
+      if(!view.disabled&&!view.cidrs.length){if(!$("input",rows))add();ui.invalid($("input",rows),"请填写至少一个来源网段");throw Error("启用视图至少需要一个网段");}
       if(existing)view.id=v.id;
       return {action:"save",views:[view]};
     }
     controls.append(el("strong","来源网段"),button("批量粘贴",paste,"plain"),button("+ 添加",()=>add("",true)));
     const explain=el("p","按照优先级首次命中。没有命中的客户端进入默认视图。","full help");
+    ui.group(grid,"视图与匹配顺序");
     grid.append(name,enabled,priority,explain,controls,rows,notes);
+    ui.group(grid,"归属与备注");
     appendRecordMetadata(grid,v);
     $("#edit-fields").replaceChildren(grid);
-    $("#edit-title").textContent=copy?"复制视图":row?"编辑视图":"添加视图";
+    $("#edit-title").textContent=copy?"复制为新视图":row?"编辑视图":"添加视图";
     const check=button("网段检查",async()=>{
       const draft=read();
       const data=await call("check",{expected:state.revision,draft});
@@ -191,7 +194,7 @@ const viewPage=(()=>{
       for(const msg of data.issues.filter(x=>x.view===draft.views[0].name))notes.append(el("p",[msg.cidr,msg.kind,msg.text].filter(Boolean).join(" · "),msg.level==="info"?"help":"zone-warning"));
       if(!notes.children.length)notes.append(el("p","网段检查通过","help"));
     });
-    const test=button("匹配预览",()=>viewTools.match(read()),"vp-space");
+    const test=button("推演草稿",()=>viewTools.match(read()),"vp-space");
     $(".dialog-actions",form).prepend(check,test);
     dialog.addEventListener("close",()=>{check.remove();test.remove();},{once:true});
     grid.oninput=()=>notes.replaceChildren();
@@ -201,7 +204,7 @@ const viewPage=(()=>{
       catch(e){notice(e.message);}
       finally{grid.inert=test.disabled=check.disabled=false;submit.disabled=!businessEditable();}
     };
-    openEditor(true,existing?v.id:"");input.focus();if(copy)input.select();
+    openEditor(true,existing?v.id:"","预览变更");input.focus();if(copy)input.select();
   }
 
   function addressRange(text){
@@ -265,7 +268,7 @@ const viewPage=(()=>{
     const actions=el("div",undefined,"dialog-actions vp-actions");
     actions.append(button("恢复原顺序",()=>{ids=[...original];draw();}),button("建议排序",async()=>{
       const data=await query("suggest");if(rows.isConnected){ids=data.ids;draw();note.textContent="已生成建议顺序。核对网段并预览调整后才会保存。";}
-    }),button("匹配预览",()=>viewTools.match(draft(),true),"vp-space"),button("取消",()=>d.close()),button("预览调整",()=>save(draft(),true),"primary"));
+    }),button("推演新顺序",()=>viewTools.match(draft(),true),"vp-space"),button("取消",()=>d.close()),button("预览变更",()=>save(draft(),true),"primary"));
     d.append(note,rows,el("p","默认视图 · 固定在所有自定义视图之后","zone-note"),actions);draw();
   }
   function migrate(row,remove=false){
@@ -362,23 +365,29 @@ const viewPage=(()=>{
     tools.append(search,filter);
     if(can)tools.append(button("添加视图",()=>editor(),"primary"));
     tools.append(button("选择列",()=>chooseRecordColumns(draw,list)),button("视图检查",()=>viewTools.check()));
-    const more=el("div",undefined,"zone-more"),menu=el("details"),entries=el("div",undefined,"zone-menu");
-    const option=(text,fn)=>entries.append(button(text,()=>{menu.open=false;return fn();},"plain"));
-    if(can){option("批量新增",()=>importViews(false));option("导入视图",()=>importViews(true));}
-    if(editable())option("导出视图",async()=>{
-      const ids=list.selected.size?[...list.selected]:matched.map(v=>v.id);
-      if(!ids.length)throw Error("没有可导出的视图");
-      DNSForms.download("hmengine-dns-views.json",await query("export",{ids}));
-    });
-    option("已删除视图",()=>viewTools.history());
-    menu.append(el("summary","更多操作"),entries);more.append(menu);tools.append(more);
-    document.addEventListener("pointerdown",e=>{if(!menu.contains(e.target))menu.open=false;},{signal:pageController.signal});
-    const lead=el("div",undefined,"vp-tools vp-lead");
-    lead.append(el("span","按优先级从小到大匹配，首次命中生效。表头排序只改变显示。","help"));
-    if(can){const change=button("调整优先级",order);change.disabled=rows.length<2;lead.append(change);}
-    lead.append(button("匹配预览",()=>viewTools.match()),button("视图对比",()=>viewTools.compare()));
-    const bulk=el("div",undefined,"zone-bulk"),area=el("div",undefined,"record-table");
     const pager=recordPager(draw,list);
+    const shared=zonePage.listControls({
+      list,rows,pager,search,filter,draw,subject:"视图",
+      describe:v=>"优先级 "+v.priority+" · "+v.name,
+      criteria:()=>[
+        {value:list.status,label:"状态 · "+({on:"启用",off:"停用",issue:"需核对"})[list.status],remove:()=>{list.status="";}},
+        {value:list.family,label:"网段 · IPv"+list.family,remove:()=>{list.family="";}}
+      ],
+      clear:()=>{list.status=list.family="";},
+      batchActions:ids=>can?[button("批量操作",()=>batch(ids))]:[],
+      download:async items=>DNSForms.download("hmengine-dns-views.json",await query("export",{ids:items.map(v=>v.id)}))
+    });
+    const menu=[];
+    if(can)menu.push(button("批量新增视图",()=>importViews(false)),button("导入视图",()=>importViews(true)));
+    if(shared.exportButton)menu.push(shared.exportButton);
+    menu.push(button("已删除视图",()=>viewTools.history()));
+    tools.append(ui.more(menu));
+    const lead=el("div",undefined,"vp-tools vp-lead");
+    const orderNote=el("span",undefined,"help");
+    lead.append(orderNote);
+    if(can){const change=button("调整优先级",order);change.disabled=rows.length<2;lead.append(change);}
+    lead.append(button("推演匹配",()=>viewTools.match()),button("视图对比",()=>viewTools.compare()));
+    const area=el("div",undefined,"record-table");
     pager.element.setAttribute("aria-label","视图分页");
     const fallback=el("section",undefined,"panel vp-default");
     const system=defaultRow(),title=el("h2","默认视图");
@@ -390,7 +399,7 @@ const viewPage=(()=>{
     const orderBy=recordSelect("排序","sort",columns.map(c=>[c.key,c.label]),list.sort.key);
     const dir=button("",()=>sort(list.sort.key));
     orderBy.onchange=()=>sort($("select",orderBy).value);compact.append(orderBy,dir);
-    box.append(lead,bulk,compact,area,pager.element);
+    box.append(lead,shared.chips,shared.bulk,compact,area,pager.element);
     $("#content").append(box,fallback);
     let matched=[],visible=[];
     const collator=new Intl.Collator("zh-CN",{numeric:true,sensitivity:"base"});
@@ -401,16 +410,6 @@ const viewPage=(()=>{
       reset();
     }
     function reset(){list.page=1;draw();}
-    function update(){
-      const n=visible.filter(v=>list.selected.has(v.id)).length;
-      pager.selectAll.disabled=!visible.length;pager.selectAll.checked=n>0&&n===visible.length;pager.selectAll.indeterminate=n>0&&n<visible.length;
-      bulk.hidden=!list.selected.size;bulk.replaceChildren();
-      if(!list.selected.size)return;
-      const outside=list.selected.size-matched.filter(v=>list.selected.has(v.id)).length;
-      bulk.append(el("span","已选 "+list.selected.size+" 个视图"+(outside?" · 含筛选外 "+outside+" 个":"")),button("取消选择",()=>{list.selected.clear();draw();},"plain"));
-      if(can)bulk.append(button("批量操作",()=>batch([...list.selected])));
-    }
-    pager.selectAll.onchange=()=>{for(const v of visible){if(pager.selectAll.checked)list.selected.add(v.id);else list.selected.delete(v.id);}draw();};
     function cell(v,key){
       if(key==="name")return link(v.name,()=>viewTools.details(v));
       if(key==="priority")return el("span",v.priority,"vp-rank");
@@ -439,15 +438,21 @@ const viewPage=(()=>{
         if((x==="")!==(y===""))return x===""?1:-1;
         return (direction==="asc"?1:-1)*(typeof x==="number"?x-y:collator.compare(x,y))||a.priority-b.priority;
       });
-      filter.textContent=list.family||list.status?"已筛选":"筛选";
+      const ordered=key==="priority"&&direction==="asc";
+      orderNote.replaceChildren(el("strong","按优先级从小到大首次命中。"),document.createTextNode(
+        ordered?"停用项跳过，未命中进入默认视图。":"表头排序仅改变显示，不影响实际匹配。"));
+      if(!ordered)orderNote.append(link("按匹配顺序显示",()=>sortPriority()));
+      function sortPriority(){
+        list.sort={key:"priority",direction:"asc"};
+        try{desk.prefs.setItem(list.prefix+"sort",JSON.stringify(list.sort));}catch{}
+        reset();
+      }
       const off=rows.filter(v=>v.disabled).length,issues=rows.filter(v=>v.conflicts).length;
       counts.replaceChildren(el("span","共 "+rows.length+" 个"));
       for(const [label,flag] of [["启用 "+(rows.length-off),"on"],["停用 "+off,"off"],["需核对 "+issues,"issue"]]){
         counts.append(link(label,()=>{list.status=flag;reset();}));
       }
-      if(list.status||list.family||term)counts.append(link("匹配 "+matched.length+" · 重置",()=>{
-        list.status=list.family=list.search=$("input",search).value="";reset();
-      }));
+      if(list.status||list.family||term)counts.append(el("span","匹配 "+matched.length+" 个"));
       const pages=Math.max(1,Math.ceil(matched.length/list.size));
       list.page=Math.min(list.page,pages);
       visible=matched.slice((list.page-1)*list.size,list.page*list.size);
@@ -455,9 +460,9 @@ const viewPage=(()=>{
       const fields=columns.filter(c=>list.visible.has(c.key));
       const grid=table(["",...fields.map(c=>recordSortHeader(c,sort,list.sort)),"操作"],visible.map(v=>{
         const input=el("input",undefined,"record-selection");input.type="checkbox";input.checked=list.selected.has(v.id);input.setAttribute("aria-label","选择 "+v.name);
-        input.onchange=()=>{if(input.checked)list.selected.add(v.id);else list.selected.delete(v.id);update();};
+        input.onchange=()=>{if(input.checked)list.selected.add(v.id);else list.selected.delete(v.id);shared.update();};
         const actions=el("div",undefined,"record-row-actions");
-        if(can)actions.append(button("编辑",()=>editor(v)),button("复制",()=>editor(v,true)),
+        if(can)actions.append(button("编辑",()=>editor(v)),button("复制为新视图",()=>editor(v,true)),
           button(v.disabled?"启用":"停用",()=>save({action:v.disabled?"enable":"disable",ids:[v.id]})),
           button("删除",()=>v.references?migrate(v,true):save({action:"delete",ids:[v.id]}),"danger"));
         else actions.append(button("详情",()=>viewTools.details(v)));
@@ -465,7 +470,7 @@ const viewPage=(()=>{
       }));
       for(const th of grid.querySelectorAll("th:has(.record-sort-button)"))th.classList.add("record-sort-header");
       for(const tr of grid.querySelectorAll("tbody tr"))fields.forEach((c,i)=>tr.cells[i+1].dataset.label=c.label);
-      area.replaceChildren(grid);pager.update(pages);update();
+      area.replaceChildren(grid);pager.update(pages);shared.display(grid,matched,visible);
     }
     draw();
   }

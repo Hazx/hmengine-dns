@@ -73,7 +73,7 @@ const routingConfig = (() => {
     $("#edit-fields").replaceChildren(grid);
     let check;
     if (match) {
-      check = button("匹配预览",() => {
+      check = button("推演草稿",() => {
         if (form.reportValidity() && active()) showMatch(read());
       }, "rc-match-button");
       $(".dialog-actions",form).prepend(check);
@@ -97,17 +97,17 @@ const routingConfig = (() => {
         if (active()) submit.disabled = !businessEditable();
       }
     };
-    openEditor(true,title+"|"+(grid.querySelector("input")?.value||""));
+    openEditor(true,title+"|"+(grid.querySelector("input")?.value||""),"预览变更");
   }
 
   // 只计算匹配路径，不发起 DNS 请求。
   function showMatch(config, initial="") {
-    const dialog = recordModal("转发匹配预览");
+    const dialog = recordModal(config?"推演转发草稿":"转发匹配推演");
     const form = el("form",undefined,"form-grid rc-match");
     const name = field("查询域名","name",initial), source = field("模拟客户端 IP · 留空按默认视图","source");
     const type = recordSelect("记录类型","type", recordTypes.map(t=>[t,t]),"A");
     const result = el("div",undefined,"rc-match-result");
-    const submit = el("button","查看匹配结果","primary");
+    const submit = el("button","推演匹配","primary");
     $("input",name).required = true;
     $("input",name).placeholder = "www.example.com";
     $("input",source).placeholder = "192.168.10.25";
@@ -129,7 +129,7 @@ const routingConfig = (() => {
       const data = Object.fromEntries(new FormData(form));
       data.name = data.name.trim();
       data.source = data.source.trim();
-      if (!data.name) return notice("请填写查询域名。");
+      if (!data.name) return ui.invalid($("input",name),"请填写查询域名");
       submit.disabled = true;
       result.replaceChildren();
       try {
@@ -154,7 +154,7 @@ const routingConfig = (() => {
 
   function showBootstrap(container) {
     const actions = [button("变更历史",() => routingHistory("bootstrap",0))];
-    if (businessEditable()) actions.push(button("修改列表",editBootstrap,"primary"));
+    if (businessEditable()) actions.push(button("编辑引导 DNS",editBootstrap,"primary"));
     const box = panel("引导 DNS",actions);
     const endpoints = el("div",undefined,"bootstrap-list");
     for (const address of state.bootstrap_dns || []) endpoints.append(el("code",address));
@@ -209,10 +209,10 @@ const routingConfig = (() => {
     if (remove || !g.disabled) guardGroup(g,remove);
     if (remove) next.groups.splice(index,1);
     else g.disabled = !g.disabled;
-    return routingSave(next);
+    return routingSave(next,{verb:remove?"删除上游组":g.disabled?"停用上游组":"启用上游组",remove});
   }
   function showGroups(container,signal,focus) {
-    const actions = [button("匹配预览",() => showMatch())];
+    const actions = [button("推演匹配",() => showMatch())];
     if (businessEditable()) actions.push(button("添加上游组",() => editGroup(),"primary"));
     const box = panel("上游服务器组",actions);
     box.classList.add("rc-groups");
@@ -232,9 +232,9 @@ const routingConfig = (() => {
         return info === "—" ? info : link(info,() => groupDetails(index,tier));
       });
       const ops = rowActions(button("详情",() => groupDetails(index)));
-      if (editable() && !g.disabled) ops.prepend(button("测试",() => routingOpenTest(g.name,"group","")));
+      if (editable() && !g.disabled) ops.prepend(button("实测",() => routingOpenTest(g.name,"group","")));
       if (businessEditable()) {
-        ops.prepend(button("编辑",() => editGroup(index)),button("复制",() => editGroup(index,true)));
+        ops.prepend(button("编辑",() => editGroup(index)),button("复制为新组",() => editGroup(index,true)));
         if (g.name!=="default") {
           const toggle = button(g.disabled ? "启用" : "停用",() => changeGroup(index,false));
           const remove = button("删除",() => changeGroup(index,true),"danger");
@@ -250,6 +250,7 @@ const routingConfig = (() => {
       rows.push([name, ...end, count ? link(String(count),() => routingTab("forwards",{group:g.name})) : "0",status(g.disabled),ops]);
     }
     const grid = displayTable(["组名称","首选上游","备用上游","转发规则","状态","操作"], rows);
+    if(!groups.length)ui.empty(grid,"尚未配置上游组");
     grid.classList.add("rc-table");
     box.append(el("p","首选和备用分别轮询。首选耗尽或阶段超时后启用备用，下一次查询仍从首选开始。","help"),grid);
     container.append(box);
@@ -264,7 +265,7 @@ const routingConfig = (() => {
   }
   function groupDetails(index,tier) {
     const g = state.groups[index];
-    const dialog = recordModal("上游组详情");
+    const dialog = ui.drawer(recordModal("上游组详情"));
     workspace.addLinks(dialog,"groups",g.id);
     const body = el("div",undefined,"rc-group-detail");
     const hasBackup = (g.fallback_servers || []).some(raw => !g.disabled_fallback_servers?.includes(raw));
@@ -273,7 +274,9 @@ const routingConfig = (() => {
     if (hasBackup) timing.push(["首选阶段超时",g.primary_timeout || "2s"],["备用单次超时",g.fallback_server_timeout || "300ms"]);
     body.append(detailFacts(facts,timing));
     const actions = el("div",undefined,"dialog-actions");
-    actions.append(dnsDiagnostic.buttonTo(dialog,{group:g.name}));
+    actions.append(dnsDiagnostic.buttonTo(dialog,{group:g.name}),button("查看运行状态",()=>{
+      dialog.close();routingTab("status",{group:g.name});
+    }));
     const refs = references(g);
     if (refs.length) actions.append(button("转发规则 "+refs.length,() => {
       dialog.close();
@@ -287,7 +290,7 @@ const routingConfig = (() => {
       const rows = (g[t.key] || []).map(address => {
         const disabled = g[t.disabled]?.includes(address);
         const action = !g.disabled && !disabled && editable()
-          ? button("测试",() => { dialog.close(); return routingOpenTest(g.name,t.tier,address); }) : "—";
+          ? button("实测",() => { dialog.close(); return routingOpenTest(g.name,t.tier,address); }) : "—";
         return [address,g.disabled && !disabled ? el("span","组已停用","badge neutral") : status(disabled),action];
       });
       section.append(rows.length ? table(["上游地址","状态","操作"],rows) : el("p","未配置备用上游","help"));
@@ -423,8 +426,10 @@ const routingConfig = (() => {
     const lock = $("select",statusField);
     const refs = copy ? [] : references(before);
     lock.disabled = isDefault || refs.some(f=>!f.disabled) && !before.disabled;
-    grid.append(nameLabel,statusField);
+    ui.group(grid,"名称与状态");grid.append(nameLabel,statusField);
     if (refs.length) grid.append(el("p",`${refs.length} 条条件转发引用此组。修改组名会同步更新引用。`,"full help"));
+    ui.group(grid,"上游优先级");
+    grid.append(el("p","每次查询先轮询首选，耗尽或达到阶段时限后再轮询备用。两级均可混用不同协议。","full help"));
     const sections = [], pools = [];
     let dragging = null;
     const life = new AbortController();
@@ -592,20 +597,20 @@ const routingConfig = (() => {
       const item = {...before, name:name.value.trim(),remark:$("textarea",remark).value,disabled:lock.value==="1"};
       if (copy) delete item.id;
       const replace = !copy && index>=0;
-      if (!item.name) throw Error("请填写上游组名称。");
-      if (next.groups.some((g,j)=>g.name===item.name && !(replace && j===index))) throw Error("上游组名称重复。");
+      if (!item.name){ui.invalid(name,"请填写上游组名称");throw Error("请填写上游组名称。");}
+      if (next.groups.some((g,j)=>g.name===item.name && !(replace && j===index))){ui.invalid(name,"已有同名上游组，请更换名称");throw Error("上游组名称重复。");}
       for (const [i,t] of tiers.entries()) {
         const raw = [], disabled = [];
         for (const [j,row] of [...pools[i].children].entries()) {
           const addr = $("input[type=text]",row), value=addr.value.trim();
           const level = t.label+"第 "+(j+1)+" 项";
           if (!value || protocol(value)) {
-            addr.focus();
+            ui.invalid(addr,"请检查协议和地址");
             throw Error(level+"地址无效，请检查协议和地址。");
           }
           const address = $("select",row).value+"://"+value;
           if (raw.includes(address)) {
-            addr.focus();
+            ui.invalid(addr,"该地址与同级服务器重复");
             throw Error(level+"与同级服务器重复。");
           }
           raw.push(address);
@@ -622,7 +627,7 @@ const routingConfig = (() => {
       } else next.groups.push(item);
       return next;
     }
-    editor(copy ? "复制上游组" : index<0 ? "添加上游组" : "编辑上游组",grid,read,{match:true});
+    editor(copy ? "复制为新上游组" : index<0 ? "添加上游组" : "编辑上游组",grid,read,{match:true});
     if (copy) name.select();
   }
 
@@ -686,13 +691,13 @@ const routingConfig = (() => {
       notes.classList.toggle("rc-caution",global || help.length>(special?2:1));
       notes.textContent = help.join("");
     }
-    grid.append(suffix,views,group,enabled,preference,notes,memo);
+    ui.group(grid,"匹配范围与转发目标");grid.append(suffix,views,group,enabled,preference,notes,memo);
     grid.addEventListener("input",explain);
     explain();
     function read() {
       const next = draft();
       const item = replace ? {...before} : {};
-      item.suffix = normalizeSuffix(input.value);
+      try{item.suffix=normalizeSuffix(input.value);}catch(e){ui.invalid(input,e.message);throw e;}
       item.view = view.value;
       item.group = target.value;
       item.disabled = disabled.value==="1";
@@ -700,18 +705,18 @@ const routingConfig = (() => {
       item.view_first = !!item.view && (preference.hidden || priority.checked);
       if (!item.group || (!item.disabled && target.selectedOptions[0]?.disabled)) throw Error("请选择可用的上游组。");
       if (next.forwards.some((f,j)=>(!replace || j!==index) && f.suffix===item.suffix && (f.view || "")===item.view)) {
-        throw Error("同一视图下不能重复配置该域名后缀。");
+        ui.invalid(input,"同一视图已有此后缀，请修改后缀或更换视图");throw Error("同一视图下不能重复配置该域名后缀。");
       }
       if (replace) next.forwards[index] = item;
       else next.forwards.push(item);
       return next;
     }
-    editor(copy?"复制条件转发":index<0?"添加条件转发":"编辑条件转发",grid,read,{match:true});
+    editor(copy?"复制为新条件转发规则":index<0?"添加条件转发":"编辑条件转发",grid,read,{match:true});
     if (copy) input.select();
   }
 
   function forwardDetails(f,index) {
-    const dialog = recordModal("条件转发详情");
+    const dialog = ui.drawer(recordModal("条件转发详情"));
     workspace.addLinks(dialog,"forwards",f.id);
     const body = el("div",undefined,"rc-forward-detail");
     const group = link(f.group,()=>{dialog.close();routingTab("groups",{group:f.group});});
@@ -720,7 +725,7 @@ const routingConfig = (() => {
       ["上游组",group],["状态",status(f.disabled)],["备注",f.remark,true]],
       [["操作员",f.created_by,true],["创建时间",recordTime(f.created_at)],["修改时间",recordTime(f.updated_at)]]));
     const actions = el("div",undefined,"dialog-actions");
-    actions.append(dnsDiagnostic.buttonTo(dialog,{name:f.suffix,view:f.view||undefined,group:f.group}),button("匹配预览",()=>{dialog.close();showMatch(null,f.suffix==="."?"":f.suffix);}),
+    actions.append(dnsDiagnostic.buttonTo(dialog,{name:f.suffix,view:f.view||undefined,group:f.group}),button("推演匹配",()=>{dialog.close();showMatch(null,f.suffix==="."?"":f.suffix);}),
       button("变更历史",()=>{dialog.close();return routingHistory("forward",index);}));
     if (businessEditable()) actions.append(button("编辑",()=>{dialog.close();editForward(index);},"primary"));
     dialog.append(body,actions);
@@ -801,7 +806,7 @@ const routingConfig = (() => {
         try { payload = JSON.parse((await file.text()).replace(/^\uFEFF/,"")); }
         catch { throw Error("无法读取 JSON 文件，请检查文件内容和编码。"); }
         if (!active()) return;
-        const ok = await routingSave(mergeForwards(payload),{hold:true});
+        const ok = await routingSave(mergeForwards(payload),{hold:true,verb:"合并导入规则"});
         if (ok && input.isConnected && dialog.open) dialog.close();
       } finally { input.disabled = apply.disabled = false; }
     },"primary");
@@ -813,7 +818,7 @@ const routingConfig = (() => {
     const next = draft();
     if (action==="delete") next.forwards = next.forwards.filter(f=>!ids.has(f.id));
     else for (const f of next.forwards) if (ids.has(f.id)) f.disabled = action==="disable";
-    return routingSave(next,{hold:batch,outside});
+    return routingSave(next,{hold:batch,outside,verb:({enable:"启用规则",disable:"停用规则",delete:"删除规则"})[action],remove:action==="delete"});
   }
 
   function showForwards(container,signal,focus) {
@@ -838,38 +843,42 @@ const routingConfig = (() => {
     const search = searchBox("搜索后缀、视图、上游组或备注",list.search,value=>{
       list.search = value;
       list.page = 1;
-      clearTimeout(timer);
-      timer = setTimeout(draw,300);
+      draw();
     });
     const filter = button("筛选",()=>filterDialogForwards(value=>{
       list.filters=value;
       list.page=1;
       draw();
     }));
-    const download = button("导出规则",()=>{
-      const items = matches();
-      exportForwards(!selected.size ? items : rows.filter(f=>selected.has(f.id)));
+    const pager = recordPager(draw,list);
+    const shared=zonePage.listControls({
+      list,rows,pager,search,filter,draw,subject:"条件转发规则",
+      describe:f=>f.suffix+" · "+(f.view||"所有视图")+" → "+f.group,
+      criteria:()=>zonePage.filterItems(list.filters,{group:"上游组",view:"视图",status:"状态"},(k,v)=>
+        k==="view"?v.slice(2)||"所有视图":k==="status"?(v==="disabled"?"停用":"启用"):v),
+      clear:()=>{list.filters={};},
+      batchActions:(ids,outside)=>canEdit?["enable","disable"].map((key,i)=>
+        button(["批量启用","批量停用"][i],()=>changeForwards(new Set(ids),key,true,outside))):[],
+      download:exportForwards
     });
-    const actions = [search,filter,button("匹配预览",()=>showMatch())];
+    const actions = [search,filter];
     if (canEdit) actions.push(button("添加规则",()=>editForward(),"primary"));
-    actions.push(button("选择列",()=>chooseRecordColumns(draw,list)));
-    if (editable()) actions.push(download);
-    if (canEdit) actions.push(button("导入规则",()=>importForwards(signal)));
+    actions.push(button("选择列",()=>chooseRecordColumns(draw,list)),button("推演匹配",()=>showMatch()));
+    const menu=[];
+    if(canEdit)menu.push(button("导入规则",()=>importForwards(signal)));
+    if(shared.exportButton)menu.push(shared.exportButton);
+    if(menu.length)actions.push(ui.more(menu));
     const box = panel("条件转发",actions);
     box.classList.add("rc-forwards");
     $("h2",box).append(title);
-    const info = el("div",undefined,"rc-filter-note");
-    const controls = el("div",undefined,"domain-selection rc-selection");
     const area = el("div",undefined,"record-table rc-table");
-    const pager = recordPager(draw,list);
     pager.element.setAttribute("aria-label","条件转发分页");
     const all = el("label",undefined,"record-select-all");
-    all.append(pager.selectAll,"全选");
+    all.append(pager.selectAll,"全选本页");
     pager.element.prepend(all);
-    box.append(info,controls,area,pager.element);
+    box.append(shared.chips,shared.bulk,area,pager.element);
     container.append(box);
-    let timer, visible = [], pageItems = [];
-    signal.addEventListener("abort",()=>clearTimeout(timer),{once:true});
+    let visible = [], pageItems = [];
     const compare = new Intl.Collator("zh-CN",{numeric:true,sensitivity:"base"});
     function textOf(f,key) {
       if (key==="view") return f.view || "所有视图";
@@ -914,63 +923,22 @@ const routingConfig = (() => {
       check.onchange = () => {
         if (check.checked) selected.add(f.id);
         else selected.delete(f.id);
-        updateSelection();
+        shared.update();
       };
       const index = byID.get(f.id);
       const ids = new Set([f.id]);
       const ops = canEdit ? rowActions(
-        button("编辑",()=>editForward(index)), button("复制",()=>editForward(index,true)),
+        button("编辑",()=>editForward(index)), button("复制为新规则",()=>editForward(index,true)),
         button(f.disabled?"启用":"停用",()=>changeForwards(ids,f.disabled?"enable":"disable")),
         button("删除",()=>changeForwards(ids,"delete"),"danger")
       ) : button("详情",()=>forwardDetails(f,index));
       return [check,...fields.map(c=>cell(f,index,c.key)),ops];
     }
-    function updateSelection() {
-      const count = pageItems.filter(f=>selected.has(f.id)).length;
-      pager.selectAll.disabled = !pageItems.length;
-      pager.selectAll.indeterminate = count>0 && count<pageItems.length;
-      pager.selectAll.checked = count>0 && count===pageItems.length;
-      controls.hidden = !selected.size;
-      download.disabled = !selected.size && !visible.length;
-      if (!selected.size) return;
-      const inside = new Set(visible.map(f=>f.id));
-      const outside = [...selected].filter(id=>!inside.has(id));
-      const ids = new Set(selected);
-      controls.replaceChildren(el("span",`已选 ${selected.size} 条 · 筛选内 ${selected.size-outside.length} · 筛选外 ${outside.length}`));
-      if (inside.size>selected.size-outside.length) controls.append(button("选择全部匹配",()=>{
-        for (const id of inside) selected.add(id);
-        draw();
-      },"plain"));
-      if (outside.length) controls.append(button("移除筛选外",()=>{
-        for (const id of outside) selected.delete(id);
-        draw();
-      },"plain"));
-      controls.append(button("取消全选",()=>{ selected.clear();draw(); },"plain"));
-      if (canEdit) controls.append(button("批量启用",()=>changeForwards(ids,"enable",true,outside.length)),
-        button("批量停用",()=>changeForwards(ids,"disable",true,outside.length)));
-    }
-    pager.selectAll.onchange = () => {
-      for (const f of pageItems) {
-        if (pager.selectAll.checked) selected.add(f.id);
-        else selected.delete(f.id);
-      }
-      draw();
-    };
     function draw() {
-      clearTimeout(timer);
       if (signal.aborted || !box.isConnected) return;
       visible = matches();
-      const {group,view,status} = list.filters;
-      const criteria = [group && "上游组 "+group,view && "解析视图 "+(view.slice(2)||"所有视图"),
-        status && (status==="disabled"?"已停用":"启用")].filter(Boolean);
-      info.hidden = !criteria.length && !list.search;
-      info.replaceChildren(el("span",criteria.join(" · ") || "已按关键词筛选"),button("重置",()=>{
-        list.page=1;
-        list.filters={};
-        $("input",search).value=list.search="";
-        draw();
-      },"plain"));
-      title.textContent = info.hidden ? `共 ${rows.length} 条` : `匹配 ${visible.length} / ${rows.length} 条`;
+      const filtered = list.search.trim()||Object.values(list.filters).some(Boolean);
+      title.textContent = filtered ? `匹配 ${visible.length} / ${rows.length} 条` : `共 ${rows.length} 条`;
       const total = Math.max(1,Math.ceil(visible.length/list.size));
       list.page = Math.max(1,Math.min(total,list.page));
       const start = (list.page-1)*list.size;
@@ -981,7 +949,7 @@ const routingConfig = (() => {
       for (const th of grid.querySelectorAll("th:has(.record-sort-button)")) th.classList.add("record-sort-header");
       area.replaceChildren(grid);
       pager.update(total);
-      updateSelection();
+      shared.display(grid,visible,pageItems);
     }
     draw();
   }

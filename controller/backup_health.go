@@ -357,10 +357,11 @@ func (c *Controller) backupList(j *backupJob, q backupListRequest) map[string]an
 		if f.Status == "" {
 			f.Status = "unchecked"
 		}
-		if f.Status != "ok" && f.Status != "unchecked" {
+		bad := f.Status != "ok" && f.Status != "unchecked"
+		if bad {
 			count["bad"]++
 		}
-		if q.Kind != "" && k != q.Kind || q.Status != "" && q.Status != f.Status || q.Protect == "yes" && !f.Protected || q.Protect == "no" && f.Protected || q.From > 0 && f.Created < q.From || q.To > 0 && f.Created > q.To {
+		if q.Kind != "" && k != q.Kind || q.Status != "" && q.Status != f.Status && !(q.Status == "bad" && bad) || q.Protect == "yes" && !f.Protected || q.Protect == "no" && f.Protected || q.From > 0 && f.Created < q.From || q.To > 0 && f.Created > q.To {
 			continue
 		}
 		if q.Search != "" && !strings.Contains(strings.ToLower(fmt.Sprint(f.Name, " ", f.Note, " ", f.Actor, " ", f.Backend, " ", f.BackendVersion, " ", f.ControllerVersion, " ", f.Revision, " ", f.DNSRevision)), strings.ToLower(q.Search)) {

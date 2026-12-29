@@ -45,6 +45,8 @@
 !config.example.yaml
 !config_test.go
 !diagnostics.go
+!expiry_plan.go
+!expiry_plan_test.go
 !go.mod
 !go.sum
 !ha_cluster_test.go

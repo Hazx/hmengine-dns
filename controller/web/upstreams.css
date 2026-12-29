@@ -23,7 +23,6 @@
 .us-attempt,
 .us-usage,
 .us-test-result h3,
-.us-detail-tabs,
 .us-narrow-sort {
   display: flex;
   align-items: center;
@@ -129,27 +128,11 @@
   font-size: 12px;
   margin: 0 0 14px;
 }
-.us-detail-tabs {
-  border-bottom: 1px solid var(--border);
-  margin: 14px 0 16px;
-  gap: 8px 20px;
-}
-.us-detail-tabs button {
-  position: relative;
-  background: transparent;
-  border: 0;
-  padding: 8px 0 10px;
-  color: #58657d;
-  font-size: 13px;
-}
-.us-detail-tabs button[aria-pressed="true"] { color: var(--accent); font-weight: 600; }
-.us-detail-tabs button[aria-pressed="true"]::after {
-  content: "";
-  position: absolute;
-  inset: auto 0 -1px;
-  height: 2px;
-  background: var(--accent);
-}
+#upstream-details .us-detail-tabs { margin: 14px 0 16px; }
+.us-tier strong {color:#34466b;font-weight:500}
+.us-tier small {color:var(--muted)}
+.us-runtime .us-tier {min-width:6em}
+.us-runtime .us-groups .rc-link {min-width:0;white-space:normal}
 .us-detail-content { min-width: 0; }
 .us-detail-content .upstream-facts { margin: 0; }
 .us-detail-content:empty {
@@ -275,8 +258,6 @@
   .us-runtime .record-page-size { padding-inline: 5px; }
 }
 @media (max-width: 620px) {
-  .us-detail-tabs { gap: 8px 14px; }
-  .us-detail-tabs button { font-size: 12px; }
   .us-test-form { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .us-test-form > :nth-child(2) { grid-column: 1 / -1; grid-row: 1; }
   .us-test-form button { grid-column: 1 / -1; }

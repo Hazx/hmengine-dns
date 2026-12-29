@@ -191,7 +191,7 @@ const haUI=(()=>{
   }
   function open(key,initial="overview"){
     const g=find(key);if(!g)return;
-    const dialog=recordModal(g.cluster_id+" · 集群详情"),nav=el("div",undefined,"record-tabs ha-tabs"),host=el("div",undefined,"nm-data ha-detail");
+    const dialog=ui.drawer(recordModal(g.cluster_id+" · 集群详情")),nav=el("div",undefined,"record-tabs ha-tabs ui-segments"),host=el("div",undefined,"nm-data ha-detail");
     let tab=initial,stamp="";
     function refresh(force=false){
       if(!dialog.open||!host.isConnected||tab==="history"&&!force||!force&&host.contains(document.activeElement))return;
@@ -217,7 +217,7 @@ const haUI=(()=>{
       if(!force)[...host.querySelectorAll("details")].forEach((x,i)=>x.open=!!expanded[i]);
     }
     function select(k){
-      tab=k;for(const x of nav.children){x.classList.toggle("primary",x.dataset.tab===tab);x.setAttribute("aria-pressed",String(x.dataset.tab===tab))}
+      tab=k;for(const x of nav.children){x.setAttribute("aria-current",x.dataset.tab===tab?"page":"false")}
       refresh(true);
     }
     for(const [k,label] of Object.entries(titles)){const b=button(label,()=>select(k));b.dataset.tab=k;nav.append(b)}
@@ -253,7 +253,7 @@ const haUI=(()=>{
       if(!current())return;
       const good=out.result==="success",text=out.message||nodeResults[out.result]||"请核对操作回执";
       if(good){d.close();notice(text,true)}
-      else status.textContent=text+" · "+(out.id||fields.id)+"，请在任务与回执中核对。";
+      else status.textContent=text+" · "+(out.id||fields.id)+"，请在「操作进度」核对。";
     }catch(e){if(current())status.textContent=e.message+" · "+fields.id+"。请先核对原操作记录。"}
     finally{
       clearInterval(tick);busy=false;d.removeEventListener("cancel",abort);
@@ -263,7 +263,7 @@ const haUI=(()=>{
   }
   function hold(d,title,fn){
     const guard=controller(d);
-    const button=recordHoldButton(title,()=>void fn().catch(e=>notice(e.message)),guard.signal,"请长按 3 秒确认");
+    const button=recordHoldButton(title,()=>void fn().catch(e=>notice(e.message)),guard.signal);
     button.classList.add("primary");return button;
   }
   function resume(g,v,cancel){
@@ -299,7 +299,7 @@ const haUI=(()=>{
         if(q.replace)area.append(el("p","新成员 "+target+" 追平并取得投票资格后，移除 "+q.replace+"。","zone-warning"));
         for(const note of res.warnings||[])area.append(el("p",note,"zone-warning"));
         if(!res.token)throw Error(res.reason||"当前无法执行此变更");
-        controls.append(hold(d,"长按 3 秒确认",()=>submit(g,node,"cluster/apply",{...q,token:res.token},d,noticeBox)));
+        controls.append(hold(d,"长按 3 秒"+actions[action],()=>submit(g,node,"cluster/apply",{...q,token:res.token},d,noticeBox)));
       }catch(e){if(d.open&&version===rev&&e.name!=="AbortError")noticeBox.textContent=e.message}
     }
     await load();

@@ -10,11 +10,11 @@ const desk=(()=>{
  const business="record-editor record-insights library library-impact library-tools zone-ptr";
  const rules="zones zone-dialogs views view-details policies policy-edit policy-tools policy-stats";
  const specific={
-  overview:"audit-details",nodes:"audit-details",audit:"audit-details",
+  overview:"audit-details",nodes:"audit-details zones",audit:"audit-details",
   backup:"audit-details backups backup-dialogs",diagnose:"diagnostic-report upstreams",
   blocks:"blocks block-tools "+business,
   records:business+" zones",common_records:business+" zones",
-  routing:"routing-config upstreams policies",zones:rules+" "+business,
+  routing:"routing-config upstreams zones policies",zones:rules+" "+business,
   views:rules+" "+business,policies:rules+" "+business
  };
  const units=new Map(),listMemory=new Map();
@@ -148,10 +148,10 @@ const desk=(()=>{
     text:edits.map(x=>x.text+" · "+x.value).join("\n")+(dirtyPlan?.root.isConnected&&dirtyPlan.changed()?dirtyPlan.text():"")};
  }
  function guard(fn){
-  if(pending){notice("操作正在提交，请等待回执");return false}
+  if(pending){notice("正在提交，请稍候。结果可在操作进度中核对。");return false}
   if(!dirty()){fn();return true}
   if($("#desk-guard"))return false;
-  const dlg=el("dialog",undefined,"desk-dialog desk-guard");dlg.id="desk-guard";
+  const dlg=el("dialog",undefined,"desk-dialog desk-guard");dlg.id="desk-guard";dlg.setAttribute("aria-label","存在未保存的修改");
   const controls=el("div",undefined,"dialog-actions");
   controls.append(button("继续编辑",()=>dlg.close()),button("放弃修改",()=>{editing=dirtyPlan=null;dlg.close();if($("#editor").open)$("#editor").close();fn()},"danger"));
   dlg.append(el("h2","存在未保存的修改"),el("p","离开后将丢失当前修改。请确认是否放弃。","help"),controls);
@@ -232,7 +232,7 @@ const desk=(()=>{
   }
   if(key===highlighted||refreshPending)return;
   highlighted=key;
-  refreshDue=setTimeout(()=>{if(!unsafe()&&highlighted===key)refresh({background:true}).catch(e=>notice(e.message)).finally(()=>{if(highlighted===key)highlighted=""});else highlighted=""},200);
+  refreshDue=setTimeout(()=>{if(!unsafe()&&!ui.reading($("#content"))&&highlighted===key)refresh({background:true}).catch(e=>notice(e.message)).finally(()=>{if(highlighted===key)highlighted=""});else highlighted=""},200);
  }
  function schedule(name,run,ms,hide=false,first=ms){
   stop(name);let live=true,timer;

@@ -3,7 +3,7 @@
 
 "use strict";
 
-const libraryDisabledHint = "停用后禁止新增关联，已有域名继续解析，并仍会跟随该常用记录的值发生变化。";
+const libraryDisabledHint = "仅停止新增关联。已有域名继续解析，并随此处记录值的修改而更新。";
 
 
 function requestLibraryPage(signal) {
@@ -36,7 +36,7 @@ function libraryCell(column, item) {
     return count;
   }
   if (key === "status") {
-    const label = el("span", item.disabled ? "已停用" : "启用", "badge " + (item.disabled ? "neutral" : "good"));
+    const label = el("span", item.disabled ? "停止新增关联" : "允许新增关联", "badge " + (item.disabled ? "neutral" : "good"));
     if (item.disabled) label.title = libraryDisabledHint;
     return label;
   }
@@ -47,13 +47,13 @@ function libraryCell(column, item) {
 }
 
 function libraryActions(item) {
-  if (!businessEditable()) return "";
+  if (!businessEditable()) return button("详情",()=>libraryDetails(item.id));
   const cell = el("div", undefined, "record-row-actions");
   const change = action => libraryChange({action, ids: [item.id]});
   cell.append(
     button("编辑", () => editLibrary(item.id)),
-    button("复制", () => editLibrary(item.id, true)),
-    button(item.disabled ? "启用" : "停用", () => change(item.disabled ? "enable" : "disable")),
+    button("复制为新记录", () => editLibrary(item.id, true)),
+    button(item.disabled ? "允许新增关联" : "停止新增关联", () => change(item.disabled ? "enable" : "disable")),
     button("删除", () => change("delete"), "danger"),
   );
   return cell;
@@ -200,16 +200,16 @@ function libraryPage() {
     list.search=$("input",search).value="";
     applyFilter({});
   },"plain");
-  const actions=[search,filter,reset];
-  const add=button("添加记录",()=>editLibrary(),"primary");
+  const actions=[search,filter],chips=el("div");
+  const add=button("添加常用记录",()=>editLibrary(),"primary");
   if (businessEditable()) actions.push(add);
   const columns=button("选择列",()=>chooseRecordColumns(paint,list));
   actions.push(columns);
-  const selection=el("div",undefined,"domain-selection");
+  const selection=el("div");
   selection.setAttribute("aria-live","polite");
   const batch=button("批量操作",()=>{if (ready) libraryBatch();});
   const recycle=button("回收站",()=>openCommonRecycle());
-  if (businessEditable()) actions.push(batch,recycle);
+  const find=button("查找与替换",()=>{if(ready)libraryReplace([...list.selected],state.revision,state.outside||[]);});
   const download=button("导出记录",async()=>{
     if (!ready || !editable() || download.disabled) return;
     const ticket=serial, choice=picked;
@@ -229,9 +229,9 @@ function libraryPage() {
       if (currentPage(ticket,choice)) download.disabled=!ready||!exportScope().count;
     }
   });
-  if (editable()) actions.push(download);
+
   const file=el("input");
-  const upload=button("导入记录",()=>file.click());
+  const upload=button("导入常用记录",()=>file.click());
   if (businessEditable()) {
     file.id="record-import-file";
     file.type="file";
@@ -242,6 +242,7 @@ function libraryPage() {
       if (!chosen || !ready) return;
       const ticket=serial, revision=state.revision;
       try {
+        if(chosen.size>8*1024*1024)throw Error("文件超过 8 MB，请拆分后导入。");
         const data=JSON.parse(await chosen.text());
         if (!currentPage(ticket)) return;
         if ($("dialog[open]")) throw Error("请关闭当前窗口后重新导入。");
@@ -250,8 +251,10 @@ function libraryPage() {
         if (!signal.aborted) notice(err instanceof SyntaxError?"请选择有效的常用记录 JSON 文件。":err.message);
       }
     };
-    actions.push(upload,file);
+    actions.push(file);
   }
+  const more=ui.more(businessEditable()?[upload,download,find,recycle]:editable()?[download]:[]);
+  actions.push(more);
   const box=panel("常用记录",actions);
   box.classList.add("records-panel","domain-panel","library-panel");
   const heading=el("div",undefined,"domain-heading");
@@ -260,7 +263,7 @@ function libraryPage() {
   toolbar.prepend(heading);
   const rows=el("div",undefined,"record-table");
   const pager=recordPager(()=>load(),list);
-  box.append(selection,rows,pager.element);
+  box.append(chips,selection,rows,pager.element);
   $("#content").append(box);
   signal.addEventListener("abort",()=>{
     clearTimeout(timer); pending?.abort();
@@ -282,11 +285,11 @@ function libraryPage() {
     return {ids:[...list.selected],search:list.search,filter:list.filters,sort:list.sort.key,direction:list.sort.direction};
   }
   function loading() {
-    ready=false;
+    ready=false;ui.closeMenu();more.inert=true;
     rows.inert=selection.hidden=counts.inert=pager.element.inert=true;
     filter.disabled=batch.disabled=download.disabled=columns.disabled=pager.selectAll.disabled=true;
     add.disabled=recycle.disabled=upload.disabled=true;
-    reset.hidden=!(list.search||Object.keys(list.filters).length);
+    recordFilters(chips,filter,search,list,()=>applyFilter(list.filters),()=>reset.click());
   }
   function failed(message) {
     loading();
@@ -340,7 +343,7 @@ function libraryPage() {
     toggle.checked=!!checked && checked===checks.length;
     toggle.indeterminate=checked>0 && checked!==checks.length;
     const {scope,count}=exportScope();
-    download.textContent=scope==="all"?"导出记录":"导出 "+count+" 条";
+    download.textContent=recordDownloadLabel(scope,count);
     download.disabled=!count;
     download.title={selected:"仅导出勾选的记录",filtered:"导出全部筛选结果（含其他页）",all:"导出全部常用记录"}[scope];
     const ticket=serial, choice=++picked;
@@ -350,19 +353,19 @@ function libraryPage() {
     selection.hidden=!selected.size || !businessEditable();
     if(selection.hidden)return;
     const extra=state.outside.length, inside=selected.size-extra;
-    selection.append(el("span","已选择 "+selected.size+" 条常用记录 · 当前筛选内 "+inside+" 条 · 筛选外 "+extra+" 条",extra?"outside-count":""));
-    selection.append(button("查看已选记录",async()=>{
+    const commands=[batch,button(download.textContent,()=>download.click())];
+    const view=async()=>{
       const result=await libraryQuery("selection",selectionQuery());
       if(!valid())return;
       state.outside=result.outside||[];
       librarySelection(result.common_records,selected,new Set(state.outside),updateSelection);
-    },"plain"));
-    if(extra) selection.append(button("移除筛选外记录",()=>{
+    };
+    const removeOutside=()=>{
       for(const id of state.outside)selected.delete(id);
       updateSelection();
-    },"plain"));
-    if(toggle.checked && inside<state.matched) {
-      const all=button("选择全部符合条件的 "+state.matched+" 条记录",async()=>{
+    };
+    if(inside<state.matched) {
+      const all=button("选择全部匹配 · "+state.matched+" 条",async()=>{
         all.disabled=true;
         try {
           const result=await libraryQuery("ids",{search:list.search,filter:list.filters});
@@ -372,9 +375,9 @@ function libraryPage() {
           updateSelection();
         } finally {all.disabled=false;}
       },"plain");
-      selection.append(all);
+      commands.push(all);
     }
-    selection.append(button("取消全部选择",()=>{selected.clear();updateSelection();},"plain"));
+    selection.append(ui.batch({count:selected.size,offPage:selected.size-checked,outside:extra,actions:commands,view,removeOutside,clear:()=>{selected.clear();updateSelection();}}));
   }
 
   pager.selectAll.onchange=()=>{
@@ -396,14 +399,14 @@ function libraryPage() {
     const active = new Set(Object.keys(list.filters).map(key =>
       key === "minRefs" || key === "maxRefs" ? "references" : key.replace(/(From|To)$/, ""),
     )).size;
-    filter.textContent = active ? "筛选 " + active : "筛选";
-    reset.hidden = !(active || list.search);
+    more.inert=false;
+    recordFilters(chips,filter,search,list,()=>applyFilter(list.filters),()=>reset.click());
     counts.title = "共关联 " + state.stats.references.toLocaleString() + " 条域名记录";
     counts.replaceChildren(button("共 " + state.total.toLocaleString() + " 条", () => reset.click(), "plain"));
     if (active || list.search) {
       counts.append(el("span", "筛选结果 " + state.matched.toLocaleString() + " 条"));
     } else {
-      for (const [key, title] of [["enabled", "启用"], ["disabled", "停用"], ["unlinked", "未关联"]]) {
+      for (const [key, title] of [["enabled", "允许新增关联"], ["disabled", "停止新增关联"], ["unlinked", "未关联"]]) {
         counts.append(button(title + " " + state.stats[key].toLocaleString(), () => {
           applyFilter(key === "unlinked" ? {linked: false} : {status: key});
         }, "plain"));
@@ -431,6 +434,8 @@ function libraryPage() {
       th.setAttribute("scope", "col");
       th.setAttribute("aria-sort", list.sort.key !== key ? "none" : list.sort.direction === "asc" ? "ascending" : "descending");
     });
+    recordTableLayout(grid,list,visible,state.matched,"常用记录",()=>editLibrary(),()=>reset.click(),sort);
+    $(".record-select-all",pager.element).hidden=!businessEditable();
     const left = $(".table-wrap", rows)?.scrollLeft || 0;
     rows.replaceChildren(grid);
     grid.scrollLeft = left;
@@ -444,7 +449,7 @@ function libraryPage() {
 }
 
 function libraryFilters(data, apply) {
-  const dialog = recordModal("筛选常用记录");
+  const dialog = ui.drawer(recordModal("筛选常用记录"));
   const form = el("form", undefined, "form-grid");
   const current = commonList.filters;
   const types = el("div", undefined, "record-types full");
@@ -461,7 +466,7 @@ function libraryFilters(data, apply) {
   }
   form.append(types);
   const options = [
-    ["状态", "status", [["enabled", "启用"], ["disabled", "停用"]]],
+    ["新增关联", "status", [["enabled", "允许"], ["disabled", "停止"]]],
     ["关联状态", "linked", [[true, "已关联"], [false, "未关联"]]],
     ["重复值", "duplicate", [[true, "存在重复值"], [false, "无重复值"]]],
     ...[["负责人", "owner", "owners"], ["项目", "project", "projects"], ["操作员", "createdBy", "operators"]]
@@ -570,21 +575,23 @@ async function editLibrary(id = "", copy = false) {
       enabled.type = "checkbox";
       enabled.name = "enabled";
       enabled.checked = !draft.disabled;
-      label.append(enabled,"启用新记录");
+      label.append(enabled,"允许新增关联");
       line.append(el("strong","复制自 "+(original.name||original.value)),label);
       summary.append(line, el("p","复制后将生成独立的常用记录，不复制原有关联。"));
       grid.append(summary);
     }
+    ui.group(grid,"记录信息");
     grid.append(name,kind);
     if (existing && original.references) {
       type.disabled = true;
-      grid.append(el("small","当前已关联 "+original.references+" 条域名记录。解除全部关联后可修改类型。","full"));
+      grid.append(el("small","已关联 "+original.references+" 条域名记录。修改记录值将同步更新这些域名，解除全部关联后才可修改类型。","full library-info"));
     }
     grid.append(value.box);
     const feedback = el("div",undefined,"record-feedback full");
     feedback.setAttribute("role","status");
     feedback.hidden = true;
     grid.append(feedback);
+    ui.group(grid,"归属与备注");
     appendRecordMetadata(grid,draft);
     let pending, timer, busy = false, blocked = false;
     const active = () => !signal.aborted && editor.open && grid.isConnected && target === current && group === managementKey;
@@ -701,7 +708,7 @@ async function editLibrary(id = "", copy = false) {
       if (!submit.disabled) void save(true);
     };
     if (!editor.open) {
-      openEditor(true,existing?id:"");
+      openEditor(true,existing?id:"","保存常用记录");
       if (copy) $("input",name).select();
     }
     preview();
@@ -714,7 +721,7 @@ async function editLibrary(id = "", copy = false) {
 const libraryLabels = {
   bind:"建立关联", replace:"替换常用记录值", recycle_restore:"从回收站恢复", recycle_retention:"修改常用记录保留期限",
   create: "添加常用记录", edit: "修改常用记录", restore: "恢复常用记录", import: "导入常用记录",
-  enable: "启用", disable: "停用", delete: "删除", owner: "修改负责人", project: "修改项目",
+  enable: "允许新增关联", disable: "停止新增关联", delete: "删除", owner: "修改负责人", project: "修改项目",
   merge: "合并常用记录", unlink: "解除关联", relink: "变更关联",
 };
 
@@ -725,16 +732,16 @@ function libraryBatch() {
   const dialog = $("#record-batch");
   const actions = $("#record-batch-actions");
   $("#record-batch-title").textContent = "批量操作 " + ids.length + " 条常用记录";
-  const commands = ["enable", "disable", "owner", "project", "replace", "merge", "delete"].map(action => {
-    const item = button(action==="replace"?"替换记录值":libraryLabels[action], async () => {
+  if(!ids.length)return notice("请先选择常用记录。");
+  const commands = ["enable", "disable", "owner", "project", "merge", "delete"].map(action => {
+    const item = button(libraryLabels[action], async () => {
       dialog.close();
       if (state?.revision !== revision) throw Error("常用记录已变化，请重新选择。");
-      if (action === "replace") return libraryReplace(ids,revision,outsideIDs);
       if (action === "merge") return libraryMerge(ids,outsideIDs);
       if (action === "owner" || action === "project") return libraryAttribute(action, ids);
       return libraryChange({action, ids}, {hold: true,outsideIDs});
     }, action === "delete" ? "danger" : "");
-    item.disabled = action==="merge" ? ids.length<2 : !ids.length && action!=="replace";
+    item.disabled = action==="merge" && ids.length<2;
     return item;
   });
   actions.replaceChildren(...commands, button("取消", () => dialog.close(), "batch-cancel"));
@@ -849,13 +856,13 @@ function libraryItemPreview(parent, command, preview) {
   const newlyDisabled = items.filter(row => row.after?.disabled && !row.before?.disabled);
   if (newlyDisabled.length) {
     const count = newlyDisabled.reduce((n, row) => n + row.references, 0);
-    parent.append(el("p", "本次停用的常用记录已关联 " + count + " 条域名记录。停用后仅禁止新增关联，已有域名继续解析并随常用记录的值更新。", "library-info"));
+    parent.append(el("p",count?"现有 "+count+" 条关联域名继续解析并跟随记录值更新。本次仅停止新增关联。":"当前没有关联域名。确认后，新增和编辑域名时不能再选择这条常用记录。","library-info"));
   }
   if (["edit","restore"].includes(command.action)) {
     const {before, after} = items[0];
     const fields = [["name","名称"],["type","类型"],["value","记录值"],["owner","负责人"],
       ["project","项目"],["remark","备注"],["disabled","状态"]];
-    const text = (r, key) => key === "disabled" ? (r.disabled ? "停用" : "启用") : r[key] || "—";
+    const text = (r, key) => key === "disabled" ? (r.disabled ? "停止新增关联" : "允许新增关联") : r[key] || "—";
     parent.append(el("h3", before.name || before.value),
       libraryTable(["字段", "变更前", "变更后"],
         fields.filter(([key]) => (before[key] ?? "") !== (after[key] ?? "")),
@@ -956,6 +963,7 @@ async function libraryChange(change, {
   const conflict = preview.conflicts?.length || preview.expired_conflicts?.length;
   const dialog = recordModal(preview.blocked ? (conflict ? "关联域名冲突" : "无法提交常用记录") : title + "预览", true);
   const content = el("div", undefined, "library-review");
+  if(change.action==="replace")content.append(el("p",change.all?"查找范围 · 全部常用记录（忽略搜索和筛选）":"查找范围 · "+change.ids.length+" 条指定记录",change.all?"domain-warnings":"help"));
   if (preview.ptr_follow && !preview.blocked) {
     const linked=change.ptr_mode==="follow";
     content.append(button((linked?"保留原 PTR":"同时更新关联 PTR")+"（"+preview.ptr_follow+" 条）",()=>{
@@ -1032,10 +1040,10 @@ async function libraryChange(change, {
     }
     finally { for (const b of controls) b.disabled = false; }
   };
-  const label = duplicates.length && change.action === "create" ? "继续添加"
-    : duplicates.length && change.action === "edit" ? "继续修改"
-      : change.action === "delete" ? "确认删除" : change.action === "import" ? "确认导入" : "确认提交";
-  const confirm = longPress ? recordHoldButton("长按 3 秒确认", apply, events.signal, "需要长按3秒执行变更") : button(label, apply);
+  const verb=({create:"添加",edit:"保存",import:"导入",replace:"替换",merge:"合并",restore:"恢复",owner:"修改负责人",project:"修改项目",recycle_restore:"恢复"})[change.action]||title;
+  const qty=change.action==="recycle_retention"?"":" "+preview.changed+" 条";
+  const label=(duplicates.length?"继续":"确认")+verb+qty;
+  const confirm=longPress?recordHoldButton("长按 3 秒"+verb+qty,apply,events.signal,hold?"需要长按3秒执行批量命令":"需要长按3秒执行变更"):button(label,apply);
   confirm.classList.add(change.action === "delete" ? "danger" : "primary");
   actions.append(button("取消", () => dialog.close()), confirm);
   dialog.append(actions);

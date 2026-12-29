@@ -262,7 +262,7 @@ const recordEditor = (() => {
     const notes = [];
     if (source.expires_at && source.expires_at <= recordServerNow()) notes.push("原记录已到期，请重新选择有效期。");
     if (source.common_record_id) {
-      if (options.common?.disabled) notes.push("原常用记录已停用，仅复制实际记录值。");
+      if (options.common?.disabled) notes.push("原常用记录已停止新增关联，将只复制实际记录值。");
       else notes.push("默认保留常用记录关联。如需独立维护，请解除关联。");
     }
     if (source.force_resolve) notes.push("原记录开启了强制解析。");
@@ -317,12 +317,16 @@ const recordEditor = (() => {
       const feedback = el("div",undefined,"record-feedback full");
       feedback.setAttribute("role","status");
       feedback.hidden = true;
-      grid.append(name,typeBox,value.box,ttl,view,
+      ui.group(grid,"解析内容");
+      grid.append(name,typeBox,value.box);
+      ui.group(grid,"解析选项");
+      grid.append(ttl,view,
         field("到期时间（北京时间） / 留空为永久","expires",expiryInput(draft.expires_at),"datetime-local"),
         forceControl(grid,draft));
       const expiry = expiryControls(grid,original?.expires_at || 0,draft.expires_at || 0);
       const ptr=recordPTRControl(grid,options,copy,type,value.input,viewField,hostname);
       grid.append(feedback);
+      ui.group(grid,"归属与备注");
       appendRecordMetadata(grid,draft);
 
       let timer, pending, busy = false, blocked = false, expiredIDs = [];
@@ -354,10 +358,41 @@ const recordEditor = (() => {
         if (copy && item.expires_at && item.expires_at <= recordServerNow()) return "新记录的到期时间已过，请续期或选择永久。";
         return "";
       }
-      function reportError(err) {
+      function showFieldError(message,focus=false){
+        const item=read();
+        const target=/TTL/i.test(message)?$("input",ttl):/到期|永久/.test(message)&&!message.includes("域名")?$("input[name=expires]",grid):
+          /域名|名称|CNAME/.test(message)&&!message.includes("重复 DNS")?hostname:value.input;
+        const duplicate=/重复 DNS|只能有一条 CNAME|CNAME.*共存/.test(message);
+        let hint=message;
+        if(!duplicate&&target===value.input&&item.type==="A"&&/bad A|IPv4|invalid|记录值|地址/.test(message))hint="请输入有效的 IPv4 地址，例如 192.0.2.10。";
+        if(!duplicate&&target===value.input&&item.type==="AAAA"&&/bad AAAA|IPv6|invalid|记录值|地址/.test(message))hint="请输入有效的 IPv6 地址，例如 2001:db8::10。";
+        const actions=[];
+        if(duplicate){
+          const existing=button("查看已有记录",async()=>{
+            existing.disabled=true;
+            try{
+              const data=await recordCall("query",{search:"domain:"+item.name,page:1,size:200},signal);
+              if(!active()||!existing.isConnected)return;
+              const norm=x=>x.toLowerCase().replace(/\.$/,"");
+              const similar=(data.records||[]).filter(x=>norm(x.name)===norm(item.name)&&(x.view||"")===(item.view||""));
+              const box=el("div",undefined,"existing-records");
+              for(const x of similar)box.append(el("p",[x.name,x.type,x.value,x.view||"默认视图",x.disabled?"停用":"启用"].join(" · ")));
+              if(!similar.length)box.append(el("p","当前结果中未查到对应记录，请重新核对域名和视图。"));
+              existing.replaceWith(box);
+            }finally{existing.disabled=false}
+          },"plain");
+          actions.push(existing);
+        }
+        show("error",...actions);
+        feedback.hidden=!actions.length;
+        ui.invalid(target,hint,false);
+        if(focus)requestAnimationFrame(()=>{if(active()&&target.hasAttribute("aria-invalid")){target.focus();target.scrollIntoView({block:"nearest"})}});
+      }
+      function reportError(err,focus=false) {
         if (!active() || err.name === "AbortError") return;
         const message = err.message.replace(id,"当前记录");
-        show("error",message);
+        if(/域名|视图|重复 DNS|CNAME|TTL|IPv4|IPv6|bad A|记录值|到期时间|地址无效/.test(message))showFieldError(message,focus);
+        else show("error",message);
       }
 
       async function reviewExpired(item) {
@@ -401,6 +436,7 @@ const recordEditor = (() => {
       function schedule() {
         stopPreview();
         expiredIDs = [];
+        for(const field of grid.querySelectorAll("[data-error-id]"))ui.valid(field);
         show("");
         if (busy || !active()) return;
         timer = setTimeout(async () => {
@@ -443,7 +479,7 @@ const recordEditor = (() => {
           await task();
         } catch(err) {
           if (!active() || err.name==="AbortError") return;
-          if (err.status === 400) reportError(err);
+          if (err.status === 400) reportError(err,true);
           else notice(err.message);
         } finally {
           grid.inert = busy = false;
@@ -481,7 +517,7 @@ const recordEditor = (() => {
         return lock(async()=>{
           const item = read();
           const error = localError(item);
-          if (error) { show("error",error); feedback.scrollIntoView({block:"nearest"}); return; }
+          if (error) {showFieldError(error,true);return}
           if (expiredIDs.length) {
             show("warning","已选择同时停用 "+expiredIDs.length+" 条冲突记录，确认预览后生效。",
               button("撤销",()=>schedule(),"plain"));
@@ -498,7 +534,7 @@ const recordEditor = (() => {
         });
       }
 
-      $("#edit-title").textContent = copy ? "复制记录" : create ? "添加记录" : "编辑记录";
+      $("#edit-title").textContent = copy ? "复制为新记录" : create ? "添加记录" : "编辑记录";
       $("#edit-fields").replaceChildren(grid);
       form.onsubmit = event => {
         event.preventDefault();
@@ -506,7 +542,7 @@ const recordEditor = (() => {
       };
       submit.disabled = !businessEditable();
       if (!editor.open) {
-        openEditor(true,create?"":id);
+        openEditor(true,create?"":id,"保存记录");
         if (copy) hostname.select();
       }
       schedule();

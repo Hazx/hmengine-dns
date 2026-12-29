@@ -35,6 +35,7 @@ type blockCommand struct {
 
 type blockChange = model.BlockBatchItem
 type blockPreview struct {
+	Expiry      *expiryImpact    `json:"expiry_impact,omitempty"`
 	Blocked     bool             `json:"blocked"`
 	Changed     int              `json:"changed"`
 	Token       string           `json:"token"`
@@ -78,7 +79,13 @@ func blockPlan(old model.State, q blockCommand, now int64) (model.State, blockPr
 	case "save", "restore":
 		err = putBlock(&next, q, pos, &p)
 	case "edit", "delete", "disable", "enable", "expire":
-		err = editBlocks(&next, q, selected, now)
+		if q.Action == "expire" {
+			p.Expiry = &expiryImpact{}
+		}
+		err = editBlocks(&next, q, selected, now, p.Expiry)
+		if p.Expiry != nil && (p.Expiry.ToTemporary > 0 || p.Expiry.Shortened > 0) {
+			p.HighRisk = true
+		}
 	case "category", "source":
 		err = editBlockOption(&next, q, &p)
 	case "import", "update_source":
@@ -216,7 +223,7 @@ func blockOptionsForRule(s model.State, b, old model.Block) error {
 	return nil
 }
 
-func editBlocks(s *model.State, q blockCommand, selected map[string]bool, now int64) error {
+func editBlocks(s *model.State, q blockCommand, selected map[string]bool, now int64, impact *expiryImpact) error {
 	if len(selected) == 0 {
 		return errors.New("请先选择屏蔽规则")
 	}
@@ -237,15 +244,20 @@ func editBlocks(s *model.State, q blockCommand, selected map[string]bool, now in
 			s.BlockRecycleBin = append(s.BlockRecycleBin, model.DeletedBlock{Rule: b, DeletedAt: now, DeletedBy: q.Actor})
 			continue
 		case "expire":
+			var anchor int64
+			var value *int64
 			if q.Days == 0 {
-				b.ExpiresAt = q.ExpiresAt
-			} else if b.ExpiresAt != 0 {
-				// 以预览选定的基准日续期。永久有效项无需延长。
-				base := q.ExpiresAt
-				if base == 0 {
-					base = now - now%60
+				value = &q.ExpiresAt
+			} else {
+				anchor = q.ExpiresAt
+				if anchor == 0 {
+					anchor = max(1, now-now%60)
 				}
-				b.ExpiresAt = max(base, b.ExpiresAt) + int64(q.Days)*daySeconds
+			}
+			var e error
+			b.ExpiresAt, e = impact.adjust(b.ExpiresAt, int64(q.Days)*daySeconds, anchor, now, value)
+			if e != nil {
+				return e
 			}
 		case "edit":
 			old := b

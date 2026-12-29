@@ -64,7 +64,7 @@ func commonReplacement(q commonRequest) (func(string) (string, bool), error) {
 
 func replaceCommon(s *model.State, q commonRequest, p *commonPreview, positions map[string]int) error {
 	ids := recordSelection(q.IDs)
-	if q.All && len(q.IDs) != 0 || !q.All && (len(ids) == 0 || len(ids) != len(q.IDs)) {
+	if q.All && len(q.IDs) != 0 || !q.All && (len(ids) == 0 || len(ids) != len(q.IDs) || ids[""]) {
 		return errors.New("请明确选择替换范围")
 	}
 	for id := range ids {

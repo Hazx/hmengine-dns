@@ -108,32 +108,21 @@ function blockPage() {
   });
   $("input",search).title="支持 domain:、match:、source:、category:、owner: 和 batch: 查询";
   const filter=button("筛选",()=>blockFilters(applyFilter));
-  const reset=button("重置",()=>applyFilter({},true),"plain");
+  const clear=()=>applyFilter({},true),chips=el("div");
   const batch=button("批量操作",blockBatch);
   const download=button("导出规则",()=>getSelected(true));
-  const actions=[search,filter,reset];
+  const actions=[search,filter],extra=[];
   if (businessEditable()) actions.push(button("添加屏蔽",()=>blockEditor(),"primary"));
-  actions.push(button("选择列",()=>chooseRecordColumns(paint,list)),button("匹配检查",()=>blockCheck()));
-  if (businessEditable()) actions.push(batch,button("回收站",()=>blockTools("recycle")));
-  if (editable()) actions.push(download);
-  if (businessEditable()) actions.push(button("导入规则",()=>blockTools("import")));
-  const more=button("更多",()=>{
-    menu.hidden=!menu.hidden;
-    more.setAttribute("aria-expanded",String(!menu.hidden));
-  });
-  more.setAttribute("aria-expanded","false");
-  more.setAttribute("aria-controls","block-menu");
-  const menu=el("div",undefined,"block-menu");
-  menu.id="block-menu";
-  const closeMenu=()=>{
-    menu.hidden=true;
-    more.setAttribute("aria-expanded","false");
-  };
+  actions.push(button("选择列",()=>chooseRecordColumns(paint,list)),button("模拟匹配",()=>blockCheck()));
+  if (businessEditable()) extra.push(button("导入规则",()=>blockTools("import")));
+  if (editable()) extra.push(download);
   for (const [key,label] of [["categories","分类管理"],["sources","来源管理"],["batches","导入批次"],["update","更新来源名单"]]) {
     if (key==="update" && !businessEditable() || key==="batches" && !editable()) continue;
-    menu.append(button(label,()=>{closeMenu();return blockTools(key);},"plain"));
+    extra.push(button(label,()=>blockTools(key),"plain"));
   }
-  actions.push(more,menu);
+  if (businessEditable())extra.push(button("回收站",()=>blockTools("recycle")));
+  const more=ui.more(extra);
+  actions.push(more);
   const box=panel("域名屏蔽",actions);
   box.classList.add("records-panel","domain-panel","library-panel","block-panel");
   const toolbar=$(".toolbar",box);
@@ -142,26 +131,17 @@ function blockPage() {
   heading.append($("h2",toolbar),counts,sync);
   toolbar.prepend(heading);
   box.classList.toggle("block-admin",businessEditable());
-  const selection=el("div",undefined,"domain-selection");
+  const selection=el("div");
   selection.setAttribute("aria-live","polite");
   const rows=el("div",undefined,"record-table");
   const pager=recordPager(()=>load(),list);
-  box.append(selection,rows,pager.element);
+  box.append(chips,selection,rows,pager.element);
   $("#content").append(box);
   let timer, nextUpdate, pending, serial=0, stamp=0, ready=false, deferred=false;
   let inside=new Set();
   function active(ticket, change=stamp) {
     return !signal.aborted && box.isConnected && ticket===serial && change===stamp;
   }
-  document.addEventListener("pointerdown",e=>{
-    if (!menu.hidden && !menu.contains(e.target) && !more.contains(e.target)) closeMenu();
-  },{signal});
-  box.addEventListener("keydown",e=>{
-    if (e.key==="Escape" && !menu.hidden) {closeMenu();more.focus();}
-  });
-  box.addEventListener("focusout",e=>{
-    if (!menu.contains(e.relatedTarget) && e.relatedTarget!==more) closeMenu();
-  });
   signal.addEventListener("abort",()=>{
     clearTimeout(timer);
     clearTimeout(nextUpdate);
@@ -174,11 +154,11 @@ function blockPage() {
     load();
   }
   function disable() {
-    closeMenu();
+    ui.closeMenu();more.inert=true;
     ready=false;
     selection.hidden=rows.inert=pager.element.inert=counts.inert=sync.disabled=true;
-    for (const b of actions) if (b.tagName==="BUTTON" && b!==reset) b.disabled=true;
-    reset.hidden=!list.search && !Object.keys(list.filters).length;
+    for (const b of actions) if (b.tagName==="BUTTON") b.disabled=true;
+    recordFilters(chips,filter,search,list,()=>applyFilter(list.filters),clear);
     clearTimeout(nextUpdate);
   }
   function failed(message) {
@@ -238,11 +218,13 @@ function blockPage() {
   }
   function recheck() {
     if (!active(serial) || !ready) return;
-    deferred=document.hidden || !!$("dialog[open]") || !menu.hidden;
+    deferred=document.hidden || !!$("dialog[open]") || ui.reading(box);
     if (!deferred) load();
   }
   document.addEventListener("visibilitychange",()=>{if (!document.hidden && deferred) recheck();},{signal});
   document.addEventListener("close",()=>{if (deferred) recheck();},{capture:true,signal});
+  box.addEventListener("focusout",()=>{if(deferred)queueMicrotask(recheck);},{signal});
+  box.addEventListener("pointerleave",()=>{if(deferred)recheck();},{signal});
   function sort(key) {
     list.sort={key,direction:list.sort.key===key && list.sort.direction==="asc"?"desc":"asc"};
     try {desk.prefs.setItem(list.prefix+"sort",JSON.stringify(list.sort));} catch {}
@@ -280,7 +262,7 @@ function blockPage() {
     toggle.checked=!!checked && checked===checks.length;
     toggle.indeterminate=checked>0 && !toggle.checked;
     const count=selected.size || state.total;
-    download.textContent="导出 "+count+" 条";
+    download.textContent=recordDownloadLabel(selected.size?"selected":list.search.trim()||Object.keys(list.filters).length?"filtered":"all",count);
     download.disabled=!count;
     download.title=selected.size?"导出所选规则":list.search.trim() || Object.keys(list.filters).length?"导出所有筛选结果（含其他页）":"导出全部规则";
     batch.disabled=!selected.size;
@@ -291,20 +273,19 @@ function blockPage() {
     const outside=[...selected].filter(id=>!inside.has(id));
     state.outside=outside;
     const n=selected.size-outside.length;
-    selection.append(el("span","已选择 "+selected.size+" 条 · 当前筛选内 "+n+" 条 · 筛选外 "+outside.length+" 条",outside.length?"outside-count":""),
-      button("查看已选规则",()=>getSelected(false),"plain"));
-    if (outside.length) selection.append(button("移除筛选外规则",()=>{
-      outside.forEach(id=>selected.delete(id));
-      updateSelection();
-    },"plain"));
-    if (n<state.total) selection.append(button("选择全部符合条件的 "+state.total+" 条规则",async()=>{
+    const commands=[batch,button(download.textContent,()=>download.click())];
+    if (n<state.total)commands.push(button("选择全部匹配 · "+state.total+" 条",async()=>{
       const {ids}=await blockQuery("ids",blockScope());
       if (!active(ticket,choice)) return;
       if (ids?.length!==state.total) {load();throw Error("匹配结果已变化，请重新选择。");}
       for (const id of ids) {selected.add(id);inside.add(id);}
       updateSelection();
     },"plain"));
-    selection.append(button("取消全部选择",()=>{selected.clear();updateSelection();},"plain"));
+    selection.append(ui.batch({count:selected.size,offPage:selected.size-checked,outside:outside.length,
+      actions:commands,view:()=>getSelected(false),
+      removeOutside:()=>{outside.forEach(id=>selected.delete(id));updateSelection();},
+      clear:()=>{selected.clear();updateSelection();}
+    }));
   }
   function toggleRow(id,checked) {
     inside.add(id);
@@ -318,14 +299,13 @@ function blockPage() {
   };
   function paint() {
     if (!ready || !active(serial)) return;
-    closeMenu();
+    ui.closeMenu();more.inert=false;
     for (const b of actions) if (b.tagName==="BUTTON") b.disabled=false;
     const n=Object.keys(list.filters).length;
-    filter.textContent=n?"筛选 "+n:"筛选";
-    reset.hidden=!n && !list.search;
-    counts.replaceChildren(button("共 "+state.counts.total+" 条",()=>reset.click(),"plain"));
-    if (!reset.hidden) counts.append(el("span","筛选结果 "+state.total+" 条"));
-    else for (const [key,label] of [["enabled","启用"],["disabled","停用"],["expiring","即将到期"],["expired","到期"],["allow","例外"]]) {
+    recordFilters(chips,filter,search,list,()=>applyFilter(list.filters),clear);
+    counts.replaceChildren(el("span","共 "+state.counts.total+" 条"));
+    if (n||list.search) counts.append(el("span","筛选结果 "+state.total+" 条"));
+    else for (const [key,label] of [["enabled","启用"],["disabled","停用"],["expiring","即将到期"],["expired","已到期"],["allow","例外放行"]]) {
       counts.append(button(label+" "+(state.counts[key]||0),()=>applyFilter(key==="allow"?{action:key}:{status:key}),"plain"));
     }
     const {total=0,ready:synced=0,partial,available=0}=state.sync || {};
@@ -351,6 +331,8 @@ function blockPage() {
       th.setAttribute("scope","col");
       th.setAttribute("aria-sort",list.sort.key!==key?"none":list.sort.direction==="asc"?"ascending":"descending");
     });
+    recordTableLayout(grid,list,visible,state.total,"屏蔽规则",()=>blockEditor(),clear,sort);
+    $(".record-select-all",pager.element).hidden=!businessEditable();
     const scroll=$(".table-wrap",rows)?.scrollLeft || 0;
     rows.replaceChildren(grid);
     grid.scrollLeft=scroll;
@@ -387,7 +369,7 @@ function blockSelection(rows,inside,redraw) {
 }
 
 function blockFilters(apply) {
-  const dialog=recordModal("筛选屏蔽规则");
+  const dialog=ui.drawer(recordModal("筛选屏蔽规则"));
   const form=el("form",undefined,"form-grid block-filter");
   const filters=blockList.filters;
   const terms=(data=[])=>data.map(v=>[v.name || v,v.name || v]);
@@ -467,23 +449,10 @@ function blockBatch() {
     const parent=recordModal(titles[key]);
     const form=el("form",undefined,"form-grid");
     parent.append(el("p","将修改 "+ids.length+" 条规则。"+(outsideIDs.length?"其中 "+outsideIDs.length+" 条在当前筛选之外。":""),"help"),form);
-    if (key==="expire") {
-      const mode=recordSelect("调整方式","mode",[["extend","延长有效期"],["specify","设置指定时间"],["forever","永久"]],"extend");
-      const days=field("延长天数","days",7,"number");
-      const duration=$("input",days);
-      duration.min="1";duration.max="3650";duration.required=true;
-      const until=field("到期时间（北京时间）","expires_at","","datetime-local");
-      const end=$("input",until);
-      end.required=true;
-      const hint=el("p","从现有到期时间延长。已到期的规则从当前时间起算，永久规则保持不变。","full help");
-      const kind=$("select",mode);
-      kind.onchange=()=>{
-        duration.disabled=hint.hidden=days.hidden=kind.value!=="extend";
-        end.disabled=until.hidden=kind.value!=="specify";
-      };
-      kind.onchange();
-      form.append(mode,days,until,hint);
-    } else {
+    let readExpiry;
+    if(key==="expire"){
+      readExpiry=batchExpiryFields(form,blockNow,"block");
+    }else{
       const input=["source","category"].includes(key)?blockOption(key):field(key==="owner"?"负责人":"备注",key,"","textarea");
       input.classList.add("full");
       if ($("textarea",input)) $("textarea",input).rows=2;
@@ -499,10 +468,10 @@ function blockBatch() {
       if (preview.disabled) return;
       preview.disabled=true;
       const data=Object.fromEntries(new FormData(form));
-      const change=key==="expire" ? {
-        action:"expire",ids,days:Number(data.days || 0),expires_at:data.mode==="extend"?blockNow():expirySeconds(data.expires_at),
-      } : {action:"edit",ids,name:key,value:data[key]};
-      try {await blockChange(change,{...options,parent});}
+      try {
+        const change=key==="expire"?{action:"expire",ids,...readExpiry()}:{action:"edit",ids,name:key,value:data[key]};
+        await blockChange(change,{...options,parent});
+      }
       catch (err) {if (parent.open) notice(err.message);}
       finally {preview.disabled=false;}
     };
@@ -550,9 +519,13 @@ function blockEditor(rule={}) {
   $("textarea",remark).rows=1;
   const feedback=el("div",undefined,"full block-feedback");
   feedback.setAttribute("role","status");
-  grid.append(nameField,modes,actions,view,info,blockOption("category",rule.category),blockOption("source",source),
-    field("来源编号","source_id",rule.source_id),field("负责人","owner",rule.owner),until,
-    recordSelect("状态","disabled",[["0","启用"],["1","停用"]],rule.disabled?"1":"0"),shortcuts,remark,feedback);
+  ui.group(grid,"处理方式与匹配范围");
+  grid.append(actions,view,nameField,modes,info);
+  ui.group(grid,"生效设置");
+  grid.append(until,recordSelect("状态","disabled",[["0","启用"],["1","停用"]],rule.disabled?"1":"0"),shortcuts,feedback);
+  ui.group(grid,"分类、来源与归属");
+  grid.append(blockOption("category",rule.category),blockOption("source",source),
+    field("来源编号","source_id",rule.source_id),field("负责人","owner",rule.owner),remark);
   $("#edit-fields").replaceChildren(grid);
   const submit=$("[type=submit]",form);
   let revision=state.revision, timer, pending, busy=false;
@@ -587,7 +560,10 @@ function blockEditor(rule={}) {
     const examples={exact:"仅匹配 "+name+"，不包括 www."+name,
       sub:"匹配 www."+name+"、a.b."+name+" 等全部子域名，不包括 "+name,
       tree:"匹配 "+name+"、www."+name+"、a.b."+name+" 等本域及全部子域名"};
-    info.textContent=examples[mode.value]+"。"+(action.value==="allow"?"例外仅解除域名屏蔽，访问策略和 CNAME 目标仍会分别检查。":"");
+    const allow=action.value==="allow";
+    const viewName=$("select",view).value||"所有视图";
+    info.textContent=viewName+" · "+examples[mode.value]+"。"+(allow?"例外只解除此名称的屏蔽，仍检查访问策略与别名目标。":"命中后返回域名不存在（NXDOMAIN），本地记录及上游解析均不会继续。");
+    submit.textContent=allow?"预览例外放行":"预览屏蔽规则";
   }
   function show(kind,...parts) {
     feedback.hidden=!parts.length;
@@ -642,7 +618,7 @@ function blockEditor(rule={}) {
   editor.addEventListener("close",cancel,{once:true});
   signal.addEventListener("abort",cancel,{once:true});
   editor.addEventListener("close",()=>signal.removeEventListener("abort",cancel),{once:true});
-  openEditor(true,rule.id);
+  openEditor(true,rule.id,"预览屏蔽规则");
   check();
   input.focus();
 }
@@ -767,13 +743,14 @@ async function blockChange(change,{
     throw err;
   }
   if (!valid() || (!parent && $("dialog[open]"))) return;
-  const title=blockLabels[change.action] || "修改屏蔽规则";
+  const title=change.action==="save"?(change.rule.action==="allow"?"保存例外放行":"保存屏蔽规则"):blockLabels[change.action] || "修改屏蔽规则";
   const dialog=recordModal(title+"预览",true);
   const content=el("div",undefined,"block-review");
   dialog.append(content);
   const chosen=new Set(change.ids || []);
   const outside=new Set(outsideIDs.filter(id=>chosen.has(id)));
   if (outside.size) content.append(el("p","已选范围中含 "+outside.size+" 条筛选外规则，请核对本次操作范围。","domain-warnings"));
+  expirySummary(content,preview.expiry_impact);
   if (preview.high_risk && !preview.blocked) {
     content.append(el("p","本次操作影响解析范围或不可撤销，请核对变更明细后长按确认。","domain-warnings"));
   }
@@ -831,7 +808,9 @@ async function blockChange(change,{
     }
   }
   const actions=el("div",undefined,"dialog-actions");
-  const apply=longPress?recordHoldButton("长按 3 秒确认",commit,events.signal,"需要长按3秒执行变更"):button("确认提交",commit);
+  const verb=({enable:"启用",disable:"停用",delete:"删除",undelete:"恢复",import:"导入",expire:"调整有效期",edit:"修改"})[change.action]||title;
+  const label=verb+(["retention","category","source","batch_purge"].includes(change.action)?"":" "+preview.changed+" 条");
+  const apply=longPress?recordHoldButton("长按 3 秒"+label,commit,events.signal,hold&&chosen.size?"需要长按3秒执行批量命令":"需要长按3秒执行变更"):button("确认"+label,commit);
   apply.classList.add(["delete","purge"].includes(change.action)?"danger":"primary");
   actions.append(button("取消",()=>dialog.close()),apply);
   dialog.append(actions);
@@ -873,7 +852,7 @@ function blockSync(sync) {
   draw(sync);
 }
 function blockCheck() {
-  const dialog=recordModal("匹配检查");
+  const dialog=recordModal("模拟屏蔽匹配");
   const form=el("form",undefined,"form-grid block-check");
   const domain=field("完整域名","name"), ip=field("客户端 IP（选填）","ip");
   $("input",domain).required=true;
@@ -919,9 +898,9 @@ function blockCheck() {
 }
 
 function blockDetails(id,tab="facts") {
-  const dialog=recordModal("屏蔽规则详情");
+  const dialog=ui.drawer(recordModal("屏蔽规则详情"));
     workspace.addLinks(dialog,"blocks",id);
-  const signal=libraryLifetime(dialog), tabs=el("div",undefined,"record-tabs");
+  const signal=libraryLifetime(dialog), tabs=el("div",undefined,"record-tabs ui-segments");
   const body=el("div",undefined,"block-detail");
   const revision=state.revision;
   let data, request;

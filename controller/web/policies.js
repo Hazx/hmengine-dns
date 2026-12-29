@@ -8,7 +8,7 @@ const policyPage=(()=>{
   const actions={allow:"允许",refuse:"拒绝",nxdomain:"域名不存在",address:"指定地址",nodata:"空答案",forward:"指定上游组"};
   const modes={exact:"精确匹配",sub:"仅子域名",suffix:"自身及子域名",default:"默认动作"};
   const types=["A","AAAA","CNAME","TXT","MX","SRV","PTR","NS","SOA"];
-  const tabs={source:"来源访问控制",domain:"域名访问策略",match:"策略匹配检查",stats:"运行统计"};
+  const tabs={source:"来源访问控制",domain:"域名访问策略",match:"匹配推演",stats:"运行统计"};
   const read=(key,fallback)=>{try{return desk.prefs.getItem("hmengine-dns.policy."+key)||fallback;}catch{return fallback;}};
   const remember=(key,v)=>{try{desk.prefs.setItem("hmengine-dns.policy."+key,v);}catch{}};
   let tab=read("tab","source"), minutes=Number(read("minutes","1440")), scope,account,lists={},report,focus,pending,timer,changedAt;
@@ -35,10 +35,16 @@ const policyPage=(()=>{
     const rows=changes.filter(c=>["policy","source_rule","source_default"].includes(c.kind));if(!rows.length)return;
     const d=el("details",undefined,"zone-preview");d.append(el("summary","访问策略变更 · "+rows.length+" 项"));diff(d,rows);host.append(d);
   }
-  function review(p,hold,title,signal){
+  function review(p,hold,title,signal,change){
     const dialog=recordModal(title||"确认策略变更",true),box=el("div",undefined,"zone-preview ap-review");
     box.append(el("p","变更 "+p.changes.length+" 项 · "+(p.dns_changed?"更新解析版本":"仅变更管理信息"),"help"));
     if(p.warnings?.length){const warn=el("div",undefined,"zone-warning");for(const msg of p.warnings)warn.append(el("div",msg));box.append(warn);}
+    if(change.action==="expire"){
+      const counts=p.expiry_impact;
+      const direction=change.extend_seconds?"延长有效期，永久项保持不变":change.expires?"统一到期时间 · "+recordTime(change.expires):"设为永久";
+      box.append(el("p",direction,"ap-expiry-title"));
+      if(counts)expirySummary(box,counts);
+    }
     diff(box,p.changes);
     if(p.ranges?.length){
       const area=el("div");box.append(el("h3","访问结果变化 · "+p.ranges.length+" 段"),area);
@@ -52,8 +58,9 @@ const policyPage=(()=>{
     return new Promise(resolve=>{
       const bar=el("div",undefined,"dialog-actions");
       const accept=()=>dialog.close("ok");
-      const apply=hold||p.high_risk?recordHoldButton("长按 3 秒确认",accept,guard.signal):button("确认保存",accept);
-      apply.classList.add("primary");
+      const verb=({enable:"启用规则",disable:"停用规则",delete:"删除规则",modify:"修改管理信息",restore:"恢复规则",source_default:"修改默认动作",import:"导入规则",save:change.rules?.length>1?"新增规则":"保存规则",expire:change.extend_seconds?"延长有效期":change.expires?"重设到期时间":"设为永久"})[change.action]||"应用策略变更";
+      const apply=hold||p.high_risk?recordHoldButton("长按 3 秒"+verb,accept,guard.signal):button("确认"+verb,accept);
+      apply.classList.add(change.action==="delete"?"danger":"primary");
       bar.append(button("取消",()=>dialog.close()),apply);
       dialog.returnValue="";
       dialog.append(box,bar);
@@ -72,8 +79,9 @@ const policyPage=(()=>{
     try{
       const p=await collaboration.preview(call,cmd,signal,state);
       if(!valid()||(parent?!parent.open||!origin?.isConnected:$("dialog[open]")))return;
+      if(change.extend_seconds&&!p.expiry_impact)throw Error("当前后端无法确认延长结果，请先更新后端。");
       if(!p.changes?.length)return notice("策略配置没有变化");
-      if(!await review(p,hold,title,signal)||!valid())return;
+      if(!await review(p,hold,title,signal,change)||!valid())return;
       requireBusinessWrite();
       const result=await submitRecordCommand({...cmd,token:p.token},p,signal,call,query);
       if(!valid())return;
@@ -92,9 +100,9 @@ const policyPage=(()=>{
     if(!state.clientTime)state.clientTime=Date.now();
     changedAt=state.clientTime;
     state.sources??=[];state.rules??=[];state.views??=[];state.groups??=[];
-    const host=$("#content"),bar=el("div",undefined,"ap-nav"),nav=el("div",undefined,"ap-tabs"),sync=el("div",undefined,"ap-sync");
+    const host=$("#content"),bar=el("div",undefined,"ap-nav"),nav=el("div",undefined,"ui-tabs"),sync=el("div",undefined,"ap-sync");
     for(const [key,name] of Object.entries(tabs)){
-      const b=button(name,()=>changeTab(key),"plain");b.setAttribute("aria-pressed",String(key===tab));nav.append(b);
+      const b=button(name,()=>changeTab(key),"plain");b.setAttribute("aria-pressed",String(key===tab));if(key===tab)b.setAttribute("aria-current","page");nav.append(b);
     }
     bar.append(nav,sync);host.append(bar);
     const body=el("div",undefined,"ap-body");host.append(body);
@@ -117,7 +125,10 @@ const policyPage=(()=>{
         const data=await call("stats",{minutes,sync:tab==="match"});
         if(!current())return;
         if(tab!=="match")report=data;
-        sync.replaceChildren();policyStats.sync(sync,data,state.version);if(tab!=="match"&&!$("dialog[open]")&&!body.contains(document.activeElement))redraw?.();
+        if(!ui.reading(sync)){
+          sync.replaceChildren();policyStats.sync(sync,data,state.version);
+        }
+        if(tab!=="match"&&!$("dialog[open]")&&!ui.reading(body)&&!body.querySelector("details[open],.record-selection:checked"))redraw?.();
       }catch(e){if(current())sync.replaceChildren(el("span","策略状态不可用","help"));}
       if(current())timer=setTimeout(poll,10000);
     }
@@ -140,37 +151,43 @@ const policyPage=(()=>{
     const filter=button("筛选",()=>policyTools.filter(list,src,reset));
     tools.append(search,filter);
     if(can)tools.append(button(src?"添加来源":"添加策略",()=>policyEdit.editor(kind),"primary"));
-    tools.append(button("选择列",()=>chooseRecordColumns(draw,list)),button("策略检查",()=>policyTools.check()));
-    const more=el("div",undefined,"zone-more"),menu=el("details"),entries=el("div",undefined,"zone-menu");
-    const option=(text,fn)=>entries.append(button(text,()=>{menu.open=false;return fn();},"plain"));
-    if(can){option("批量新增",()=>policyEdit.editor(kind,null,false,true));option("导入规则",()=>policyEdit.importFile(kind));}
-    if(editable())option("导出规则",async()=>{
-      const ids=list.selected.size?[...list.selected]:matched.map(v=>v.id);
-      if(!src&&!list.selected.size&&!list.search&&!Object.values(list.filters||{}).some(Boolean))ids.push(...state.rules.filter(v=>v.match==="default").map(v=>v.id));
-      if(!ids.length)throw Error("没有可导出的规则");
-      DNSForms.download("hmengine-dns-policies-"+kind+".json",await query("export",{kind,ids}));
+    tools.append(button("选择列",()=>chooseRecordColumns(draw,list)),button("检查冲突",()=>policyTools.check()));
+    const pager=recordPager(draw,list);
+    const shared=zonePage.listControls({
+      list,rows,pager,search,filter,draw,subject:src?"来源规则":"域名规则",
+      describe:v=>[label(v),src?"":v.view||"所有视图",v.types?.join(" / "),actions[v.action]].filter(Boolean).join(" · "),
+      criteria:()=>zonePage.filterItems(list.filters,{family:"地址族",match:"匹配方式",view:"视图",types:"查询类型",disabled:"状态",action:"动作"},(k,v)=>
+        k==="action"?actions[v]:k==="match"?modes[v]:k==="view"&&v==="*"?"所有视图规则":v),
+      clear:()=>{list.filters={};},
+      batchActions:ids=>can?[button("批量操作",()=>policyEdit.batch(kind,ids)),button("调整有效期",()=>policyEdit.validity(kind,ids))]:[],
+      defaults:src?[]:state.rules.filter(r=>r.match==="default"),
+      download:async items=>DNSForms.download("hmengine-dns-policies-"+kind+".json",await query("export",{kind,ids:items.map(v=>v.id)}))
     });
-    option("已删除规则",()=>policyTools.history());
-    menu.append(el("summary","更多操作"),entries);more.append(menu);tools.append(more);
+    const menu=[];
+    if(can)menu.push(button("批量新增规则",()=>policyEdit.editor(kind,null,false,true)),button("导入规则",()=>policyEdit.importFile(kind)));
+    if(shared.exportButton)menu.push(shared.exportButton);
+    menu.push(button("已删除规则",()=>policyTools.history()));
+    tools.append(ui.more(menu));
     const lead=el("div",undefined,"vp-tools vp-lead ap-context");
-    menu.addEventListener("focusout",e=>{if(e.relatedTarget&&!menu.contains(e.relatedTarget))menu.open=false;});
-    menu.addEventListener("keydown",e=>{if(e.key==="Escape"){menu.open=false;$("summary",menu).focus();}});
     if(src){
-      lead.append(el("span","未匹配来源"),badgeFor({action:state.source_default}),el("span",state.source_default==="allow"?"最长前缀优先。仅允许指定网段时，请同时将默认动作设为拒绝。":"最长前缀优先。未匹配允许规则的来源将被拒绝。","help"));
+      lead.append(el("strong","来源默认动作"),badgeFor({action:state.source_default}),el("span",state.source_default==="allow"?"未匹配规则的来源也能查询。仅开放指定网段时，请改为拒绝。":"未匹配规则的来源将被拒绝。匹配多个网段时使用最长前缀。","help"));
       if(can)lead.append(button("修改默认动作",()=>policyEdit.sourceDefault(),"plain"));
-      lead.append(link("历史",()=>policyTools.history({id:"source-default"})));
+      lead.append(link("变更历史",()=>policyTools.history({id:"source-default"})));
     }else{
       const global=state.rules.find(r=>r.match==="default"&&!r.view);
-      lead.append(el("span","未匹配域名"),badgeFor(global||{action:"allow"}),el("span","域名屏蔽优先。精确、仅子域名及包含自身的规则按范围匹配。","help"),button("默认策略 · "+state.rules.filter(v=>v.match==="default").length,()=>policyEdit.defaults(),"plain"));
+      const special=state.rules.filter(r=>r.match==="default"&&r.view).length;
+      lead.append(el("strong","域名全局默认动作"),badgeFor(global||{action:"allow"}),
+        el("span","域名屏蔽优先。未匹配规则时，先使用视图默认动作，再沿用全局设置。","help"),
+        button(special?"默认策略 · "+special+" 个视图单独设置":"查看默认策略",()=>policyEdit.defaults(),"plain"));
     }
     const windowSelect=policyStats.range(minutes,setMinutes);lead.append(windowSelect);
-    const bulk=el("div",undefined,"zone-bulk"),area=el("div",undefined,"record-table"),pager=recordPager(draw,list);
+    const area=el("div",undefined,"record-table");
     pager.element.setAttribute("aria-label","访问策略分页");
     const compact=el("div",undefined,"zone-compact");
     const orderBy=recordSelect("排序","sort",columns.map(c=>[c.key,c.label]),list.sort.key);
     const dir=button("",()=>sort(list.sort.key));
     orderBy.onchange=()=>sort($("select",orderBy).value);compact.append(orderBy,dir);
-    box.append(lead,bulk,compact,area,pager.element);
+    box.append(lead,shared.chips,shared.bulk,compact,area,pager.element);
     host.append(box);
     let matched=[],visible=[];
     const collator=new Intl.Collator("zh-CN",{numeric:true,sensitivity:"base"});
@@ -194,16 +211,6 @@ const policyPage=(()=>{
       reset();
     }
     function reset(){list.page=1;draw();}
-    function update(){
-      const n=visible.filter(v=>list.selected.has(v.id)).length;
-      pager.selectAll.disabled=!visible.length;pager.selectAll.checked=n>0&&n===visible.length;pager.selectAll.indeterminate=n>0&&n<visible.length;
-      bulk.hidden=!list.selected.size;bulk.replaceChildren();
-      if(!list.selected.size)return;
-      const outside=list.selected.size-matched.filter(v=>list.selected.has(v.id)).length;
-      bulk.append(el("span","已选 "+list.selected.size+" 条规则"+(outside?" · 含筛选外 "+outside+" 个":"")),button("取消选择",()=>{list.selected.clear();draw();},"plain"));
-      if(can)bulk.append(button("批量操作",()=>policyEdit.batch(kind,[...list.selected])));
-    }
-    pager.selectAll.onchange=()=>{for(const v of visible){if(pager.selectAll.checked)list.selected.add(v.id);else list.selected.delete(v.id);}draw();};
     function cell(v,k){
       if(k==="name"){
         const b=link(label(v),()=>details(v));
@@ -225,23 +232,22 @@ const policyPage=(()=>{
         return (direction==="asc"?1:-1)*(typeof x==="number"?x-y:collator.compare(x,y))||label(a).localeCompare(label(b));
       });
       const filtered=Object.values(list.filters||{}).some(Boolean);
-      filter.textContent=filtered?"已筛选":"筛选";
       counts.replaceChildren(el("span","共 "+rows.length+" 条"));
       for(const text of ["启用","停用","即将到期","已到期"]){
         const count=rows.filter(v=>status(v)===text).length;
         if(count)counts.append(link(text+" "+count,()=>{list.filters={...list.filters,disabled:text};reset();}));
       }
-      if(filtered||term)counts.append(link("匹配 "+matched.length+" · 重置",()=>{list.filters={};list.search=$("input",search).value="";reset();}));
+      if(filtered||term)counts.append(el("span","匹配 "+matched.length+" 条"));
       const pages=Math.max(1,Math.ceil(matched.length/list.size));
       list.page=Math.min(list.page,pages);
       visible=matched.slice((list.page-1)*list.size,list.page*list.size);
       dir.textContent=direction==="asc"?"升序 ↑":"降序 ↓";$("select",orderBy).value=key;
       const fields=columns.filter(c=>list.visible.has(c.key));
       const grid=table(["",...fields.map(c=>recordSortHeader(c,sort,list.sort)),"操作"],visible.map(v=>{
-        const input=el("input",undefined,"record-selection");input.type="checkbox";input.checked=list.selected.has(v.id);input.setAttribute("aria-label","选择 "+label(v));
-        input.onchange=()=>{if(input.checked)list.selected.add(v.id);else list.selected.delete(v.id);update();};
+        const input=el("input",undefined,"record-selection");input.type="checkbox";input.checked=list.selected.has(v.id);input.setAttribute("aria-label","选择 "+label(v)+(src?"":" · "+(v.view||"所有视图")+" · "+(v.types?.join(" / ")||"全部类型")));
+        input.onchange=()=>{if(input.checked)list.selected.add(v.id);else list.selected.delete(v.id);shared.update();};
         const actions=el("div",undefined,"record-row-actions");
-        if(can)actions.append(button("编辑",()=>policyEdit.editor(kind,v)),button("复制",()=>policyEdit.editor(kind,v,true)),
+        if(can)actions.append(button("编辑",()=>policyEdit.editor(kind,v)),button("复制为新规则",()=>policyEdit.editor(kind,v,true)),
           button(v.disabled?"启用":"停用",()=>save({kind,action:v.disabled?"enable":"disable",ids:[v.id]})),
           button("删除",()=>save({kind,action:"delete",ids:[v.id]}),"danger"));
         else actions.append(button("详情",()=>details(v)));
@@ -249,7 +255,7 @@ const policyPage=(()=>{
       }));
       for(const th of grid.querySelectorAll("th:has(.record-sort-button)"))th.classList.add("record-sort-header");
       for(const tr of grid.querySelectorAll("tbody tr"))fields.forEach((c,i)=>tr.cells[i+1].dataset.label=c.label);
-      area.replaceChildren(grid);pager.update(pages);update();
+      area.replaceChildren(grid);pager.update(pages);shared.display(grid,matched,visible);
     }
     return draw;
   }

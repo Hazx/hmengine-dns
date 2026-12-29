@@ -33,6 +33,7 @@ type recordFilter struct {
 	CreatedFrom, CreatedTo, UpdatedFrom, UpdatedTo, ExpiresFrom, ExpiresTo int64
 }
 type recordRequest struct {
+	ExtendSeconds                 int64   `json:"extend_seconds,omitempty"`
 	CopyFrom                      string  `json:"copy_from,omitempty"`
 	PTRMode                       string  `json:"ptr_mode,omitempty"`
 	PTRNetwork                    string  `json:"ptr_network,omitempty"`

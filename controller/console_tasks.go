@@ -14,17 +14,21 @@ import (
 )
 
 type consoleTask struct {
-	ID       string `json:"id"`
-	Key      string `json:"key"`
-	At       int64  `json:"at"`
-	Duration int64  `json:"duration"`
-	Action   string `json:"action"`
-	Result   string `json:"result"`
-	Actor    string `json:"actor"`
-	Target   string `json:"target"`
-	Group    string `json:"group"`
-	Message  string `json:"message"`
-	Check    string `json:"check"`
+	Source             string `json:"source"`
+	Revision           uint64 `json:"revision,omitempty"`
+	Count              int    `json:"count,omitempty"`
+	PendingPublication bool   `json:"pending_publication,omitempty"`
+	ID                 string `json:"id"`
+	Key                string `json:"key"`
+	At                 int64  `json:"at"`
+	Duration           int64  `json:"duration"`
+	Action             string `json:"action"`
+	Result             string `json:"result"`
+	Actor              string `json:"actor"`
+	Target             string `json:"target"`
+	Group              string `json:"group"`
+	Message            string `json:"message"`
+	Check              string `json:"check"`
 }
 
 func (c *Controller) consoleTasks(ctx context.Context, me session) (any, error) {
@@ -39,7 +43,14 @@ func (c *Controller) consoleTasks(ctx context.Context, me session) (any, error) 
 	if c.journal == nil {
 		return nil, errors.New("任务历史不可用")
 	}
-	rows, err := c.journal.db.QueryContext(ctx, "SELECT origin,data FROM (SELECT 'node' origin,at,data FROM node_log UNION ALL SELECT 'admin',at,data FROM admin_audit) ORDER BY at DESC LIMIT 500")
+	// 先按权限取记录，避免其他用户的活动挤掉本人的未决结果。
+	query := "SELECT origin,data FROM (SELECT 'node' origin,at,data FROM node_log UNION ALL SELECT 'admin',at,data FROM admin_audit) ORDER BY at DESC LIMIT 500"
+	var args []any
+	if me.Role != "admin" {
+		query = "SELECT origin,data FROM (SELECT 'node' origin,at,data FROM node_log WHERE json_extract(CAST(data AS TEXT),'$.actor')=? UNION ALL SELECT 'admin',at,data FROM admin_audit WHERE actor=?) ORDER BY at DESC LIMIT 500"
+		args = []any{me.User, me.User}
+	}
+	rows, err := c.journal.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, errors.New("读取操作历史失败")
 	}
@@ -56,13 +67,13 @@ func (c *Controller) consoleTasks(ctx context.Context, me session) (any, error) 
 			if json.Unmarshal(raw, &a) != nil {
 				continue
 			}
-			t = consoleTask{Key: a.ID, ID: a.ID, At: a.Time, Actor: a.Actor, Target: a.Name, Action: a.Action, Result: a.Result, Duration: a.Duration, Message: a.Message, Check: "node"}
+			t = consoleTask{Source: "node", Group: a.Group, Count: a.Count, Key: a.ID, ID: a.ID, At: a.Time, Actor: a.Actor, Target: a.Name, Action: a.Action, Result: a.Result, Duration: a.Duration, Message: a.Message, Check: "node"}
 		} else {
 			var a localAudit
 			if json.Unmarshal(raw, &a) != nil {
 				continue
 			}
-			t = consoleTask{Key: a.ID, ID: a.Request, At: a.At, Actor: a.Actor, Target: a.Node, Group: a.Group, Action: a.Action, Result: a.Result, Message: a.Note}
+			t = consoleTask{Source: "admin", Revision: a.Revision, Count: a.Count, PendingPublication: a.Result == "partial" && a.Revision > 0, Key: a.ID, ID: a.Request, At: a.At, Actor: a.Actor, Target: a.Node, Group: a.Group, Action: a.Action, Result: a.Result, Message: a.Note}
 			if a.Duration != nil {
 				t.Duration = *a.Duration
 			}
@@ -72,7 +83,7 @@ func (c *Controller) consoleTasks(ctx context.Context, me session) (any, error) 
 			if (a.Receipt != "" || a.RequestHash != "") && me.User == a.Actor {
 				t.Check = "business"
 			}
-			if a.Action == "backup.restore" && me.User == a.Actor {
+			if a.Action == "backup.restore" && me.User == a.Actor && a.Request != "" && a.Group != "" {
 				t.Check = "restore"
 			}
 		}
@@ -151,7 +162,14 @@ func (c *Controller) trackTask(t consoleTask) func() {
 	if c.console.tasks == nil {
 		c.console.tasks = map[string]consoleTask{}
 	}
+	t.Source = "active"
 	c.console.tasks[t.Key] = t
+	c.console.taskVersion.Add(1)
 	c.console.mu.Unlock()
-	return func() { c.console.mu.Lock(); delete(c.console.tasks, t.Key); c.console.mu.Unlock() }
+	return func() {
+		c.console.mu.Lock()
+		delete(c.console.tasks, t.Key)
+		c.console.taskVersion.Add(1)
+		c.console.mu.Unlock()
+	}
 }

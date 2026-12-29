@@ -8,8 +8,8 @@
 
 # 组件版本
 
-- 本组件版本：`1.42-r0`
-- 默认镜像：`hazx/hmengine-dns:controller-1.42-r0`
+- 本组件版本：`1.43-r0`
+- 默认镜像：`hazx/hmengine-dns:controller-1.43-r0`
 
 - Go 语言基线：1.25
 - DNS 协议库：`github.com/miekg/dns v1.1.68`，用于解析诊断
@@ -32,7 +32,7 @@ docker run -d \
     -v /path/to/hmengine-dns/data-controller:/var/lib/hmengine-dns \
     --network host \
     --restart unless-stopped \
-    hazx/hmengine-dns:controller-1.42-r0
+    hazx/hmengine-dns:controller-1.43-r0
 ```
 
 默认通过 `http://服务器地址:8080` 登录。需要 HTTPS 时配置 `http.cert`、`http.key` 并挂载相应文件。
@@ -170,7 +170,7 @@ users: []
 ```shell
 docker run --rm \
     -e HM_DNS_PASSWORD=替换为至少12字符的密码 \
-    hazx/hmengine-dns:controller-1.42-r0 -hash-password
+    hazx/hmengine-dns:controller-1.43-r0 -hash-password
 ```
 
 将结果填入用户的 `password_hash`，不同时设置 `password_env`。登录使用 HttpOnly、SameSite=Strict 会话 Cookie，HTTPS 下增加 Secure。服务端检查角色，修改请求执行来源和内容类型检查。
@@ -213,15 +213,16 @@ docker run --rm \
 - 访问策略随全局备份保存。单独导入只合并所选类别的规则，来源默认动作需单独设置。统计来自网关内存，按分钟滚动，网关重启后重新累计。
 
 - 管理域名记录、解析区域、视图、上游和转发规则。可按类型、视图、负责人和有效期筛选记录，使用 `domain:api.example.com`、`ip:192.0.2.0/24`、`owner:张三`、`project:项目A` 精确查询。
-- 批量替换按类型和原值精确匹配，跳过常用记录关联项。请在预览中核对作用范围，长按 3 秒提交。记录详情可查询当前后端保留的变更历史，管理员可预览并恢复指定版本。
+- 「查找与替换」按类型和原值精确匹配，跳过常用记录关联项。优先使用勾选范围，其次为当前筛选结果。替换全部记录需明确选择。核对预览后长按 3 秒提交。记录详情可查询当前后端保留的变更历史，管理员可预览并恢复指定版本。
 - 控制器按北京时间显示有效期，在到期前 7 天和记录到期时分别提醒。续期从当前时间和原期限中的较晚者起算，1 年按 365 天计算。
 - 「记录详情」的「解析关系」展示本地解析链和引用关系。复制时继承原启停状态与有效期。编辑发生冲突时，请核对服务器与草稿的差异再提交。
 - 管理员可在「回收站」恢复记录及配置保留期限。默认 30 天，可选 1 至 3650 天，按原删除时间计算。缩短保留期前请核对超期清理提示。
 - 查看节点状态和指标，按需刷新或暂停后端、清理网关缓存，并使用解析诊断和操作审计排查问题。
-- 导入记录前可预览变更。域名、视图、记录类型和解析值均匹配时覆盖原记录。管理员导出时优先使用勾选范围，未勾选时导出全部筛选结果，无筛选时导出全部。
+- 导入记录前可预览变更。域名、视图、记录类型和解析值均匹配时覆盖原记录。管理员导出时优先使用勾选范围，未勾选时导出全部筛选结果，无筛选时导出全部。跨页勾选后请核对筛选外数量。
+- 批量调整域名记录、屏蔽规则和访问策略的有效期时，「延长有效期」从原截止时间累加，已过期项从预览时间起算，永久项保持不变。「从现在起重新计时」和「指定到期时间」可能缩短原期限，也会将永久项改为临时项。
 - 「常用记录」可为复用的记录值设置名称。通过 `domain:api.example.com` 反查关联，点击关联数量可批量迁移或解除。停用只禁止新增引用，解除关联保留域名当前值。
 - 修改或恢复常用记录值会同步更新当前关联的域名。请核对影响范围后长按 3 秒确认。合并只适用于类型和值相同的条目，保留所选启用项的管理信息。
-- 在未关联的域名详情中可创建常用记录，或在常用记录详情中选择同类型同值的域名建立关联。停用常用记录仅禁止新增关联，已有域名继续跟随其值更新。
+- 在未关联的域名详情中可创建常用记录，或在常用记录详情中选择同类型同值的域名建立关联。「停止新增关联」保留已有域名的解析及后续记录值联动。
 - 批量替换可按记录类型和原值匹配。A 和 AAAA 还支持在相同地址族、相同前缀长度的网段间迁移，保留主机位。预览时请区分即时改值、间接引用和仅管理调整。
 - 被删除、合并的常用记录进入独立回收站，默认保留 30 天，可配置 1 至 3650 天。恢复条目不会自动迁回域名。恢复域名时可按原关联状况选择同时恢复常用记录、关联到合并保留项或保留独立值。
 - 常用记录按 ID 合并导入。普通域名记录的导出文件只携带实际记录值，跨环境保留关联关系请使用全局备份。
@@ -234,11 +235,11 @@ docker run --rm \
 
 使用侧栏搜索或 `Ctrl + K`（macOS 为 `Command + K`）查找当前管理对象的记录、IP、网段和相关配置。进入详情后可查看关联信息。页面地址如 `#/records` 可收藏，链接只定位栏目。切换管理对象时请核对当前主节点，提交前以最新预览为准。
 
-在「工具」中查看同步情况、控制器状态，管理员可执行只读配置检查、导出检查结果及脱敏运维报告。检查结果按业务版本生成，规则覆盖和潜在循环等提示需要结合实际网络核对。检查文件可含内部配置名称，请妥善保管。诊断 ZIP 仅包含勾选的运行摘要。
+在「节点管理」查看同步情况和控制器状态。管理员可在「运行总览」的「运维检查」中检查配置、导出检查结果及脱敏运维报告。检查结果按业务版本生成，规则覆盖和潜在循环等提示需要结合实际网络核对。检查文件可含内部配置名称，请妥善保管。诊断 ZIP 仅包含勾选的运行摘要。
 
-点击用户名查看账号和活动会话。管理员可以注销其他会话，账户和密码仍由控制器配置维护。页面更新时，按需选择在本标签页暂存普通字段，30 分钟内以原账号和管理对象打开相同表单，核对版本后恢复。文件、密码及特殊字段需另行处理。重置界面偏好不会清除登录记忆。
+点击侧栏用户名，选择「账号与会话」查看活动会话，或进入「界面偏好」管理个人设置。管理员可以注销其他会话，账户和密码仍由控制器配置维护。页面更新时，按需选择在本标签页暂存普通字段，30 分钟内以原账号和管理对象打开相同表单，核对版本后恢复。文件、密码及特殊字段需另行处理。重置界面偏好不会清除登录记忆。
 
-管理操作返回不明确时，可在「任务」查看本控制器的近期操作并核对可用回执。未确认提交结果前不要重复执行。告警确认与静默按本控制器和当前告警周期生效，不影响采集、审计和真实状态。
+管理员和运维用户可从页眉状态提示、「操作审计」或全局搜索进入「操作进度」。提交结果待核对时请查询原回执。待发布表示业务变更已提交，请核对解析发布状态，避免重复执行。告警确认与静默按本控制器和当前告警周期生效，不影响采集、审计和真实状态。
 
 ## 节点管理
 
@@ -335,10 +336,10 @@ CSV、HTML 导出摘要，JSON 支持完整变更。脱敏导出会去除来源�
 
 ```shell
 bash build.sh
-bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:controller-1.42-r0
+bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:controller-1.43-r0
 ```
 
-支持 `--base-image`、`--image-path`、`--image-tag`、`--image`、`--output`、`--source-url`，以及对应的 `BASE_IMAGE`、`IMAGE_PATH`、`IMAGE_TAG`、`IMAGE_REF`、`OUTPUT_DIR`、`SOURCE_URL` 环境变量。默认镜像为 `hazx/hmengine-dns:controller-1.42-r0`，归档默认导出至本组件 `build.sh` 同级的 `output/`。Docker 上下文只使用本目录，其中排除 `output/`。
+支持 `--base-image`、`--image-path`、`--image-tag`、`--image`、`--output`、`--source-url`，以及对应的 `BASE_IMAGE`、`IMAGE_PATH`、`IMAGE_TAG`、`IMAGE_REF`、`OUTPUT_DIR`、`SOURCE_URL` 环境变量。默认镜像为 `hazx/hmengine-dns:controller-1.43-r0`，归档默认导出至本组件 `build.sh` 同级的 `output/`。Docker 上下文只使用本目录，其中排除 `output/`。
 
 构建阶段继承打包节点的大小写 HTTP 代理环境变量；基础镜像拉取由 Docker daemon/BuildKit 配置控制，构建代理不自动进入运行容器。
 
@@ -349,14 +350,14 @@ bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengi
 
 ```shell
 IMAGE_PATH=${IMAGE_PATH:-hazx/hmengine-dns}
-IMAGE_TAG=${IMAGE_TAG:-controller-1.42-r0}
+IMAGE_TAG=${IMAGE_TAG:-controller-1.43-r0}
 ```
 
 支持 `--image-path`、`--image-tag`，以及对应环境变量；也可使用 `--image` 或 `IMAGE_REF` 指定包含 tag 的完整镜像引用。命令行按出现顺序覆盖环境中的对应配置。
 
-tag 必须符合 `controller-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-controller-1.42-r0-<架构>.tar.gz`。
+tag 必须符合 `controller-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-controller-1.43-r0-<架构>.tar.gz`。
 
-默认版本保持 `1.42-r0`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-controller -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.42-r0"` 显式指定版本。
+默认版本保持 `1.43-r0`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-controller -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.43-r0"` 显式指定版本。
 
 ## 源码归档与构建清单
 
@@ -364,14 +365,14 @@ tag 必须符合 `controller-大版本号.小版本号-r修订版本号`。程�
 
 每次构建在输出目录生成以下配套文件。
 
-- `hmengine-dns-controller-1.42-r0-<架构>.tar.gz` 为 Docker 镜像，可交给 `docker load`。
-- `hmengine-dns-controller-1.42-r0-source-<SHA256>.tar.gz` 为组件源码，解压后可在该目录运行 `bash build.sh`。
-- `hmengine-dns-controller-1.42-r0-<架构>-build.json` 记录镜像 ID、源码信息、构建时间和两份归档的 SHA-256。重新构建相同 tag 会更新镜像归档和清单，可按 `source_digest` 区分源码。
+- `hmengine-dns-controller-1.43-r0-<架构>.tar.gz` 为 Docker 镜像，可交给 `docker load`。
+- `hmengine-dns-controller-1.43-r0-source-<SHA256>.tar.gz` 为组件源码，解压后可在该目录运行 `bash build.sh`。
+- `hmengine-dns-controller-1.43-r0-<架构>-build.json` 记录镜像 ID、源码信息、构建时间和两份归档的 SHA-256。重新构建相同 tag 会更新镜像归档和清单，可按 `source_digest` 区分源码。
 
 `SOURCE_URL` 默认留空，也可在构建时指定用户可访问的 HTTP(S) 源码地址，命令行参数优先。该地址可通过 `-source` 和公开的 `/api/about` 查询，请使用固定版本的地址，不含账号、密码、查询参数或片段。
 
 ```shell
-bash build.sh --source-url https://example.org/releases/controller-1.42-r0/source/
+bash build.sh --source-url https://example.org/releases/controller-1.43-r0/source/
 ```
 
 在官方仓库中构建时，脚本核对工作区、远端跟踪引用和快照内容。能确认提交且未指定地址时使用该提交的 GitHub 目录。独立目录或存在本地修改时仍可构建，无法确认的提交号留空。脚本不会上传文件。分发前请核对实际源码获取渠道及第三方材料，`source_digest` 仅校验本次生成的源码包。
@@ -405,7 +406,7 @@ bash build.sh
 # 离线查询
 
 ```shell
-docker run --rm hazx/hmengine-dns:controller-1.42-r0 -about
+docker run --rm hazx/hmengine-dns:controller-1.43-r0 -about
 ```
 
 用 `-version` 仅查看版本，`-build-info` 输出构建信息 JSON，`-license` 输出许可正文，`-notices` 输出第三方声明和许可材料，`-source` 查看源码获取方式。以上命令均支持双连字符，无需配置文件，不启动服务。

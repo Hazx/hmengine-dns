@@ -140,13 +140,23 @@ const nodeCache=(()=>{
     if(modern)bar.append(sort);
     bar.append(button("刷新缓存列表",load));
     if(control())bar.append(button("清理缓存",()=>clear([name],read(),view)));
-    const note=el("p",undefined,"help");host.append(cards,bar,advanced,note,feedback,area,pager.element);dialog.append(host);
+    const note=el("p",undefined,"help"),chips=el("div");
+    function removeFilter(key){
+      for(const field of grid.querySelectorAll("input,select")){
+        if(key&&field.name!==key)continue;
+        if(field.type==="checkbox")field.checked=false;else field.value="";
+      }
+      if(!key){view.search.value="";view.search.dispatchEvent(new Event("input"));}
+      $("input[name=name]",grid)?.dispatchEvent(new Event("input",{bubbles:true}));
+    }
+    host.append(cards,bar,advanced,chips,note,feedback,area,pager.element);dialog.append(host);
     dialog.addEventListener("close",()=>{revision++;request?.abort();clearTimeout(delay);if(current===view)current=null},{once:true});
     async function load(){
       if(!host.isConnected)return;
       const seq=++revision;
       request?.abort();request=new AbortController();clearTimeout(delay);
-      const f={...read(),search:view.search.value.trim()};
+      const criteria=read(),f={...criteria,search:view.search.value.trim()};
+      chips.replaceChildren(ui.chips(null,Object.entries(criteria).map(([k,v])=>({label:describe({[k]:v}),remove:()=>removeFilter(k)})),()=>removeFilter()));
       const [key,order]=sort.value.split("-");
       area.setAttribute("aria-busy","true");
       try{
@@ -176,12 +186,13 @@ const nodeCache=(()=>{
           time.title="写入 "+recordTime(x.created)+"\n到期 "+recordTime(x.expires);
           answer.append(el("span",x.answer));if(x.truncated)answer.append(el("small","摘要 · 详情查看完整应答"));
           const actions=el("div",undefined,"nm-actions");
-          actions.append(button("详情",()=>details(name,x)));
-          if(control())actions.append(button("清理",()=>nodeCommands.preview("clear",[name],{filter:{id:x.id,name:x.name,type:x.type,backend:x.backend}},dialog),"danger"));
+          actions.append(button("缓存详情",()=>details(name,x)));
+          if(control())actions.append(button("清理此条",()=>nodeCommands.preview("clear",[name],{filter:{id:x.id,name:x.name,type:x.type,backend:x.backend}},dialog),"danger"));
           return [nameBox,answer,source,ttl,hit,time,actions];
         });
         const columns=["域名 / 来源","解析结果","客户端 / 视图","剩余 TTL","命中","最近命中 / 占用","操作"];
         const wrap=overviewTable(columns,rows);
+        if(!rows.length)ui.empty(wrap,result.entries?"没有符合条件的缓存":"该网关暂无缓存",view.search.value||Object.keys(criteria).length?button("清空筛选",()=>removeFilter()):null);
         area.replaceChildren(wrap);pager.update(pages);
       }catch(e){if(host.isConnected&&seq===revision&&e.name!=="AbortError"){area.replaceChildren();note.textContent="检索未完成，请调整条件或重新刷新。";notice(e.message)}}
       finally{if(seq===revision)area.removeAttribute("aria-busy")}

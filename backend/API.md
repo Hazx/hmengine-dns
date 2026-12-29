@@ -169,7 +169,7 @@ UDP、TCP 上游使用 IP 和端口。DoT 支持域名或 IP，须指定端口�
 
 - `query` 指定 `mode=detail` 和 `target` 查看关联。使用 `mode=history` 按 ID 分页查看历史，`target=@deleted` 查询已删除规则，`target=source-default` 查询来源默认动作变更。`mode=export` 按 `kind`、`ids` 导出规则。
 - `match` 接收 `ips`、`names`、`types` 数组，`compare` 可附加 `views`，空字符串代表默认视图。最多 100 个组合。可传入 `draft` 对比拟修改规则。仅推演到上游组选择，不发送查询。`check` 返回当前配置或草稿的检查项。
-- `preview` 请求包含 `id`、`actor`、`expected`、`kind` 和 `action`。`save`、`import` 使用 `rules`，编辑时保留规则 ID。导入按来源前缀，或域名、匹配方式、视图和类型集合合并。重叠的非空类型集合不能重复定义同一范围。`source_default` 使用 `default` 修改来源默认动作。`enable`、`disable`、`delete`、`modify`、`expire` 使用 `ids`，`expire` 的 `expires` 为 Unix 秒，0 表示永久。`restore` 按 `event`、`target`、`before` 选择历史版本。
+- `preview` 请求包含 `id`、`actor`、`expected`、`kind` 和 `action`。`save`、`import` 使用 `rules`，编辑时保留规则 ID。导入按来源前缀，或域名、匹配方式、视图和类型集合合并。重叠的非空类型集合不能重复定义同一范围。`source_default` 使用 `default` 修改来源默认动作。`enable`、`disable`、`delete`、`modify`、`expire` 使用 `ids`，`expire` 支持 `expires`（Unix 秒，0 为永久）或 `extend_seconds` 与 `anchor`，见[批量变更范围与有效期](#批量变更范围与有效期)。`restore` 按 `event`、`target`、`before` 选择历史版本。
 - 核对 `changes`、`ranges`、`impact`、`warnings` 和 `high_risk` 后，给同一请求添加预览返回的 `token` 调用 `apply`。结果不确定时用 `query` 的 `mode=result`、操作 ID 和预览 `fingerprint` 核对回执。版本冲突应读取最新配置并重新预览。
 
 规则类别 | 参数
@@ -336,7 +336,7 @@ UDP、TCP 上游使用 IP 和端口。DoT 支持域名或 IP，须指定端口�
 除默认列表、`expiry`、`result` 和显式读取最新版的编辑请求外，查询须携带当前 `expected`。管理写入先预览，再携带 `token` 提交。重复提交同一操作只返回已提交版本，使用相同 ID 更换操作者或内容会被拒绝。
 
 - `create`、`edit` 传入 `record`。`restore` 使用 `record.id`、`event`、`before` 指定审计事件及变更侧。预览若返回 `expired_conflicts`，可续期原记录，或明确传入全部冲突 ID 到 `disable_expired` 后重新预览，停用与保存同时提交。
-- `enable`、`disable`、`delete`、`ttl`、`owner`、`project`、`expiry` 使用 `ids`，按需携带 `ttl`、`text`、`expires`（0 为永久）或 `days` 和 `anchor`。延期支持 7、30、90、180、365 天，从原到期时间和基准时间中的较晚者计算。
+- `enable`、`disable`、`delete`、`ttl`、`owner`、`project`、`expiry` 使用 `ids`，按需携带 `ttl`、`text`。调整到期时间支持绝对时间或延期，详见[批量变更范围与有效期](#批量变更范围与有效期)。
 - `delete` 移入回收站。`recover` 传入单个 ID 组成的 `ids`，可指定 `restore_view`、`expires`，或用 `detached: true` 解除常用记录关联并保留原值。原常用记录停用、删除或合并时，依据 `recycle` 返回的 `common` 选项显式指定 `common_action`。`enable` 启用原项，`restore` 恢复并启用原项，`target` 改为关联可用的合并保留项。`retention` 使用 `retention_days` 设置 1 至 3650 天，默认 30 天。缩短保留期会清理超期快照。
 - `replace` 指定 `type`、`from`、`to`，默认仅处理 `ids`，显式 `all=true` 可匹配全部记录。已关联常用记录的条目在预览中标记为跳过。
 - `import` 使用 `import` 传入域名记录文件。`import_diff` 区分新增、覆盖、停用冲突、TTL 联动及无变化。存在冲突或超出容量时整批不写入。
@@ -501,3 +501,9 @@ UDP、TCP 上游使用 IP 和端口。DoT 支持域名或 IP，须指定端口�
 `inspect`、`deep` 和 `reclaim` 针对 `business`、`audit` 或启用的 `raft`。`reindex` 支持业务和审计两库。`retry` 指定审计库的隔离事件。`archive` 用于业务库的主备冲突归档。`backup` 支持 `business`、`audit` 或 `all`。文件保存在目标后端，恢复只能通过[本机命令](STORAGE.md)执行。
 
 长任务返回 HTTP 202 和 `running`。结果为 `unknown` 时保留原操作 ID 并核对节点状态。成功和失败分别为 `success`、`failed`。过期预览、节点变化或操作标识冲突返回 409。业务提交成功但解析发布失败时，写入响应会明确标记 `committed=true` 和 `result=partial`，应先核对回执，避免重复提交。
+
+## 批量变更范围与有效期
+
+- 域名记录与常用记录的 `replace` 只接受一种范围。选择项使用不重复的 `ids`。当前筛选先以相同业务版本、搜索和筛选条件执行 `query` 的 `ids` 模式，再将全部匹配的 ID 作为变更范围。用户主动指定全库时才单独传 `all: true`。预览与提交绑定相同的 ID、范围、版本和请求内容。
+- 域名记录的 `expiry` 及访问策略的 `expire` 传 `extend_seconds` 和 `anchor` 表示延期，分别为延长秒数（1 秒至 3650 天）和本次预览固定的 Unix 秒值。域名记录仍接受 `days` 和 `anchor`，允许 7、30、90、180、365 天。屏蔽规则的 `expire` 使用 `days` 和 `expires_at` 表示延长天数和基准时间。基准时间应使用后端当前时间，提交时沿用预览值，允许最多早 1 小时或晚 30 秒。
+- 延期时永久项保持不变，其他项按原到期日与基准时间的较晚者累加。重新设置时，域名记录及访问策略传 `expires`，屏蔽规则传 `expires_at`，填写未来 Unix 秒值或 0（永久），不得同时指定延期。批量预览中的 `expiry_impact` 含 `extended`（延长）、`shortened`（缩短）、`to_temporary`（永久转临时）、`to_permanent`（转为永久）和 `unchanged`（不变）。未产生变更时不提交。

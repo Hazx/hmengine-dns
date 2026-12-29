@@ -15,7 +15,9 @@ window.DNSForms = {
   },
 };
 
-function recordHoldButton(label, execute, signal, hint = "需要长按3秒执行批量命令") {
+function recordHoldButton(label, execute, signal, hint = "") {
+  const action = label.replace(/^长按\s*3\s*秒(?:以)?\s*/, "");
+  if(!hint||["请长按 3 秒确认","需要长按3秒执行变更","请长按 3 秒确认存储操作"].includes(hint))hint="请长按 3 秒"+action;
   const control = el("button", label, "record-hold");
   control.type = "button";
   const ring = el("span", undefined, "record-hold-progress");
@@ -41,7 +43,7 @@ function recordHoldButton(label, execute, signal, hint = "需要长按3秒执行
     }
     stop();
     completed = true;
-    execute();
+    if(control.isConnected&&!control.disabled&&!signal.aborted)execute();
   }
   function start(pointerID) {
     if (hold || control.disabled) return;

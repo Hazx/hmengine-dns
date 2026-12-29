@@ -74,6 +74,8 @@
     <meta data-asset="policy-stats.js" data-src="/policy-stats.js?v={{.BuildID}}" />
     <meta data-asset="view-details.js" data-src="/view-details.js?v={{.BuildID}}" />
     <link rel="stylesheet" href="/console.css?v={{.BuildID}}" />
+    <link rel="stylesheet" href="/interface.css?v={{.BuildID}}" />
+    <script defer src="/ui.js?v={{.BuildID}}"></script>
     <script defer src="/desk.js?v={{.BuildID}}"></script>
     <script defer src="/collaboration.js?v={{.BuildID}}"></script>
     <script defer src="/console.js?v={{.BuildID}}"></script>
@@ -107,7 +109,16 @@
       </div>
     </section>
     <div id="app" hidden>
-      <aside>
+      <button class="skip-link" type="button">跳到页面内容</button>
+      <div class="mobile-bar">
+        <button type="button" class="plain" id="mobile-menu" aria-controls="sidebar" aria-expanded="false" aria-label="展开栏目"></button>
+        <strong>HMengine-DNS</strong>
+        <button type="button" class="plain" id="mobile-search" aria-label="搜索"></button>
+        <button type="button" class="plain" id="mobile-account" aria-label="账号菜单"></button>
+      </div>
+      <div id="nav-shade"></div>
+      <aside id="sidebar" aria-label="主菜单">
+        <button type="button" id="nav-close" class="plain" aria-label="关闭栏目"></button>
         <div class="brand">
           <strong>HMengine-DNS</strong>
           <small id="sidebar-subtitle">网络基础设施</small>
@@ -117,7 +128,8 @@
         <div class="sidebar-bottom">
           <div class="sidebar-account">
             <span class="dot"></span>
-            <button id="identity" type="button" class="plain" title="账号与会话"></button>
+            <button id="identity" type="button" class="plain" title="账号与界面偏好"></button>
+            <div id="account-menu" hidden aria-label="账号与界面偏好"></div>
             <button id="logout" class="plain">退出</button>
           </div>
           <span id="platform-version"></span>
@@ -126,12 +138,11 @@
       </aside>
       <main>
         <header>
-          <h1 id="page-title">运行总览</h1>
+          <h1 id="page-title" tabindex="-1">运行总览</h1>
           <div class="header-actions">
             <div class="desk-tools">
               <button id="attention" class="plain" hidden></button>
-              <button id="jobs" class="plain" title="查看任务与回执">任务</button>
-              <button id="console-tools" class="plain" title="配置检查、控制器状态、诊断报告">工具</button>
+              <button id="jobs" class="plain" title="查看操作进度" hidden></button>
             </div>
             <label id="management-picker" hidden>
               <span>管理对象</span>
@@ -151,7 +162,7 @@
         <section id="content"></section>
       </main>
     </div>
-    <dialog id="editor">
+    <dialog id="editor" aria-labelledby="edit-title">
       <form id="edit-form">
         <div class="dialog-heading">
           <h2 id="edit-title"></h2>
@@ -228,10 +239,10 @@
         <button type="button" id="update-reload" class="primary">重新加载</button>
       </div>
     </dialog>
-    <div tabindex="0" id="sync-status" role="status" aria-live="polite" hidden>
+    <button type="button" id="sync-status" aria-live="polite" aria-atomic="true" hidden>
       <span class="sync-spinner" aria-hidden="true"></span>
       <span id="sync-status-text">正在同步</span>
-    </div>
+    </button>
     <div id="message" hidden>
       <span id="message-text" role="status" aria-live="polite" aria-atomic="true"></span>
       <button id="message-close" type="button" aria-label="关闭提示" title="关闭提示">×</button>

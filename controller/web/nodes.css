@@ -526,3 +526,47 @@
  .rpc-facts .rpc-table td>button {justify-self:start;padding:1px}
  .rpc-facts .common-facts dl>div {grid-template-columns:minmax(88px,35%) minmax(0,1fr)}
 }
+
+/* 预留最长节点操作的空间，当前角色没有的按钮从左侧让位。 */
+@container (min-width:781px) {
+ #backend-status-table th.node-actions {width:286px}
+ #backend-status-table .node-buttons {flex-wrap:nowrap}
+ #backend-status-table .node-buttons button {padding-inline:6px}
+ #backend-status-table :is(th.node-version,th.node-mode,th.node-role) {width:7%}
+ #backend-status-table th.node-revision {width:13%}
+ #backend-status-table :is(th.node-state,th.node-sync) {width:9%}
+ #backend-status-table th.node-last {width:9%}
+}
+@container (min-width:781px) and (max-width:990px) {
+ #backend-status-table :is(th.node-state,th.node-sync) {width:11%}
+ #backend-status-table :is(th.node-version,th.node-role) {width:8%}
+ #backend-status-table .record-sort-button {white-space:normal}
+}
+.node-panel .zone-bulk:has(.ui-batch) {display:block;padding:0;background:transparent}
+.node-panel .zone-bulk[hidden] {display:none}
+.node-panel .ui-batch {margin:10px 0}
+.rpc-facts h3 + .help {margin:0 0 8px}
+.overview-notice>.node-link {margin-left:auto;white-space:nowrap;padding:3px 8px;color:inherit;text-decoration:underline;text-underline-offset:3px}
+@media (max-width:740px){
+ .overview-notice {flex-wrap:wrap}
+ .overview-notice>.node-link {margin-left:0;padding-inline:0}
+ .rpc-controls select {min-width:0;flex:1 1 38%}
+ .rpc-controls .help {flex-basis:100%}
+}
+
+@container (min-width:781px) {
+ #gateway-status-table th.node-actions {width:208px}
+ #gateway-status-table :is(th.node-version,th.node-state) {width:8%}
+ #gateway-status-table :is(th.node-links,th.node-rules,th.node-entries,th.node-evictions) {width:9%}
+ #gateway-status-table th.node-memory {width:15%}
+ #gateway-status-table .record-sort-button {white-space:normal}
+}
+@container (max-width:520px) {
+ .node-panel .toolbar {display:grid;grid-template-columns:minmax(0,1fr);justify-items:stretch}
+ .node-panel .toolbar .actions {display:flex;align-items:center;flex-wrap:wrap}
+ .node-panel .toolbar .actions .search-box {width:auto;flex:1 1 135px;min-width:0}
+}
+@media(max-width:520px) {
+ .nm-summary .nm-totals {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%;gap:6px}
+ .nm-summary .nm-totals button.nm-counter {width:100%}
+}

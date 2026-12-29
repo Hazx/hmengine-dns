@@ -40,7 +40,7 @@ const viewTools=(()=>{
     return panel;
   }
   function match(draft,review=false){
-    const d=recordModal("视图匹配预览",review),body=el("div",undefined,"view-details");
+    const d=recordModal(draft?"推演视图草稿":"推演视图匹配",review),body=el("div",undefined,"view-details");
     d.append(body);matchBody(body,draft);
   }
   function matchBody(body,draft,v){
@@ -51,10 +51,10 @@ const viewTools=(()=>{
     const domain=field("域名 / 可选，限单个客户端","name"),name=$("input",domain);
     name.placeholder="git.example.com";
     const type=recordSelect("记录类型","type",typeOptions(),"A");
-    const bar=el("div",undefined,"dialog-actions full"),check=el("button","检查匹配","primary");
+    const bar=el("div",undefined,"dialog-actions full"),check=el("button","推演匹配","primary");
     const out=el("div",undefined,"vp-results");
     let ticket=0,results=[];
-    const download=button("导出结果",()=>DNSForms.download("hmengine-dns-ip-matches.json",{items:results}));
+    const download=button("导出推演结果",()=>DNSForms.download("hmengine-dns-ip-matches.json",{items:results}));
     download.hidden=true;
     bar.append(download,check);form.append(ips,domain,type,bar);
     body.append(el("p","按"+(draft?"编辑草稿":"当前配置")+"检查来源限制和匹配顺序。不会发出 DNS 查询。","help"),form,out);
@@ -69,7 +69,7 @@ const viewTools=(()=>{
       try{
         const info=await call("match",{...base(),draft,ips:values,name:name.value.trim(),type:$("select",type).value});
         if(current!==ticket||!body.isConnected)return;
-        results=info.items;download.hidden=!editable();out.replaceChildren();
+        results=info.items;download.textContent="导出推演结果 · "+results.length+" 条";download.hidden=!editable();out.replaceChildren();
         if(results.length===1){
           const x=results[0];
           out.append(el("p",x.allowed?x.ip+" · 允许查询 · 最终命中「"+nameOf(x.view)+"」":x.ip+" · 来源被拒绝（REFUSED）",x.allowed?"vp-note":"zone-warning"));
@@ -84,7 +84,7 @@ const viewTools=(()=>{
   }
 
   function compare(preset=""){
-    const d=recordModal("视图对比"),form=el("form",undefined,"form-grid vp-match");
+    const d=ui.drawer(recordModal("视图对比")),form=el("form",undefined,"form-grid vp-match");
     const name=field("域名","name",preset);$("input",name).required=true;
     const type=recordSelect("记录类型","type",[["addresses","A 和 AAAA"],...typeOptions()],"addresses");
     const pick=el("details",undefined,"full zone-advanced");
@@ -125,7 +125,7 @@ const viewTools=(()=>{
       pageRows(results,["视图",...data.types.map(k=>k+" 记录"),"记录来源","操作"],rows,v=>[
         label(views.find(x=>(x.name||"")===v.name)),...v.info.map(t=>t.answers?.join("、")||t.result),
         [...new Set(v.info.map(t=>t.blocked?"已屏蔽":t.group?"转发至 "+t.group:t.policy||[t.origin,t.force?"强制解析":"",t.zone?"权威 "+t.zone:""].filter(Boolean).join(" · ")||"本地响应"))].join(" / "),
-        button("详情",()=>inspect(v))],"compare");
+        button("查看匹配过程",()=>inspect(v))],"compare");
     }
     function invalidate(){ticket++;submit.disabled=false;data=null;out.replaceChildren();trace.replaceChildren();}
     form.oninput=e=>{if(e.target!==toggle)invalidate();};toggle.onchange=draw;
@@ -144,7 +144,7 @@ const viewTools=(()=>{
   async function check(){
     const source=state,report=await call("check",base());
     if(source!==state||page!=="views"||$("dialog[open]"))return;
-    const d=recordModal("视图检查"),body=el("div",undefined,"view-details");
+    const d=ui.drawer(recordModal("视图检查")),body=el("div",undefined,"view-details");
     const items=report.issues||[],bar=el("div",undefined,"zone-buttons");
     const levels={error:"错误",high:"高风险",warn:"提醒",info:"信息"};
     let term="",level="",current=[];
@@ -169,7 +169,7 @@ const viewTools=(()=>{
   }
 
   function history(v) {
-    const d=recordModal(v?"视图变更历史":"已删除视图"),body=el("div",undefined,"view-details");
+    const d=ui.drawer(recordModal(v?"视图变更历史":"已删除视图")),body=el("div",undefined,"view-details");
     d.append(body);historyBody(body,v);
   }
   function historyBody(body,v){
@@ -262,11 +262,11 @@ const viewTools=(()=>{
   }
   function details(v,initial=0){
     const system=v.id==="@default";
-    const d=recordModal("视图详情"),tabs=el("div",undefined,"record-tabs zone-tabs"),panel=el("div",undefined,"view-details");
+    const d=ui.drawer(recordModal("视图详情")),tabs=el("div",undefined,"ui-segments zone-tabs"),panel=el("div",undefined,"view-details");
     workspace.addLinks(d,"views",system?"":v.id);
     d.append(el("p",label(v)+(system?" · 系统内置":" · 优先级 "+v.priority),"zone-subtitle"),tabs,panel);
     function show(i){
-      [...tabs.children].forEach((b,n)=>b.classList.toggle("primary",n===i));
+      [...tabs.children].forEach((b,n)=>b.setAttribute("aria-pressed",String(n===i)));
       const body=el("div");panel.replaceChildren(body);
       const error=e=>{if(body.isConnected)notice(e.message);};
       if(i===0){
@@ -285,7 +285,7 @@ const viewTools=(()=>{
       else if(i===4)matchBody(body,null,v);
       else historyBody(body,v);
     }
-    const labels=["基本信息","来源网段","域名记录","关联配置","匹配诊断"];
+    const labels=["基本信息","来源网段","域名记录","关联配置","匹配推演"];
     if(!system)labels.push("变更历史");
     labels.forEach((name,i)=>tabs.append(button(name,()=>show(i))));show(initial);
   }

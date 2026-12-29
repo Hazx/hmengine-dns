@@ -20,6 +20,7 @@ async function requestRecordPage(signal) {
 }
 function recordModal(title, review = false) {
   const dialog = $(review ? "#record-review" : "#record-tools");
+  dialog.classList.remove("ui-drawer");
   const heading = el("div", undefined, "dialog-heading");
   const label = el("h2", title);
   label.id = dialog.id + "-title";
@@ -95,11 +96,143 @@ function domainCell(column, r, links) {
   text.title=result;
   return text;
 }
+// 三类记录共用条件、批量范围和空态。所有计数都基于当前业务版本。
+function recordFilters(host,filter,search,list,reload,clear){
+  const labels={types:"类型",view:"视图",status:"状态",owner:"负责人",project:"项目",createdBy:"操作员",actor:"操作员",
+    force:"强制解析",linked:"常用关联",duplicate:"重复值",expiry:"有效期",zone:"区域",id:"定位记录",
+    category:"分类",source:"来源",source_id:"来源编号",batch:"导入批次",impact:"内网影响",coverage:"覆盖关系",
+    hits:"最近 24 小时命中",match:"匹配方式",action:"动作",references:"关联数",hitRange:"命中次数",
+    created:"创建时间",updated:"修改时间",expires:"到期时间",last:"最近命中"};
+  const lib=list.key==="common_records";
+  const filters=list.filters||{},entries=[];
+  function chip(key,text,keys=[key]){
+    entries.push({label:(labels[key]||key)+" · "+text,remove:()=>{
+      for(const name of keys)delete filters[name];
+      reload();
+    }});
+  }
+  if(list.search.trim())entries.push({label:"搜索 · "+list.search.trim(),remove:()=>{
+    $("input",search).value=list.search="";reload();
+  }});
+  const ranges={references:["minRefs","maxRefs"],hitRange:["min_hits","max_hits"]};
+  for(const key of ["created","updated","expires","last"]){
+    ranges[key]=list.key==="blocks"?[key+"_from",key+"_to"]:[key+"From",key+"To"];
+  }
+  const handled=new Set();
+  for(const [key,[a,b]] of Object.entries(ranges)){
+    if(filters[a]==null&&filters[b]==null)continue;
+    const format=v=>key==="references"||key==="hitRange"?v:recordTime(Number(v));
+    const text=filters[a]!=null&&filters[b]!=null?format(filters[a])+" 至 "+format(filters[b])
+      :filters[a]!=null?"≥ "+format(filters[a]):"≤ "+format(filters[b]);
+    const keys=key==="expires"?[a,b,"expiry"]:[a,b];
+    keys.forEach(k=>handled.add(k));chip(key,text,keys);
+  }
+  for(const [key,v] of Object.entries(filters)){
+    if(v==null||handled.has(key))continue;
+    const text=key==="types"?v.join("、")
+      :key==="view"?v==="@default"?"所有视图":v||"默认视图"
+      :key==="status"?({enabled:lib?"允许新增关联":"启用",disabled:lib?"停止新增关联":"停用",soon:"即将到期",expiring:"即将到期",expired:"已到期"})[v]
+      :key==="force"?v?"开启":"关闭":key==="linked"?v?"已关联":"未关联":key==="duplicate"?v?"有重复":"无重复"
+      :key==="expiry"?v==="permanent"?"永久":"指定范围":key==="zone"?state.zone_name||"已指定"
+      :key==="match"?blockModes[v]:key==="coverage"?blockRelations[v]:key==="action"?blockActions[v]
+      :key==="hits"||key==="impact"?v==="yes"?"有":"无":key==="category"&&v==="@empty"?"未分类":v||"未填写";
+    chip(key,text??v);
+  }
+  host.replaceChildren(ui.chips(filter,entries,clear));
+}
+function recordDownloadLabel(scope,count){
+  return "导出"+({all:"全部",selected:"已选",filtered:"筛选结果"})[scope]+" · "+count+" 条";
+}
+function recordTableLayout(grid,list,fields,total,subject,add,reset,sort){
+  const mobile=el("div",undefined,"record-mobile-sort");
+  const by=recordSelect("排序方式","sort",list.columns.map(c=>[c.key,c.label]),list.sort.key);
+  const order=button(list.sort.direction==="asc"?"升序 ↑":"降序 ↓",()=>sort(list.sort.key));
+  $("select",by).onchange=e=>sort(e.target.value);
+  mobile.append(by,order);
+  if(total)grid.prepend(mobile);
+  const readable=businessEditable();
+  const tableHead=grid.querySelectorAll("thead th");
+  for(const tr of grid.querySelectorAll("tbody tr")){
+    fields.forEach((field,i)=>tr.cells[i+1].dataset.label=field.label);
+    if(!readable)tr.cells[0].hidden=true;
+  }
+  if(!readable&&tableHead.length)tableHead[0].hidden=true;
+  if(!total){
+    const filtered=list.search.trim()||Object.keys(list.filters||{}).length;
+    const help={records:"添加记录，让内网域名解析到指定地址。",common_records:"保存可复用的记录值，供域名记录关联。",blocks:"添加屏蔽规则或为指定域名设置例外。"};
+    ui.empty(grid,filtered?"没有符合条件的"+subject:"尚未配置"+subject+"。"+(readable?help[list.key]:""),
+      filtered?button("清除筛选",reset):readable?button("添加"+subject,add):undefined);
+  }
+}
+function replacementScope(list,matching){
+  const picked=list.selected.size,active=list.search.trim()||Object.keys(list.filters||{}).length;
+  const options=[];
+  if(picked)options.push(["selected","已选 "+picked+" 条"]);
+  if(active&&matching)options.push(["filtered","本次筛选结果 "+matching+" 条（含其他页）"]);
+  if(!options.length)options.push(["","请先选择范围"]);
+  options.push(["all","全部记录（忽略搜索和筛选）"]);
+  const field=recordSelect("查找范围","scope",options);
+  $("select",field).required=true;
+  return field;
+}
+async function replacementIDs(scope,list,revision,ids,query){
+  if(scope==="selected"&&ids.length)return {ids};
+  if(scope==="all")return {all:true};
+  if(scope!=="filtered"||!(list.search.trim()||Object.keys(list.filters).length)||!state.matched)
+    throw Error("请选择查找范围");
+  const count=state.matched;
+  const result=await query("ids",{expected:revision,search:list.search,filter:list.filters});
+  if(!result.ids?.length||result.ids.length!==count||state?.revision!==revision)
+    throw Error("筛选范围已变化，请刷新列表后重试");
+  return {ids:result.ids};
+}
+
+// 延期与重新定时分开。生成预览时锁定基准时间，确认时沿用。
+function batchExpiryFields(grid,nowFn,unit){
+  const mode=recordSelect("调整方式","expiry",[["extend","延长有效期"],["reset","从现在起重新计时"],["at","指定到期时间"],["forever","改为永久有效"]]);
+  const block=unit==="block";
+  const duration=block?field("天数","duration","7","number"):recordSelect("时长","duration",[[1,"1 小时"],[6,"6 小时"],[12,"12 小时"],[24,"1 天"],[168,"7 天"],[720,"30 天"],[2160,"90 天"],[4320,"180 天"],[8760,"365 天"]],"168");
+  const until=field("到期时间（北京时间）","time","","datetime-local");
+  const type=$("select",mode),amount=$("input,select",duration),end=$("input",until);
+  if(block)Object.assign(amount,{min:"1",max:"3650",required:true});
+  const hint=el("p","","help full");
+  function changed(){
+    amount.disabled=duration.hidden=!["extend","reset"].includes(type.value);
+    end.disabled=until.hidden=type.value!=="at";end.required=!end.disabled;
+    hint.textContent={
+      extend:"从原到期时间延长。已到期项从当前时间起算，永久项保持不变。",
+      reset:"从预览时间重新计时。可能缩短原有效期，永久项将变为临时项。",
+      at:"将所有选中项设为指定日期，永久项将变为临时项。",
+      forever:"清除所有选中项的到期时间。"
+    }[type.value];
+    hint.classList.toggle("domain-warnings",["at","reset"].includes(type.value));
+  }
+  type.onchange=changed;changed();grid.append(mode,duration,until,hint);
+  return ()=>{
+    const now=Math.floor(nowFn()),seconds=Number(amount.value)*(block?86400:3600);
+    if(!amount.disabled&&!amount.reportValidity())throw Error("请输入有效时长");
+    if(type.value==="extend")return block?{days:Number(amount.value),expires_at:now}:{extend_seconds:seconds,anchor:now};
+    const expires=type.value==="forever"?0:type.value==="at"?expirySeconds(end.value):now+seconds;
+    if(type.value!=="forever"&&!(expires>now)){
+      ui.invalid(end,"请选择未来的到期时间");throw Error("请选择未来的到期时间");
+    }
+    return block?{expires_at:expires}:{expires};
+  };
+}
+function expirySummary(host,impact){
+  if(!impact)return;
+  const summary=el("p",[
+    ["延长",impact.extended],["缩短",impact.shortened],["永久转临时",impact.to_temporary],
+    ["转为永久",impact.to_permanent],["不变",impact.unchanged]
+  ].map(([name,n])=>name+" "+n+" 条").join(" · "),"help");
+  if(impact.shortened||impact.to_temporary)summary.classList.add("domain-warnings");
+  host.append(summary);
+}
 function domainActions(r) {
-  if (!businessEditable()) return "";
+  if (!businessEditable()) return button("详情",()=>domainDetails(r.id));
   const actions = el("div", undefined, "record-row-actions");
   const single = action => planRecordChange({action,ids:[r.id]});
-  actions.append(button("编辑",()=>editDomain(r.id)),button("复制",()=>editDomain(r.id,true)),
+  actions.append(button("编辑",()=>editDomain(r.id)),button("复制为新记录",()=>editDomain(r.id,true)),
     button(r.disabled?"启用":"停用",()=>single(r.disabled?"enable":"disable")),
     button("删除",()=>single("delete"),"danger"));
   return actions;
@@ -128,14 +261,14 @@ function domainRecords() {
     list.filters = {};
     resetResults();
   },"plain");
-  const actions=[search,filter,reset];
+  const actions=[search,filter],chips=el("div");
   const add = button("添加记录",()=>editDomain(),"primary");
   if (businessEditable()) actions.push(add);
   actions.push(button("选择列",()=>chooseRecordColumns(paint,list)));
-  const selection = el("div",undefined,"domain-selection");
+  const selection=el("div");
   const batch = button("批量操作",()=>{if (ready) domainBatch();});
   const bin = button("回收站", showRecycleBin);
-  if (businessEditable()) actions.push(batch, bin);
+  const find=button("查找与替换",()=>{if(ready)batchFields("replace");});
   const download = button("导出记录", async()=>{
     if (!ready || download.disabled || !editable()) return;
     const ticket = serial, picked = selectionSerial;
@@ -158,7 +291,7 @@ function domainRecords() {
       if (isCurrent(ticket,picked)) download.disabled = !ready || !exportRange().count;
     }
   });
-  if (editable()) actions.push(download);
+
   const file = el("input");
   const upload = button("导入记录",()=>file.click());
   if (businessEditable()) {
@@ -168,13 +301,16 @@ function domainRecords() {
       if (!chosen || !ready) return;
       const ticket=serial;
       try {
+        if(chosen.size>8*1024*1024)throw Error("文件超过 8 MB，请拆分后导入。");
         const data=JSON.parse(await chosen.text());
         if (!isCurrent(ticket) || !ready) return;
         await planRecordChange({action:"import",import:data});
       } catch(e){notice(e instanceof SyntaxError ? "请选择正确的 JSON 文件" : e.message);}
     };
-    actions.push(upload,file);
+    actions.push(file);
   }
+  const more=ui.more(businessEditable()?[upload,download,find,bin]:editable()?[download]:[]);
+  actions.push(more);
   const panelEl = panel("域名记录",actions);
   panelEl.classList.add("records-panel","domain-panel");
   const heading=el("div",undefined,"domain-heading");
@@ -184,7 +320,7 @@ function domainRecords() {
   const rows=el("div",undefined,"record-table");
   const pager=recordPager(()=>load(),list);
   appendLibraryReturn(panelEl);
-  panelEl.append(selection,rows,pager.element);
+  panelEl.append(chips,selection,rows,pager.element);
   $("#content").append(panelEl);
 
   function isCurrent(ticket, picked = selectionSerial) {
@@ -200,12 +336,10 @@ function domainRecords() {
     load(delay);
   }
   function updateFilters() {
-    const count = Object.keys(list.filters).length;
-    filter.textContent=count?"筛选 "+count:"筛选";
-    reset.hidden=!(count||list.search);
+    recordFilters(chips,filter,search,list,()=>resetResults(),()=>reset.click());
   }
   function loading() {
-    ready=false;
+    ready=false;ui.closeMenu();more.inert=true;
     updateFilters();
     rows.inert=counts.inert=pager.element.inert=true;
     selection.hidden=true;
@@ -282,16 +416,16 @@ function domainRecords() {
     pager.selectAll.checked=!!checked&&checked===boxes.length;
     pager.selectAll.indeterminate=checked>0&&checked<boxes.length;
     const {scope,count}=exportRange();
-    download.textContent=scope==="all"?"导出记录":"导出 "+count+" 条";
+    download.textContent=recordDownloadLabel(scope,count);
     download.title={all:"导出全部记录",selected:"仅导出勾选的记录",filtered:"导出全部筛选结果（含其他页）"}[scope];
     download.disabled=!count;
     selection.replaceChildren();
-    selection.hidden=!selected.size;
+    selection.hidden=!selected.size||!businessEditable();
+    if(selection.hidden)return;
     state.outside=(state.outside||[]).filter(id=>selected.has(id));
-    if(!selected.size)return;
     const outside=state.outside.length, inside=selected.size-outside;
-    selection.append(el("span","已选择 "+selected.size+" 条记录 · 当前筛选内 "+inside+" 条 · 筛选外 "+outside+" 条",outside?"outside-count":""));
-    selection.append(button("查看已选记录",async()=>{
+    const commands=[batch,button(download.textContent,()=>download.click())];
+    const view=async()=>{
       const ticket=serial;
       const result=await recordQuery("selection",{ids:[...selected],search:list.search,filter:list.filters,
         sort:list.sort.key,direction:list.sort.direction});
@@ -299,13 +433,13 @@ function domainRecords() {
       state.outside=result.outside || [];
       selectState();
       chosenRecords(result.records,new Set(state.outside),selectState);
-    },"plain"));
-    if (outside) selection.append(button("移除筛选外记录",()=>{
+    };
+    const removeOutside=()=>{
       for (const id of state.outside) selected.delete(id);
       selectState();
-    },"plain"));
-    if(pager.selectAll.checked && inside<state.matched){
-      selection.append(button("选择全部符合条件的 "+state.matched+" 条记录",async()=>{
+    };
+    if(inside<state.matched){
+      commands.push(button("选择全部匹配 · "+state.matched+" 条",async()=>{
         const ticket=serial;
         const result=await recordQuery("ids",{search:list.search,filter:list.filters});
         if (!isCurrent(ticket,picked) || !ready) return;
@@ -314,7 +448,7 @@ function domainRecords() {
         selectState();
       },"plain"));
     }
-    selection.append(button("取消全部选择",()=>{list.selected.clear();selectState();},"plain"));
+    selection.append(ui.batch({count:selected.size,offPage:selected.size-checked,outside,actions:commands,view,removeOutside,clear:()=>{selected.clear();selectState();}}));
   }
   pager.selectAll.onchange=()=>{
     if (!ready) return;
@@ -330,7 +464,7 @@ function domainRecords() {
     if(list.filters.zone&&state.zone_name)counts.append(zonePage.link(state.zone_name,()=>zonePage.open({id:list.filters.zone,tab:1})));
     if(Object.keys(list.filters).length||list.search) counts.append(el("span","筛选结果 "+state.matched.toLocaleString()+" 条"));
     else for(const [key,label] of [["enabled","启用"],["disabled","停用"],["soon","即将到期"],["expired","已到期"]]){
-      counts.append(button(label+" "+state.stats[key],()=>{list.filters={status:key};resetResults();},"plain"));
+      counts.append(button(label+" "+state.stats[key],()=>{list.filters={...list.filters,status:key};resetResults();},"plain"));
     }
     const links=commonIndex(state);
     const columns=list.columns.filter(c=>list.visible.has(c.key));
@@ -346,11 +480,14 @@ function domainRecords() {
       const th=headers[i+1];th.classList.add("record-sort-header");
       th.setAttribute("aria-sort",key!==list.sort.key?"none":list.sort.direction==="asc"?"ascending":"descending");
     });
+    recordTableLayout(grid,list,columns,state.matched,"域名记录",()=>editDomain(),()=>reset.click(),changeSort);
+    more.inert=false;
     const left=$(".table-wrap",rows)?.scrollLeft||0;
     rows.replaceChildren(grid);grid.scrollLeft=left;
     rows.inert=counts.inert=pager.element.inert=false;
     batch.disabled=add.disabled=upload.disabled=bin.disabled=!businessEditable();
     pager.element.hidden=false;
+    $(".record-select-all",pager.element).hidden=!businessEditable();
     pager.update(Math.max(1,Math.ceil(state.matched/list.size)));
     selectState();
     scheduleExpiry();
@@ -360,7 +497,7 @@ function domainRecords() {
 }
 
 function filterDialog(data, apply) {
-  const dialog=recordModal("筛选域名记录");
+  const dialog=ui.drawer(recordModal("筛选域名记录"));
   const form=el("form",undefined,"form-grid");
   const current=recordList.filters;
   const types=el("div",undefined,"record-types full");
@@ -489,9 +626,9 @@ async function domainDetails(id){
   const data=await recordQuery("detail",{id});
   if(page!=="records"||state.revision!==data.revision)return;
   const r=data.record;
-  const dialog=recordModal("记录详情");
+  const dialog=ui.drawer(recordModal("记录详情"));
     workspace.addLinks(dialog,"records",id);
-  const tabs=el("div",undefined,"record-tabs");
+  const tabs=el("div",undefined,"record-tabs ui-segments");
   const body=el("div",undefined,"domain-details");
   let pageNumber=1,request=0;
   const showInfo=()=>{
@@ -567,6 +704,7 @@ const recordActions={rrset:"修改记录集设置",recover:"恢复已删除记�
 function domainBatch(){
   requireBusinessWrite();
   const count=recordList.selected.size;
+  if(!count)return notice("请先选择记录。");
   const outsideCount=(state.outside||[]).filter(id=>recordList.selected.has(id)).length;
   const dialog=$("#record-batch"),actions=$("#record-batch-actions");
   $("#record-batch-title").textContent="批量操作 "+count+" 条记录";
@@ -574,11 +712,11 @@ function domainBatch(){
   dialog.onclose=()=>{events.abort();actions.replaceChildren();};
   dialog.oncancel=null;
   let busy=false;
-  const items=["enable","disable","ttl","owner","project","expiry","replace","delete"].map(action=>{
+  const items=["enable","disable","ttl","owner","project","expiry","delete"].map(action=>{
     const label=recordActions[action];
     if(!["enable","disable","delete"].includes(action)){
       const item=button(label,()=>{dialog.close();batchFields(action);});
-      item.disabled=!count && action!=="replace";
+      item.disabled=!count;
       return item;
     }
     if (action==="delete" || outsideCount) {
@@ -586,13 +724,13 @@ function domainBatch(){
       item.disabled=!count;
       return item;
     }
-    const item=recordHoldButton(label,async()=>{
+    const item=recordHoldButton("长按 3 秒"+label+" "+count+" 条",async()=>{
       if(busy)return;
       busy=true;
       try{
         await planRecordChange({action,ids:[...recordList.selected]},{parent:dialog,direct:true,hold:true});
       }catch(e){notice(e.message);}finally{busy=false;}
-    },events.signal);
+    },events.signal,"需要长按3秒执行批量命令");
     item.disabled=!count;
     if(action==="delete")item.classList.add("danger");
     return item;
@@ -601,21 +739,25 @@ function domainBatch(){
   dialog.showModal();syncMessageSurface();
 }
 function batchFields(action){
-  const dialog=recordModal(recordActions[action]);
+  const dialog=recordModal(action==="replace"?"查找与替换 · 域名记录":recordActions[action]);
   const form=el("form",undefined,"form-grid");
-  const ids=[...recordList.selected];
-  form.append(el("p",ids.length?"已选择 "+ids.length+" 条记录":"按记录类型和原值匹配全部记录","help full"));
+  const ids=[...recordList.selected],revision=state.revision;
+  let readExpiry;
+  if(action!=="replace")form.append(el("p","已选择 "+ids.length+" 条记录","help full"));
   if(action==="replace"){
-    form.append(recordSelect("记录类型","type",recordTypes.map(v=>[v,v+" 记录"])),
-      recordSelect("替换范围","scope",[...(ids.length?[["selected","已选择的记录"]]:[]),["all","全部匹配记录（忽略筛选）"]]),
-      field("原记录值","from","","text",true),field("新记录值","to","","text",true));
+    const scope=replacementScope(recordList,state.matched);
+    const hint=el("p","","help full");
+    function note(){
+      const all=$("select",scope).value==="all";
+      hint.textContent=(all?"将跨全部域名记录查找，忽略当前搜索和筛选。":"")+"按类型和完整原值匹配，关联常用记录的域名会跳过。";
+      hint.classList.toggle("domain-warnings",all);
+    }
+    scope.onchange=note;note();
+    const from=field("原记录值","from"),to=field("新记录值","to");
+    $("input",from).required=$("input",to).required=true;
+    form.append(recordSelect("记录类型","type",recordTypes.map(v=>[v,v+" 记录"])),scope,from,to,hint);
   }else if(action==="expiry"){
-    form.append(recordSelect("有效期","expiry",[[7,"延长 7 天"],[30,"延长 30 天"],[90,"延长 90 天"],[180,"延长 180 天"],[365,"延长 1 年（365 天）"],["at","指定到期时间"],["forever","永久有效"]]),
-      field("到期时间（北京时间）","time","","datetime-local"));
-    const fields=form.elements;
-    fields.expiry.onchange=()=>fields.time.disabled=fields.expiry.value!=="at";
-    fields.expiry.onchange();
-    form.append(el("p","未到期记录从原到期时间延期。已到期或永久记录从当前时间起算。","help full"));
+    readExpiry=batchExpiryFields(form,recordServerNow,"domain");
   }else{
     const input=field(recordActions[action].slice(2).trim(),"value","",action==="ttl"?"number":"text",true);
     if(action==="ttl"){const ttl=$("input",input);ttl.min=0;ttl.max=4294967295;ttl.required=true;}
@@ -629,18 +771,21 @@ function batchFields(action){
   form.onsubmit=async e=>{
     e.preventDefault();
     const v=Object.fromEntries(new FormData(form));
-    const body={action,ids};
-    if(action==="replace"){
-      Object.assign(body,{type:v.type,from:v.from,to:v.to,all:v.scope==="all"});
-      if(body.all)delete body.ids;
-    }else if(action==="expiry"){
-      if(v.expiry==="at"&&!v.time)return notice("请选择到期时间");
-      if(Number(v.expiry)){body.days=Number(v.expiry);body.anchor=recordServerNow();}
-      else body.expires=expirySeconds(v.time);
-    }else if(action==="ttl")body.ttl=Number(v.value);
-    else body.text=v.value;
+    if(submit.disabled)return;
     submit.disabled=true;
-    try{await planRecordChange(body,{parent:dialog,hold:true});}
+    try{
+      const body={action};
+      if(action==="replace"){
+        const targets=await replacementIDs(v.scope,recordList,revision,ids,recordQuery);
+        Object.assign(body,targets,{type:v.type,from:v.from,to:v.to});
+      }else{
+        body.ids=ids;
+        if(action==="expiry")Object.assign(body,readExpiry());
+        else if(action==="ttl")body.ttl=Number(v.value);
+        else body.text=v.value;
+      }
+      if(dialog.open&&form.isConnected)await planRecordChange(body,{parent:dialog,hold:true,revision});
+    }
     catch(err){notice(err.message);}finally{submit.disabled=false;}
   };
   dialog.append(form);
@@ -682,6 +827,9 @@ async function planRecordChange(change,{revision=state.revision,parent,direct=fa
     "新增 "+preview.added+" 条 · 覆盖 "+preview.overwritten+" 条 · 停用冲突记录 "+preview.disabled+" 条":
     "将变更 "+preview.changed+" 条记录";
   if(change.action!=="retention")dialog.append(el("p",summary,"help"));
+  if(change.action==="replace")dialog.append(el("p",change.all?"查找范围 · 全部域名记录（忽略搜索和筛选）":"查找范围 · "+change.ids.length+" 条指定记录",change.all?"domain-warnings":"help"));
+  expirySummary(dialog,preview.expiry_impact);
+  if(change.action==="expiry"&&!preview.changed)dialog.append(el("p","没有需要调整的记录，延长有效期会保留永久项。","help"));
   if(hidden)dialog.append(el("p","本次选择包括 "+hidden+" 条筛选范围外的记录，请核对清单。","domain-warnings"));
   if(change.action==="delete")dialog.append(el("p","删除后可在回收站保留期内恢复。","help"));
   if(preview.ptr_follow){
@@ -744,7 +892,9 @@ async function planRecordChange(change,{revision=state.revision,parent,direct=fa
     }
     finally{for(const b of buttons)b.disabled=false;}
   };
-  const confirm=hold?recordHoldButton("长按 3 秒确认",apply,events.signal):button("确认"+(change.action==="delete"?"删除":change.action==="import"?"导入":"提交"),apply);
+  const verb=({create:"添加",edit:"保存",recover:"恢复",restore:"恢复",delete:"删除",replace:"替换",expiry:"调整有效期",retention:"修改保留期限",import:"导入",owner:"修改负责人",project:"修改项目",ttl:"修改 TTL",rrset:"更新记录集"})[change.action]||recordActions[change.action];
+  const quantity=change.action==="retention"?"":" "+preview.changed+" 条";
+  const confirm=hold?recordHoldButton("长按 3 秒"+verb+quantity,apply,events.signal,"需要长按3秒执行批量命令"):button("确认"+verb+quantity,apply);
   confirm.classList.add(change.action==="delete"?"danger":"primary");
   actions.append(button(preview.changed?"取消":"关闭",()=>dialog.close()));
   if(preview.changed)actions.append(confirm);

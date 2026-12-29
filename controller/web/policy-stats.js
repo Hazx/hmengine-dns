@@ -34,14 +34,14 @@ const policyStats=(()=>{
     const result=x=>x.failure||!x.online?"不可用":x.schema!==1?"需升级":x.version!==version||x.pending?"同步中":"正常";
     const ok=rows.filter(x=>result(x)==="正常").length;
     const view=()=>{
-      const d=recordModal("策略同步详情");
+      const d=ui.drawer(recordModal("策略同步详情"));
       d.append(el("p","当前策略版本 "+version.slice(0,12)+" · 网关按心跳获取快照。后端全部失联时保留最后一次有效配置。","help"));
       d.append(table(["节点","类型","策略版本","应用 / 检查时间","状态","说明"],rows.map(x=>[x.name||x.gateway,x.gateway?"网关":"后端",x.version?.slice(0,12)||"—",
         recordTime(x.updated||x.checked),result(x),x.failure||(!x.online&&x.version?"保留最近版本":"—")])));
       if(!data.ready)d.append(el("p","需确认当前组后端和纳管网关均支持新版策略后才能提交。","zone-warning"));
     };
     const good=ok===rows.length&&data.ready;
-    host.append(el("span",(good?"策略同步正常 ":"策略待核对 ")+ok+"/"+rows.length,"badge "+(good?"good":"warn")),link("查看详情",view));
+    host.append(el("span",(good?"策略同步正常 ":"策略待核对 ")+ok+"/"+rows.length,"badge "+(good?"good":"warn")),link("查看同步",view));
   }
   function plot(host,gateways,series,m,detail=false){
     const kind=detail?"policy-rule":"policy-total";
@@ -88,6 +88,7 @@ const policyStats=(()=>{
     plot(host,rows,Object.entries(actions).map(([k,name])=>[name,k]),m);
     const rank=panel("命中排行"),area=el("div"),all=policyPage.all().map(r=>({r,...hits(data,r)})).filter(v=>v.hits).sort((x,y)=>y.hits-x.hits);
     rank.classList.add("ap-rank");rank.append(area);host.append(rank);
+    if(!all.length){area.append(el("p","所选时间内未采集到当前版本规则的命中记录。","help"));return;}
     pageRows(area,["规则","类别","动作","命中次数","最后命中"],all,x=>[link(label(x.r),()=>policyTools.details(x.r,3)),x.r.cidr?"来源":"域名",policyPage.badgeFor(x.r),x.text,recordTime(x.last)],"policy-rank");
   }
   async function detail(host,r){

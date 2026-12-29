@@ -162,6 +162,8 @@ func (c *Controller) recordLocal(a localAudit) error {
 	table := "admin_audit"
 	if a.Category == "login" {
 		table = "login_audit"
+	} else {
+		defer c.console.taskVersion.Add(1)
 	}
 	data, e := json.Marshal(a)
 	if e == nil {

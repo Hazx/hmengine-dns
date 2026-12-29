@@ -56,7 +56,7 @@ async function copyNodeField(value) {
 const backendColumns=[["name","节点"],["version","版本"],["mode","运行模式"],["role","角色"],["state","状态"],["revision","数据版本"],["sync","同步状态"],["last","最后同步"],["actions","操作"]];
 const gatewayColumns=[["name","节点"],["version","版本"],["state","状态"],["links","后端连接"],["rules","规则同步"],["memory","缓存用量"],["entries","缓存条数"],["evictions","淘汰次数"],["actions","操作"]];
 let nodeLists={},nodeAccount,nodeFaults=false,nodeGrids=[],nodeReport;
-const nodeActionNames={...storageUI.names,diagnose:"解析诊断",refresh:"重载",pause:"暂停",resume:"恢复",maintenance:"维护模式",clear:"清理缓存",switch:"主备切换","ha.cancel":"取消交接","ha.resume":"续接交接","raft.join":"加入非投票成员","raft.promote":"提升投票资格","raft.transfer":"转移领导权","raft.remove":"移除成员","raft.replace":"替换投票成员"};
+const nodeActionNames={...storageUI.names,diagnose:"解析诊断",refresh:"重载解析",pause:"暂停解析",resume:"恢复解析",maintenance:"维护模式",clear:"清理缓存",switch:"主备切换","ha.cancel":"取消交接","ha.resume":"续接交接","raft.join":"加入非投票成员","raft.promote":"提升投票资格","raft.transfer":"转移领导权","raft.remove":"移除成员","raft.replace":"替换投票成员"};
 const nodeResults={cancelled:"已取消",partial:"部分完成",running:"执行中",success:"成功",failed:"失败",skipped:"未执行",timeout:"超时",unknown:"结果不确定",pending:"等待执行"};
 const nodeOp=(op,data={},signal)=>api("/api/node-ops",{method:"POST",signal,body:JSON.stringify({op,...data})});
 const nodeFlag=(text,color)=>el("span",text,"badge node-"+color);
@@ -155,8 +155,8 @@ function nodeActions(name,backend){
   if(backend){
     if(editable())add("设为主节点",()=>previewHASwitch(name),"switch","核对双方数据并预览主备切换");
     if(control()){
-      add("重载",()=>nodeCommands.preview("refresh",[name]),"refresh","从该节点 SQLite 重新加载解析数据，保留网关缓存");
-      const b=add("暂停",()=>nodeCommands.preview(b.dataset.action,[name]),"toggle");
+      add("重载解析",()=>nodeCommands.preview("refresh",[name]),"refresh","从该节点 SQLite 重新加载解析数据，保留网关缓存");
+      const b=add("暂停解析",()=>nodeCommands.preview(b.dataset.action,[name]),"toggle");
     }
   }else{
     add("查看缓存",()=>nodeCache.open(name),"cache");
@@ -198,9 +198,10 @@ function updateNodeRow(row,info){
       const voter=status?.raft_info?.members?.find(x=>x.id===info.name)?.voter;
       b.hidden=!(pair&&(status.ha?.primary!==info.name||info.sync[0]==="数据不一致")||raft&&voter&&g?.master!==info.name);
       b.disabled=info.unsafe||!status?.ha_schema||!g||(pair?(!status.ha?.connected||status.ha?.sync==="switching"):g.read_only||!g.master||status.raft_info?.recovering);
+      b.textContent=raft?"转移领导权":"设为主节点";
       b.title=b.disabled?"请先核对连接、协议及交接状态":pair?"预览主备交接与数据差异":"预览 Raft 领导权转移";
     }else if(key==="toggle"){
-      b.dataset.action=status?.paused?"resume":"pause";b.textContent=status?.paused?"恢复":"暂停";
+      b.dataset.action=status?.paused?"resume":"pause";b.textContent=status?.paused?"恢复解析":"暂停解析";
       b.title=status?.paused?"恢复 DNS 解析":"暂停 DNS 解析，保留管理接口和集群同步";
       b.disabled=info.unsafe&&!status?.paused;
     }else if(["refresh","clear"].includes(key))b.disabled=info.unsafe;
@@ -212,7 +213,7 @@ function nodePage(){
   const header=el("div",undefined,"nm-summary"),bar=el("div",undefined,"nm-totals");
   const filters=button("仅看异常",()=>{nodeFaults=!nodeFaults;filters.setAttribute("aria-pressed",String(nodeFaults));for(const x of nodeGrids)x.reset();});
   filters.setAttribute("aria-pressed",String(nodeFaults));
-  header.append(bar,filters,nodeLink("版本核对",nodeTools.versions),nodeLink("操作历史",()=>nodeCommands.history()));
+  header.append(bar,filters,nodeLink("同步状态",workspace.sync),nodeLink("版本核对",nodeTools.versions),nodeLink("节点操作历史",()=>nodeCommands.history()));
   const report=el("div");report.id="node-results";report.hidden=true;
   $("#content").append(header,report);nodeCommands.results();haUI.setup();
   nodeGrids=[nodeSection(true),nodeSection(false)];workspace.controllerPanel();communicationUI.tabs();
@@ -230,7 +231,8 @@ function nodeSection(backend){
   }
   const list=nodeLists[key],search=searchBox("搜索节点、版本或管理对象",list.search,v=>{list.search=v;reset();});
   const pager=recordPager(draw,list);pager.element.setAttribute("aria-label",title+"分页");
-  let current=[],matched=[],stamp="";
+  let current=[],matched=[],stamp="",conditionStamp="";
+  const chips=el("div"),filterLabels={cluster:"管理对象",version:"程序版本",state:"运行状态",role:"角色"};
   const filter=button("筛选",()=>{
     const d=recordModal("筛选"+title),grid=el("div",undefined,"form-grid");
     for(const [k,label] of [["cluster","管理对象"],["version","程序版本"],["state","运行状态"],...(backend?[["role","角色"]]:[])]){
@@ -241,9 +243,20 @@ function nodeSection(backend){
     footer.append(button("重置",()=>{list.filters={};d.close();reset();}),button("应用筛选",()=>{list.filters=Object.fromEntries([...grid.querySelectorAll("select")].map(x=>[x.name,x.value]));d.close();reset();},"primary"));d.append(grid,footer);
   });
   actions.append(search,filter);
-  if(control())actions.append(button("批量操作",()=>{if(!list.selected.size)return notice("请先选择目标节点");nodeCommands.batch([...list.selected],backend);}));
-  if(control()){actions.lastElementChild.dataset.batch=key;actions.lastElementChild.disabled=!!nodeReport?.running;}
-  box.append(bulk,area,pager.element);$("#content").append(box);
+  const batch=button("批量操作",()=>nodeCommands.batch([...list.selected],backend));
+  batch.dataset.batch=key;
+  box.append(chips,bulk,area,pager.element);$("#content").append(box);
+  const clearAll=()=>{
+    list.search="";list.filters={};$("input",search).value="";$("input",search).dispatchEvent(new Event("input"));
+    if(nodeFaults)$(".nm-summary>button").click();else reset();
+  };
+  function reviewSelection(){
+    const d=recordModal("已选"+title),items=[...list.selected];
+    const outside=new Set(items.filter(name=>!matched.some(x=>x.name===name)));
+    d.append(table(["节点","选择范围","操作"],items.map(name=>[name,outside.has(name)?"筛选范围外":current.some(x=>x.name===name)?"本页":"其他页",button("移除",()=>{
+      list.selected.delete(name);selection();d.close();if(list.selected.size)reviewSelection();
+    })])));
+  }
   function value(v,k){return Array.isArray(v[k])?v[k][0]:v[k]??"";}
   function order(v,k){return ({memory:v.ratio,entries:v.status?.cache_entries,evictions:v.status?.cache_evictions,revision:v.status?.revision,links:v.healthy})[k]??value(v,k);}
   function reset(){list.page=1;draw();}
@@ -259,8 +272,10 @@ function nodeSection(backend){
     if(all){all.checked=selected>0&&selected===current.length;all.indeterminate=selected>0&&selected<current.length;all.disabled=!current.length;}
     bulk.hidden=!list.selected.size;bulk.replaceChildren();
     if(list.selected.size){
-      const outside=list.selected.size-matched.filter(x=>list.selected.has(x.name)).length;
-      bulk.append(el("span","已选 "+list.selected.size+" 个节点"+(outside?" · 含筛选外 "+outside+" 个":"")),button("取消选择",()=>{list.selected.clear();selection();},"plain"));
+      const extra=[...list.selected].filter(name=>!matched.some(x=>x.name===name));
+      batch.disabled=!!nodeReport?.running;
+      bulk.append(ui.batch({count:list.selected.size,unit:"个节点",noun:"节点",offPage:list.selected.size-selected,outside:extra.length,actions:[batch],
+        view:reviewSelection,removeOutside:()=>{extra.forEach(x=>list.selected.delete(x));selection()},clear:()=>{list.selected.clear();selection()}}));
     }
   }
   function draw(){
@@ -273,7 +288,12 @@ function nodeSection(backend){
     matched.sort((a,b)=>compare(a.cluster,b.cluster)||(direction==="asc"?1:-1)*compare(order(a,k),order(b,k))||compare(a.name,b.name));
     const pages=Math.max(1,Math.ceil(matched.length/list.size));
     list.page=Math.min(pages,list.page);current=matched.slice((list.page-1)*list.size,list.page*list.size);
-    filter.textContent=Object.values(list.filters||{}).some(Boolean)?"已筛选":"筛选";
+    const conditions=JSON.stringify([list.search,list.filters]);
+    if(conditionStamp!==conditions){
+      conditionStamp=conditions;
+      const items=Object.entries(list.filters||{}).filter(([,v])=>v).map(([key,text])=>({label:filterLabels[key]+" · "+text,remove:()=>{delete list.filters[key];reset()}}));
+      chips.replaceChildren(ui.chips(filter,items,clearAll));
+    }
     pager.element.hidden=members.length<=25;pager.update(pages);
     const next=JSON.stringify([groups.size,list.sort,current.map(x=>[x.cluster,x.name])]);
     if(next!==stamp){
@@ -302,6 +322,7 @@ function nodeSection(backend){
           const header=el("tr",undefined,"nm-group"),cell=el("td",last);cell.colSpan=fields.length;header.append(cell);tr.before(header);
         });
       }
+      if(!current.length)ui.empty(grid,!members.length?"没有纳管"+title:"没有符合条件的"+title,members.length?button("清空筛选",clearAll):null);
       area.replaceChildren(grid);selection();
     }
     const rows=area.querySelectorAll("tr[data-node]");current.forEach((v,i)=>updateNodeRow(rows[i],v));
@@ -324,4 +345,4 @@ function updateNodeStatuses(){
   for(const x of nodeGrids)x.draw();
   haUI.update();nodeTools.update();
 }
-function openNodeDetails(name,backend){nodeTools.open(name,backend);}
+function openNodeDetails(name,backend,tab){nodeTools.open(name,backend,tab);}

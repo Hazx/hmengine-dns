@@ -19,7 +19,8 @@ function eventSummary(item) {
   details.append(title);
   if (item.started) details.append(el("div", "触发时间 · " + beijingTime(new Date(item.started))));
   if (item.ended) details.append(el("div", (item.retired ? "结束监测 · " : "恢复时间 · ") + beijingTime(new Date(item.ended))));
-  if(item.kind==="audit_risk")details.append(nodeLink("查看操作审计",()=>auditPage.go(item.node,item.value)));
+  const action=opsAlertLink(item);
+  details.append(nodeLink(action.label,action.run));
   const raw = item.value;
   if (typeof raw === "string" && raw && !message.includes(raw)) details.append(el("div", raw));
   if (raw?.backends?.length) details.append(el("div", "返回 SERVFAIL 的后端 · " + raw.backends.join("、")));
@@ -71,8 +72,9 @@ function openEventHistory() {
   active.type = "checkbox";
   active.onchange = () => change();
   only.append(active, "仅显示未恢复的事件");
-  const reset = button("重置", () => {
+  const reset = button("重置筛选", () => {
     keyword = $("input", search).value = level.value = category.value = node.value = from.value = to.value = "";
+    $("input",search).dispatchEvent(new Event("input"));
     active.checked = false;
     sort = "time";
     dir = "desc";
@@ -119,7 +121,7 @@ function openEventHistory() {
     if (from.value) params.set("from", from.value.slice(0, 16) + ":00+08:00");
     if (to.value) params.set("to", to.value.slice(0, 16) + ":59.999+08:00");
     try {
-      if (document.hidden && !manual) return;
+      if (!manual&&(document.hidden||ui.reading(body))) return;
       const data = await api("/api/events?" + params, {signal:controller.signal});
       if (!dialog.open || controller.signal.aborted) return;
       const names = [...new Set([...nodes.backends, ...nodes.gateways].map(n => n.name).concat(data.nodes))];
@@ -139,6 +141,7 @@ function openEventHistory() {
           change();
         }, "plain"));
         const wrap = table(heads, data.rows.map(eventSummary));
+        if(!data.rows.length)ui.empty(wrap,"所选范围没有运行事件",keyword||level.value||category.value||node.value||active.checked||from.value||to.value?button("重置筛选",()=>reset.click()):null);
         const prev = $(".table-wrap", body);
         const y = prev?.scrollTop || 0, x = prev?.scrollLeft || 0;
         const opened = new Set([...body.querySelectorAll("details[open]")].map(d => d.dataset.id));

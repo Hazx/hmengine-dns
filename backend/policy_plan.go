@@ -13,6 +13,8 @@ import (
 )
 
 type policyRequest struct {
+	ExtendSeconds                                                             int64 `json:"extend_seconds,omitempty"`
+	Anchor                                                                    int64 `json:"anchor,omitempty"`
 	Expected                                                                  uint64
 	ID, Actor, Action, Token, Fingerprint, Mode, Kind, Target, Event, Default string
 	Page                                                                      int
@@ -24,6 +26,7 @@ type policyRequest struct {
 	Draft                                                                     *policyRequest
 }
 type policyPreview struct {
+	Expiry      *expiryImpact  `json:"expiry_impact,omitempty"`
 	Changes     []model.Change `json:"changes"`
 	Warnings    []string       `json:"warnings"`
 	HighRisk    bool           `json:"high_risk"`
@@ -226,10 +229,17 @@ func policyPlan(old model.State, q policyRequest, now int64) (model.State, polic
 			case "disable":
 				r.Disabled = true
 			case "expire":
-				if q.Expires == nil || *q.Expires != 0 && *q.Expires <= now {
-					return fail(errors.New("请指定未来的到期时间或永久"))
+				if p.Expiry == nil {
+					p.Expiry = &expiryImpact{}
 				}
-				r.ExpiresAt = *q.Expires
+				var e error
+				r.ExpiresAt, e = p.Expiry.adjust(r.ExpiresAt, q.ExtendSeconds, q.Anchor, now, q.Expires)
+				if e != nil {
+					return fail(e)
+				}
+				if p.Expiry.ToTemporary > 0 || p.Expiry.Shortened > 0 {
+					p.HighRisk = true
+				}
 			case "modify":
 				if q.Owner != nil {
 					r.Owner = *q.Owner

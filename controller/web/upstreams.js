@@ -7,7 +7,7 @@ const upstreamLabels = {primary: "首选", fallback: "备用", bootstrap: "引�
 const upstreamProtocols = {udp: "UDP", tcp: "TCP", https: "DoH", tls: "DoT"};
 const upstreamStates = {
   bad: ["异常", "bad"], partial: ["部分异常", "warn"], warn: ["波动", "warn"],
-  missing: ["数据不足", "neutral"], good: ["正常", "good"], idle: ["暂无流量", "neutral"],
+  noneSucceeded: ["时段内无成功", "warn"], missing: ["数据不足", "neutral"], good: ["正常", "good"], idle: ["暂无流量", "neutral"],
   standby: ["待命", "neutral"], disabled: ["已停用", "neutral"],
 };
 
@@ -90,7 +90,7 @@ function upstreamSourceSample(report, row, health, alerts) {
   const alert = alerts.get(report.node)?.get(row.id);
   if (alert) return alert;
   if (!row.requests) return row.tier === "fallback" ? "standby" : "idle";
-  return row.requests === row.failures ? "missing" : "good";
+  return row.requests === row.failures ? "noneSucceeded" : "good";
 }
 
 function mergeUpstreams(reports, members = reports.map(r => r.node), health) {
@@ -140,7 +140,7 @@ function mergeUpstreams(reports, members = reports.map(r => r.node), health) {
   for (const row of rows.values()) {
     const samples = members.map(name => row.samples.get(name)?.status || "missing");
     if (samples.every(s => s === samples[0])) row.status = samples[0];
-    else if (samples.some(s => ["missing", "bad", "disabled"].includes(s))) row.status = "partial";
+    else if (samples.some(s => ["missing", "bad", "disabled", "noneSucceeded"].includes(s))) row.status = "partial";
     else row.status = samples.includes("warn") ? "warn" : "good";
     row.rate = row.requests ? (row.requests - row.failures) / row.requests : null;
     row.average = row.requests ? row.duration_us / row.requests : null;
@@ -154,15 +154,12 @@ function mergeUpstreams(reports, members = reports.map(r => r.node), health) {
 
 function upstreamSummaryCards(cards, data, valid) {
   const servers = data.rows.filter(row => row.tier !== "bootstrap" && row.status !== "disabled");
-  const good = servers.filter(row => row.status === "good").length;
-  const unknown = servers.filter(row => row.status === "missing").length;
-  const standby = servers.filter(row => row.status === "standby").length;
-  const available = servers.length - unknown;
-  const summary = [unknown ? unknown+" 数据不足" : "", standby ? standby+" 待命" : ""].filter(Boolean).join(" · ");
-  const errors = servers.filter(row => ["warn","bad","partial"].includes(row.status)).length;
+  const primary = servers.filter(row=>row.tier==="primary").length;
+  const fallback = servers.filter(row=>row.tier==="fallback").length;
+  const errors = servers.filter(row => ["warn","bad","partial","noneSucceeded"].includes(row.status)).length;
   const total = valid ? data.total : null;
   const values = [
-    ["上游服务器", available ? good + " / " + servers.length : "—", available ? "正常 / 启用 · "+(summary || "不含引导") : (summary || "暂无有效数据"), errors ? "warn" : ""],
+    ["已启用上游", valid||servers.length ? String(servers.length) : "—", valid||servers.length ? "首选 "+primary+" · 备用 "+fallback+(errors?" · 需核对 "+errors:""):"暂无有效数据", errors ? "warn" : ""],
     ["转发请求", upstreamNumber(total?.requests), "上游尝试 " + upstreamNumber(total?.attempts) + " 次"],
     ["最终成功率", upstreamPercent(total), "按转发最终结果计算"],
     ["平均耗时", upstreamMS(total?.duration_us / total?.requests), "含重试与备用切换"],
@@ -184,7 +181,7 @@ function upstreamSummaryCards(cards, data, valid) {
 
 function upstreamEndpointList(box, focus, open, test) {
   const columns = [
-    ["address","上游服务器",true], ["protocol","协议"], ["tier","类型"], ["status","状态",true],
+    ["address","上游服务器",true], ["protocol","协议"], ["tier","层级",true], ["status","状态",true],
     ["requests","尝试次数"], ["rate","成功率"], ["average","平均延迟"], ["p95","P95 延迟"],
     ["timeouts","超时"], ["failures","失败"], ["last_failure","最近失败时间",false,false],
     ["p99","P99 延迟",false,false], ["successP95","成功 P95",false,false], ["fallback_uses","备用启用",false,false],
@@ -207,7 +204,7 @@ function upstreamEndpointList(box, focus, open, test) {
     delay = setTimeout(resetPage, value ? 300 : 0);
   });
   const group = upstreamSelect("上游组", [["","全部上游组"]]);
-  const tier = upstreamSelect("类型", [["","全部类型"], ...Object.entries(upstreamLabels).slice(0,3)], focus?.tier || "");
+  const tier = upstreamSelect("层级", [["","全部层级"], ...Object.entries(upstreamLabels).slice(0,3)], focus?.tier || "");
   const protocol = upstreamSelect("协议", [["","全部协议"], ...Object.entries(upstreamProtocols)], focus?.protocol || "");
   const status = upstreamSelect("运行状态", [["","全部状态"], ...priorities.map(s => [s,upstreamStates[s][0]])]);
   for (const element of [group, tier, protocol, status]) element.onchange = resetPage;
@@ -216,17 +213,18 @@ function upstreamEndpointList(box, focus, open, test) {
   const direction = button("", () => sort(list.sort.key));
   const sortBar = el("div", undefined, "us-narrow-sort");
   sortBar.append(sortBy, direction);
-  const clear = button("重置", () => {
+  function clearFilters(){
     clearTimeout(delay);
     $("input", search).value = list.search = "";
     group.value = tier.value = protocol.value = status.value = "";
     resetPage();
-  });
+  }
   const actions = el("div", undefined, "us-filter-actions");
-  actions.append(clear, button("选择列", () => chooseRecordColumns(draw, list)));
+  const tags=el("div");
+  actions.append(button("选择列", () => chooseRecordColumns(draw, list)));
   filters.append(search, group, protocol, tier, status, actions);
   const hint = el("p","延迟按全部尝试统计，分位数显示区间上界。超时计入失败，延迟告警仅统计成功尝试。","help us-caption");
-  box.append(filters, sortBar, body, pager.element, hint);
+  box.append(filters, tags, sortBar, body, pager.element, hint);
   function resetPage() { selectedEndpoint = null; list.page = 1; draw(); }
   function sort(key) {
     list.sort = {key, direction: list.sort.key === key && list.sort.direction === "asc" ? "desc" : "asc"};
@@ -276,7 +274,7 @@ function upstreamEndpointList(box, focus, open, test) {
   }
   function rowActions(id) {
     const buttons = el("div", undefined, "record-row-actions");
-    if (editable()) buttons.append(button("测试", () => {
+    if (editable()) buttons.append(button("实测", () => {
       const current = all.find(row => row.id === id);
       if (current) return test(current);
     }));
@@ -285,6 +283,13 @@ function upstreamEndpointList(box, focus, open, test) {
   }
   function draw() {
     const keyword = list.search.trim().toLowerCase();
+    const active=[];
+    if(selectedEndpoint)active.push({label:"定位到指定上游",remove:resetPage});
+    if(keyword)active.push({label:"搜索 · "+list.search.trim(),remove:()=>{list.search=$("input",search).value="";resetPage();}});
+    for(const select of [group,tier,protocol,status])if(select.value){
+      active.push({label:select.getAttribute("aria-label")+" · "+select.selectedOptions[0].textContent,remove:()=>{select.value="";resetPage();}});
+    }
+    tags.replaceChildren(ui.chips(null,active,clearFilters));
     const rows = all.filter(r =>
       (!selectedEndpoint || [...r.samples.values()].some(s => s.id === selectedEndpoint)) &&
       (!keyword || (r.group + " " + r.address).toLowerCase().includes(keyword)) &&
@@ -334,6 +339,7 @@ function upstreamEndpointList(box, focus, open, test) {
     });
     for (const row of old.values()) row.remove();
     $(".empty", grid).hidden = rows.length > 0;
+    if(!rows.length)ui.empty(grid,active.length?"没有符合条件的上游":"当前没有可用的上游统计",active.length?button("清除筛选",clearFilters):undefined);
     if (focused?.isConnected && document.activeElement !== focused) focused.focus({preventScroll:true});
   }
   let desired = focus?.group;
@@ -374,7 +380,8 @@ function upstreamFacts(row, sample) {
   const detail = sample.details || {};
   const encrypted = row.protocol === "https" || row.protocol === "tls";
   const fields = [
-    ["最近目标 IP", detail.ip],
+    ["配置层级",upstreamLabels[row.tier]],["节点配置版本",String(sample.report.revision??"—")],
+    ["时段内实际尝试",upstreamNumber(sample.requests)+" 次"],["最近目标 IP", detail.ip],
     ["统计起点", nodeTime(sample.since)],
     ["最近成功时间", nodeTime(detail.last_success)],
     ["最近失败时间", nodeTime(detail.recent_failures?.[0]?.time || sample.last_failure)],
@@ -475,7 +482,7 @@ function upstreamTrend(samples, minutes, metric) {
 function upstreamDetails(signal, members, query) {
   const dialog = $("#upstream-details"), selector = $("#upstream-detail-node");
   const body = $("#upstream-detail-body");
-  const tabs = el("div", undefined, "us-detail-tabs");
+  const tabs = el("div", undefined, "ui-segments us-detail-tabs");
   const choices = ["基本信息","性能趋势","失败分析","节点对比"];
   const options = Object.entries(upstreamMetrics).map(([key,[title]]) => [key,title]);
   const metric = upstreamSelect("趋势指标", options, "requests");
@@ -575,7 +582,7 @@ function upstreamDetails(signal, members, query) {
       body.replaceChildren(tabs, metric, info, content);
       info.textContent = "";
       dialog.addEventListener("close", destroy, {once:true});
-      dialog.showModal();
+      ui.drawer(dialog);dialog.showModal();
       syncMessageSurface();
       renderDetails();
       refreshDetails();
@@ -642,7 +649,7 @@ async function routingOpenTest(group, tier, address, preferred) {
   dialog.id = "routing-test";
   dialog.setAttribute("aria-labelledby", "routing-test-title");
   const heading = el("div",undefined,"dialog-heading");
-  const title = el("h2",tier === "group" ? "测试上游组" : boot ? "测试引导 DNS" : "测试上游");
+  const title = el("h2",tier === "group" ? "实测上游组" : boot ? "实测引导 DNS" : "实测上游");
   title.id = "routing-test-title";
   heading.append(title,button("关闭",() => dialog.close(),"plain"));
   const destination = el("div",undefined,"us-attempt");
@@ -658,7 +665,7 @@ async function routingOpenTest(group, tier, address, preferred) {
     input.setAttribute("aria-label","测试域名");
     input.maxLength = 254;
   }
-  const submit = el("button","执行测试","primary");
+  const submit = el("button","发送实际查询","primary");
   submit.type = "submit";
   for (const [text,control] of [["后端节点", backend],[boot ? "加密上游域名" : "测试域名", input], ["记录类型", type]]) {
     const label = el("label",text);
@@ -668,7 +675,7 @@ async function routingOpenTest(group, tier, address, preferred) {
   form.append(submit);
   const output = el("div");
   output.setAttribute("aria-live","polite");
-  dialog.append(heading,destination,el("p","将从所选后端发出实际 DNS 查询。测试不计入业务统计，不改变正常轮询顺序。","help us-caption"),form,output);
+  dialog.append(heading,destination,el("p","从所选后端按其正在使用的配置发出实际 DNS 查询。实测不计入业务统计，不改变正常轮询顺序。","help us-caption"),form,output);
   document.body.append(dialog);
   const parent = pageController.signal;
   const key = managementKey;
@@ -685,7 +692,7 @@ async function routingOpenTest(group, tier, address, preferred) {
     event.preventDefault();
     if (submit.disabled) return;
     const name = input.value.trim();
-    if (!name) { notice("请输入测试域名"); input.focus(); return; }
+    if (!name) { ui.invalid(input,"请输入测试域名"); return; }
     if (key !== managementKey || !routingMembers().includes(backend.value)) {
       notice("管理对象已变化，请重新选择测试目标");
       return;
@@ -701,7 +708,7 @@ async function routingOpenTest(group, tier, address, preferred) {
       if (!controller.signal.aborted) notice(err.message);
     } finally {
       for (const item of form.elements) item.disabled = false;
-      submit.textContent = "执行测试";
+      submit.textContent = "发送实际查询";
     }
   };
   dialog.showModal();
@@ -765,18 +772,39 @@ function upstreamCacheTable(box, signal, refresh) {
 }
 
 function upstreamGroupTable(box, data, test) {
-  const headers = ["组名称", "转发请求", "上游尝试", "重试", "备用启用", "备用挽回", "最终失败", "最终成功率", "平均耗时"];
-  if (editable()) headers.push("操作");
-  const rows = data.groups.map(g => {
-    const row = [g.group,...["requests","attempts","retries","fallback_uses","recovered","failures"].map(key => upstreamNumber(g[key])),
-      upstreamPercent(g),upstreamMS(g.duration_us / g.requests)];
-    if (editable()) {
-      const config = state.groups?.find(s => s.name === g.group);
-      row.push(config && !config.disabled ? button("测试整组", () => test({group:g.group,tier:"group",address:""})) : "—");
-    }
+  const headers = ["组名称","首选","备用","转发请求","重试","备用启用","备用挽回","最终失败","最终成功率","平均耗时"];
+  if(editable())headers.push("操作");
+  const configured=new Map((state.groups||[]).map(group=>[group.name,group]));
+  const results=new Map(data.groups.map(item=>[item.group,item]));
+  const names=[...new Set([...configured.keys(),...results.keys()])];
+  const attempts=new Map();
+  for(const item of data.rows){
+    if(!item.group||item.tier==="bootstrap")continue;
+    const values=attempts.get(item.group)||{primary:0,fallback:0};
+    values[item.tier]+=item.requests;
+    attempts.set(item.group,values);
+  }
+  const rows=names.map(name=>{
+    const g=results.get(name),config=configured.get(name);
+    const group=config?button(name,()=>routingTab("groups",{group:name}),"plain rc-link"):name;
+    const tier=(key,label)=>{
+      const cell=el("div",undefined,"us-tier"),items=config?.[key]||[];
+      const count=items.filter(a=>!config["disabled_"+key]?.includes(a)).length;
+      const actual=attempts.get(name)?.[label];
+      const noData=actual==null||!Number.isFinite(actual);
+      const desc=!config?"缺少配置":config.disabled?"组已停用":items.length?"启用 "+count+" / "+items.length:"未配置";
+      const text=noData?(config&&!items.length?"—":"暂无统计"):actual?upstreamNumber(actual)+" 次尝试":
+        !count||config?.disabled?"0 次尝试":label==="fallback"?"待命":"暂无流量";
+      cell.append(el("strong",text),el("small",desc));
+      return cell;
+    };
+    const row=[group,tier("servers","primary"),tier("fallback_servers","fallback"),
+      ...["requests","retries","fallback_uses","recovered","failures"].map(k=>upstreamNumber(g?.[k])),
+      upstreamPercent(g),upstreamMS(g?.duration_us/g?.requests)];
+    if(editable())row.push(config&&!config.disabled?button("实测整组",()=>test({group:name,tier:"group",address:""})):"—");
     return row;
   });
-  updateUpstreamTable(box,headers,rows,"暂无可用的组统计",rows.map(r => r[0]));
+  updateUpstreamTable(box,headers,rows,"未取得可用的组统计",names);
 }
 function upstreamPressureTable(box, reports) {
   const rows = [];
@@ -818,9 +846,10 @@ function routingStatus(tab, container, signal, focus) {
   if (isStats) controls.append(period);
   const cards = el("div",undefined,"cards");
   const box = panel(isStats ? "上游运行状态" : "加密上游域名解析状态", isStats ? [] : [controls]);
-  const groups = panel("转发结果"), pressure = panel("上游并发压力");
+  const groups = panel("上游组配置与实际使用"), pressure = panel("上游并发压力");
   const groupRows = el("div"), pressureRows = el("div");
-  groups.append(groupRows);
+  groups.classList.add("us-groups");
+  groups.append(el("p","首选和备用分别列出所选时段的尝试次数及当前配置的启用数。一次转发可能尝试多台服务器。点击组名查看配置。","help us-caption"),groupRows);
   const poolRows=el("div",undefined,"engine-pools");pressure.append(pressureRows,poolRows);
   root.append(...(isStats ? [controls,warning,cards,box,groups,pressure] : [box]));
   container.append(root);
@@ -870,7 +899,8 @@ function routingStatus(tab, container, signal, focus) {
       if (since) times.push(seconds);
       detail.push([report.node,"配置版本 " + report.revision,since ? "最短覆盖 " + uptime(seconds) : ""].filter(Boolean).join(" · "));
     }
-    if (reports.some(r => r.revision !== state.revision)) messages.push("节点配置版本与页面不一致，请核对同步状态并刷新页面");
+    const differences=reports.filter(r=>r.revision!==state.revision).map(r=>r.node+" 版本 "+r.revision);
+    if(differences.length)messages.push("页面配置版本 "+(state.revision??"未知")+"，"+differences.join("、")+"。运行统计来自各后端，请核对同步状态。");
     const minimum = times.length && Math.min(...times);
     const coverage = isStats && times.length && minimum < minutes*60 - 60 ? "最短覆盖 " + uptime(minimum) : "";
     statsNote.textContent = [names.length > 1 ? "已采集 " + reports.length + " / " + names.length + " 个后端" : "", coverage].filter(Boolean).join(" · ");
@@ -884,10 +914,18 @@ function routingStatus(tab, container, signal, focus) {
     list.update(data.rows);
     upstreamGroupTable(groupRows,data,test);
     upstreamPressureTable(pressureRows,reports);engineUI.pools(poolRows,reports);
-    details.refresh();
+    if(!ui.reading($("#upstream-detail-body")))details.refresh();
   }
-  async function refreshStats() {
+  function readingStats(){
+    const el=document.activeElement;
+    return root.contains(el)&&el.matches("input,textarea,select")||
+      !window.getSelection()?.isCollapsed&&ui.reading(root);
+  }
+  async function refreshStats(force=false) {
     if (!active() || document.hidden) return;
+    if(!force&&readingStats()){
+      clearTimeout(timer);timer=setTimeout(refreshStats,10000);return;
+    }
     const token = ++version;
     clearTimeout(timer);
     pending?.abort();
@@ -899,7 +937,7 @@ function routingStatus(tab, container, signal, focus) {
         query(names,{action:"stats",minutes,detail:false},cancel),
         isStats ? api("/api/summary",{signal:cancel}).catch(() => null) : null,
       ]);
-      if (token !== version || !active() || cancel.aborted) return;
+      if (token !== version || !active() || cancel.aborted || !force&&readingStats()) return;
       health = summary;
       apply(result.reports,names,result.messages);
     } catch (err) {
@@ -913,7 +951,7 @@ function routingStatus(tab, container, signal, focus) {
     try { desk.prefs.setItem(storage,minutes); } catch {}
     root.classList.add("us-pending");
     box.append(loading);
-    refreshStats();
+    refreshStats(true);
   };
   signal.addEventListener("abort",() => {
     clearTimeout(timer);

@@ -158,3 +158,14 @@
  .bk .bk-tools button{padding:7px 8px;font-size:12px}
  .bk .backup-file .backup-filename:not(:empty){max-width:calc(100% - 42px);width:100%}
 }
+
+.bk .backup-panel>.node-link {padding-inline:0;margin:12px 0 0}
+.bk-tools .help {overflow-wrap:anywhere;min-width:0}
+@media(max-width:740px){
+ .bk .bk-log-grid :is(table,tbody,tr){display:block;width:100%;min-width:0}
+ .bk .bk-log-grid thead{display:none}
+ .bk .bk-log-grid tr{border-top:1px solid var(--border);padding:12px 0}
+ .bk .bk-log-grid td{display:grid;grid-template-columns:6em minmax(0,1fr);align-items:start;gap:8px;min-width:0;max-width:none;padding:4px 0;border:none}
+ .bk .bk-log-grid td::before{content:attr(data-label);font-size:12px;color:var(--muted)}
+ .bk .bk-files .record-row-actions {flex-wrap:wrap}
+}

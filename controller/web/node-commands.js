@@ -20,7 +20,8 @@ const nodeCommands=(()=>{
     const auto=recordSelect("到期处理","auto",[["manual","手动恢复"],["auto","自动恢复"]]);
     const go=button("预览影响",()=>{
       const text=$("input",reason).value.trim(),time=expirySeconds($("input",until).value),restore=$("select",auto).value==="auto";
-      if(!text||restore&&!time||time&&time<=Date.now()/1000)throw Error("请填写维护原因并核对预计恢复时间");
+      if(!text)return ui.invalid($("input",reason),"请填写维护原因");
+      if(restore&&!time||time&&time<=Date.now()/1000)return ui.invalid($("input",until),"请选择未来的预计恢复时间");
       return preview("maintenance",names,{reason:text,until:time,auto:restore},d);
     },"primary");
     grid.append(reason,until,auto);d.append(el("p",names.join("、"),"help"),grid,el("p","维护时暂停解析，保留管理与同步。自动恢复由目标节点执行，控制器离线也会生效。","help"),go);
@@ -56,8 +57,8 @@ const nodeCommands=(()=>{
         nodeReport={owner,rows,action,extra,running:true};updateNodeStatuses();
         execute(nodeReport).catch(e=>notice(e.message));
       };
-      const hold=active.some(x=>x.risk);
-      const confirm=hold?recordHoldButton("长按 3 秒确认",accept,guard.signal,"请长按 3 秒确认此操作"):button("确认执行",accept);
+      const hold=names.length>1||action==="clear"||active.some(x=>x.risk);
+      const confirm=hold?recordHoldButton("长按 3 秒"+label(action),accept,guard.signal,names.length>1?"需要长按3秒执行批量命令":""):button("确认"+label(action),accept);
       confirm.classList.add("primary");confirm.disabled=!active.length;
       footer.append(button("取消",()=>d.close()),confirm);d.append(footer);
     }finally{busy=false;}
@@ -97,15 +98,26 @@ const nodeCommands=(()=>{
   function checkButton(x,draw){
     return x.action!=="diagnose"&&["running","timeout","unknown"].includes(x.result)&&control()&&(editable()||x.actor===user.name)?nodeLink("核对结果",()=>receipt(x,draw)):"—";
   }
+  function expand(){
+    if(nodeReport?.owner!==user)return notice("本次操作结果已移至节点操作历史");
+    nodeReport.collapsed=false;results();
+    document.querySelector("#node-results")?.scrollIntoView({block:"nearest"});
+  }
   function results(){
     const host=$("#node-results"),rep=nodeReport;if(!host||!rep||rep.owner!==user)return;
     for(const b of document.querySelectorAll(".node-panel [data-batch]"))b.disabled=rep.running;
     const done=rep.rows.filter(x=>x.result&&x.result!=="running").length;
     const box=panel(label(rep.action)+"结果 · "+done+"/"+rep.rows.length);
     const actions=$(".actions",box),failures=rep.rows.filter(x=>x.result==="failed");
+    const summary=["success","failed","skipped","partial","unknown","timeout"].map(code=>[code,rep.rows.filter(x=>x.result===code).length]).filter(([,n])=>n);
+    box.append(el("div",summary.map(([code,n])=>nodeResults[code]+" "+n).join(" · "),"help"));
+    if(rep.collapsed&&!rep.running){
+      actions.append(button("展开结果",expand));
+      host.hidden=false;host.replaceChildren(box);return;
+    }
     if(!rep.running){
       if(failures.length)actions.append(button("重试失败节点",()=>preview(rep.action,failures.map(x=>x.name),rep.extra)));
-      actions.append(button("收起",()=>{host.hidden=true;nodeReport=null;},"plain"));
+      actions.append(button("收起结果",()=>{rep.collapsed=true;results()},"plain"));
     }
     const area=el("div",undefined,"nm-data");box.append(area);
     zonePage.pageRows(area,["节点","执行状态","耗时","说明","操作"],rep.rows,x=>[x.name,mark(x.result||"pending"),x.duration!=null?x.duration+" ms":"—",(x.message||"—")+(x.freed_bytes!=null?" · 释放 "+nodeCache.bytes(x.freed_bytes):""),
@@ -131,5 +143,5 @@ const nodeCommands=(()=>{
     load().catch(e=>notice(e.message));
   }
   const switchPreview=node=>haUI.transferTo(node);
-  return {batch,preview,maintenance,results,history,switchPreview};
+  return {batch,preview,maintenance,results,history,switchPreview,expand};
 })();

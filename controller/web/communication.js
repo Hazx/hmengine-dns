@@ -5,6 +5,7 @@
 
 // 组件通信页只读取控制器已采集的样本，不直接连接其他节点。
 const communicationUI=(()=>{
+ let overviewLoad,openPanel;
  const httpErrors={400:"请求参数错误",401:"组件认证未通过",403:"访问被拒绝",404:"接口不可用",408:"请求超时",409:"状态冲突",413:"消息过大",429:"请求过多",500:"节点内部错误",502:"转发失败",503:"服务暂不可用",504:"响应超时"};
  const purposes={heartbeat:"心跳",resolve:"解析",metrics:"指标",management:"管理",replication:"复制",snapshot:"快照",bulk:"大文件",control:"控制",shared:"通用"};
  const reasons={TLS_VERIFY:"证书校验失败",NETWORK_ERROR:"网络错误",CLUSTER_MISMATCH:"集群不匹配",AUTH_FAILED:"内部认证未通过",AUTH_CAPACITY:"认证去重容量已满",REPLAY_REJECTED:"重复请求已拒绝",PROTOCOL_INCOMPATIBLE:"协议不兼容",BUSY:"节点繁忙",INVALID_REQUEST:"请求无效",HISTORY_CONFLICT:"历史分叉",NOT_MASTER:"目标不是主节点",DEADLINE_EXCEEDED:"超过时限",CANCELED:"请求取消",TRANSPORT_ERROR:"连接失败",RESPONSE_UNVERIFIED:"响应未经验证",IDENTITY_MISMATCH:"对端身份不符",TLS_ERROR:"TLS 验证失败",CLOCK_SKEW:"节点时差过大",REPLAY_FULL:"去重容量不足",SIGNATURE_INVALID:"认证未通过",REPLAY_DETECTED:"重复请求"};
@@ -80,11 +81,11 @@ const communicationUI=(()=>{
   ]){
    const part=el("div");part.append(el("small",label),el("strong",value),el("small",note));row.append(part);
   }
-  host.append(row,el("h3","出站链路"));
+  host.append(row,el("h3","出站链路"),el("p","成功和失败按本次启动以来累计，P95 取各链路最近 256 次调用。所选时段只影响趋势图。","help"));
   if(!links.length)host.append(el("p","该节点当前没有可展示的出站链路。","help"));
   else host.append(grid(["对端","用途","传输","协议","P95","估计时差","成功 / 失败","操作"],links.map(x=>[
    x.name||x.target||x.host,purposes[x.purpose]||x.purpose,tls(x),version(x.protocol_version),ms(x.p95_ms),ms(x.time_offset_ms),
-   number(x.success)+" / "+number(x.failed),nodeLink("详情",()=>linkDetails(x,frame.forward?.[x.name||x.target]))
+   number(x.success)+" / "+number(x.failed),nodeLink("链路详情",()=>linkDetails(x,frame.forward?.[x.name||x.target]))
   ])));
   host.append(el("h3","认证与身份"),detailFacts([
    ["集群",d.cluster_id],["证书到期",clock(d.cert_expires)],["要求双向 TLS",flag(d.mutual_tls)],["证书热更新",d.reload_error===true?"失败":d.reload_error===false?"无异常":"—"],["实例标识",d.instance_id,true],["启动标识",d.boot_id,true],
@@ -112,23 +113,28 @@ const communicationUI=(()=>{
  function attach(host,fixed){
   const who=user,bar=el("div",undefined,"rpc-controls"),main=el("div"),plot=el("div",undefined,"rpc-plot"),stamp=el("span",undefined,"help");
   host.classList.add("rpc-area");
-  let guard,timer,chart,serial=0;
+  let guard,timer,chart,chartKey,latest,serial=0;
   const select=(label,values)=>{
-   const s=el("select");s.setAttribute("aria-label",label);s.replaceChildren(...values.map(([k,v])=>new Option(v,k)));s.onchange=()=>load();return s;
+   const s=el("select");s.setAttribute("aria-label",label);s.replaceChildren(...values.map(([k,v])=>new Option(v,k)));s.onchange=()=>load(true);return s;
   };
   const targets=select("组件节点",[]),kind=select("趋势指标",Object.entries(measures).map(([k,[label]])=>[k,label]));
-  const period=select("时间范围",[[15,"15 分钟"],[60,"1 小时"],[180,"3 小时"],[360,"6 小时"],[1440,"24 小时"]]);period.value=60;
+  const period=select("趋势时段",overviewRanges.map(ms=>[ms/60000,overviewRangeLabel(ms)]));period.value=60;
   if(!fixed)bar.append(targets);
-  bar.append(kind,period,button("刷新",()=>load()),stamp);
+  bar.append(kind,period,stamp);
+  if(!fixed)overviewLoad=()=>load(true);
   main.append(el("div",undefined,"dx-shimmer"));host.append(bar,plot,main);
   const valid=id=>id===serial&&host.isConnected&&who===user;
   const cleanup=()=>{clearTimeout(timer);guard?.abort();chart?.destroy();watch.disconnect()};
   const watch=new MutationObserver(()=>{if(!host.isConnected||who!==user)cleanup()});
   watch.observe(document.body,{childList:true,subtree:true});
-  async function load(){
+  async function load(force=false){
    if(!host.isConnected||who!==user){cleanup();return}
    clearTimeout(timer);
    if(document.hidden){timer=setTimeout(load,10000);return}
+   if(!force&&(ui.reading(main)||ui.reading(plot)||plot.matches(":hover"))){
+     if(latest)stamp.textContent="采样于 "+beijingClock.format(latest.at)+" · 阅读时暂停刷新";
+     timer=setTimeout(load,10000);return
+   }
    const id=++serial;guard?.abort();
    guard=new AbortController();
    const signal=guard.signal;
@@ -139,45 +145,62 @@ const communicationUI=(()=>{
      const old=targets.value;
      const choices=[[all.controller,"控制器 · "+all.controller],...nodes.backends.map(x=>[x.name,"后端 · "+x.name]),...nodes.gateways.map(x=>[x.name,"网关 · "+x.name])];
      const info=new Map(all.nodes.map(n=>[n.name,n]));
-     targets.replaceChildren(...choices.map(([name,label])=>new Option(label+(info.get(name)?.issues?.length||info.get(name)?.error?" · 异常":""),name)));
+     const labels=choices.map(([name,label])=>[name,label+(info.get(name)?.issues?.length||info.get(name)?.error?" · 异常":"")]);
+     const signature=JSON.stringify(labels);
+     if(targets.dataset.signature!==signature){
+       targets.replaceChildren(...labels.map(([name,label])=>new Option(label,name)));
+       targets.dataset.signature=signature;
+     }
      if(choices.some(([k])=>k===old))targets.value=old;
     }
     const target=fixed||targets.value;
+    if(latest&&latest.name!==target){
+      latest=null;stamp.textContent="";chart?.destroy();chart=null;chartKey="";plot.replaceChildren();
+      main.replaceChildren(el("div",undefined,"dx-shimmer"));
+    }
     const data=await api("/api/communication?"+new URLSearchParams({node:target,minutes:period.value}),{signal});
     if(!valid(id))return;
     const frame=data.nodes[0];
-    chart?.destroy();chart=null;plot.replaceChildren();
-    if(!frame){stamp.textContent="";main.replaceChildren(el("p","等待该节点的首轮采样。","help"));return;}
+    const reset=()=>{chart?.destroy();chart=null;chartKey="";plot.replaceChildren()};
+    if(!frame){reset();latest=null;stamp.textContent="";main.replaceChildren(el("p","等待该节点的首轮采样。","help"));return;}
     stamp.textContent="采样于 "+beijingClock.format(frame.at);
     for(const item of kind.options){
      item.hidden=item.value==="rejected"&&frame.component==="controller"||item.value==="retries"&&!frame.pair&&!frame.forward;
     }
     if(kind.selectedOptions[0]?.hidden)kind.value="rate";
-    main.replaceChildren(view(frame));
+    if(force||latest?.at!==frame.at||latest?.name!==frame.name||latest?.error!==frame.error){
+     const positions=[...main.querySelectorAll(".table-wrap")].map(x=>x.scrollLeft);
+     main.replaceChildren(view(frame));
+     if(latest?.name===frame.name)main.querySelectorAll(".table-wrap").forEach((x,i)=>{x.scrollLeft=positions[i]||0});
+     latest=frame;
+    }
     const key=kind.value,points=(frame.points||[]).map(p=>({t:p.t,v:p[key],missing:p.missing||key==="offset"&&!p.clock||!Number.isFinite(p[key])}));
     const used=points.filter(x=>!x.missing);
-    if(!used.length){if(frame.detail)plot.append(el("p","此时段没有连续的有效样本。","help"));return}
+    if(!used.length){reset();if(frame.detail)plot.append(el("p","此时段没有连续的有效样本。","help"));return}
     const peak=used.reduce((a,b)=>a.v>b.v?a:b),title=target;
     const series={points,peak:peak.v,peak_time:peak.t,current:used.at(-1).v,average:used.reduce((n,p)=>n+p.v,0)/used.length};
     const [label,unit]=measures[key],tag="rpc-"+key;
-    chart=createTrendChart([{name:title,colorIndex:0}],tag,label,unit);plot.append(chart.panel);
+    if(!chart||chartKey!==tag+":"+target){
+     reset();chartKey=tag+":"+target;
+     chart=createTrendChart([{name:title,colorIndex:0}],tag,label,unit);plot.append(chart.panel);
+    }
     chart.update({start:points[0].t,end:points.at(-1).t,interval_ms:Math.max(data.interval_ms,(points.at(-1).t-points[0].t)/Math.max(points.length-1,1)),charts:{[tag]:{[title]:series}}});
-   }catch(e){if(valid(id)&&!signal.aborted){stamp.textContent="采集信息读取失败";notice(e.message)}}
+   }catch(e){if(valid(id)&&!signal.aborted){stamp.textContent="读取失败"+(latest?" · 上次采样 "+beijingClock.format(latest.at):"");if(!latest)main.replaceChildren(el("p",e.message,"zone-warning"));if(force)notice(e.message)}}
    finally{if(valid(id))timer=setTimeout(load,10000)}
   }
-  load();
+  load(true);
  }
  function tabs(){
-  const root=$("#content"),nav=el("div",undefined,"rpc-tabs"),body=el("div",undefined,"rpc-host panel");
+  const root=$("#content"),nav=el("nav",undefined,"rpc-tabs ui-tabs"),body=el("div",undefined,"rpc-host panel");
   function choose(open){
-   list.classList.toggle("primary",!open);links.classList.toggle("primary",open);
+   list.setAttribute("aria-current",open?"false":"page");links.setAttribute("aria-current",open?"page":"false");
    list.setAttribute("aria-pressed",String(!open));links.setAttribute("aria-pressed",String(open));
-   if(!open){body.remove();body.replaceChildren();return}
+   if(!open){overviewLoad=null;body.remove();body.replaceChildren();return}
    if(body.isConnected)return;
    root.append(body);const slot=el("div");body.append(slot);attach(slot,"");
   }
   const list=button("节点列表",()=>choose(false)),links=button("组件通信",()=>choose(true));
-  nav.append(list,links);root.prepend(nav);choose(false);
+  openPanel=()=>choose(true);nav.append(list,links);root.prepend(nav);choose(false);
  }
- return {event,tabs,attach};
+ return {event,tabs,attach,refresh:()=>overviewLoad?.(),open:()=>openPanel?.()};
 })();

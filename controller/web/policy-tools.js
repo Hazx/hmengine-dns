@@ -27,7 +27,7 @@ const policyTools=(()=>{
     },"primary"));d.append(grid,bar);
   }
   function match(host,draft){
-    const box=host?panel("策略匹配检查"):recordModal("草稿匹配预览");
+    const box=host?panel("匹配推演"):recordModal("推演策略草稿");
     const sample=draft?.rules?.[0],area=el("div",undefined,"form-grid ap-edit"),control=el("div",undefined,"vp-tools ap-tools"),body=el("div",undefined,"ap-results");
     const ips=field("客户端 IP · 每行一个","ips",sample?.cidr?.split("/")[0]||"","textarea");
     const names=field("查询域名 · 每行一个","names",sample?.suffix&&sample.suffix!=="."?(sample.match==="sub"&&!sample.suffix.startsWith("*")?"test.":"")+sample.suffix.replace(/^\*{1,2}\./,"test."):"","textarea");
@@ -38,12 +38,12 @@ const policyTools=(()=>{
     const download=button("导出结果",()=>DNSForms.download("policy-match.json",data));download.disabled=true;
     let data,serial=0;
     area.oninput=()=>{serial++;body.replaceChildren();download.disabled=true;};
-    const run=button("检查匹配",async()=>{
+    const run=button("推演匹配",async()=>{
       const id=++serial,v=$("select",compare).value,t=$("select",typ).value;
       const args={draft,expected:state.revision,ips:lines($("textarea",ips).value),names:lines($("textarea",names).value),types:t==="both"?["A","AAAA"]:[t],views:v==="default"?[""]:v.startsWith("v:")?[v.slice(2)]:[]};
       const result=await call(v==="auto"?"match":"compare",args);
       if(id!==serial||!area.isConnected)return;
-      data=result;download.disabled=false;body.replaceChildren();
+      data=result;download.textContent="导出推演结果 · "+result.items.length+" 条";download.disabled=false;body.replaceChildren();
       function describe(r){
         if(!r.allowed)return "来源拒绝 · REFUSED";
         if(!r.trace)return "来源允许";
@@ -51,7 +51,7 @@ const policyTools=(()=>{
         return [z.result,z.group&&"上游组 "+z.group,z.ttl!=null&&"TTL "+z.ttl,...(z.answers||[])].filter(Boolean).join(" · ");
       }
       const rows=result.items.map((v,i)=>({v,old:result.previous?.[i]})),list=el("div");body.append(list);
-      pageRows(list,["来源","域名 / 类型","视图",...(draft?["当前结果"]:[]),draft?"草稿结果":"最终结果","匹配依据"],rows,({v,old})=>{
+      pageRows(list,["来源","域名 / 类型","视图",...(draft?["当前结果"]:[]),draft?"草稿结果":"推演结果","匹配依据"],rows,({v,old})=>{
         const details=el("details"),steps=el("ol"),candidates=el("div");
         details.append(el("summary","查看路径"),steps,candidates);
         const src=draft?null:find(v.source_id);
@@ -61,11 +61,12 @@ const policyTools=(()=>{
         return [v.source||"—",v.name?v.name+" / "+v.type:"—",v.allowed?v.view||"默认":"—",...(draft?[describe(old)]:[]),describe(v),details];
       },"policy-match");
     },"primary");
-    control.append(el("span","仅按当前配置推演，不发送上游查询，不计入命中统计。最多 100 个组合。","help"),download,run);
+    control.append(el("span",(draft?"对比已保存配置和当前草稿":"按已保存配置推演")+"，不发送上游查询，不计入命中统计。最多 100 个组合。","help"),download,run);
     box.append(area,control,body);if(host)host.append(box);
   }
   async function check(draft){
-    const d=recordModal("策略检查"),bar=el("div",undefined,"vp-tools"),body=el("div",undefined,"ap-results");d.append(bar,body);
+    const d=ui.drawer(recordModal(draft?"检查策略草稿":"检查策略冲突")),bar=el("div",undefined,"vp-tools"),body=el("div",undefined,"ap-results");d.append(bar,body);
+    bar.before(el("p",draft?"按当前草稿检查规则范围及冲突，不提交变更。":"按已保存配置检查范围及冲突。仅统计覆盖完整时提示未命中规则。","help"));
     const result=await call("check",{expected:state.revision,draft});if(!body.isConnected)return;
     const rows=result.issues||[],report=policyPage.report();
     if(!draft&&policyStats.complete(report,policyPage.minutes())){
@@ -88,7 +89,7 @@ const policyTools=(()=>{
     draw();
   }
   function history(row){
-    const d=recordModal(row?"默认动作历史":"已删除规则"),body=el("div");d.append(body);historyBody(body,row);
+    const d=ui.drawer(recordModal(row?"默认动作历史":"已删除规则")),body=el("div");d.append(body);historyBody(body,row);
   }
   function historyBody(host,row){
     let page=1;
@@ -106,7 +107,7 @@ const policyTools=(()=>{
       }
       const controls=el("div",undefined,"dialog-actions"),prev=button("上一页",()=>{page--;return load();}),next=button("下一页",()=>{page++;return load();});
       prev.disabled=page===1;next.disabled=!result.more;controls.append(prev,el("span","第 "+page+" 页"),next);
-      host.replaceChildren(table(["时间","操作员","版本","内容","操作"],rows),controls);
+      host.replaceChildren(rows.length?table(["时间","操作员","版本","内容","操作"],rows):el("p","审计保留期内没有相关记录","help"),controls);
     }
     load().catch(error);
   }
@@ -119,11 +120,11 @@ const policyTools=(()=>{
     if(["条件转发","上游组"].includes(r.kind)){routingView=r.kind==="条件转发"?"forwards":"groups";routingFocus={group:r.target};navigate("routing");}
   }
   function details(r,initial=0){
-    const d=recordModal("策略详情"),tabs=el("div",undefined,"record-tabs zone-tabs"),panel=el("div",undefined,"ap-results");
+    const d=ui.drawer(recordModal("策略详情")),tabs=el("div",undefined,"ui-segments zone-tabs"),panel=el("div",undefined,"ap-results");
     workspace.addLinks(d,r.cidr?"source_rules":"policies",r.id);
     d.append(el("p",label(r),"zone-subtitle"),tabs,panel);
     async function show(i){
-      [...tabs.children].forEach((b,n)=>b.classList.toggle("primary",n===i));
+      [...tabs.children].forEach((b,n)=>b.setAttribute("aria-pressed",String(n===i)));
       const body=el("div");panel.replaceChildren(body);
       if(i===0){
         const facts=[[r.cidr?"来源网段":"匹配域名",label(r)],["动作",badgeFor(r)],["状态",status(r)],["到期时间",r.expires_at?recordTime(r.expires_at):"永久"]];
@@ -135,7 +136,7 @@ const policyTools=(()=>{
         body.append(dnsDiagnostic.buttonTo(d,{source:r.cidr?.split("/")[0],name:r.match==="sub"?"test."+r.suffix:r.suffix,view:r.view||undefined,type:r.types?.[0]}));
         if(businessEditable()){
           const bar=el("div",undefined,"dialog-actions");
-          if(r.match!=="default")bar.append(button("调整有效期",()=>{d.close();policyEdit.batch(kind(r),[r.id]);}));
+          if(r.match!=="default")bar.append(button("调整有效期",()=>{d.close();policyEdit.validity(kind(r),[r.id]);}));
           bar.append(button("编辑",()=>{d.close();policyEdit.editor(kind(r),r);},"primary"));body.append(bar);
         }
       }else if(i===1){

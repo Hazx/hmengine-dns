@@ -30,9 +30,9 @@ const zonePage = (() => {
   }
   function pagerFor(key,draw) {
     const prefix="hmengine-dns.zone."+key+".";
-    const pages={key,page:1,prefix,size:readRecordPageSize(prefix)};
+    const pages={key:"detail-"+key,page:1,prefix,size:readRecordPageSize(prefix)};
     const pager=recordPager(draw,pages);
-    pager.element.setAttribute("aria-label","区域明细分页");
+    pager.element.setAttribute("aria-label","明细分页");
     return [pages,pager];
   }
   function pageRows(host,headers,items,render,key="detail") {
@@ -45,6 +45,93 @@ const zonePage = (() => {
     }
     draw();host.replaceChildren(content);
     if(items.length>25)host.append(pager.element);
+  }
+  // 四类配置列表共用全量匹配结果。分页、筛选和已选集合的范围彼此独立。
+  function listControls({list,rows,pager,search,filter,draw,criteria,clear,subject,describe,batchActions,download,defaults=[]}){
+    const chips=el("div",undefined,"zone-filters"),bulk=el("div",undefined,"zone-selection");
+    const {selected}=list;
+    let matched=[],visible=[],inside=new Set(),active=false;
+    const reset=()=>{list.page=1;draw();};
+    function clearSearch(){
+      list.search="";
+      $("input",search).value="";
+    }
+    function clearAll(){clearSearch();clear();reset();}
+    function exportItems(items){
+      if(!items.length)throw Error("没有可导出的"+subject);
+      return download(items);
+    }
+    const exportButton=editable()?button("",()=>{
+      if(selected.size)return exportItems(rows.filter(v=>selected.has(v.id)));
+      return exportItems(active?matched:rows.concat(defaults));
+    }):null;
+    function review(){
+      const dialog=recordModal("已选"+subject),body=el("div",undefined,"zone-details");
+      const [view,controls]=pagerFor("selected-"+list.key,render);
+      const content=el("div"),caption=el("p",undefined,"help");
+      controls.element.setAttribute("aria-label","已选"+subject+"分页");
+      body.append(caption,content,controls.element);dialog.append(body);
+      function render(){
+        const picked=rows.filter(v=>selected.has(v.id));
+        if(!picked.length){dialog.close();return;}
+        const pages=Math.max(1,Math.ceil(picked.length/view.size));
+        view.page=Math.min(view.page,pages);
+        const offset=(view.page-1)*view.size;
+        caption.textContent="已选 "+picked.length+" 条 · 移除选择不会删除配置";
+        const pageIDs=new Set(visible.map(v=>v.id));
+        const items=picked.slice(offset,offset+view.size).map(v=>[
+          describe(v),!inside.has(v.id)?"筛选外":pageIDs.has(v.id)?"当前页":"其他页",
+          button("移除选择",()=>{selected.delete(v.id);draw();render();},"plain")
+        ]);
+        content.replaceChildren(table([subject,"范围","操作"],items));controls.update(pages);
+      }
+      render();
+    }
+    function update(){
+      const here=visible.filter(v=>selected.has(v.id)).length;
+      pager.selectAll.indeterminate=here>0&&here<visible.length;
+      pager.selectAll.disabled=!visible.length;
+      pager.selectAll.checked=here>0&&here===visible.length;
+      const count=selected.size;
+      if(exportButton){
+        const total=count||(active?matched.length:rows.length+defaults.length);
+        exportButton.textContent="导出"+(count?"已选":active?"筛选结果":"全部")+" · "+total+" 条"+
+          (!count&&!active&&defaults.length?"（含 "+defaults.length+" 条默认策略）":"");
+        exportButton.disabled=!total;
+      }
+      bulk.hidden=!count;
+      bulk.replaceChildren();
+      if(!count)return;
+      const beyond=[...selected].filter(id=>!inside.has(id));
+      const actions=batchActions([...selected],beyond.length);
+      if(inside.size>count-beyond.length)actions.push(button("选择全部匹配 · "+inside.size+" 条",()=>{
+        for(const id of inside)selected.add(id);draw();
+      },"plain"));
+      if(editable())actions.push(button("导出已选 · "+count+" 条",()=>exportItems(rows.filter(v=>selected.has(v.id)))));
+      bulk.append(ui.batch({count,offPage:count-here,outside:beyond.length,actions,view:review,
+        removeOutside:()=>{for(const id of beyond)selected.delete(id);draw();},
+        clear:()=>{selected.clear();draw();}
+      }));
+    }
+    function display(grid,filtered,current){
+      matched=filtered;visible=current;inside=new Set(filtered.map(v=>v.id));
+      const conditions=criteria().filter(item=>item.value).map(item=>({label:item.label,remove:()=>{item.remove();reset();}}));
+      if(list.search.trim())conditions.unshift({label:"搜索 · "+list.search.trim(),remove:()=>{clearSearch();reset();}});
+      active=conditions.length>0;
+      chips.replaceChildren(ui.chips(filter,conditions,clearAll));
+      if(!matched.length)ui.empty(grid,active?"没有符合条件的"+subject:"尚未配置"+subject,active?button("清除筛选",clearAll):undefined);
+      update();
+    }
+    pager.selectAll.onchange=()=>{
+      for(const v of visible)if(pager.selectAll.checked)selected.add(v.id);else selected.delete(v.id);
+      draw();
+    };
+    return {bulk,chips,display,update,exportButton};
+  }
+  function filterItems(filters,labels,format){
+    return Object.entries(filters||{}).filter(([,v])=>v).map(([key,value])=>({
+      value,label:labels[key]+" · "+format(key,value),remove:()=>{delete filters[key];}
+    }));
   }
   function represent(z) {
     if (!z) return "—";
@@ -87,7 +174,7 @@ const zonePage = (() => {
       const p=await collaboration.preview(call,cmd,signal,state);
       if(!valid()||(parent?!parent.open||!origin?.isConnected:$("dialog[open]")))return;
       if(!p.changes?.length)return notice("区域配置没有变化");
-      const dialog=recordModal("确认区域变更",true);
+      const dialog=recordModal("区域变更预览",true);
       const content=el("div",undefined,"zone-preview"),actions=el("div",undefined,"dialog-actions");
       const added=p.changes.some(c=>c.after&&!c.after.disabled&&(!c.before||c.before.disabled||c.before.name!==c.after.name||c.before.view!==c.after.view));
       const removed=p.changes.some(c=>c.before&&!c.before.disabled&&(!c.after||c.after.disabled||c.before.name!==c.after.name||c.before.view!==c.after.view));
@@ -117,7 +204,8 @@ const zonePage = (() => {
             if(!signal.aborted)notice(err.status===409?"配置已变更，请重新核对。编辑内容已保留。":err.message);
           }finally{saving=false;buttons.forEach(b=>b.disabled=false);}
         };
-        const apply=hold?recordHoldButton("长按 3 秒确认",submit,guard.signal):button("确认保存",submit);
+        const verb=({delete:"删除区域",enable:"启用区域",disable:"停用区域",import:"导入区域",restore:"恢复区域",modify:"修改区域信息",save:hold?"批量新增区域":"保存区域"})[change.action]||"应用区域变更";
+        const apply=hold||p.high_risk?recordHoldButton("长按 3 秒"+verb,submit,guard.signal):button("确认"+verb,submit);
         apply.classList.add(change.action==="delete"?"danger":"primary");
         actions.append(button("取消",()=>dialog.close()),apply);dialog.append(content,actions);
         dialog.returnValue="";
@@ -213,35 +301,33 @@ const zonePage = (() => {
     controls.append(search,filterButton);
     if(can)controls.append(button("添加区域",()=>zoneDialogs.editor(),"primary"));
     controls.append(button("选择列",()=>chooseRecordColumns(draw,list)),button("区域检查",()=>zoneDialogs.check()));
-    const more=el("div",undefined,"zone-more");
-    const menus=el("details"),summary=el("summary","更多操作");
-    const menu=el("div",undefined,"zone-menu");
-    const option=(text,fn)=>menu.append(button(text,()=>{menus.open=false;return fn();},"plain"));
-    if(can){
-      option("批量新增",()=>massInput(false));
-      option("导入区域",()=>massInput(true));
-    }
     let filtered=[],current=[];
-    if(editable())option("导出区域",async()=>{
-      const ids=selected.size?[...selected]:filtered.map(z=>z.id);
-      if(!ids.length)throw Error("没有可导出的区域");
-      DNSForms.download("hmengine-dns-zones.json",await query("export",{ids}));
+    const pager=recordPager(draw,list);
+    const shared=listControls({
+      list,rows,pager,search,filter:filterButton,draw,subject:"区域",
+      describe:z=>[z.name,z.network,z.view||"所有视图"].filter(Boolean).join(" · "),
+      criteria:()=>filterItems(list.filters,{kind:"区域类型",view:"视图",status:"状态",project:"项目"},(k,x)=>
+        k==="view"?x.slice(2)||"所有视图":k==="status"?(x==="on"?"启用":"停用"):k==="kind"?(types[x]||"全部反向区域"):x),
+      clear:()=>{list.filters={};},
+      batchActions:ids=>can?[button("批量操作",()=>bulk(ids))]:[],
+      download:async items=>DNSForms.download("hmengine-dns-zones.json",await query("export",{ids:items.map(v=>v.id)}))
     });
-    option("已删除区域",()=>zoneDialogs.history());
-    menus.append(summary,menu);more.append(menus);controls.append(more);
-    document.addEventListener("pointerdown",e=>{if(!menus.contains(e.target)) menus.open=false;},{signal:pageController.signal});
+    const menu=[];
+    if(can)menu.push(button("批量新增区域",()=>massInput(false)),button("导入区域",()=>massInput(true)));
+    if(shared.exportButton)menu.push(shared.exportButton);
+    menu.push(button("已删除区域",()=>zoneDialogs.history()));
+    controls.append(ui.more(menu));
     const hint=el("div",undefined,"zone-hint"),intro=el("details");
     intro.append(el("summary","何时需要创建解析区域？"),el("p","仅覆盖少数内网地址时，在「域名与记录」添加记录即可。完全接管一个域名及其子域名时，再创建权威区域。未配置的名称会返回不存在，不再向上游查询。"));
-    const bulkBar=el("div",undefined,"zone-bulk"),area=el("div",undefined,"record-table");
-    const pager=recordPager(draw,list);
-    hint.append(intro);
+    const area=el("div",undefined,"record-table");
+    hint.append(el("strong","权威区域内未命中的名称由本地回答，不再向上游查询。"),intro);
     pager.element.setAttribute("aria-label","区域分页");
     const compact=el("div",undefined,"zone-compact");
     const order=recordSelect("排序","zone_sort",columns.map(c=>[c.key,c.label]),list.sort.key);
     const dir=button("",()=>sort(list.sort.key));
     order.onchange=()=>sort($("select",order).value);
     compact.append(order,dir);
-    box.append(hint,bulkBar,compact,area,pager.element);$("#content").append(box);
+    box.append(hint,shared.chips,shared.bulk,compact,area,pager.element);$("#content").append(box);
     const collator=new Intl.Collator("zh-CN",{numeric:true,sensitivity:"base"});
     function resetPage(){list.page=1;draw();}
     function sort(key){
@@ -267,21 +353,6 @@ const zonePage = (() => {
       if(key.endsWith("_at"))return recordTime(z[key]);
       return value(z,key)||"—";
     }
-    function update(){
-      const n=current.filter(z=>selected.has(z.id)).length;
-      pager.selectAll.indeterminate=n>0&&n<current.length;
-      pager.selectAll.checked=!!n&&n===current.length;
-      pager.selectAll.disabled=!current.length;
-      bulkBar.hidden=!selected.size;bulkBar.replaceChildren();
-      if(!selected.size)return;
-      const outside=selected.size-filtered.filter(z=>selected.has(z.id)).length;
-      bulkBar.append(el("span","已选 "+selected.size+" 个区域"+(outside?" · 含筛选外 "+outside+" 个":"")),button("取消选择",()=>{selected.clear();draw();},"plain"));
-      if(can)bulkBar.append(button("批量操作",()=>bulk([...selected])));
-    }
-    pager.selectAll.onchange=()=>{
-      for(const z of current)if(pager.selectAll.checked)selected.add(z.id);else selected.delete(z.id);
-      draw();
-    };
     function draw(){
       const f=list.filters,term=list.search.trim().toLowerCase();
       filtered=rows.filter(z=>(!term||[z.name,z.network,z.owner,z.project,z.remark,z.created_by,z.view].some(v=>v?.toLowerCase().includes(term)))&&
@@ -296,20 +367,19 @@ const zonePage = (() => {
       const forward=rows.filter(z=>z.kind==="forward").length;
       counts.replaceChildren(el("span","共 "+rows.length+" 个"));
       for(const [label,n,criteria] of [["正向",forward,{kind:"forward"}],["反向",rows.length-forward,{kind:"reverse"}],["停用",rows.filter(z=>z.disabled).length,{status:"off"}]]){
-        counts.append(link(label+" "+n,()=>{list.filters=criteria;resetPage();}));
+        counts.append(link(label+" "+n,()=>{list.filters={...list.filters,...criteria};resetPage();}));
       }
-      if(term||Object.keys(f).length)counts.append(link("匹配 "+filtered.length+" · 重置",()=>{list.filters={};list.search=$("input",search).value="";resetPage();}));
-      filterButton.textContent=Object.keys(f).length?"已筛选":"筛选";
+      if(term||Object.keys(f).length)counts.append(el("span","匹配 "+filtered.length+" 个"));
       const total=Math.max(1,Math.ceil(filtered.length/list.size));
       list.page=Math.min(list.page,total);
       current=filtered.slice((list.page-1)*list.size,list.page*list.size);
       const fields=columns.filter(c=>list.visible.has(c.key));
       const grid=table(["",...fields.map(c=>recordSortHeader(c,sort,list.sort)),"操作"],current.map(z=>{
         const input=el("input",undefined,"record-selection");
-        input.type="checkbox";input.checked=selected.has(z.id);input.setAttribute("aria-label","选择 "+z.name);
-        input.onchange=()=>{if(input.checked)selected.add(z.id);else selected.delete(z.id);update();};
+        input.type="checkbox";input.checked=selected.has(z.id);input.setAttribute("aria-label","选择 "+z.name+" · "+(z.view||"所有视图"));
+        input.onchange=()=>{if(input.checked)selected.add(z.id);else selected.delete(z.id);shared.update();};
         const actions=el("div",undefined,"record-row-actions");
-        if(can)actions.append(button("编辑",()=>zoneDialogs.editor(z)),button("复制",()=>zoneDialogs.editor(z,true)),
+        if(can)actions.append(button("编辑",()=>zoneDialogs.editor(z)),button("复制为新区域",()=>zoneDialogs.editor(z,true)),
           button(z.disabled?"启用":"停用",()=>save({action:z.disabled?"enable":"disable",ids:[z.id]})),
           button("删除",()=>save({action:"delete",ids:[z.id]}),"danger"));
         else actions.append(button("详情",()=>zoneDialogs.details(z)));
@@ -319,7 +389,7 @@ const zonePage = (() => {
       for(const row of grid.querySelectorAll("tbody tr")){
         fields.forEach((c,i)=>row.cells[i+1].dataset.label=c.label);
       }
-      area.replaceChildren(grid);pager.update(total);update();
+      area.replaceChildren(grid);pager.update(total);shared.display(grid,filtered,current);
     }
     draw();
     const requested=jump;jump=null;
@@ -330,5 +400,5 @@ const zonePage = (() => {
     }
   }
   function open(args){jump={...args,key:managementKey};navigate("zones");}
-  return {show,open,types,clean,save,query,call,views,pagerFor,pageRows,link,represent};
+  return {show,open,types,clean,save,query,call,views,pagerFor,pageRows,link,represent,listControls,filterItems};
 })();

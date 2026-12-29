@@ -42,7 +42,7 @@ function routing() {
   const controller = routingController = new AbortController();
   const {signal} = controller;
   pageController.signal.addEventListener("abort", () => controller.abort(), {once:true, signal});
-  const nav = el("nav", undefined, "routing-nav");
+  const nav = el("nav", undefined, "routing-nav ui-tabs");
   nav.setAttribute("aria-label","上游与转发");
   for (const [key,label] of Object.entries(routingPages)) {
     const opt = button(label, () => routingTab(key), "plain");
@@ -61,11 +61,6 @@ function routing() {
   }
   if (routingView !== "status") routingConfig(routingView,container,signal,focus);
   if (["status","bootstrap"].includes(routingView)) routingStatus(routingView,container,signal,focus);
-  if (routingView === "forwards") {
-    const note = el("div",undefined,"routing-moved");
-    note.append("允许查询的来源网段已移至",button("访问策略",()=>{policyPage.focus();navigate("policies");},"plain"));
-    container.append(note);
-  }
 }
 
 // 节点运行操作始终使用选中的后端，不跟随主节点转移。
@@ -151,9 +146,10 @@ function routingConfirm(preview,options,ctx) {
     body.append(list,more);
     let accepted = false;
     const accept = () => {accepted = true;dialog.close();};
-    const apply = options.hold ? recordHoldButton("长按 3 秒确认", accept, guard.signal, "需要长按3秒执行批量命令") :
-      button("确认保存",accept);
-    apply.classList.add("primary");
+    const verb=options.verb||"保存上游配置";
+    const apply = options.hold || preview.high_risk ? recordHoldButton("长按 3 秒"+verb, accept, guard.signal) :
+      button("确认"+verb,accept);
+    apply.classList.add(options.remove?"danger":"primary");
     const actions = el("div",undefined,"dialog-actions");
     actions.append(button("取消",()=>dialog.close()),apply);
     dialog.append(body,actions);
@@ -195,7 +191,7 @@ async function routingHistory(kind,index) {
   const ctx = routingContext();
   const key = {group:"groups",forward:"forwards",bootstrap:"bootstrap_dns"}[kind];
   const target = kind==="bootstrap" ? key : state[key][index].id;
-  const dialog = recordModal("变更历史");
+  const dialog = ui.drawer(recordModal("变更历史"));
   const body = el("div",undefined,"routing-history");
   dialog.append(body);
   let serial=0;
@@ -221,7 +217,7 @@ async function routingHistory(kind,index) {
             if (kind==="group") for(const f of config.forwards) if (f.group===entry.name) f.group=value.name;
             config[key][index]={...value,id:entry.id};
           }
-          if(await routingSave(config)) dialog.close();
+          if(await routingSave(config,{hold:true,verb:"恢复上游配置"})) dialog.close();
         }));
         row.append(line);
       }

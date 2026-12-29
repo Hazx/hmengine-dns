@@ -29,7 +29,7 @@ const auditDetails=(()=>{
     const box=table(["字段",...names],rows);box.classList.add("au-diff");return box;
   }
   function open(row,api){
-    const d=recordModal("操作审计详情"),tabs=el("div",undefined,"record-tabs zone-tabs"),body=el("div",undefined,"au-body");
+    const d=ui.drawer(recordModal("操作审计详情")),tabs=el("div",undefined,"record-tabs zone-tabs ui-segments"),body=el("div",undefined,"au-body");
     const lifetime=new AbortController(),selected=new Map();
     d.addEventListener("close",()=>lifetime.abort(),{once:true});
     d.append(el("p",api.title(row)+" · "+(row.object||row.node||row.id),"zone-subtitle"),tabs,body);
@@ -40,14 +40,14 @@ const auditDetails=(()=>{
     const call=(mode,values,signal)=>api.call(mode,{...values,key:row.key},signal);
     const act=()=>d.open&&body.isConnected&&!lifetime.signal.aborted;
     function select(i){
-      section=i;buttons.forEach((b,k)=>b.classList.toggle("primary",i===k));
+      section=i;buttons.forEach((b,k)=>b.setAttribute("aria-current",i===k?"page":"false"));
       list.page=1;term=kind=op="";clearTimeout(timer);request?.abort();body.replaceChildren();
       if(i===0){
         const copies=(row.copies||[]).map(c=>c.name+" · "+(c.pending?"等待转存":"已归档"));
         if(row.conflict)copies.push("审计内容或回执冲突，需分别核对节点");
         else if(row.partial)copies.push("当前仅有部分节点证据，请检查同步、连接和保留范围");
         const id=el("span",row.id),line=el("div",undefined,"au-value");line.append(id,nodeLink("复制",()=>copyNodeField(id)));
-        body.append(detailFacts([["操作时间",api.time(row)],["操作人",row.actor],["操作分类",api.categories[row.category]],["执行结果",api.result(row)],["风险等级",api.risk(row)],["执行节点",row.node],["操作来源",api.sources[row.source]],["来源 IP",editable()?row.ip:"仅管理员可见"],["操作耗时",row.duration==null?"—":row.duration+" ms"],["影响数量",api.count(row)||"—"],["业务版本",row.revision||"—"],["解析版本",row.dns??"—"],["操作 ID",line,true],["关联操作",row.related?nodeLink(row.related,()=>auditPage.go("",row.related)):"—",true],["保存情况",copies.join("\n")||(row.legacy?"旧版摘要":"当前控制器已记录"),true]]));
+        body.append(detailFacts([["操作时间",api.time(row)],["操作人",row.actor],["操作分类",api.categories[row.category]],["执行结果",api.result(row)],["风险等级",api.risk(row)],["执行节点",row.node],["操作来源",api.sources[row.source]],["来源 IP",editable()?row.ip:"仅管理员可见"],["操作耗时",row.duration==null?"—":row.duration+" ms"],["影响数量",api.count(row)||"—"],["业务版本",row.revision||"—"],["解析版本",row.dns??"—"],["操作 ID",line,true],["关联操作",row.related?nodeLink(row.related,()=>auditPage.go("",row.related,false,api.group)):"—",true],["保存情况",copies.join("\n")||(row.legacy?"旧版摘要":"当前控制器已记录"),true]]));
         const note=el("p",undefined,"help");body.append(note);
         if(!row.legacy)call("detail",{page:1,size:1},lifetime.signal).then(v=>{
           const detail=v.detail;
@@ -106,7 +106,7 @@ const auditDetails=(()=>{
             const pre=el("pre",JSON.stringify({event:row,detail},null,2));
             const actions=el("div",undefined,"au-tools");
             actions.append(button("复制本页",()=>copyNodeField(pre)));
-            if(editable())actions.append(button("下载完整 JSON",()=>{d.close();api.exportOne();}));
+            if(editable())actions.append(button("导出本条审计",()=>{d.close();api.exportOne();}));
             area.append(actions,pre);
           }else if(!items.length&&!detail.note)area.append(el("div","没有符合条件的字段变更","empty"));
           else for(const x of items){
@@ -178,7 +178,7 @@ const auditDetails=(()=>{
             summary.append(el("p","提交结果待核对 · 操作 ID "+req.id,"zone-warning"));
             buttons.append(button("核对回执",verify));await verify();
           }
-        },stop.signal,"需要长按3秒执行历史恢复");
+        },stop.signal,p.changes.length>1?"需要长按3秒执行批量命令":"");
         buttons.append(button("取消",()=>check.close()),hold);check.append(summary,buttons);
       }finally{preparing=false;}
     }

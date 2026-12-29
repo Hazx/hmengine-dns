@@ -102,6 +102,8 @@ const diagnosticReport=(()=>{
       const brief=value(r);
       return [...(times?[nodeTime(times[j])]:[]),choose?nodeLink(label,()=>choose(j)):label,title,src,flag(r),r.origin,brief.length>104?brief.slice(0,100)+"…":brief,ttl(r.ttl??r.negative_ttl),r.skipped?"—":ms(r.elapsed_ms),ver];
     }));
+    const headings=[...grid.querySelectorAll("th")].map(th=>th.textContent);
+    for(const tr of grid.querySelectorAll("tbody tr"))[...tr.cells].forEach((cell,index)=>cell.dataset.label=headings[index]);
     body.append(grid);return body;
   }
   function compare(item,old){
@@ -123,7 +125,8 @@ const diagnosticReport=(()=>{
       host.append(section);
     }
   }
-  function detail(host,r,preview){
+  function detail(host,r,mode){
+    const preview=mode==="preview";
     const title=el("div",undefined,"dx-title");
     title.append(el("strong",r.name+" · "+r.type),el("span",r.node+" "+(r.role||"")));
     if(r.rcode)title.append(badge(r.rcode));
@@ -134,7 +137,8 @@ const diagnosticReport=(()=>{
     const pairs=[["查询结果",flag(r)],["解析来源",r.origin],["总耗时"+(preview?"（整批）":""),r.skipped?"—":ms(r.elapsed_ms)],
       ["节点处理",r.legacy||r.skipped||r.duration_us==null?"—":r.duration_us===0?"< 0.01 ms":ms(r.duration_us/1000)],["应答 TTL",ttl(r.ttl)],["匹配视图",r.skipped||(!r.response&&r.reason)||r.origin==="来源拒绝"||r.legacy&&!r.block_supported?"—":r.view||"默认"]];
     if(r.negative_ttl!=null)pairs.push(["负缓存 TTL",ttl(r.negative_ttl)]);
-    pairs.push(["客户端 IP",r.source||"—"]);
+    const upstream=mode!=="query"?"未访问（只读推演）":r.skipped?"未执行":r.attempts?.length?"有 "+r.attempts.length+" 次尝试":r.legacy||r.reason?"无可核实信息":r.origin==="上游解析"?"已访问":"未访问";
+    pairs.push(["实际使用的来源 IP",r.source||"—"],["上游请求",upstream]);
     if(r.group)pairs.push(["上游组",r.group]);
     if(r.version)pairs.push(["解析版本",r.version.split(":")[0].slice(0,12)]);
     if(r.gateway){
@@ -160,7 +164,7 @@ const diagnosticReport=(()=>{
     if(r.steps?.length){
       const path=el("ol",undefined,"dx-path");
       for(const step of r.steps)path.append(el("li",step));
-      if(!r.group&&!r.attempts?.length&&!r.gateway)path.append(el("li","跳过上游请求","dx-skip"));
+      if(upstream==="未访问")path.append(el("li","跳过上游请求","dx-skip"));
       host.append(el("h3","解析过程"),path);
     }
     if(r.attempts?.length){
@@ -193,13 +197,16 @@ const diagnosticReport=(()=>{
         d.append(el("p","完整报告包含查询名称、地址、应答报文及处理路径。脱敏报告使用代号，省略原始报文、规则、连接详情和自由文本。","help"),bar);
       })];
     if(prev?.rows?.length)tools.unshift(button("对比上一次",()=>compare(item,prev)));
-    const box=panel((form.mode==="query"?"诊断结果":"推演结果")+" · "+nodeTime(item.time),tools),host=el("div",undefined,"dx-detail");
+    const title={query:"真实查询结果",gateway:"网关诊断结果",preview:"配置推演结果"}[form.mode];
+    const box=panel(title+" · "+nodeTime(item.time),tools),host=el("div",undefined,"dx-detail");
     const pick=i=>{
       item.index=i;
       box.querySelectorAll(".dx-matrix tbody tr").forEach((tr,j)=>tr.classList.toggle("dx-active",i===j));
-      detail(host,rows[i],form.mode==="preview");
+      detail(host,rows[i],form.mode);
     };
-    if(form.mode!=="query")box.append(el("p","仅完成推演，未向上游发出请求。","help"));
+    const source={remote:"控制器连接 IP",ip:"指定客户端 IP",view:"指定视图",sample:"视图示例 IP"}[form.sourceMode];
+    const scope=form.mode==="gateway"?"仅检查当前网关规则和缓存，未转发请求。":form.mode==="preview"?"根据后端配置推演，未访问上游。":"由所选后端直接查询，未经过网关。";
+    box.append(el("p","来源方式 · "+(source||"未记录")+"。"+scope,"help"));
     if(form.sourceMode==="sample"&&rows.some(r=>r.view!==form.views[0]&&!r.skipped)){
       box.append(el("p","示例 IP 与部分节点的实际视图不符，请核对当前策略和同步状态。","zone-warning"));
     }

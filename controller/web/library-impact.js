@@ -195,10 +195,10 @@ function showLibraryImport(parent,preview,command={}) {
 
 function libraryReplace(ids,revision,outsideIDs=[]){
   requireBusinessWrite();
-  const dialog=recordModal("替换常用记录值");
+  const dialog=recordModal("查找与替换 · 常用记录");
   const form=el("form",undefined,"form-grid common-replace");
   const mode=recordSelect("替换方式","mode",[["exact","精确替换"],["subnet","网段迁移"]],"exact");
-  const scope=recordSelect("替换范围","scope",[...(ids.length?[["selected","已选 "+ids.length+" 条中的匹配项"]]:[]),["all","全部匹配记录（忽略筛选）"]],ids.length?"selected":"all");
+  const scope=replacementScope(commonList,state.matched);
   const type=recordSelect("记录类型","type",recordTypes.map(v=>[v,v+" 记录"]),"A");
   const from=field("原记录值","from",""),to=field("新记录值","to","");
   const old=$("input",from),value=$("input",to);
@@ -214,7 +214,9 @@ function libraryReplace(ids,revision,outsideIDs=[]){
     old.placeholder=subnet?(kind.value==="A"?"192.0.2.0/24":"2001:db8:1::/64"):"填写完整记录值";
     value.placeholder=subnet?(kind.value==="A"?"198.51.100.0/24":"2001:db8:2::/64"):"填写完整记录值";
     note.textContent=subnet?"同一地址族、前缀长度相同。填写网络地址，迁移后保留主机位。":"按类型和完整 DNS 记录值匹配，等价写法视为相同。";
-    if($("select",scope).value==="all")note.textContent+=" 本次匹配全部常用记录，包含停用项，不受当前搜索和筛选限制。";
+    const all=$("select",scope).value==="all";
+    note.classList.toggle("domain-warnings",all);
+    if(all)note.textContent+=" 将跨全部常用记录查找，包含停止新增关联的记录，忽略搜索和筛选。";
   }
   form.addEventListener("change",update);
   const actions=el("div",undefined,"dialog-actions full");
@@ -227,10 +229,13 @@ function libraryReplace(ids,revision,outsideIDs=[]){
     e.preventDefault();
     if(submit.disabled)return;
     const data=Object.fromEntries(new FormData(form));
-    const change={action:"replace",type:data.type,from:data.from,to:data.to,subnet:data.mode==="subnet",all:data.scope==="all"};
-    if(!change.all)change.ids=ids;
     submit.disabled=true;
-    try{await libraryChange(change,{parent:dialog,hold:true,revision,outsideIDs:change.all?[]:outsideIDs});}
+    try{
+      const targets=await replacementIDs(data.scope,commonList,revision,ids,libraryQuery);
+      if(!dialog.open||!form.isConnected)return;
+      const change={action:"replace",type:data.type,from:data.from,to:data.to,subnet:data.mode==="subnet",...targets};
+      await libraryChange(change,{parent:dialog,hold:true,revision,outsideIDs:data.scope==="selected"?outsideIDs:[]});
+    }
     catch(err){notice(err.message);}finally{submit.disabled=false;}
   };
 }

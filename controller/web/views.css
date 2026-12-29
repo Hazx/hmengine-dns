@@ -19,7 +19,8 @@
 .vp-address span { overflow-wrap:anywhere;min-width:105px }
 .vp-panel .record-status .zone-link {color:#965509;font-size:11px;}
 .vp-panel .record-table td:nth-child(3) {min-width:100px}
-.vp-panel .record-table tbody tr td:last-child .record-row-actions {flex-wrap:nowrap}
+.vp-lead .help strong {font-weight:500;color:#405277}
+.vp-lead .help button.zone-link {font-size:12px;padding:0 6px}
 .vp-notes:empty {display:none}
 .vp-notes > p {margin:0 0 4px}
 .vp-prefixes { display:grid;gap:11px }
@@ -59,7 +60,6 @@
 .view-summary .zone-warning {line-height:1.9;}
 .view-summary summary {color:var(--accent);margin:12px 0}
 .view-summary h3,.view-details h3 {font-size:14px;margin:17px 0 10px}
-.vp-panel .zone-more {z-index:2}
 @media(max-width:1320px) {
   .vp-panel .toolbar .actions {flex:1 1 100%;justify-content:flex-start}
   .vp-panel .toolbar .actions .search-box {flex:1 1 210px}
@@ -69,7 +69,8 @@
   .vp-default > div:first-child,.vp-lead .help {flex-basis:100%}
   .vp-default {gap:12px}
   .vp-priority {grid-template-columns:16px 54px minmax(0,1fr) auto;gap:7px}
-  .vp-priority .record-row-actions {grid-column:2/-1;justify-self:end}
+  .vp-priority .record-row-actions {grid-column:2/-1;justify-self:end;flex-wrap:wrap}
+  .vp-prefix .ui-field-error {grid-column:1/-1;grid-row:2}
   .vp-panel .record-table tbody tr td:nth-child(3){grid-column:1/-1;}
   .vp-actions {gap:7px}
   .vp-panel .record-table tbody tr td:nth-child(3) .zone-link {font-size:14px;font-weight:600}

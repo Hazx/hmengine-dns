@@ -16,6 +16,7 @@ import (
 )
 
 type recordPreview struct {
+	Expiry           *expiryImpact           `json:"expiry_impact,omitempty"`
 	Follow           int                     `json:"ptr_follow,omitempty"`
 	Linked           []model.Record          `json:"linked_ptr,omitempty"`
 	NewZone          string                  `json:"new_zone,omitempty"`
@@ -155,7 +156,7 @@ func recordPlan(old model.State, req recordRequest, now int64) (model.State, rec
 		}
 	}
 	if preview.Changed == 0 {
-		if req.Action == "import" {
+		if req.Action == "import" || req.Action == "expiry" {
 			return next, preview, nil
 		}
 		if len(preview.Rows) > 0 {
@@ -282,14 +283,20 @@ func patchRecords(s *model.State, q recordRequest, p *recordPreview, now int64) 
 		return nil
 	}
 	ids := recordSelection(q.IDs)
-	if q.All && q.Action != "replace" || !q.All && len(ids) == 0 {
+	if q.All && (q.Action != "replace" || len(q.IDs) != 0) || !q.All && (len(ids) == 0 || len(ids) != len(q.IDs) || ids[""]) {
 		return errors.New("请选择记录")
 	}
 	if q.Action == "replace" && (q.From == "" || strings.TrimSpace(q.To) == "" || strings.ContainsAny(q.To, "\r\n") || q.Type == "") {
 		return errors.New("请选择记录类型并填写完整的原记录值和新记录值")
 	}
-	if q.Action == "expiry" && q.Days != 0 && (!slices.Contains([]int{7, 30, 90, 180, 365}, q.Days) || q.Anchor < now-3600 || q.Anchor > now+30) {
-		return errors.New("延期参数无效，请重新预览")
+	if q.Action == "expiry" {
+		p.Expiry = &expiryImpact{}
+		if q.Days != 0 {
+			if q.ExtendSeconds != 0 || !slices.Contains([]int{7, 30, 90, 180, 365}, q.Days) {
+				return errors.New("延期参数无效，请重新预览")
+			}
+			q.ExtendSeconds = int64(q.Days) * daySeconds
+		}
 	}
 	out := s.Records[:0]
 	skipped := 0
@@ -317,12 +324,10 @@ func patchRecords(s *model.State, q recordRequest, p *recordPreview, now int64) 
 		case "project":
 			v.Project = q.Text
 		case "expiry":
-			if q.Days > 0 {
-				v.ExpiresAt = max(v.ExpiresAt, q.Anchor) + int64(q.Days)*86400
-			} else if q.Expires != nil {
-				v.ExpiresAt = *q.Expires
-			} else {
-				return errors.New("请选择到期时间")
+			var e error
+			v.ExpiresAt, e = p.Expiry.adjust(v.ExpiresAt, q.ExtendSeconds, q.Anchor, now, q.Expires)
+			if e != nil {
+				return e
 			}
 		case "replace":
 			if v.Type == q.Type && matchesValue(v.Value, q.From, q.Type) {

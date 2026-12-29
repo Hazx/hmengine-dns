@@ -66,17 +66,18 @@ const zoneDialogs=(()=>{
       }
     }
     $("select",kind).onchange=update;address.oninput=update;
-    grid.append(kind,view,name,network,enabled,output,info);
+    ui.group(grid,"权威范围");grid.append(kind,view,name,network,enabled,output,info);
+    ui.group(grid,"归属与备注");
     appendRecordMetadata(grid,base);
     grid.append(advanced);
-    const title=copy?"复制区域":editorTitle(z);
+    const title=copy?"复制为新区域":editorTitle(z);
     $("#edit-title").textContent=title;$("#edit-fields").replaceChildren(grid);
     function read(){
       const data=Object.fromEntries(new FormData(form));
       const item={name:(data.name||data.network||"").trim(),view:data.view,disabled:data.status==="off",
         owner:data.owner,project:data.project,remark:data.remark,ns:data.ns.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)};
-      if(!item.name)throw Error("请输入区域名称或网段");
-      if(reverse()&&!item.name.includes("/"))throw Error("请填写完整 CIDR 网段");
+      if(!item.name){ui.invalid(reverse()?address:raw,"请输入区域名称或网段");throw Error("请输入区域名称或网段");}
+      if(reverse()&&!item.name.includes("/")){ui.invalid(address,"请填写完整 CIDR 网段");throw Error("请填写完整 CIDR 网段");}
       if(!reverse()&&(item.name.includes("/")||/(^|\.)(in-addr|ip6)\.arpa\.?$/i.test(item.name)))throw Error("请切换到反向解析区域并填写网段");
       if(z&&!copy)item.id=z.id;
       if(data.mode==="custom"){
@@ -85,7 +86,7 @@ const zoneDialogs=(()=>{
       }
       return {action:"save",zones:[item]};
     }
-    const preview=button("匹配预览",()=>{if(active()&&form.reportValidity())matchPopup(read());},"zone-match-btn");
+    const preview=button("推演草稿",()=>{if(active()&&form.reportValidity())matchPopup(read());},"zone-match-btn");
     $(".dialog-actions",form).prepend(preview);
     modal.addEventListener("close",()=>{clearTimeout(timer);preview.remove();},{once:true});
     grid.addEventListener("invalid",ev=>{if(advanced.contains(ev.target))advanced.open=true;},true);
@@ -100,11 +101,11 @@ const zoneDialogs=(()=>{
       }catch(err){if(active())notice(err.message);}
       finally{busy=grid.inert=preview.disabled=false;if(active())submit.disabled=!businessEditable();}
     };
-    openEditor(true,copy?"":z?.id);update();
+    openEditor(true,copy?"":z?.id,"预览变更");update();
     if(copy)(base.network?address:raw).select();
   }
   function matchPopup(change){
-    const d=recordModal("区域匹配预览");
+    const d=recordModal("推演区域草稿");
     const body=el("div");d.append(body);
     matcher(body,change);
   }
@@ -113,9 +114,9 @@ const zoneDialogs=(()=>{
     const name=field("查询域名","name",z?.name||change?.zones[0]?.name||"");
     if($("input",name).value.includes("/"))$("input",name).value="";
     $("input",name).required=true;
-    const type=recordSelect("记录类型","type",recordTypes.map(k=>[k,k]),z?.network?"PTR":"A");
+    const type=recordSelect("记录类型","type",recordTypes.map(k=>[k,k]),z?.network||change?.zones?.[0]?.name?.includes("/")?"PTR":"A");
     const source=field("模拟客户端 IP / 可选","source");
-    const action=el("button","查看匹配结果","primary");action.type="submit";
+    const action=el("button","推演匹配","primary");action.type="submit";
     const result=el("div",undefined,"zone-route");
     form.append(name,type,source,action);
     body.append(el("p",(change?"使用编辑草稿":"使用已保存配置")+"，不发送实际查询。留空 IP 时使用默认视图，指定视图请填写对应客户端 IP。","help"),form,result);
@@ -130,13 +131,13 @@ const zoneDialogs=(()=>{
         if(!form.isConnected||seq!==n)return;
         const steps=el("ol");
         for(const text of info.steps||[])steps.append(el("li",text));
-        result.replaceChildren(steps,el("strong",info.result),el("p","是否请求上游 · "+(info.group?"是，预计使用 "+info.group:"否"),"help"));
+        result.replaceChildren(el("strong",info.result),el("p",info.group?"预计转发至上游组 "+info.group:"无需转发至上游","help"),steps);
       }catch(err){if(form.isConnected&&n===seq)notice(err.message);}
       finally{if(seq===n)action.disabled=false;}
     };
   }
   function history(z){
-    const dialog=recordModal(z?"区域变更历史":"已删除区域");
+    const dialog=ui.drawer(recordModal(z?"区域变更历史":"已删除区域"));
     const body=el("div",undefined,"zone-history");
     dialog.append(body);historyBody(body,z);
   }
@@ -251,11 +252,11 @@ const zoneDialogs=(()=>{
     load();
   }
   function details(z,initial=0){
-    const d=recordModal("区域详情"),tabs=el("div",undefined,"record-tabs zone-tabs"),area=el("div",undefined,"zone-details");
+    const d=ui.drawer(recordModal("区域详情")),tabs=el("div",undefined,"ui-segments zone-tabs"),area=el("div",undefined,"zone-details");
     workspace.addLinks(d,"zones",z.id);
     d.append(el("p",z.name+" · "+(z.view||"所有视图"),"zone-subtitle"),tabs,area);
     function show(index){
-      for(const [i,b] of [...tabs.children].entries())b.classList.toggle("primary",i===index);
+      for(const [i,b] of [...tabs.children].entries())b.setAttribute("aria-pressed",String(i===index));
       const body=el("div");area.replaceChildren(body);
       if(index===0){
         const authority=el("div");
@@ -278,24 +279,28 @@ const zoneDialogs=(()=>{
       else if(index===3)matcher(body,null,z);
       else historyBody(body,z);
     }
-    ["基本信息","区域记录","区域关系","匹配诊断","变更历史"].forEach((text,i)=>tabs.append(button(text,()=>show(i))));
+    ["基本信息","区域记录","区域关系","匹配推演","变更历史"].forEach((text,i)=>tabs.append(button(text,()=>show(i))));
     show(initial);
   }
   async function check(){
     const s=state,report=await call("check",{expected:s.revision});
     if(s!==state||page!=="zones")return;
-    const d=recordModal("区域检查"),area=el("div",undefined,"zone-details"),bar=el("div",undefined,"zone-buttons");
+    const d=ui.drawer(recordModal("区域检查")),area=el("div",undefined,"zone-details"),bar=el("div",undefined,"zone-buttons");
     const groups=report.issues||[];
     const levels={error:"错误",high:"高风险",warn:"提醒",info:"信息"};
     function draw(level){
+      for(const b of bar.children)b.setAttribute("aria-pressed",String(b.dataset.level===level));
       const filtered=groups.filter(v=>!level||v.level===level);
+      if(!filtered.length){area.replaceChildren(el("p",groups.length?"该级别没有检查项":"未发现区域配置问题","help"));return;}
       pageRows(area,["级别","项目","名称","视图","检查结果"],filtered,r=>[
         el("span",levels[r.level],"badge "+(["error","high"].includes(r.level)?"bad":r.level==="warn"?"warn":"neutral")),r.kind,
         link(r.target,()=>showLink({page:r.record?"records":"zones",id:r.record||r.zone})),r.view||"所有视图",r.text,
       ],"checks");
     }
-    for(const [k,title] of Object.entries({"":"全部",...levels}))bar.append(button(title+" "+groups.filter(r=>!k||r.level===k).length,()=>draw(k)));
-    d.append(el("p","根据当前配置离线检查。检查不会更改记录或发起外部查询。","help"),bar,area);
+    for(const [k,title] of Object.entries({"":"全部",...levels})){
+      const b=button(title+" "+groups.filter(r=>!k||r.level===k).length,()=>draw(k));b.dataset.level=k;bar.append(b);
+    }
+    d.append(el("p","根据已保存配置离线检查，不更改记录或发出 DNS 查询。","help"),bar,area);
     draw("");
   }
   return {editor,details,check,history};

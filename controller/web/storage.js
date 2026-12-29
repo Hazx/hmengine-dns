@@ -5,8 +5,8 @@
 
 // 数据库维护始终使用详情中的节点。只有人工操作才会触发预览和提交。
 const storageUI=(()=>{
-  const databases={business:"业务库",audit:"审计库",raft:"Raft 库",all:"全部数据库",migration:"迁移前副本",conflicts:"冲突审计",migration:"迁移前备份",conflicts:"冲突审计归档"};
-  const actions={inspect:"快速巡检",deep:"深度检查",reindex:"重建派生索引",reclaim:"增量整理空间",backup:"数据库备份",retry:"重试转存",archive:"归档冲突审计"};
+  const databases={business:"业务库",audit:"审计库",raft:"Raft 库",all:"全部数据库",migration:"迁移前备份",conflicts:"冲突审计归档"};
+  const actions={inspect:"快速巡检",deep:"深度检查",reindex:"重建派生索引",reclaim:"增量整理空间",backup:"数据库备份",retry:"重试转存",archive:"归档并清理冲突副本"};
   const descriptions={
     inspect:"核对数据库结构和运行状态。",
     deep:"完整性检查会增加磁盘读取压力，建议在业务低峰执行。",
@@ -46,6 +46,11 @@ const storageUI=(()=>{
     call(node,"preview",q,guard.signal).then(plan=>{
       if(!valid())return;
       const fields=[["后端节点",node],["作用范围",dbTitle(database)],["操作 ID",q.id,true]];
+      if(action==="archive"){
+        const count=nodeInfo(node,true).status?.recovery_conflict_count;
+        fields.push(["本节点冲突记录",Number.isFinite(count)?count+" 条（含保留分支）":"未报告"]);
+        fields.push(["清理范围","仅回收已归档且未选用的冲突副本，保留当前分支和原始操作审计。",true]);
+      }
       if(eventID)fields.push(["事件 ID",eventID,true]);
       if(plan.expires_at)fields.push(["预览有效至",nodeTime(plan.expires_at),true]);
       area.replaceChildren(detailFacts(fields),el("p",descriptions[action],"help"));
@@ -69,8 +74,8 @@ const storageUI=(()=>{
           notice(msg);
         }
       };
-      const confirm=recordHoldButton("长按 3 秒确认",execute,guard.signal,"请长按 3 秒确认存储操作");
-      confirm.classList.add("primary");bar.append(button("取消",()=>d.close()),confirm);
+      const confirm=recordHoldButton("长按 3 秒"+actions[action],execute,guard.signal);
+      confirm.classList.add(action==="archive"?"danger":"primary");bar.append(button("取消",()=>d.close()),confirm);
     }).catch(e=>{if(valid())area.replaceChildren(el("p",e.message,"zone-warning"));});
   }
   function section(host,key,title,opened=false){
@@ -89,7 +94,7 @@ const storageUI=(()=>{
     return [["实时待转存",fmt(q.live)],["历史待回填",fmt(q.backfill)],["已隔离",fmt(q.isolated)],["待转存容量 / 上限",bytes(q.bytes)+" / "+bytes(q.max_bytes)],
       ["最早积压",nodeTime(q.oldest)],["失败次数",fmt(q.failures)],["本次运行已归档",fmt(q.archived)]];
   }
-  function attach(host,node){
+  function attach(host,node,focus=""){
     const owner=user,dialog=$("#node-details");
     let inflight;
     const live=()=>host.isConnected&&dialog.open&&owner===user;
@@ -111,6 +116,7 @@ const storageUI=(()=>{
       card.append(el("b",bytes(db.bytes)),el("small","WAL "+bytes(db.wal_bytes)+" · 空闲 "+fmt(db.free_percent,"%")));
       if(db.reason)card.append(el("p",db.reason,"zone-warning"));
       const info=button("查看明细",()=>showDB(db));
+      info.setAttribute("aria-label","查看"+title+"明细");
       info.dataset.database=db.name;card.append(info);
     }
     function showDB(db){
@@ -188,24 +194,36 @@ const storageUI=(()=>{
           if(q.isolated>q.retry.length)pane.append(el("p","按首次失败时间显示前 "+q.retry.length+" 条。","help"));
           list(pane,["事件 ID","首次失败","下次重试","重试次数","原因",...buttons],q.retry.map(x=>[x.id,nodeTime(x.first_failure),nodeTime(x.retry_at),fmt(x.retries),x.error,...(editable()?[op("retry","audit",x.id)]:[])]));
         }
-        if(editable())pane.append(op("archive","business"));
+        if(editable()){
+          const count=nodeInfo(node,true).status?.recovery_conflict_count,b=op("archive","business");
+          b.disabled=count===0;
+          pane.append(el("h3","主备冲突副本"),el("p",count===0?"本节点没有需要归档的冲突副本。":"清理前会校验归档，保留当前分支和原始操作审计。","help"));
+          if(!b.disabled)pane.append(b);
+        }
       }
       const inspections=section(host,"inspections","巡检记录");
       list(inspections,["时间","数据库","类型","结果","耗时","说明"],(data.inspections||[]).map(x=>[nodeTime(x.at),dbTitle(x.database),actions[x.kind]||x.kind,x.ok?"正常":"异常",ms(x.duration_ms),x.message]),"没有可用的巡检记录。");
       const migrations=section(host,"migrations","结构迁移记录");
       list(migrations,["时间","数据库","版本","名称","执行程序","校验值"],(data.migrations||[]).map(x=>[nodeTime(x.at),dbTitle(x.database),x.version,x.name,x.program_version,x.checksum]),"没有可用的结构迁移记录。");
-      const backups=section(host,"backups","数据库备份与恢复");
+      const backups=section(host,"backups","节点数据库备份与离线恢复");
       backups.append(el("p","文件保存在本后端数据目录下的 storage-backups/。公共业务配置的 JSON 备份请使用「备份与恢复」。","help"));
       if(editable()){
         const bar=el("div",undefined,"storage-tools");
         for(const key of ["business","audit","all"]){
           const b=op("backup",key);b.textContent="备份"+dbTitle(key);bar.append(b);
         }
+        const group=managementGroups.find(g=>g.members.includes(node));
+        if(group)bar.append(nodeLink("管理全局 JSON 备份",()=>workspace.jump({page:"backup",scope:group.key,tab:"files"})));
         backups.append(bar);
       }
-      list(backups,["时间","范围","备份 ID","占用空间","校验","操作"],(data.backups||[]).map(x=>[nodeTime(x.at),dbTitle(x.kind),x.id,bytes(x.bytes),x.verified?"通过":"需核对",nodeLink("恢复指引",()=>recovery(x))]),"未找到数据库备份。");
+      list(backups,["时间","范围","备份 ID","占用空间","校验","操作"],(data.backups||[]).map(x=>[nodeTime(x.at),dbTitle(x.kind),x.id,bytes(x.bytes),x.verified?"通过":"需核对",nodeLink(x.kind==="all"||x.kind==="migration"?"离线恢复指引":"查看备份信息",()=>recovery(x))]),"未找到数据库备份。");
       backups.append(el("p","整节点恢复仅支持同一身份的完整备份，需停机并恢复到新目录。请参照后端 STORAGE.md 操作。","help"));
       for(const d of host.querySelectorAll("details"))if(opened.has(d.dataset.key))d.open=opened.get(d.dataset.key);
+      if(focus){
+        const part=[...host.querySelectorAll("details")].find(d=>d.dataset.key===focus);
+        focus="";
+        if(part){part.open=true;part.querySelector("summary").focus({preventScroll:true});part.scrollIntoView({block:"start"})}
+      }
     }
     async function load(){
       if(!live())return;

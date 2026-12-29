@@ -61,7 +61,7 @@ function backupDialogs(optionsAPI){
     const b=recordHoldButton("长按 3 秒删除",async()=>{
       b.disabled=true;
       try{consumed=true;await operate("delete",names,{token,id:preview.id},d);}catch(e){notice(e.message);b.disabled=false;}
-    },signal,"需要长按3秒删除备份");b.classList.add("danger");
+    },signal,names.length>1?"需要长按3秒执行批量命令":"");b.classList.add("danger");
     body.append(el("p","将永久删除 "+names.length+" 份备份，预计释放 "+bytes(preview.size)+"。","zone-warning"),list,bar(button("取消",()=>d.close()),b));
   }
   function menu(title,names,f){
@@ -128,11 +128,11 @@ function backupDialogs(optionsAPI){
     }
   }
   async function inspect(f){
-    const {body,alive}=modal("备份详情",true);
+    const {d,body,alive}=modal("备份详情",true);ui.drawer(d);
     body.append(titleLine(f.name));
-    const nav=el("div",undefined,"record-tabs zone-tabs"),area=el("div");body.append(nav,area);
+    const nav=el("div",undefined,"record-tabs zone-tabs ui-segments"),area=el("div");body.append(nav,area);
     const load=async(i,module="")=>{
-      area.replaceChildren();[...nav.children].forEach((b,k)=>b.classList.toggle("primary",k===i));
+      area.replaceChildren();[...nav.children].forEach((b,k)=>b.setAttribute("aria-current",k===i?"page":"false"));
       if(i===2){browse(area,"inspect",{name:f.name},module,(rows,host)=>itemRows(rows,host));return;}
       const holder=el("div");area.append(holder);
       let v;
@@ -181,6 +181,7 @@ function backupDialogs(optionsAPI){
   }
 
   function resultView(body,r,summary){
+    const d=body.closest("dialog");if(d)$("h2",d).textContent="恢复结果";
     body.replaceChildren();
     const success=r.result==="success";
     body.append(nodeFlag(success?"恢复提交成功":r.result==="partial"?"恢复已提交，解析发布待核对":r.result==="failed"?"未提交":"结果待核对",success?"good":"warn"));
@@ -188,9 +189,14 @@ function backupDialogs(optionsAPI){
     body.append(detailFacts([["操作 ID",r.id,true],["目标节点",r.target],["新业务版本",r.revision?String(r.revision):"—"],["恢复前备份",r.pre,true],
       ...(c?[["变更范围","新增 "+(c.create||0)+" · 修改 "+(c.edit||0)+" · 删除 "+(c.delete||0),true]]:[])]));
     if(!success){
-      body.append(el("p",r.result==="partial"?"业务数据已恢复，请先核对节点解析状态，勿重复提交。":"请先按原操作 ID 核对主节点回执，未能确认前请勿重复提交。","zone-warning"),button("核对结果",async()=>resultView(body,await call("result",{id:r.id}),summary)));return;
+      if(r.result==="failed"){
+        body.append(el("p",r.message||"恢复没有提交。请查看审计记录，核对原因后重新选择恢复范围。","zone-warning"),
+          button("查看操作审计",()=>auditPage.go(r.target,r.id,false,optionsAPI.group)));return;
+      }
+      body.append(el("p",r.result==="partial"?"业务数据已恢复，请先核对节点解析状态，勿重复提交。":"请先按原操作 ID 核对主节点回执，未能确认前请勿重复提交。","zone-warning"),button("核对结果",async()=>resultView(body,await call("result",{id:r.id}),summary)));
+      if(r.result==="partial"&&r.target)body.append(nodeLink("查看解析状态",()=>workspace.jump({page:"nodes",id:r.target,tab:"dns"})));return;
     }
-    const state=el("div"),actions=bar(button("查看操作审计",()=>auditPage.go(r.target,r.id)));
+    const state=el("div"),actions=bar(button("查看操作审计",()=>auditPage.go(r.target,r.id,false,optionsAPI.group)));
     body.append(state,actions);
     async function status(){
       const res=await api("/api/node-status?fresh=1",{signal:apiSignal()}),live=res.live||{};
@@ -216,9 +222,9 @@ function backupDialogs(optionsAPI){
     const {body}=modal("恢复回执");resultView(body,r);
   }
   async function restore(name,label){
-    const view=modal("恢复备份",true),{body,alive,d,signal}=view;
+    const view=modal("选择恢复范围",true),{body,alive,d,signal}=view;
     const chosen=new Set(),picked=new Set();
-    let id="",busy=false,mode="full",selectItems=false,previewTimer;
+    let id="",busy=false,mode="",selectItems=false,previewTimer;
     d.addEventListener("close",()=>{
       clearInterval(previewTimer);
       if(id)call("discard",{id}).catch(()=>{});
@@ -233,13 +239,17 @@ function backupDialogs(optionsAPI){
     function options(){
       if(id){call("discard",{id}).catch(()=>{});id="";}
       clearInterval(previewTimer);
-      const scope=recordSelect("恢复范围","scope",[["full","全量恢复"],["merge","选择性恢复 · 合并"],["replace","选择性恢复 · 覆盖模块"]],mode);
+      $("h2",d).textContent="选择恢复范围";
+      const scope=recordSelect("恢复范围","scope",[["","选择恢复方式"],["merge","选择性恢复 · 合并"],["replace","选择性恢复 · 覆盖模块"],["full","全量覆盖"]],mode);
       const choose=el("div",undefined,"bk-modules"),items=el("div"),hint=el("p",undefined,"help");
       const summary=el("div",undefined,"bk-tools");
       const selected=el("small");
       const explain=()=>{
         selected.textContent="已选完整模块 "+chosen.size+" 个，单独条目 "+picked.size+" 条";
-        choose.hidden=summary.hidden=items.hidden=mode==="full";
+        choose.hidden=summary.hidden=items.hidden=!mode||mode==="full";
+        check.disabled=!mode||busy;
+        hint.className=mode==="full"||mode==="replace"?"zone-warning":"help";
+        if(!mode){hint.textContent="选择恢复范围后可预览变更，此步骤不会写入配置。";return;}
         hint.textContent=mode==="full"?"使用备份覆盖全部业务数据和回收站。":mode==="merge"?"选择完整模块或指定条目。合并保留其他数据和现有条目顺序。":"完整勾选的模块将被替换，备份中没有的项将删除。单独条目只更新或新增。";
       };
       $("select",scope).onchange=e=>{mode=e.target.value;explain();};
@@ -252,11 +262,13 @@ function backupDialogs(optionsAPI){
         browse(items,"inspect",{name},"",(rows,host)=>itemRows(rows,host,picked,explain));
       });
       selectItems=false;summary.append(select,selected);
-      const check=button("校验并预览",async()=>{
-        if(busy||!alive())return;
+      const check=button("预览变更",async()=>{
+        if(busy||!mode||!alive())return;
         if(mode!=="full"&&!picked.size&&!chosen.size)throw Error("请先勾选恢复范围");
         busy=check.disabled=true;
         const args={mode,modules:mode==="full"?[]:[...chosen],keys:mode==="full"?[]:[...picked]};
+        const fields=[...body.querySelectorAll("input:not(:disabled),select:not(:disabled),button:not(:disabled)")];
+        for(const f of fields)f.disabled=true;
         const feedback=el("div",undefined,"dx-shimmer");body.append(feedback);
         try{
           const info=await call("preview",{name,scope:args});
@@ -264,13 +276,14 @@ function backupDialogs(optionsAPI){
           if(info.same){notice("备份与当前选择范围内的数据一致，无需恢复。",true);return;}
           busy=false;id=info.id;preview(info);
         }catch(e){if(alive())error.textContent=e.message;}
-        finally{feedback.remove();busy=check.disabled=false;}
+        finally{feedback.remove();busy=check.disabled=false;for(const f of fields)f.disabled=false;}
       },"primary");
       const error=el("p",undefined,"bk-error");
       body.replaceChildren(origin,detailFacts([["来源",source.meta?.label||"旧版备份 · 来源未知"],["备份业务版本",String(source.revision)]]),scope,hint,choose,summary,items,error,bar(button("取消",()=>d.close()),check));
       explain();
     }
     function preview(info){
+      $("h2",d).textContent="预览变更并确认恢复";
       const v=info.summary,c=v.counts;
       const note=el("p","提交之前会保存并回读当前版本的安全备份。","help"),left=el("span");
       const confirm=field("输入目标管理对象名称「"+info.target+"」","confirm");
@@ -295,7 +308,7 @@ function backupDialogs(optionsAPI){
           try{const result=await call("result",{id});if(alive()){clearInterval(previewTimer);resultView(body,result,v);}}
           catch{if(alive())error.append(el("p","操作 ID · "+id),button("核对回执",async()=>resultView(body,await call("result",{id}),v)));}
         }finally{busy=false;}
-      },signal,"需要长按 3 秒确认恢复");
+      },signal);
       hold.classList.add("danger");
       const armStart=e=>{
         if(hold.disabled||e.repeat||e.type==="keydown"&&!["Enter"," "].includes(e.key))return;
@@ -310,7 +323,7 @@ function backupDialogs(optionsAPI){
       input.oninput=refresh;refresh();previewTimer=setInterval(refresh,1000);
       const footer=bar(button("重新选择",()=>{if(!busy)options();}),left,hold);
       const diff=el("div");
-      body.replaceChildren(origin,detailFacts([["恢复目标",info.target],["执行节点",info.node],["当前业务版本",String(info.expected)],["备份业务版本",String(info.backup_revision)]]),
+      body.replaceChildren(origin,detailFacts([["恢复方式",({full:"全量覆盖",merge:"选择性合并",replace:"选择性覆盖模块"})[mode]],["恢复目标",info.target],["执行节点",info.node],["当前业务版本",String(info.expected)],["备份业务版本",String(info.backup_revision)]]),
         preflight,el("p","新增 "+(c.create||0)+" · 修改 "+(c.edit||0)+" · 删除 "+(c.delete||0)+" · "+(v.dns_changed?"影响解析":"管理信息变化"),"au-counts"));
       body.append(nodeFlag(({high:"高风险",important:"重要",normal:"普通"})[v.risk],v.risk==="high"?"bad":v.risk==="important"?"warn":"normal"));
       for(const text of v.warnings||[])body.append(el("p",text,"zone-warning"));
@@ -336,7 +349,7 @@ function backupDialogs(optionsAPI){
         b.disabled=true;
         try{await call("repair",{names:[...picked],token:result.token});d.close();notice("清单修复完成，请核对定时计划",true);await load();}
         catch(e){notice(e.message);b.disabled=false;}
-      },signal,"需要长按 3 秒确认修复");
+      },signal);
       const count=el("span",undefined,"help");
       function controls(){b.disabled=!result.problem&&!picked.size;count.textContent="扫描 "+rows.length+" 项 · 已选 "+picked.size+" 份";}
       function draw(){

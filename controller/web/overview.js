@@ -186,6 +186,38 @@ function preserveIncidentExpansion(container, content) {
   for (const d of container.querySelectorAll(".incident-details")) d.open = expanded.has(d.dataset.incident);
 }
 
+// 告警文案、目标、权限和深链接在总览、事件历史和告警处置间保持一致。
+function opsAlertLink(event) {
+  const name=event.node||"",kind=(event.kind||"").replace(/_recovered$/,"").split("/")[0];
+  const backend=nodes.backends.some(n=>n.name===name),gateway=nodes.gateways.some(n=>n.name===name);
+  const group=managementGroups.find(g=>name==="控制器 · "+g.key||g.members.includes(name)||g.cluster_id===name);
+  const go=(label,page,tab,id,scope)=>({label,run:()=>workspace.jump({page,tab,id,scope})});
+  const detail=(label,tab)=>go(label,"nodes",tab,name);
+  const local=()=>go("查看控制器状态","nodes","controller");
+  if(kind==="audit_risk")return {label:"查看操作审计",run:()=>auditPage.go(name,event.value)};
+  if(kind.startsWith("rpc_"))return backend||gateway?detail("查看节点通信","communication"):go("查看组件通信","nodes","connections");
+  if(kind.startsWith("backup_")||kind==="schedule_error"){
+    if(!editable()||name.startsWith("控制器 · ")&&!group)return local();
+    const tab=/directory|index|space|full|cleanup/.test(kind)?"storage":/late|schedule_error/.test(kind)?"schedule":/damaged/.test(kind)?"bad-files":"history";
+    return go(({storage:"查看备份存储",schedule:"查看备份计划","bad-files":"查看异常备份",history:"查看执行历史"})[tab],"backup",tab,null,group?.key);
+  }
+  if(kind.startsWith("controller_"))return local();
+  if(event.source?.path==="upstream"||kind.startsWith("upstream_")||kind==="engine_certificate")return go("查看上游状态","routing","status",null,group?.key);
+  if(!backend&&!gateway){
+    if(group||kind==="cluster_sync"||kind==="no_master")return {label:"核对同步状态",run:()=>workspace.sync()};
+    return go("查看节点列表","nodes");
+  }
+  if(kind.startsWith("storage_")||kind==="audit_transfer")return backend&&control()?detail(kind==="audit_transfer"||kind.startsWith("storage_audit")?"查看审计转存":"查看数据存储",kind==="audit_transfer"||kind.startsWith("storage_audit")?"queue":"storage"):detail("查看节点状态","basic");
+  if(kind.startsWith("engine_")||kind==="ha_publish_critical")return detail("查看解析引擎","engine");
+  if(kind.startsWith("cache_")||kind==="stale_cache_mode"||event.source?.path==="cache")return detail("查看缓存状态",gateway?"cache":"engine");
+  if(gateway&&(kind==="backend_unhealthy"||event.source?.path==="forward"))return detail("查看后端连接","peers");
+  if(backend&&(kind.startsWith("ha_")||kind.startsWith("replication_")||["master_change","peer_offline"].includes(kind)))return detail("查看集群与同步","ha");
+  if(["record_expiring","record_expired"].includes(kind))return go("查看域名记录","records","",null,group?.key);
+  if(kind==="collect_error")return detail("查看节点通信","communication");
+  if(kind.startsWith("dns_")||event.source?.path==="local")return detail("查看解析指标",backend?"dns":"metrics");
+  return detail("查看节点状态","basic");
+}
+
 function overviewAlerts(container, alerts) {
   const outage = new Set(alerts.filter(a => a.kind === "stale_cache_mode").map(a => a.node));
   const rows = document.createDocumentFragment();
@@ -194,7 +226,9 @@ function overviewAlerts(container, alerts) {
     if (event.kind.startsWith("backend_unhealthy/") && outage.has(event.node)) continue;
     const {message, level} = overviewEvent(event);
     const row = el("div", undefined, "overview-notice " + level[1]);
+    const link=opsAlertLink(event);
     row.append(el("strong", overviewSource(event)), overviewMessage(group, message));
+    if(event.kind!=="audit_risk")row.append(nodeLink(link.label,link.run));
     rows.append(row);
   }
   container.hidden = !rows.childElementCount;
@@ -220,11 +254,11 @@ function overviewCards(members) {
     "屏蔽 " + t.blocked.toLocaleString(), "过期缓存响应 " + t.stale.toLocaleString()].join("\n");
   return [
     ["节点健康", known ? healthy + " / " + members.length : "—", healthy === members.length && known ? "全部正常" : "网关和后端", "", tone],
-    ["请求速率", rates.length ? trendRate.format(qps) : "—", !gateways.length ? "未纳管网关" : rates.length < gateways.length ? "网关数据不全 · 次/秒" : "网关合计 · 次/秒"],
+    ["请求速率（实时）", rates.length ? trendRate.format(qps) : "—", !gateways.length ? "未纳管网关" : rates.length < gateways.length ? "网关数据不全 · 次/秒" : "网关合计 · 次/秒"],
     ["解析成功率", overviewPercent(requests - t.failures, requests), period + (t.samples ? " · 失败 " + t.failures.toLocaleString() + " 次" : ""), details],
     ["缓存命中率", overviewPercent(t.hits, t.requests), period + (t.samples ? " · 命中 " + t.hits.toLocaleString() + " 次" : ""), details],
-    ["平均响应时间", overviewAverage(t), "P95 " + overviewLatency(t), details],
-    ["屏蔽请求", display.blocked, win.blocked_reporting ? display.subtitle.replace("已覆盖不足1分钟", "不足1分钟") : "最近24小时 · 数据不可用", display.details],
+    ["平均响应时间", overviewAverage(t), period+" · P95 " + overviewLatency(t), details],
+    ["屏蔽请求（24 小时）", display.blocked, win.blocked_reporting ? display.subtitle.replace("已覆盖不足1分钟", "不足1分钟") : "最近24小时 · 数据不可用", display.details],
   ];
 }
 
@@ -299,7 +333,7 @@ function overviewCache(members, report) {
       const split=(a,b)=>{const box=el("div",a,"cache-cell");box.append(el("small",b));return box};
       const ratios=split(overviewPercent(t.hits,t.requests),overviewPercent(data?.hits,data?.eligible));
       const delays=split(nodeCache.q(data,"p95"),nodeCache.q(data,"p99"));
-      const link=button("详情",()=>nodeCache.stats(m.name,data,trend.window_ms),"plain overview-node");
+      const link=button("缓存详情",()=>nodeCache.stats(m.name,data,trend.window_ms),"plain overview-node");
       link.setAttribute("aria-label",m.name+" 缓存运行详情");
       return [button(m.name, () => openNodeDetails(m.name, false), "plain overview-node"), m.memory, usage, entries,
         ratios,delays,t.samples?t.evictions.toLocaleString()+" / "+t.stale.toLocaleString():"—",link];
@@ -376,14 +410,14 @@ function createOverview() {
   ];
   const grid = el("div", undefined, "overview-charts");
   grid.append(...charts.map(c => c.panel));
-  function section(title, target) {
-    const box = panel(title, [button("查看详情", () => target === "routing" ? routingFromOverview() : navigate(target))]);
+  function section(title, label, run) {
+    const box = panel(title, [button(label,run)]);
     box.classList.add("overview-table");
     return box;
   }
-  const upstream = section("上游运行概况", "routing");
-  const cache = section("缓存运行概况", "nodes");
-  const status = section("节点状态", "nodes");
+  const upstream = section("上游运行概况","查看上游状态",()=>routingFromOverview());
+  const cache = section("缓存运行概况","查看网关列表",()=>workspace.jump({page:"nodes",tab:"gateway-list"}));
+  const status = section("节点状态","管理节点",()=>navigate("nodes"));
   const columns = ["节点", "版本", "角色", "运行状态", "请求速率（次/秒）", "平均延迟", "P95 延迟", "错误率", "运行时间"];
   const list = table(columns, all.map(node => [
     button(node.name, () => openNodeDetails(node.name, node.backend), "plain overview-node"),
@@ -395,18 +429,23 @@ function createOverview() {
   status.append(list);
   const events = panel("最近事件", [button("更多事件", openEventHistory)]);
   events.classList.add("overview-events");
-  const backupInfo=button("",()=>navigate("backup"),"plain node-link");
-  if(editable())$(".actions",events).prepend(backupInfo);
+  const backupInfo=button("",()=>workspace.jump({page:"backup",tab:"schedule"}),"plain node-link");
   const eventBody = el("div");
   events.append(eventBody);
   const engine=el("div",undefined,"engine-overview");
-  $("#content").append(alerts,cards,grid,engine,upstream,status,cache,events);
+  $("#content").append(cards,alerts,grid,upstream,status,cache,engine,events);
+  if(editable()){
+    const panelEnd=panel("运维检查",[button("检查配置",workspace.inspect),button("导出运维报告",workspace.report)]);
+    panelEnd.append(el("p","检查当前管理对象的配置和依赖，或选择时间范围与内容导出脱敏报告。","help"),backupInfo);
+    $("#content").append(panelEnd);
+  }
 
   let eventsKey, alertsKey;
   function update(data) {
     selector.value = data.window_ms;
     const info=summary.backup||{};
-    backupInfo.textContent=info.issues?"备份需核对 · "+info.issues:info.busy?"备份处理中":info.enabled?"定时备份 · "+info.enabled+" 个计划":"定时备份未启用";
+    backupInfo.onclick=()=>workspace.jump({page:"backup",tab:info.issues||info.busy?"history":"schedule"});
+    backupInfo.textContent=info.issues?"查看备份历史 · "+info.issues+" 项需核对":info.busy?"查看备份进度":info.enabled?"查看定时备份 · "+info.enabled+" 个计划":"配置定时备份";
     backupInfo.title=info.last?"最近自动成功 · "+nodeTime(info.last):"查看备份与恢复";
     const members = all.map(overviewMember);
     engineUI.summary(engine);
@@ -445,6 +484,7 @@ function createOverview() {
         const {message, level} = overviewEvent(event);
         return [beijingTime(new Date(group.time)), el("span", level[0], "badge " + level[1]), overviewSource(event), overviewMessage(group, message)];
       }));
+      if(!recent.length)ui.empty(history,"所选时段内没有运行事件");
       preserveIncidentExpansion(eventBody, history);
     }
     // 两张图使用同一实际采样范围，刚启动时不预留数小时的空白。

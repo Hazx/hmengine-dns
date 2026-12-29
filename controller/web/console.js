@@ -28,8 +28,8 @@ const workspace=(()=>{
  }
  function closeAll(){for(const d of document.querySelectorAll("dialog[open]"))d.close()}
  function save(blob,name){const url=URL.createObjectURL(blob),a=el("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),10000)}
- function copy(text){
-  const b=button("复制",async()=>{if(navigator.clipboard)await navigator.clipboard.writeText(text);else{const t=el("textarea");t.value=text;b.after(t);t.select();try{if(!document.execCommand("copy"))throw Error("请手动复制")}finally{t.remove()}}notice("已复制",true)},"plain");b.title="复制 "+text;return b
+ function copy(text,caption="复制内容"){
+  const b=button(caption,async()=>{if(navigator.clipboard)await navigator.clipboard.writeText(text);else{const t=el("textarea");t.value=text;b.after(t);t.select();try{if(!document.execCommand("copy"))throw Error("请手动复制")}finally{t.remove()}}notice("已复制",true)},"plain");b.title="复制 "+text;return b
  }
  function jump(item){
   const go=()=>{
@@ -38,7 +38,8 @@ const workspace=(()=>{
     desk.select(g)
    }
    closeAll();
-   if(page!==item.page)origin={id:page,key:managementKey};
+   if(item.page==="routing"&&item.tab==="status")routingView="status";
+   if(item.from||page!==item.page)origin={id:page,key:managementKey,detail:item.from};
    if(item.page==="routing"&&item.id){routingView=item.kind==="groups"?"groups":"forwards";routingFocus={diagnosis:item.kind==="groups"?{label:item.title}:{id:item.id}}}
    enter=item;
    navigate(item.page);
@@ -46,19 +47,27 @@ const workspace=(()=>{
   desk.guard(go);
  }
  function entered(id,background){
-  if(!background)desk.restored(id);
+  if(!background){desk.restored(id);rememberPage(id)}
   if(background)return;
   const b=$("#desk-back");b.hidden=true;
-  if(origin&&origin.id!==id&&origin.key===managementKey&&enter){
+  if(origin&&(origin.detail||origin.id!==id)&&origin.key===managementKey&&enter){
    const previous=origin;
-   b.replaceChildren(button("← 返回"+label(previous.id),()=>{origin=null;navigate(previous.id)},"plain"));b.hidden=false;
+   b.replaceChildren(button("← 返回"+(previous.detail?.title||label(previous.id)),()=>{origin=null;if(previous.detail)jump(previous.detail);else navigate(previous.id)},"plain"));b.hidden=false;
   }
   if(!enter||enter.page!==id){enter=null;return}
   const item=enter;enter=null;
-  if(!item.id)return;
+  if(!item.id&&!item.tab)return;
   Promise.resolve().then(async()=>{
    if(page!==id)return;
-   if(id==="nodes")return nodeTools.open(item.id,nodes.backends.some(n=>n.name===item.id));
+   if(id==="nodes"){
+    if(item.tab==="batch")return nodeCommands.expand();
+    if(item.tab==="connections")return communicationUI.open();
+    if(item.tab==="controller")return health();
+    if(item.tab==="gateway-list")return $("#gateway-status-table")?.closest(".node-panel")?.scrollIntoView({block:"center"});
+    if(item.id)return nodeTools.open(item.id,nodes.backends.some(n=>n.name===item.id),item.tab);
+   }
+   if(id==="backup"&&item.tab)return backupCenter.openTab(item.tab,item.scope);
+   if(!item.id)return;
    if(id==="records")return domainDetails(item.id);
    if(id==="blocks")return blockDetails(item.id);
    if(id==="common_records")return libraryDetails(item.id);
@@ -70,21 +79,39 @@ const workspace=(()=>{
   }).catch(e=>notice(e.message))
  }
  function activeGroup(){return managementGroups.find(g=>g.key===managementKey)}
+ function recent(){
+  try{return JSON.parse(desk.prefs.getItem("recent-pages")||"[]").filter(id=>pages.some(([p])=>p===id)&&(id!=="backup"||editable()))}catch{return []}
+ }
+ function rememberPage(id){
+  try{desk.prefs.setItem("recent-pages",JSON.stringify([id,...recent().filter(p=>p!==id)].slice(0,6)))}catch{}
+ }
  function search(){
-  if($("dialog[open]")||!user)return;
+  if(!user)return;
+  if($(".desk-search[open] input"))return $(".desk-search[open] input").focus();
+  if($("dialog[open]"))return notice("请先完成或关闭当前窗口");
+  ui.showNav(false);
   const {d,body,signal,valid}=dialog("全局搜索","desk-search");
-  const hint=el("small",activeGroup()?.label||"未选择管理对象","help"),result=el("div",undefined,"desk-results");
+  const hint=el("small","当前范围 · "+(activeGroup()?.label||"未选择管理对象")+"　↑ ↓ 选择，Enter 进入","help"),result=el("div",undefined,"desk-results");
   let timeout,ctrl,seq=0,index=0;
-  const box=searchBox("搜索域名、IP、网段、项目、节点或操作 ID","",text=>{clearTimeout(timeout);ctrl?.abort();timeout=setTimeout(()=>run(text.trim()),300)});
-  const input=$("input",box);body.append(box,hint,result);input.focus();
+  const box=searchBox("搜索域名、IP、项目、节点、操作 ID 或功能","",text=>{
+    clearTimeout(timeout);++seq;ctrl?.abort();result.replaceChildren();input.removeAttribute("aria-activedescendant");
+    if(!text.trim())return run("");
+    timeout=setTimeout(()=>run(text.trim()),250);
+  });
+  const input=$("input",box);body.append(box,hint,result);
+  input.setAttribute("role","combobox");input.setAttribute("aria-expanded","true");
+  result.id="search-matches";result.setAttribute("role","listbox");result.setAttribute("aria-label","搜索结果");
+  input.setAttribute("aria-controls",result.id);input.focus();
   function add(title,desc,action){
    const a=button("",action,"plain desk-hit");
+   a.id="match-"+newID();a.setAttribute("role","option");a.tabIndex=-1;
    a.append(el("strong",title),el("small",desc||""));result.append(a);
   }
   function highlight(delta,move){
    const all=[...result.querySelectorAll("button")];if(!all.length)return;
    index=(index+delta+all.length)%all.length;
-   all.forEach((n,i)=>n.classList.toggle("focused",i===index));
+   all.forEach((n,i)=>{n.classList.toggle("focused",i===index);n.setAttribute("aria-selected",String(i===index))});
+   input.setAttribute("aria-activedescendant",all[index].id);
    if(move)all[index].scrollIntoView({block:"nearest"});
   }
   d.addEventListener("keydown",e=>{
@@ -99,9 +126,30 @@ const workspace=(()=>{
    const ticket=++seq;ctrl?.abort();ctrl=new AbortController();index=0;result.replaceChildren();
    const term=text.toLowerCase();
    if(category)add("← 全部结果",label(category),()=>run(text));
-   if(!category)for(const [p,,title] of pages)if((p!=="backup"||editable())&&(!term||title.includes(term)))add(title,"栏目",()=>jump({page:p}));
-   if(!category)for(const [title,fn] of [["控制器状态",health],["任务与回执",tasks],["账号与会话",account],["同步状态",sync],...(editable()?[["配置检查",inspect],["导出运维报告",report]]:[])]){
-    if(title.includes(term)&&(control()||fn!==tasks))add(title,"快捷操作",()=>{d.close();return fn()});
+   if(!category){
+    const visited=recent().filter(k=>k!==page).slice(0,4);
+    const shortcuts=[
+     ["控制器状态",health,"采集 资源 存储"],["账号与会话",account,"登录 权限 用户"],
+     ["查看同步状态",sync,"主节点 副本"],
+     ["查看网关缓存",()=>jump({page:"nodes",tab:"gateway-list"}),"缓存 清理"],
+     ["组件通信",()=>jump({page:"nodes",tab:"connections"}),"认证 证书 链路"],
+     ["查看上游状态",()=>jump({page:"routing",tab:"status"}),"转发 上游"],
+     ...(control()?[["操作进度",tasks,"任务 回执 待核对"]]:[]),
+     ...(editable()?[["检查配置",inspect,"配置检查 依赖"],["导出运维报告",report,"报告 ZIP"]]:[]),
+     ["界面偏好",preferences,"重置 默认设置"],["关于 HMengine-DNS",about,"开源 协议 版本"]
+    ].filter(([title,,more])=>(title+" "+more).toLowerCase().includes(term));
+    if(!term&&visited.length){
+     result.append(el("h3","最近访问"));for(const p of visited)add(label(p),"栏目",()=>jump({page:p}));
+    }
+    if(shortcuts.length){
+     result.append(el("h3","常用功能 · "+shortcuts.length));
+     for(const [title,fn] of shortcuts)add(title,fn===inspect||fn===report?activeGroup()?.label:"快捷操作",()=>{d.close();return fn()});
+    }
+    const matches=pages.filter(([p,,title])=>(p!=="backup"||editable())&&(!term?!visited.includes(p):title.includes(term)));
+    if(matches.length){
+     result.append(el("h3","栏目 · "+matches.length));
+     for(const [p,,title] of matches)add(title,label(p)===label(page)?"当前栏目":"前往栏目",()=>jump({page:p}));
+    }
    }
    if(!text){highlight(0);return}
    if(!category)for(const n of [...nodes.backends,...nodes.gateways])if((n.name+" "+(nodes.backends.includes(n)?"后端":"网关")).toLowerCase().includes(term))add(n.name,"节点",()=>jump({page:"nodes",id:n.name}));
@@ -131,13 +179,31 @@ const workspace=(()=>{
  }
  function addLinks(box,kind,id){
   if(!id||!box||$(".desk-link",box))return;
-  const b=button("关联信息",()=>links(kind,id),"plain desk-link");
+  const b=button("关联信息",()=>links(kind,id,box),"plain desk-link");
   const head=$(".dialog-heading",box);
   if(head)head.insertBefore(b,head.lastElementChild);else box.prepend(b);
  }
- async function links(kind,id){
-  const {body,d,valid,signal}=dialog("关联信息");
-  const res=await call("links",{kind,id,limit:10},signal);
+ async function links(kind,id,box){
+  // 保留原详情的节点、页签、监听与滚动位置，在同一抽屉中浏览关联。
+  const owner=user,group=managementKey,abort=new AbortController(),signal=abort.signal;
+  const d=box,previous=document.activeElement,top=d.scrollTop;
+  const body=el("section",undefined,"desk-body related-view");
+  const name=$("h2",d)?.textContent||"详情";
+  const toolbar=el("div",undefined,"dialog-heading related-head");
+  function restore(){
+   abort.abort();
+   d.classList.remove("related-active");if(!body.isConnected)return;
+   body.remove();toolbar.remove();d.scrollTop=top;
+   if(d.open&&previous?.isConnected)previous.focus({preventScroll:true});
+  }
+  const back=button("← 返回"+name,restore,"plain");
+  toolbar.append(back,el("h2","关联信息"),button("关闭",()=>d.close(),"plain"));
+  d.classList.add("related-active");d.append(toolbar,body);d.scrollTop=0;back.focus({preventScroll:true});
+  d.addEventListener("cancel",e=>{e.preventDefault();restore()},{signal});
+  d.addEventListener("close",restore,{once:true,signal});
+  const valid=()=>d.open&&user===owner&&group===managementKey&&!signal.aborted&&body.isConnected;
+  let res;
+  try{res=await call("links",{kind,id,limit:10},signal)}catch(e){if(valid())body.append(el("p","无法读取关联信息 · "+e.message,"help"));return}
   if(!valid())return;
   const v=res.subject;
   const buttons=[copy(res.object.value||res.object.name||v.title),button("操作审计",()=>{closeAll();auditPage.go("",v.id,true)})];
@@ -149,7 +215,7 @@ const workspace=(()=>{
    const part=el("section"),title=el("h3",label(k)+" · "+n);body.append(title,part);
    async function show(data,start){
     part.replaceChildren();
-    for(const item of data.items.filter(x=>x.page===k))part.append(row(item.title,item.subtitle,button("查看",()=>jump(item))));
+    for(const item of data.items.filter(x=>x.page===k))part.append(row(item.title,item.subtitle,button("查看"+label(k),()=>jump({...item,from:{page:page,id,title:name}}))));
     if(start>0)part.append(button("上一页",()=>read(start-10)));
     if(start+10<n)part.append(button("下一页",()=>read(start+10)));
    }
@@ -157,23 +223,20 @@ const workspace=(()=>{
    show(res,0)
   }
  }
- function tools(){
-  const {d,body}=dialog("管理工具","desk-guard");
-  for(const [title,desc,fn] of [
-   ["全局搜索","查找配置、节点及功能入口",search],["同步状态","核对主节点和各副本的版本",sync],
-   ["控制器状态","查看采集、资源和存储状态",health],
-   ...(editable()?[["配置检查","检查当前管理对象的配置及依赖",inspect],["导出运维报告","下载脱敏 ZIP 文件",report]]:[]),
-   ["恢复默认界面设置","重置当前账号在本站的显示偏好，保留登录记忆",reset]
-  ])body.append(row(title,desc,button("打开",()=>{d.close();return fn()})));
+ function about(){document.querySelector(".sidebar-bottom .about-entry button").click()}
+ function preferences(){
+  const {body,d}=dialog("界面偏好","desk-guard");
+  body.append(el("p","列显示、每页条数、排序、筛选及图表偏好按账号和管理对象保存在本浏览器。可在对应列表或图表直接调整。","help"),
+    actions(button("重置界面偏好",()=>{d.close();reset()},"danger")));
  }
  function reset(){
-  const {body,d}=dialog("恢复默认界面设置","desk-guard");
-  body.append(el("p","重置当前账号的列、排序、分页、筛选及图表偏好并重新载入。不会清除记忆的登录信息。","help"),
-    actions(button("取消",()=>d.close()),button("确认重置",()=>{d.close();desk.guard(desk.clearPrefs)},"primary")));
+  const {body,d}=dialog("重置界面偏好","desk-guard");
+  body.append(el("p","将恢复当前账号在本站所有管理对象的默认列、分页、排序、筛选及图表设置，并重新载入页面。DNS 业务配置和登录记忆不受影响。","help"),
+    actions(button("取消",()=>d.close()),button("确认重置",()=>{d.close();desk.guard(desk.clearPrefs)},"danger")));
  }
  function controllerPanel(){
   const box=panel("控制器状态"),host=el("div",undefined,"desk-metrics");
-  $(".actions",box).append(nodeLink("详细状态",health),nodeLink("资源趋势",()=>nodeTools.controller()));
+  $(".actions",box).append(nodeLink("查看运行状态",health),nodeLink("资源趋势",()=>nodeTools.controller()));
   box.classList.add("node-panel");box.append(host);$("#content").append(box);
   const owner=user;
   // 节点摘要自动刷新会更换请求控制器，以面板实际生命周期判断是否仍可显示。
@@ -213,11 +276,11 @@ const workspace=(()=>{
   return box;
  }
  async function health(){
-  const {d,body,valid,signal}=dialog("控制器状态");
+  const {d,body,valid,signal}=dialog("控制器状态");ui.drawer(d);
   const draw=async()=>{
-   const h=await call("health",{},signal);if(!valid())return;
+   const h=await call("health",{},signal);if(!valid()||ui.reading(body))return;
    body.replaceChildren(facts(metrics(h)),el("h3","纳管节点"));
-   for(const n of h.nodes)body.append(row(n.name,(n.version||"—")+" · "+fmt(n.at),nodeFlag(n.ok?"采集正常":"未获得有效采样",n.ok?"good":"warn"),copy(n.name),
+   for(const n of h.nodes)body.append(row(n.name,(n.version||"—")+" · "+fmt(n.at),nodeFlag(n.ok?"采集正常":"未获得有效采样",n.ok?"good":"warn"),copy(n.name,"复制节点名"),
     button("节点详情",()=>jump({page:"nodes",id:n.name}))));
    body.append(el("h3","主节点发现"));
    for(const g of managementGroups)body.append(row(g.label,g.reason||"可写",el("span",g.master||"未确认")));
@@ -251,15 +314,15 @@ const workspace=(()=>{
   }
   await draw();
  }
- async function sync(){
-  const {body,signal,valid}=dialog("同步状态");
+ async function sync(preferred=""){
+  const {body,signal,valid,d}=dialog("同步状态");ui.drawer(d);
   const render=()=>{
-   if(!valid())return;
+   if(!valid()||ui.reading(body))return;
    body.replaceChildren();
-   for(const g of managementGroups){
+   for(const g of [...managementGroups].sort((a,b)=>Number(b.key===preferred)-Number(a.key===preferred))){
     const nodesIn=synchronization.nodes.filter(n=>g.members.includes(n.name));
     body.append(el("h3",g.label+" · 主节点 "+(g.master||"未确认")));
-    if(["raft","pair"].includes(g.mode))body.append(button("集群详情",()=>{closeAll();haUI.open(g.key)}));
+    if(["raft","pair"].includes(g.mode))body.append(button("查看集群",()=>{closeAll();haUI.open(g.key)}));
     if(g.reason)body.append(el("p",g.reason,"zone-warning"));
     for(const v of nodesIn){
      const a=v.status||{},ha=a.ha||{},ratio=nodeSync(a,synchronization.groups.find(x=>x.nodes.includes(v.name)));
@@ -273,7 +336,15 @@ const workspace=(()=>{
   };
   render();desk.schedule("sync-window",render,2000,true);signal.addEventListener("abort",()=>desk.stop("sync-window"),{once:true});
  }
- async function inspect(){
+ async function inspect(group){
+  if(!editable())return;
+  if(managementGroups.length>1&&!group){
+   const pick=dialog("选择检查对象","desk-guard");
+   for(const item of managementGroups)pick.body.append(row(item.label,item.master||"未确认主节点",button("检查配置",()=>{pick.d.close();return inspect(item)})));
+   return;
+  }
+  if(group&&group.key!==managementKey){return desk.guard(()=>{desk.select(group);refresh().then(()=>inspect(group)).catch(e=>notice(e.message))})}
+  if(!activeGroup())return notice("暂时无法确认管理对象，请检查后端连接");
   const {d,body,signal,valid}=dialog("配置一致性检查");
   const caption=el("p",(activeGroup()?.label||"—")+" · 只读检查，不修改配置或发起解析。","help");
   body.append(caption,el("div",undefined,"desk-shimmer"));
@@ -313,7 +384,7 @@ const workspace=(()=>{
    const rows=items.filter(x=>(!$("select",filter).value||x.level===$("select",filter).value)&&(x.title+x.detail+label(x.page)).toLowerCase().includes(term));
    list.replaceChildren();
    if(!rows.length)list.append(el("p",total?"没有符合当前条件的项目":"检查正常","help"));
-   for(const x of rows.slice(idx,idx+25))list.append(row(label(x.page)+" · "+x.title,x.detail,nodeFlag(levels[x.level],x.level==="error"?"bad":x.level==="warn"?"warn":"neutral"),button("定位",()=>jump(x))));
+   for(const x of rows.slice(idx,idx+25))list.append(row(label(x.page)+" · "+x.title,x.detail,nodeFlag(levels[x.level],x.level==="error"?"bad":x.level==="warn"?"warn":"neutral"),button(x.id?"查看"+label(x.page):"前往"+label(x.page),()=>jump(x))));
    if(idx>0)list.append(button("上一页",()=>{idx-=25;render()}));
    if(idx+25<rows.length)list.append(button("下一页",()=>{idx+=25;render()}));
   };
@@ -324,6 +395,10 @@ const workspace=(()=>{
  }
  async function report(){
   const {body,d,signal}=dialog("导出运维报告","desk-guard");
+  body.append(el("p","选择报告内容","ui-caption"));
+  const target=recordSelect("配置检查范围","report-group",managementGroups.map(g=>[g.key,g.label]),managementKey);
+  if(managementGroups.length>1)body.append(target);
+  else body.append(el("p","配置检查范围 · "+(activeGroup()?.label||"无可用管理对象"),"help"));
   const hours=recordSelect("事件和采样时间范围","hours",[[1,"最近 1 小时"],[6,"最近 6 小时"],[24,"最近 24 小时"],[72,"最近 3 天"],[168,"最近 7 天"]],"24");
   body.append(hours,el("p","按可用历史汇总，节点使用代号。报告不包含密码、IP 地址、域名、审计原文或业务配置。","help"));
   for(const [k,v] of Object.entries({health:"控制器资源与存储",nodes:"节点、版本、接口及同步",events:"近期事件（最多 2000 条）",backup:"本控制器备份状态",checks:"所选管理对象配置检查摘要"})){
@@ -331,21 +406,70 @@ const workspace=(()=>{
   }
   const b=button("下载 ZIP",async()=>{
    b.disabled=true;
-   try{const file=await call("report",{parts:[...body.querySelectorAll("input:checked")].map(x=>x.value),hours:Number($("select",hours).value)},signal,true);
+   try{
+    const parts=[...body.querySelectorAll("input:checked")].map(x=>x.value);
+    if(!parts.length)throw Error("请至少选择一项报告内容");
+    const selected=managementGroups.find(x=>x.key===$("select",target).value);
+    if(parts.includes("checks")&&!selected)throw Error("请先选择配置检查的管理对象");
+    const file=await call("report",{parts,group:selected?.key||"",node:selected?.anchor||current,hours:Number($("select",hours).value)},signal,true);
     save(file,"hmengine-dns-report-"+Date.now()+".zip");d.close()}finally{b.disabled=false}
   },"primary");body.append(actions(b))
  }
- let syncSince=0,activeServer=0;
- const scopeNames={ha:"主备交接",raft:"Raft",record:"域名记录",common:"常用记录",block:"域名屏蔽",zone:"解析区域",routing:"上游与转发",view:"解析视图",policy:"访问策略",backup:"备份",node:"节点",audit:"审计",console:"控制器",session:"会话",alert:"告警"};
+ let syncSince=0;
+ const scopeNames={business:"全局配置",task:"操作进度",ha:"主备交接",raft:"Raft",record:"域名记录",common:"常用记录",block:"域名屏蔽",zone:"解析区域",routing:"上游与转发",view:"解析视图",policy:"访问策略",backup:"备份",node:"节点",audit:"审计",console:"控制器",session:"会话",alert:"告警"};
  const taskNames={join:"加入非投票成员",promote:"升为投票成员",transfer:"转移领导权",replace:"替换投票成员",remove:"移除成员",cancel:"取消",update:"更新",edit:"编辑",save:"保存",add:"添加",create:"创建",delete:"删除",clear:"清理缓存",control:"运行控制",refresh:"刷新",resume:"恢复",pause:"暂停",maintenance:"维护",restore:"恢复",verify:"校验",manual:"手动备份",auto:"定时备份",switch:"主备切换",apply:"提交",execute:"执行",export:"导出",download:"下载",settings:"修改计划",pre:"恢复前备份",import:"导入",batch:"批量变更",scan:"扫描",report:"导出报告",check:"配置检查",zip:"打包下载",enable:"启用",disable:"停用",note:"备注",protect:"保护",confirm:"核对",ack:"确认",mute:"静默",revoke:"注销"};
- function taskName(raw){
+ function taskName(raw="update"){
   if(raw.startsWith("storage.")&&typeof storageUI!=="undefined")return storageUI.names[raw]||"存储维护";
   const pair=raw.split(".");
   return (pair.length>1?(scopeNames[pair[0]]||pair[0])+" · ":"")+(taskNames[pair.at(-1)]||pair.at(-1));
  }
- function jobBadge(){
-  const n=Math.max(activeServer,cache.filter(x=>["unknown","running","timeout","waiting"].includes(x.result)).length);
-  $("#jobs").textContent="任务"+(n?" "+n:"");$("#jobs").hidden=!control();
+ const pendingResult=t=>t.pending_publication?"publish":["unknown","timeout"].includes(t.result)?"verify":["running","waiting"].includes(t.result)?"running":"done";
+ const buckets={verify:"待核对",publish:"待发布",running:"执行中",done:"最近完成"};
+ const taskKey=t=>JSON.stringify([t.actor,t.group||"",t.id]);
+ let serverTasks=[],listVersion,requestNumber=0;
+ function taskList(){
+  // 同一次操作在页面、在途列表及审计日志中只保留一行。以服务端核验结果为准。
+  const records=new Map(),checks=new Map(),seen=new Set();
+  const identity=v=>JSON.stringify([v.actor,v.id]);
+  for(const item of serverTasks){
+   if(!item.id)continue;
+   const key=taskKey(item);
+   if(item.action==="task.confirm"){
+    if(!checks.has(key))checks.set(key,item);
+    continue;
+   }
+   const old=records.get(key);
+   if(!old||old.source==="active"&&item.source!=="active")records.set(key,{...item});
+   seen.add(identity(item));
+  }
+  for(const item of cache){
+   const key=taskKey(item);
+   if(!records.has(key)&&!(!item.group&&seen.has(identity(item))))records.set(key,{...item});
+  }
+  for(const [key,item] of records){
+   const receipt=checks.get(key);
+   if(receipt?.result==="success"){
+    item.check="";item.result="success";item.pending_publication=false;item.message="提交结果已核对";
+   }else if(receipt?.result==="partial")item.pending_publication=true;
+   if(item.result==="partial"&&item.check==="restore")item.pending_publication=true;
+  }
+  return [...records.values()].sort((a,b)=>b.at-a.at);
+ }
+ function jobBadge(rows=taskList()){
+  const badge=$("#jobs"),counts={verify:0,publish:0,running:0,done:0};
+  for(const t of rows)counts[pendingResult(t)]++;
+  const kind=["verify","publish","running"].find(k=>counts[k]>0);
+  badge.hidden=!control()||!kind;
+  const items=["verify","publish","running"].filter(k=>counts[k]>0).map(k=>buckets[k]+" "+counts[k]+" 项");
+  badge.textContent=items[0]||"操作进度";badge.dataset.state=kind||"";
+  badge.title="查看操作进度"+(items.length?" · "+items.join("，"):"");
+  badge.setAttribute("aria-label",badge.title);
+ }
+ async function readTasks(signal,version){
+  const owner=session,epoch=++requestNumber;
+  const res=await call("tasks",{},signal);
+  if(signal?.aborted||epoch!==requestNumber||owner!==session||!owner)return;
+  serverTasks=res.items||[];listVersion=version;jobBadge();
  }
  async function request(path,opt,file,send){
   const owner=user,route=path.startsWith("/api/node?")?new URLSearchParams(path.split("?")[1]).get("path"):path.split("?")[0];
@@ -363,7 +487,11 @@ const workspace=(()=>{
   let task;
   if(track&&owner){
    const action=route.split("/")[2]||"";
-   task={id:id||newID(),at:Date.now(),actor:user.name,target:activeGroup()?.label||"控制器",result:"running",action:data.action||data.op||data.mode||(action==="backups"?"backup.manual":file?"export":"update")};
+   const scope=new URLSearchParams(path.split("?")[1]).get("group")||data.group||managementKey;
+   const section={records:"record",common_records:"common",blocks:"block",policies:"policy",routing:"routing",views:"view",zones:"zone"}[action];
+   const verb=data.action||data.op||data.mode||(action==="backups"?"backup.manual":file?"export":"update");
+   task={id:id||newID(),generated:!id,group:scope,at:Date.now(),actor:user.name,target:activeGroup()?.label||"控制器",result:"running",action:section?section+"."+verb:verb};
+   if(route==="/api/node-ops"||action==="storage"){task.group="";task.target=data.node||""}
    if(action==="storage"){
     task.target=new URLSearchParams(path.split("?")[1]).get("node");
     task.action="storage."+data.action;
@@ -380,72 +508,148 @@ const workspace=(()=>{
    if(task) {
     if(out?.task_id&&out?.id)task.id=out.id;
     task.result=out?.result||(out?.invalid?"partial":"success");
+    task.revision=out?.revision;
+    task.pending_publication=out?.result==="partial"&&out?.committed===true;
+    if(out?.message)task.message=out.message;
     if(out?.job?.manual?.id&&route==="/api/backups/run")task.id=out.job.manual.id;
     if(route==="/api/console"&&data.op==="check")task.message="已检查 "+out.objects+" 个对象";
    }
-   if(data.mode==="result"&&out?.committed){for(const v of cache)if(v.id===data.id)v.result="success";jobBadge()}
+   if(data.mode==="result"&&out?.committed&&owner===user){
+    const group=new URLSearchParams(path.split("?")[1]).get("group")||data.group||managementKey;
+    for(const v of cache)if(v.actor===owner.name&&v.group===group&&v.id===data.id){
+     v.pending_publication=out.published===false;v.result=v.pending_publication?"partial":"success";
+    }
+    jobBadge();
+   }
    if(out?.revision&&write&&managementPages.has(page))desk.clearChange();
    return out
   }catch(e){
-   if(task){task.result=e.committed&&e.id===id?"partial":e.status<500?"failed":write?"unknown":abort.signal.aborted?"canceled":"failed";task.message=e.message}
-   if(abort.signal.reason?.name==="TimeoutError")throw Error(write?"操作结果待核对，请先查看任务和操作审计":"读取超时，请稍后重试");
+   if(task){task.pending_publication=!!(e.committed&&e.id===id);task.revision=e.revision;task.result=e.committed&&e.id===id?"partial":e.status<500?"failed":write?"unknown":abort.signal.aborted?"canceled":"failed";task.message=e.message}
+   if(abort.signal.reason?.name==="TimeoutError")throw Error(write?"操作结果待核对，请先查看操作进度和操作审计":"读取超时，请稍后重试");
    throw e
   }finally{
    clearTimeout(timer);opt.signal?.removeEventListener("abort",cancel);
-   if(task&&owner===user){task.duration=Date.now()-task.at;if(write)desk.delta(-1);jobBadge()}
+   if(task&&owner===user){task.duration=Date.now()-task.at;if(write)desk.delta(-1);jobBadge();
+    if(control()&&write){listVersion=undefined;desk.schedule("latest-jobs",()=>{desk.stop("latest-jobs");return readTasks().catch(()=>{})},300,false,250)}
+   }
   }
  }
  async function tasks(){
-  const {body,signal,valid}=dialog("任务与回执");
-  const list=el("div"),nav=el("div",undefined,"desk-actions");
-  let term="",offset=0,all=[],category="";
-  nav.append(searchBox("搜索操作、目标、用户或 ID","",v=>{term=v.toLowerCase();offset=0;draw()}));
-  const filter=recordSelect("状态","status",[["","全部状态"],...Object.entries(statuses)],"");
-  filter.onchange=()=>{offset=0;category=$("select",filter).value;draw()};nav.append(filter,button("刷新",loadTasks));
-  body.append(nav,el("p","显示本页近期任务及本控制器保留的最近操作。结果不明确时请先核对回执。","help"),list);
-  async function check(t){
-   let ok;
-   if(t.check==="node")ok=(await nodeOp("receipt",{id:t.id})).result;
-   else if(t.check==="restore"){
-    const g=managementGroups.find(v=>v.key===t.group);if(!g)throw Error("原管理对象不可用");
-    ok=(await api("/api/backups/manage?"+new URLSearchParams({group:g.key,node:g.anchor}),{signal,method:"POST",body:JSON.stringify({op:"result",id:t.id})})).result;
-   }else {
-    const receipt=await call("receipt",{id:t.key},signal);
-    ok=receipt.committed?(receipt.published===false?"partial":"success"):"unknown";
-    if(ok==="partial")t.message="已提交，解析发布尚未核实";
-   }
-   t.result=ok;if(ok==="success"){t.check="";for(const x of cache)if(t.id===x.id)x.result=ok;jobBadge()}draw();notice(ok==="success"?"已确认执行成功":"核对结果 · "+(statuses[ok]||ok),ok==="success")
+  if(!control())return;
+  const {d,body,signal,valid}=dialog("操作进度","progress-window");ui.drawer(d);
+  const tabs=el("div",undefined,"ui-segments job-tabs"),nav=el("div",undefined,"desk-actions job-search");
+  const list=el("div",undefined,"job-list"),status=el("p","","help");
+  const limit=20;
+  let term="",offset=0,tab="",scope="",mine=false,selected=new Set();
+  const search=searchBox("搜索操作、目标、用户或操作 ID","",v=>{term=v.trim().toLowerCase();offset=0;draw()});
+  nav.append(search);
+  if(managementGroups.length>1){
+   const group=recordSelect("范围","scope",[["","全部管理对象"],...managementGroups.map(g=>[g.key,g.label]),["@local","本机操作"]],"");
+   group.onchange=()=>{scope=$("select",group).value;offset=0;draw()};
+   nav.append(group);
+  }
+  if(editable()){
+   const actor=recordSelect("操作人","actor",[["all","全部可见"],["mine","仅本人"]],"all");
+   actor.onchange=()=>{mine=$("select",actor).value==="mine";offset=0;draw()};
+   nav.append(actor);
+  }
+  nav.append(button("刷新进度",()=>load(true)));
+  body.append(tabs,nav,status,list,el("p","列出当前标签页及本控制器的近期操作。完整记录请查阅操作审计。","help"));
+  async function check(t,btn){
+   if(btn.disabled)return;btn.disabled=true;
+   try{
+    let result;
+    if(t.check==="node")result=(await nodeOp("receipt",{id:t.id})).result;
+    else if(t.check==="restore"){
+     const g=managementGroups.find(v=>v.key===t.group);
+     if(!g)throw Error("原管理对象不可用，请核对节点");
+     const data=await api("/api/backups/manage?"+new URLSearchParams({group:g.key,node:g.anchor}),{signal,method:"POST",body:JSON.stringify({op:"result",id:t.id})});
+     result=data.published===false&&data.committed?"partial":data.result;
+    }else{
+     const receipt=await call("receipt",{id:t.key},signal);
+     result=receipt.committed?(receipt.published===false?"partial":"success"):"unknown";
+    }
+    if(!valid())return;
+    for(const v of [...cache,...serverTasks])if(taskKey(t)===taskKey(v)){
+     v.result=result;v.pending_publication=result==="partial";
+     if(result==="success")v.check="";
+    }
+    if(result==="success"){tab="done";offset=0}
+    jobBadge();draw();
+    notice(result==="success"?"已核实操作成功":result==="partial"?"已提交，解析数据待发布，请勿重复提交":"核对结果 · "+(statuses[result]||"待核对"),result==="success");
+   }finally{btn.disabled=false}
+  }
+  function openAudit(t){
+   if(t.group&&!managementGroups.some(g=>g.key===t.group))throw Error("原管理对象不可用，请核对节点");
+   closeAll();
+   const name=[...nodes.backends,...nodes.gateways].find(n=>n.name===t.target)?.name||"";
+   auditPage.go(name,t.id,false,t.group||"");
   }
   function draw(){
-   const rows=all.filter(v=>(!category||category===v.result)&&(taskName(v.action)+" "+v.actor+" "+v.target+" "+v.id).toLowerCase().includes(term));
-   list.replaceChildren();
-   if(typeof nodeReport!=="undefined"&&nodeReport?.owner===user&&nodeReport.rows.length>1){
-    const rows=nodeReport.rows,total=rows.length,succeeded=rows.filter(x=>x.result==="success").length,done=rows.filter(x=>x.result&&x.result!=="running").length;
-    list.append(row("批量节点操作 · "+(nodeReport.running?"执行中":succeeded===total?"成功":succeeded?"部分成功":"需核对"),"已处理 "+done+" / "+total+" · 成功 "+succeeded,button("查看详情",()=>jump({page:"nodes"}))));
-   }
-   for(const g of synchronization.groups.filter(x=>x.state!=="synced"))list.append(row("数据同步",g.nodes.join("、"),button("核对进度",()=>sync())));
-   if(!rows.length)list.append(el("p","没有符合条件的任务","help"));
-   for(const t of rows.slice(offset,offset+20)){
-    const r=row(taskName(t.action)+" · "+(t.target||"控制器"),[fmt(t.at),t.actor,t.result==="running"?"执行中":t.duration+" ms",t.message].filter(Boolean).join(" · "),
-     nodeFlag(statuses[t.result]||t.result,t.result==="success"?"good":t.result==="failed"?"bad":"warn"),
-     ...(t.check?[button("核对结果",()=>check(t))]:[]),button("审计",()=>{closeAll();auditPage.go(t.target==="controller"?"":nodes.backends.concat(nodes.gateways).find(n=>n.name===t.target)?.name||"",t.id)}));
-    r.firstChild.append(el("small","ID "+t.id),copy(t.id));
-    list.append(r)
-   }
-   if(offset>0)list.append(button("上一页",()=>{offset-=20;draw()}));
-   if(offset+20<rows.length)list.append(button("下一页",()=>{offset+=20;draw()}));
-  }
-  async function loadTasks(){
-   const data=await call("tasks",{},signal);
    if(!valid())return;
-   const ids=new Set(data.items.map(v=>v.id));
-   const confirmed=new Set(data.items.filter(t=>t.action==="task.confirm"&&t.result==="success").map(t=>JSON.stringify([t.group,t.actor,t.id])));
-   for(const t of data.items)if(t.check==="business"&&confirmed.has(JSON.stringify([t.group,t.actor,t.id]))){t.result="success";t.check=""}
-   all=[...cache.filter(t=>!ids.has(t.id)),...data.items];
-   draw();
+   const all=taskList(),filtered=all.filter(t=>(!mine||t.actor===user.name)&&(!scope||(t.group||"@local")===scope)&&
+    [taskName(t.action),t.actor,t.target,t.id,t.message,managementGroups.find(g=>g.key===t.group)?.label].join(" ").toLowerCase().includes(term));
+   const grouped=Object.fromEntries(Object.keys(buckets).map(k=>[k,filtered.filter(t=>pendingResult(t)===k)]));
+   tab||=Object.keys(buckets).find(k=>grouped[k].length)||"done";
+   tabs.replaceChildren();
+   for(const k of ["running","verify","publish","done"]){
+    const b=button(buckets[k]+" "+grouped[k].length,()=>{tab=k;offset=0;draw();tabs.querySelector(".active")?.focus({preventScroll:true})},k===tab?"active":"");
+    b.setAttribute("aria-pressed",String(k===tab));tabs.append(b);
+   }
+   const items=grouped[tab];
+   offset=Math.max(0,Math.min(offset,Math.floor((items.length-1)/limit)*limit));
+   status.textContent=({running:"正在执行的操作将在完成后移入对应分类。",verify:"提交结果尚未确认。请先核对原操作，避免重复提交。",publish:"变更已保存，解析发布尚待核对。请检查节点状态，不要重复提交。",done:"按操作时间倒序显示，包含成功、失败和已取消的操作。"})[tab];
+   list.replaceChildren();
+   if(!items.length)list.append(el("p",term||scope||mine?"没有符合当前条件的操作":"暂无"+buckets[tab]+"的操作","ui-empty"));
+   for(const t of items.slice(offset,offset+limit)){
+    const key=taskKey(t),group=managementGroups.find(g=>g.key===t.group);
+    const target=[group?.label,t.target==="controller"?"本控制器":t.target].filter(Boolean);
+    const time=[fmt(t.at),t.actor,...new Set(target)].filter(Boolean).join(" · ");
+    const title=taskName(t.action)+(t.count>0?" · "+t.count+" 项":"");
+    const isLocal=!t.source;
+    const state=t.pending_publication?"已提交，待发布":statuses[t.result]||"待核对";
+    const tag=nodeFlag(state,t.result==="success"?"good":t.result==="failed"?"bad":"warn");
+    const item=row(title,time,tag);
+    const buttons=item.lastElementChild;
+    if(t.check&&(t.check==="node"||editable())){
+     const b=button("核对结果",()=>check(t,b));buttons.append(b);
+    }
+    const batch=typeof nodeReport!=="undefined"&&nodeReport?.owner===user&&nodeReport.rows.some(x=>x.id===t.id);
+    if(batch){
+     const total=nodeReport.rows.length,done=nodeReport.rows.filter(r=>r.result&&r.result!=="running").length;
+     if(total>1)item.firstChild.append(el("small","本批次已处理 "+done+" / "+total+" 个节点"));
+     buttons.append(button(total>1?"查看批次":"查看节点结果",()=>jump({page:"nodes",tab:"batch"})));
+    }
+    if(!isLocal&&t.source!=="active")buttons.append(button("查看审计",()=>openAudit(t)));
+    const more=el("details",undefined,"task-detail");
+    more.open=selected.has(key);
+    more.append(el("summary","操作详情"));
+    const sub=el("div",undefined,"desk-actions");
+    if(t.id&&!t.generated)sub.append(el("span","操作 ID "+t.id),copy(t.id,"复制操作 ID"));
+    if(t.revision)sub.append(el("span","业务版本 "+t.revision));
+    if(Number.isFinite(t.duration)&&tab!=="running")sub.append(el("span","耗时 "+t.duration+" ms"));
+    if(isLocal)sub.append(el("small","仅当前标签页"));
+    more.append(sub);
+    if(t.message)more.append(el("p",t.message,"help"));
+    more.ontoggle=()=>{if(more.isConnected)more.open?selected.add(key):selected.delete(key)};
+    item.firstChild.append(more);list.append(item);
+   }
+   if(items.length>limit){
+    const prev=button("上一页",()=>{offset-=limit;draw()}),next=button("下一页",()=>{offset+=limit;draw()});
+    prev.disabled=offset===0;next.disabled=offset+limit>=items.length;
+    list.append(actions(el("span","第 "+(offset/limit+1)+" / "+Math.ceil(items.length/limit)+" 页"),prev,next));
+   }
   }
-  await loadTasks();
-  if(valid()){desk.schedule("tasks",loadTasks,5000,true);signal.addEventListener("abort",()=>desk.stop("tasks"),{once:true})}
+  async function load(manual=false){
+   if(!manual&&ui.reading(list))return;
+   try{await readTasks(signal);if(valid()&&(manual||!ui.reading(list)))draw()}
+   catch(e){if(valid()){draw();status.textContent="无法获取最新操作，保留上次结果。请刷新进度。"}}
+  }
+  await load(true);
+  if(valid()){
+   desk.schedule("tasks",()=>load(),5000,true);
+   signal.addEventListener("abort",()=>desk.stop("tasks"),{once:true});
+  }
  }
  async function pulse(){
   if(!session||session!==user||polling)return;
@@ -453,10 +657,13 @@ const workspace=(()=>{
   try{
    const res=await call("pulse");
    if(old!==session)return;
-   alertRows=res.alerts;activeServer=res.running||0;jobBadge();
+   alertRows=res.alerts||[];
+   if(control()&&!$(".progress-window[open]")&&(listVersion===undefined||listVersion!==res.task_version))await readTasks(undefined,res.task_version).catch(()=>{});
+   if(old!==session)return;
+   jobBadge();
    const active=alertRows.filter(x=>!x.mark.action);
    const b=$("#attention");b.hidden=!alertRows.length;b.classList.toggle("desk-muted",!active.length);
-   b.textContent=active.length?"异常 "+active.length:"已处理 "+alertRows.length;
+   b.textContent="活动告警 "+alertRows.length+(active.length?" · 待确认 "+active.length:"");
    b.title="当前告警 "+alertRows.length+" 项，未确认 "+active.length+" 项";
    if(active.some(v=>v.level==="严重"&&!known.has(v.id))&&lastRoster)notice("出现严重告警，请查看异常详情");
    known=new Set(active.map(v=>v.id));
@@ -479,8 +686,8 @@ const workspace=(()=>{
      const silence=recordSelect("静默","mute",[["","选择时长"],[15,"15 分钟"],[60,"1 小时"],[240,"4 小时"],[1440,"24 小时"]],"");
      silence.onchange=()=>{const v=Number($("select",silence).value);if(v)change("mute",v).catch(e=>notice(e.message))};btns.push(silence)
     }
-    const kind=x.kind.startsWith("backup_")&&editable()?"backup":x.node==="控制器"?"overview":"nodes";
-    btns.push(button("详情",()=>{const g=managementGroups.find(g=>x.node==="控制器 · "+g.key);jump({page:kind,scope:g?.key,id:kind==="nodes"&&nodes.backends.concat(nodes.gateways).some(n=>n.name===x.node)?x.node:""})}));
+    const link=opsAlertLink(x);
+    if(link)btns.push(button(link.label,()=>{closeAll();return link.run()}));
     body.append(row(x.level+" · "+overviewSource(x)+" · "+x.message,[fmt(x.since),"持续 "+age(lastRoster-x.since),"连续观测 "+x.repeats+" 次",more,mark.actor].filter(Boolean).join(" · "),...btns));
    }
   };
@@ -492,13 +699,19 @@ const workspace=(()=>{
  }
  function bind(){
   session=user;
-  const hook=(key,fn)=>{$(key).onclick=()=>Promise.resolve().then(fn).catch(e=>notice(e.message))};
-  hook("#quick",search);hook("#console-tools",tools);hook("#identity",account);hook("#jobs",tasks);hook("#sync-status",sync);hook("#attention",alarms);
-  $("#sync-status").onkeydown=e=>{if(["Enter"," "].includes(e.key))sync()};
+  const hook=(key,fn)=>{$(key).onclick=()=>Promise.resolve().then(fn).catch(e=>{if(e.name!=="AbortError")notice(e.message)})};
+  hook("#quick",search);hook("#jobs",tasks);hook("#sync-status",()=>sync($("#sync-status").dataset.group));hook("#attention",alarms);
+  const menu=$("#account-menu");
+  if(!menu.children.length){
+   for(const [name,fn] of [["账号与会话",account],["界面偏好",preferences],["重置界面偏好",reset],["关于 HMengine-DNS",about]])
+    menu.append(button(name,()=>{ui.showNav(false);return fn()}));
+   ui.menu($("#identity"),menu);
+  }
+
   if(/Mac/.test(navigator.platform))$("#quick kbd").textContent="⌘ K";
   jobBadge();
  }
  document.addEventListener("keydown",e=>{if(session&&user===session&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){e.preventDefault();search()}});
- function clear(){session=undefined;cache=[];activeServer=0;lastRoster=null;desk.stop("local-status");receipts.clear();alertRows=[];known.clear();enter=origin=null;$("#attention").hidden=true;$("#desk-back").hidden=true;syncSince=0}
- return {controllerPanel,detail:(kind,id,signal)=>call("detail",{kind,id},signal),request,bind,pulse,clear,entered,addLinks,health,inspect,report,jump,dialog,syncing:on=>syncSince=on?(syncSince||Date.now()):0};
+ function clear(){ui.closeMenu();session=undefined;cache=[];serverTasks=[];listVersion=undefined;requestNumber++;desk.stop("latest-jobs");lastRoster=null;desk.stop("local-status");receipts.clear();alertRows=[];known.clear();enter=origin=null;$("#attention").hidden=true;$("#desk-back").hidden=true;syncSince=0}
+ return {controllerPanel,tasks,sync,account,detail:(kind,id,signal)=>call("detail",{kind,id},signal),request,bind,pulse,clear,entered,addLinks,health,inspect,report,jump,dialog,syncing:on=>syncSince=on?(syncSince||Date.now()):0};
 })();

@@ -239,13 +239,13 @@ function libraryPicker(host, {type, bound, exclude, use, signal, expected}) {
 }
 
 const libraryFacts = [
-  ["name", "名称"], ["type", "记录类型"], ["value", "记录值"], ["disabled", "状态"],
+  ["name", "名称"], ["type", "记录类型"], ["value", "记录值"], ["disabled", "新增关联"],
   ["owner", "负责人"], ["project", "项目"], ["remark", "备注"],
 ];
 
 function libraryFact(record, key) {
   if (!record) return "—";
-  if (key === "disabled") return record.disabled ? "已停用" : "启用";
+  if (key === "disabled") return record.disabled ? "已停止" : "允许";
   return record[key] || "—";
 }
 
@@ -254,11 +254,11 @@ async function libraryDetails(id, initial = "info", saved) {
   const data = await libraryQuery("detail", {id});
   if (state?.revision !== revision || data.revision !== revision || $("dialog[open]")) return;
   const item = data.record;
-  const dialog = commonWindow("常用记录详情", "library");
+  const dialog = ui.drawer(commonWindow("常用记录详情", "library"));
     workspace.addLinks(dialog,"common_records",id);
   dialog.dataset.libraryId = item.id;
   const lifetime = libraryLifetime(dialog);
-  const tabs = el("div", undefined, "record-tabs");
+  const tabs = el("div", undefined, "record-tabs ui-segments");
   const header = el("div", undefined, "library-context");
   const body = el("div", undefined, "library-pane");
   const footer = el("div", undefined, "dialog-actions");

@@ -122,6 +122,9 @@ func (c *Controller) reserveNodeCommand(w http.ResponseWriter, row nodeOutcome) 
 	data, err := json.Marshal(row)
 	if err == nil {
 		_, err = c.journal.db.Exec("INSERT INTO node_log(id,node,at,data) VALUES(?,?,?,?)", row.ID, row.Name, row.Time, data)
+		if err == nil {
+			c.console.taskVersion.Add(1)
+		}
 	}
 	if err != nil {
 		c.nodeOps.mu.Unlock()
@@ -134,6 +137,7 @@ func (c *Controller) reserveNodeCommand(w http.ResponseWriter, row nodeOutcome) 
 }
 
 func (c *Controller) nodeLog(row nodeOutcome) error {
+	defer c.console.taskVersion.Add(1)
 	if c.journal == nil {
 		return errors.New("节点审计库不可用")
 	}

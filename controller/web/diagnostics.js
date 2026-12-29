@@ -5,16 +5,25 @@
 
 // 仅由用户明确提交触发诊断，历史和查询状态按当前登录会话隔离。
 const dnsDiagnostic=(()=>{
-  const modes={query:"解析查询",gateway:"网关诊断",preview:"解析推演"};
-  const hints={query:"从所选后端执行真实查询，按需请求上游。独立连接的耗时可能高于业务复用连接时的耗时。",
+  const modes={query:"真实查询",gateway:"网关诊断",preview:"配置推演"};
+  const hints={query:"直接向后端发起查询，不经过网关缓存。诊断使用独立连接，耗时可能高于业务请求。",
     gateway:"只读检查网关当前规则和缓存。推演不会转发请求，不能证明过去某次请求的命中情况。",
     preview:"使用目标后端已加载的数据，推演到上游组选择为止。多个域名和 IP 每行一个，最多 100 个组合。"};
   const sessionKey="hm.diagnostics.history", modeKey="hm.diagnostics.mode";
-  let history=[], owner, model, last, vs, status={}, from, jump, dispose;
+  let history=[], owner, model, last, vs, status={}, from, jump, dispose, scope;
+  // 每个模式只保留本会话的一份条件和对应结果；切换不会自动发起查询。
+  const modesState=new Map();
+  function remember(){
+    if(model&&scope===managementKey)modesState.set(model.mode,{model,last});
+  }
+  function use(form,result=null){
+    remember();model=form;last=result;
+    try{desk.prefs.setItem(modeKey,model.mode);}catch{}
+  }
   const lines=s=>[...new Set(s.split(/\r?\n/).map(x=>x.trim()).filter(Boolean))];
   function clear(){
     dispose?.();dispose=null;
-    history=[];owner=undefined;model=last=from=jump=undefined;status={};vs=null;
+    history=[];modesState.clear();scope=undefined;owner=undefined;model=last=from=jump=undefined;status={};vs=null;
     diagnosisDraft=undefined;
     try{sessionStorage.removeItem(sessionKey);}catch{}
   }
@@ -32,7 +41,8 @@ const dnsDiagnostic=(()=>{
     }catch{try{sessionStorage.removeItem(sessionKey);}catch{}}
   }
   function init(){
-    if(owner===user.diagnostic_session&&model)return;
+    if(owner===user.diagnostic_session&&model&&scope===managementKey)return;
+    modesState.clear();scope=managementKey;last=null;
     owner=user.diagnostic_session;history=[];
     let mode="query";
     try{
@@ -50,7 +60,7 @@ const dnsDiagnostic=(()=>{
       sourceMode:"remote",source:"",views:[],rd:true,edns:true,do:true,size:1232};
   }
   function prefill(v){
-    model=blank(v.mode||"query");
+    use(blank(v.mode||"query"));
     const m=model;
     if(v.node)m.nodes=[v.node];
     m.type=v.type||"A";
@@ -76,16 +86,16 @@ const dnsDiagnostic=(()=>{
     for(const item of history){
       const f=item.form,b=el("div"),info=el("div"),actions=el("div",undefined,"dx-actions");
       info.append(el("strong",f.input+" · "+f.type),el("small",nodeTime(item.time)+" · "+modes[f.mode]+" · "+f.nodes.join("、")));
-      const restore=(run=false)=>{model=structuredClone(f);last=null;d.close();render();if(run)$("#dx-form").requestSubmit();};
+      const restore=(run=false)=>{use(structuredClone(f));d.close();render();if(run)$("#dx-form").requestSubmit();};
       actions.append(button("填入条件",()=>restore()),button("重新执行",()=>restore(true)));
       if(item.rows?.length){
-        actions.append(button("查看",()=>{model=structuredClone(f);last=item;d.close();render();}));
+        actions.append(button("查看结果",()=>{use(structuredClone(f),item);d.close();render();}));
         if(now&&now!==item)actions.append(button("对比",()=>{d.close();diagnosticReport.compare(now,item);}));
       }
       b.append(info,actions);box.append(b);
     }
     if(!history.length)box.append(el("p","当前会话没有诊断记录","help"));
-    else d.append(button("清空历史",()=>{history=[];save();d.close();render();},"plain danger"));
+    else d.append(button("清空历史",()=>{history=[];last=null;for(const state of modesState.values())state.last=null;save();d.close();render();},"plain danger"));
   }
   function show(){
     dispose?.();init();
@@ -93,7 +103,7 @@ const dnsDiagnostic=(()=>{
     const m=model,mode=m.mode,preview=mode==="preview",gateway=mode==="gateway";
     const signal=pageController.signal;
     const active=()=>page==="diagnose"&&box.isConnected&&!signal.aborted;
-    const box=el("div",undefined,"dx"),nav=el("nav",undefined,"routing-nav"),out=el("div",undefined,"dx-output");
+    const box=el("div",undefined,"dx"),nav=el("nav",undefined,"routing-nav ui-tabs"),out=el("div",undefined,"dx-output");
     const tabs=el("div",undefined,"dx-tabs");
     const p=panel("查询条件",[button("诊断历史"+(history.length?" · "+history.length:""),historyWindow)]);
     appendLibraryReturn(p);
@@ -103,20 +113,27 @@ const dnsDiagnostic=(()=>{
     for(const [key,text] of Object.entries(modes)){
       const b=button(text,()=>{
         if(key===mode)return;
-        const next=blank(key);
-        next.input=lines(m.input).slice(0,key==="preview"?100:1).join("\n");next.type=m.type;
-        if(!gateway&&key!=="gateway")next.nodes=m.nodes;
-        if(m.sourceMode==="ip"){next.sourceMode="ip";next.source=lines(m.source)[0]||"";}
-        for(const field of ["rd","edns","do","size"])next[field]=m[field];
-        model=next;last=null;try{desk.prefs.setItem(modeKey,key);}catch{}
+        const saved=modesState.get(key);
+        if(saved&&(saved.last||saved.model.input||saved.model.source||saved.model.views?.length||saved.model.changed))use(saved.model,saved.last);
+        else{
+          const next=blank(key),domains=lines(m.input),sources=lines(m.source);
+          next.input=domains.slice(0,key==="preview"?100:1).join("\n");next.type=m.type;
+          if(!gateway&&key!=="gateway")next.nodes=[...m.nodes];
+          if(m.sourceMode==="ip"){next.sourceMode="ip";next.source=sources.slice(0,key==="preview"?100:1).join("\n");}
+          for(const field of ["rd","edns","do","size"])next[field]=m[field];
+          if(key!=="preview"&&(domains.length>1||m.sourceMode==="ip"&&sources.length>1))
+            next.note="此模式仅带入首项，返回「"+modes[mode]+"」可继续使用完整条件。";
+          use(next);
+        }
         render();
+        document.querySelector(".dx-tabs [aria-current=page]")?.focus({preventScroll:true});
       },"plain");
       if(mode===key)b.setAttribute("aria-current","page");nav.append(b);
     }
     tabs.append(nav);box.append(tabs,p,out);$("#content").append(box);
     const form=el("form"),grid=el("div",undefined,"dx-grid"),foot=el("div",undefined,"dx-foot"),actions=el("div",undefined,"dx-actions");
     form.id="dx-form";
-    const submit=el("button",preview?"开始推演":gateway?"检查网关":"执行查询","primary");
+    const submit=el("button",preview?"开始推演":gateway?"检查网关":"执行真实查询","primary");
     submit.type="submit";
     let request, seq=0, viewTicket=0;
     function abort(){
@@ -126,7 +143,7 @@ const dnsDiagnostic=(()=>{
     stop.hidden=true;
     dispose=abort;
     signal.addEventListener("abort",abort,{once:true});
-    function invalidate(){abort();last=null;out.replaceChildren();}
+    function invalidate(){m.changed=true;abort();last=null;out.replaceChildren();}
     const nodeField=el("div",undefined,"dx-node"),picker=el("details"),summary=el("summary"),menu=el("div",undefined,"dx-menu");
     nodeField.append(el("span","目标节点"),picker);
     picker.append(summary,menu);
@@ -225,6 +242,7 @@ const dnsDiagnostic=(()=>{
     if(m.expected!==undefined)p.append(el("p","预期视图 · "+(m.expected||"默认")+"，实际视图由来源决定。","help"));
     if(m.expectGroup)p.append(el("p","核对上游组 · "+m.expectGroup+"，实际走向由解析规则决定。","help"));
     const advanced=el("details",undefined,"dx-advanced"),settings=el("div",undefined,"dx-actions");
+    advanced.open=!!m.advanced;advanced.ontoggle=()=>{m.advanced=advanced.open};
     advanced.append(el("summary","高级选项"),settings,el("p","DO 表示请求携带 DNSSEC 记录，不代表已完成签名验证。","help"));
     const size=recordSelect("UDP 大小","size",[512,1232,1400,1472,4096].map(x=>[x,x+" B"]),m.size);
     const check={};
@@ -235,24 +253,24 @@ const dnsDiagnostic=(()=>{
       l.append(i,el("span",title));settings.append(l);
     }
     $("select",size).onchange=e=>{m.size=Number(e.target.value);invalidate();};settings.append(size);sync();
-    actions.append(stop,button("重置",()=>{model=blank(mode);last=null;render();}),submit);
-    foot.append(el("p",hints[mode],"help"),actions);
-    form.append(grid,advanced,foot);
+    actions.append(stop,button("重置本页条件",()=>{model=blank(mode);last=null;render();}),submit);
+    foot.append(el("span",preview?"仅推演，不访问上游":gateway?"只读检查，不转发请求":"可能访问上游","help"),actions);
+    form.append(el("p",hints[mode],"help dx-mode-help"),grid,advanced,foot);
     p.append(form);
-    if(last)diagnosticReport.show(out,last,history.find(x=>x!==last));
+    if(last)diagnosticReport.show(out,last,history.find(x=>x!==last&&x.form.mode===mode));
     form.onsubmit=async e=>{
       e.preventDefault();
       if(request)return;
       picker.open=false;
       const names=lines(m.input);
-      if(!names.length||names.some(n=>n.includes("*")))return notice("请输入具体的查询域名，不能留空或使用通配符");
-      if(!m.nodes.length)return notice("请至少选择一个节点");
+      if(!names.length||names.some(n=>n.includes("*")))return ui.invalid(input,"请输入具体的查询域名，不能留空或使用通配符");
+      if(!m.nodes.length){picker.open=true;summary.focus();return notice("请至少选择一个目标节点");}
       const sources=m.sourceMode==="ip"?lines(m.source):[],views=m.sourceMode==="view"?m.views:[];
       if(m.sourceMode==="sample"){
         const v=vs?.find(x=>x.name===m.views[0]);
         if(!v?.sample)return notice("请选择有可用来源的视图");sources.push(v.sample);
       }
-      if(m.sourceMode==="ip"&&!sources.length)return notice("请填写客户端 IP");
+      if(m.sourceMode==="ip"&&!sources.length)return ui.invalid($("[name=source]",sourceBox),"请填写客户端 IP");
       if(m.sourceMode==="view"&&!views.length)return notice("请选择推演视图");
       const payload={mode,nodes:m.nodes,names,types:m.type==="both"?["A","AAAA"]:[m.type],sources,views,rd:m.rd,edns:m.edns,do:m.edns&&m.do,size:m.size};
       const ticket=++seq;
@@ -264,7 +282,7 @@ const dnsDiagnostic=(()=>{
       try{
         const result=await api("/api/diagnostics",{method:"POST",body:JSON.stringify(payload),signal:pending.signal});
         if(!active()||ticket!==seq)return;
-        const prev=history[0];
+        const prev=history.find(x=>x.form.mode===mode);
         last={...result,form:structuredClone(m)};
         history.unshift(last);history.length=Math.min(20,history.length);
         save();markUpdated();

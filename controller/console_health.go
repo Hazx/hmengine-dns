@@ -90,7 +90,7 @@ func (c *Controller) consolePulse(s session) map[string]any {
 		}
 	}
 	c.console.mu.Unlock()
-	return map[string]any{"now": t, "alerts": alerts, "running": n}
+	return map[string]any{"now": t, "alerts": alerts, "running": n, "task_version": c.console.taskVersion.Load()}
 }
 func (c *Controller) consoleAlert(q consoleQuery, s session) (any, error) {
 	now := time.Now().UnixMilli()

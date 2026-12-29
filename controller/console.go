@@ -18,9 +18,10 @@ import (
 )
 
 type consoleState struct {
-	searches map[string]*queryFlight
-	tasks    map[string]consoleTask
-	repeats  map[alertKey]int
+	taskVersion atomic.Uint64
+	searches    map[string]*queryFlight
+	tasks       map[string]consoleTask
+	repeats     map[alertKey]int
 
 	markMu                              sync.Mutex
 	started                             time.Time

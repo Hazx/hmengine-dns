@@ -19,7 +19,7 @@
   flex-wrap: nowrap;
   justify-content: flex-end;
 }
-:is(.rc-forwards,.rc-groups) .toolbar button:not(.search-clear) {
+:is(.rc-forwards,.rc-groups) .toolbar button:not(.search-clear,.ui-menu button) {
   flex: none;
   height: 40px;
   white-space: nowrap;
@@ -27,17 +27,7 @@
 .rc-forwards .search-box { flex: 1 1 190px; width: auto; min-width: 165px; max-width: 270px; }
 .rc-forwards .search-box input { height: 40px; text-overflow: ellipsis; }
 .rc-forwards .search-box input::placeholder { text-overflow: ellipsis; }
-.rc-filter-note {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  color: var(--muted);
-  font-size: 12px;
-  margin: -8px 0 12px;
-  overflow-wrap: anywhere;
-}
-.rc-filter-note .plain,.rc-link {
+.rc-link {
   font-size: inherit;
   color: var(--accent);
   padding: 0;
@@ -46,12 +36,10 @@
   overflow-wrap: anywhere;
   white-space: normal;
 }
-.rc-filter-note .plain:hover,.rc-link:hover {
+.rc-link:hover {
   background: transparent;
   text-decoration: underline;
 }
-.rc-selection button:not(.plain) { padding: 4px 9px; }
-.rc-selection button:not(.plain):nth-last-child(2) { margin-left: auto; }
 .rc-table :is(td,th):last-child {
   width: 1%;
   text-align: right;
@@ -77,7 +65,7 @@
 
 @container routing-settings (max-width: 1120px) {
   .rc-forwards .toolbar .actions { gap: 7px; }
-  .rc-forwards .toolbar button:not(.search-clear) { font-size: 13px; padding-inline: 9px; }
+  .rc-forwards .toolbar button:not(.search-clear,.ui-menu button) { font-size: 13px; padding-inline: 9px; }
   .rc-forwards .search-box input::placeholder { font-size: 12px; }
 }
 @container routing-settings (max-width: 900px) {
@@ -85,14 +73,13 @@
   .rc-forwards .search-box { max-width: none; }
 }
 @container routing-settings (max-width: 740px) {
-  .rc-forwards .toolbar .actions {
-    display: grid;
-    grid-template-columns: repeat(3,minmax(0,1fr));
-    gap: 8px;
-  }
-  .rc-forwards .toolbar .actions:has(.primary) { grid-template-columns: repeat(6,minmax(0,1fr)); }
-  .rc-forwards .toolbar button:not(.search-clear) { padding-inline: 2px; }
-  .rc-forwards .search-box { grid-column: 1 / -1; min-width: 0; }
+  .rc-forwards .toolbar .actions {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;width:100%}
+  .rc-forwards .toolbar .actions:has(>button.primary){grid-template-columns:repeat(6,minmax(0,1fr))}
+  .rc-forwards .toolbar .actions:has(>button.primary)>:is(button,.ui-more){grid-column:span 2}
+  .rc-forwards .toolbar .actions:has(>button.primary)>button:nth-child(-n+3){grid-column:span 3}
+  .rc-forwards .toolbar .ui-more>button {width:100%}
+  .rc-forwards .toolbar .actions > button {padding-inline:4px}
+  .rc-forwards .search-box {grid-column:1/-1;width:100%;min-width:0}
   .rc-table thead { display: none; }
   .rc-table table,.rc-table tbody { display: block; }
   .rc-table tbody { display: grid; gap: 12px; }
@@ -126,8 +113,8 @@
   .rc-table .record-row-actions { flex-wrap: wrap; justify-content: flex-end; }
   .rc-groups .rc-table td:first-child,.rc-forwards .rc-table td:nth-child(2) { grid-column: 1 / -1; }
   .rc-forwards .rc-table tr { position: relative; }
-  .rc-forwards .rc-table tr td:first-child { position: absolute; top: 12px; left: 12px; }
-  .rc-forwards .rc-table td:nth-child(2) { padding-inline-start: 24px; }
+  .rc-forwards .rc-table tr td:first-child { position:absolute; top:12px; left:12px; width:21px;overflow:visible;text-overflow:clip; }
+  .rc-forwards .rc-table td:nth-child(2) { padding-inline-start: 30px; }
   .rc-forwards .rc-table td:first-child::before { display: none; }
   .rc-forwards .rc-table td:nth-child(2)::before { display: none; }
   .rc-forwards .rc-table td:nth-child(2) button { font-size: 14px; }
@@ -159,10 +146,6 @@
   .rc-forwards .record-page-jump input { width: 44px; }
 }
 @container routing-settings (max-width: 510px) {
-  .rc-forwards .toolbar .actions:has(.primary) { grid-template-columns: repeat(3,minmax(0,1fr)); }
-  .rc-selection { gap: 7px 12px; }
-  .rc-selection span { flex-basis: 100%; }
-  .rc-forwards .rc-selection button:not(.plain) { margin: 0; }
   .rc-groups .toolbar .actions { justify-content: flex-end; }
 }
 

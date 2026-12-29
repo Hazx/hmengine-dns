@@ -46,6 +46,7 @@ const policyEdit=(()=>{
     const name=field(batch?(src?"来源 IP 或 CIDR，每行一个":"匹配域名，每行一个"):src?"来源 IP 或 CIDR":"匹配域名","scope",v.cidr||v.suffix||"",batch?"textarea":"text",batch||src);
     const input=$("textarea,input",name);input.required=true;
     input.placeholder=src?"192.0.2.0/24": "example.com";
+    ui.group(grid,src?"来源与动作":"匹配范围");
     if(!isDefault)grid.append(name);
     const mode=recordSelect("匹配方式","match",Object.entries(modes).filter(([m])=>m!=="default"),v.match||(v.legacy_order?"suffix":"exact"));
     const view=recordSelect("解析视图","view",viewOptions(),v.view||"");
@@ -63,6 +64,7 @@ const policyEdit=(()=>{
       }
       grid.append(view);
     }
+    if(!src)ui.group(grid,"解析动作");
     const options=Object.entries(actions).filter(([k])=>!src&&!isDefault||k==="allow"||k==="refuse"||isDefault&&k==="nxdomain");
     const action=recordSelect("匹配动作","action",options,v.action||(src?"allow":"refuse")),select=$("select",action);
     const descriptions={allow:src?"允许来源继续匹配视图及域名规则。":"继续正常解析，域名屏蔽仍然优先。",refuse:"返回 REFUSED，客户端可能改用其他 DNS。",nxdomain:"返回 NXDOMAIN，表示整个名称不存在，仅适用于全部类型。",nodata:"返回 NOERROR 空答案，仅影响匹配的查询类型。",address:"用指定地址应答。其他类型按下方选项处理。",forward:"仅在需要转发时使用指定组，保留本地记录、权威区域和强制解析。"};
@@ -89,11 +91,18 @@ const policyEdit=(()=>{
     const enabled=recordSelect("状态","status",[["on","启用"],["off","停用"]],v.disabled?"off":"on");
     if(!isDefault)grid.append(enabled);
     const expiry=isDefault?()=>0:expiration(grid,v.expires_at);
-    appendRecordMetadata(grid,v);grid.append(notes);
+    ui.group(grid,"归属与备注");appendRecordMetadata(grid,v);grid.append(notes);
     function read(){
       const val=name=>grid.querySelector('[name="'+name+'"]').value.trim(),a=select.value;
       const items=isDefault?["."]:batch?lines(input.value):[input.value.trim()];
-      if(!items.length||!items[0])throw Error(src?"请填写来源":"请填写匹配域名");
+      if(!items.length||!items[0]){
+        const msg=src?"请填写来源":"请填写匹配域名";
+        ui.invalid(input,msg);throw Error(msg);
+      }
+      if(a==="address"&&!lines(val("addresses")).length){
+        const msg="请填写至少一个 IPv4 或 IPv6 地址";
+        ui.invalid($("textarea",addr),msg);throw Error(msg);
+      }
       const expires_at=expiry();
       if(!ttl.hidden&&!num.checkValidity())throw Error("TTL 必须是 0 至 86400 之间的整数");
       const rules=items.map(s=>({id:existing?v.id:"",action:a,owner:val("owner"),project:val("project"),remark:val("remark"),disabled:!isDefault&&val("status")==="off",expires_at,
@@ -102,9 +111,9 @@ const policyEdit=(()=>{
       return {action:"save",kind,rules};
     }
     $("#edit-fields").replaceChildren(grid);
-    $("#edit-title").textContent=(batch?"批量新增":copy?"复制":existing?"编辑":"添加")+(src?"来源规则":isDefault?"域名默认策略":"域名策略");
-    const check=button("策略检查",()=>policyTools.check(read()));
-    const test=button("匹配预览",()=>policyTools.match(null,read()),"vp-space");
+    $("#edit-title").textContent=(batch?"批量新增":copy?"复制为新":existing?"编辑":"添加")+(src?"来源规则":isDefault?"域名默认策略":"域名策略");
+    const check=button("检查草稿",()=>policyTools.check(read()));
+    const test=button("推演草稿",()=>policyTools.match(null,read()),"vp-space");
     $(".dialog-actions",form).prepend(check,test);
     dialog.addEventListener("close",()=>{check.remove();test.remove();},{once:true});
     form.onsubmit=async e=>{
@@ -113,7 +122,21 @@ const policyEdit=(()=>{
       catch(err){notice(err.message);}
       finally{grid.inert=test.disabled=check.disabled=false;submit.disabled=!businessEditable();}
     };
-    openEditor(true,existing?v.id:"");if(!isDefault)input.focus();if(copy)input.select();
+    openEditor(true,existing?v.id:"","预览变更");if(!isDefault)input.focus();if(copy)input.select();
+  }
+  function validity(kind,ids){
+    requireBusinessWrite();
+    const d=recordModal("调整有效期 · "+ids.length+" 条规则");
+    const grid=el("div",undefined,"form-grid ap-edit"),actions=el("div",undefined,"dialog-actions");
+    const selected=new Set(ids),rules=policyPage.all().filter(v=>selected.has(v.id));
+    const permanent=rules.filter(r=>!r.expires_at).length;
+    d.append(el("p","已选 "+ids.length+" 条，其中永久 "+permanent+" 条，临时 "+(rules.length-permanent)+" 条。","help"),grid,actions);
+    const read=batchExpiryFields(grid,now,"policy");
+    actions.append(button("取消",()=>d.close()),button("预览变更",()=>{
+      const options=read();
+      if(options.extend_seconds&&permanent===ids.length)return notice("已选规则均为永久规则，无需延长。");
+      return save({action:"expire",kind,ids,...options},true,"预览有效期变更");
+    },"primary"));
   }
   function batch(kind,ids){
     const d=recordModal("批量操作 "+ids.length+" 条策略"),bar=el("div",undefined,"zone-buttons"),grid=el("div",undefined,"form-grid ap-edit");
@@ -123,8 +146,7 @@ const policyEdit=(()=>{
         const cmd={kind,ids,action:key};
         if(key==="enable"||key==="disable"||key==="delete")return save(cmd,true);
         if(key==="expire"){
-          const read=expiration(grid);
-          grid.append(button("预览变更",()=>save({...cmd,expires:read()},true),"primary"));
+          d.close();validity(kind,ids);
         }else{
           const select=recordSelect("字段","key",[["owner","负责人"],["project","项目"],["remark","备注"]]);
           const text=field("内容（留空清除）","content");
@@ -143,5 +165,5 @@ const policyEdit=(()=>{
       await save({action:"import",kind,rules:data.rules},true,"确认合并导入");
     },"primary"));
   }
-  return {editor,defaults,batch,importFile,sourceDefault,viewOptions};
+  return {editor,defaults,batch,validity,importFile,sourceDefault,viewOptions};
 })();

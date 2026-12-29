@@ -94,7 +94,7 @@ func TestRecordBatchSafeguards(t *testing.T) {
 	q.IDs = []string{"a", "b"}
 	s.Records[0].ExpiresAt = 300
 	next, _, e = recordPlan(s, q, 200)
-	if e != nil || next.Records[0].ExpiresAt != 300+weekSeconds || next.Records[1].ExpiresAt != 200+weekSeconds {
+	if e != nil || next.Records[0].ExpiresAt != 300+weekSeconds || next.Records[1].ExpiresAt != 0 {
 		t.Fatal(e, next)
 	}
 	q.IDs = append(q.IDs, "unknown")
