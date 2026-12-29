@@ -200,16 +200,6 @@ func (a *AccessIndex) Epoch(now int64) int {
 	n, _ := slices.BinarySearch(a.deadlines, now+1)
 	return n
 }
-func (a *AccessIndex) NextExpiry(now int64) int64 {
-	if a == nil {
-		return 0
-	}
-	n := a.Epoch(now)
-	if n < len(a.deadlines) {
-		return a.deadlines[n]
-	}
-	return 0
-}
 func (a *AccessIndex) View(ip netip.Addr) string {
 	if a == nil {
 		return ""
@@ -351,6 +341,10 @@ func (p *Policy) Reply(q *dns.Msg, serial uint64, now int64) *dns.Msg {
 
 // 只沿响应问题对应的 CNAME 链前进，不能根据无关的附加记录判定。
 func (a *AccessIndex) Alias(q, m *dns.Msg, view string, now int64) *Policy {
+	return a.AliasFor(q, m, view, now, nil)
+}
+
+func (a *AccessIndex) AliasFor(q, m *dns.Msg, view string, now int64, receipt *AccessReceipt) *Policy {
 	if a == nil || m == nil || len(q.Question) != 1 {
 		return nil
 	}
@@ -368,6 +362,7 @@ func (a *AccessIndex) Alias(q, m *dns.Msg, view string, now int64) *Policy {
 		}
 		p := a.Domain(target, view, q.Question[0].Qtype, now)
 		if p != nil {
+			receipt.Limit(p.ExpiresAt)
 			switch p.Effect(q.Question[0].Qtype) {
 			case "refuse", "nxdomain", "nodata", "address":
 				return p
@@ -379,6 +374,7 @@ func (a *AccessIndex) Alias(q, m *dns.Msg, view string, now int64) *Policy {
 }
 
 type AccessReceipt struct {
+	Scope      int    `json:"scope,omitempty"`
 	HardUntil  int64  `json:"valid_until,omitempty"`
 	CacheStamp string `json:"stamp,omitempty"`
 	Group      string `json:"group,omitempty"`
@@ -391,17 +387,9 @@ type AccessReceipt struct {
 	Hit     AccessMark `json:"hit"`
 }
 
-func (a *AccessIndex) CapTTL(m *dns.Msg, now int64) {
-	deadline := a.NextExpiry(now)
-	if deadline == 0 || m == nil {
-		return
-	}
-	for _, set := range [][]dns.RR{m.Answer, m.Ns, m.Extra} {
-		for _, rr := range set {
-			h := rr.Header()
-			if h.Rrtype != dns.TypeOPT && int64(h.Ttl) > deadline-now {
-				h.Ttl = uint32(deadline - now)
-			}
-		}
+// Limit 仅追踪实际命中的规则和记录。保留全局 Epoch 供旧网关识别策略到期。
+func (r *AccessReceipt) Limit(expiry int64) {
+	if r != nil && expiry > 0 && (r.HardUntil == 0 || expiry < r.HardUntil) {
+		r.HardUntil = expiry
 	}
 }

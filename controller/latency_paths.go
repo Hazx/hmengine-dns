@@ -191,6 +191,14 @@ func (c *Controller) observePaths(node string, paths map[pathSource]pathSample, 
 			state.resetStreaks()
 			continue
 		}
+		if source.Path == "cache" {
+			state.window = &totals{}
+			state.window.distribution(current.latencyHistogram, prev.counts)
+			if detail, _ := s.Metrics["cache_detail"].(map[string]any); detail["schema"] == float64(2) && c.Config.CacheAlerts.MinSamples > 0 {
+				c.observeCacheLatency(node, state, current, prev, total)
+				continue
+			}
+		}
 		if source.Path == "upstream" {
 			state.window = upstreamDelta(current, prev, total, failed)
 		}

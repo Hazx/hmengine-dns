@@ -86,17 +86,36 @@ func (t *routeMatch) explainMissing(i *Index, name, view string, now int64) {
 		}
 	}
 }
-func (e *Engine) traceQuestion(ctx context.Context, i *Index, q *dns.Msg, ip netip.Addr, forced *string, live bool, out *diagnostic.Result) *dns.Msg {
+func (e *Engine) traceQuestion(ctx context.Context, i *Index, q *dns.Msg, ip netip.Addr, forced *string, live bool, out *diagnostic.Result) (answer *dns.Msg) {
 	now := time.Now().Unix()
 	name := q.Question[0].Name
 	t := &routeMatch{detail: out, live: live, Name: name, View: i.views.Match(ip)}
-	defer func() { out.Steps = t.Steps }()
+	var receipt model.AccessReceipt
+	defer func() {
+		if answer != nil {
+			if receipt.HardUntil != 0 && time.Now().Unix() >= receipt.HardUntil {
+				out.Reason = errAnswerChanged.Error()
+				out.Block = nil
+				answer = Failure(q, dns.RcodeServerFailure)
+			}
+			UniformTTL(answer)
+			before := TTL(answer)
+			Cap(answer, receipt.HardUntil)
+			Finalize(q, answer)
+			if TTL(answer) < before {
+				t.step("相关记录或规则到期时间限制 TTL 为 %d 秒", TTL(answer))
+			}
+			t.step("返回 %s · %d 条应答", dns.RcodeToString[answer.Rcode], len(answer.Answer))
+		}
+		out.Steps = t.Steps
+	}()
 	if forced == nil {
 		out.Source = ip.String()
 		allowed, p := i.access.Source(ip, now)
 		label := "默认动作"
 		if p != nil {
 			label = p.CIDR
+			receipt.Limit(p.ExpiresAt)
 			out.Link("policies", p.ID, p.CIDR)
 		}
 		if !allowed {
@@ -135,9 +154,10 @@ func (e *Engine) traceQuestion(ctx context.Context, i *Index, q *dns.Msg, ip net
 		out.Origin = "域名屏蔽"
 		out.Block = hit
 		out.Link("blocks", hit.ID, hit.Name)
-		return model.BlockedReply(q)
+		return receipt.BlockedReply(q)
 	}
 	if hit := i.Blocks.Decide(name, t.View, now); hit != nil {
+		receipt.Limit(hit.ExpiresAt)
 		if hit.Action != "allow" {
 			return block(hit)
 		}
@@ -149,7 +169,7 @@ func (e *Engine) traceQuestion(ctx context.Context, i *Index, q *dns.Msg, ip net
 	var forwarded bool
 	ctx, cancel := context.WithTimeout(ctx, e.Timeout)
 	defer cancel()
-	m, err := e.resolve(ctx, i, q.Copy(), t.View, &forwarded, t, &t.Access)
+	m, err := e.resolve(ctx, i, q.Copy(), t.View, &forwarded, t, &t.Access, &receipt)
 	if err != nil {
 		out.Origin = "本地解析"
 		out.Reason = err.Error()
@@ -177,27 +197,19 @@ func (e *Engine) traceQuestion(ctx context.Context, i *Index, q *dns.Msg, ip net
 		out.Origin = "内网记录"
 	}
 	now = time.Now().Unix()
-	if hit := i.Blocks.DecideAliases(m, t.View, now); hit != nil {
+	if hit := i.Blocks.DecideAliasesFor(m, t.View, now, &receipt); hit != nil {
 		if hit.Action != "allow" {
 			return block(hit)
 		}
 		out.Link("blocks", hit.ID, hit.Name)
 		t.step("别名 %s 命中放行例外 %s", hit.Matched, hit.Name)
 	}
-	if p := i.access.Alias(q, m, t.View, now); p != nil {
+	if p := i.access.AliasFor(q, m, t.View, now, &receipt); p != nil {
 		t.step("别名命中访问策略 %s", p.Label())
 		out.Link("policies", p.ID, p.Label())
 		out.Origin = "访问策略"
 		m = p.Reply(q, i.State.DNSRevision, now)
 	}
-	UniformTTL(m)
-	Finalize(q, m)
-	before := TTL(m)
-	i.access.CapTTL(m, now)
-	if TTL(m) < before {
-		t.step("访问策略到期边界限制 TTL 为 %d 秒", TTL(m))
-	}
-	t.step("返回 %s · %d 条应答", dns.RcodeToString[m.Rcode], len(m.Answer))
 	return m
 }
 

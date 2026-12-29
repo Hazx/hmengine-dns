@@ -57,7 +57,7 @@ func relationParent(name string) string {
 func buildRecordGraph(s model.State, now int64, reverse bool) *recordGraph {
 	g := &recordGraph{
 		asOf:         now,
-		index:        Index{State: s, records: make(map[string][]entry), names: make(map[string]bool)},
+		index:        Index{State: s, records: make(map[string][]entry), names: make(map[string]bool), until: make(map[string]int64)},
 		byRR:         make(map[dns.RR]*model.Record),
 		incoming:     make(map[string][]*model.Record),
 		wildcardRefs: make(map[string][]*model.Record),
@@ -84,9 +84,9 @@ func buildRecordGraph(s model.State, now int64, reverse bool) *recordGraph {
 		}
 		g.byRR[rr] = v
 		key := v.View + "/" + v.Name
-		g.index.records[key] = append(g.index.records[key], entry{rr: rr, forceResolve: v.ForceResolve})
+		g.index.records[key] = append(g.index.records[key], entry{row: i, rr: rr, expires: v.ExpiresAt, forceResolve: v.ForceResolve})
 		for n := v.Name; ; n = relationParent(n) {
-			g.index.names[v.View+"/"+n] = true
+			g.index.rememberName(v.View+"/"+n, v.ExpiresAt)
 			if n == "." {
 				break
 			}

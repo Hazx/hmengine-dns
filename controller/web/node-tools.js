@@ -96,7 +96,7 @@ const nodeTools=(()=>{
     if(key==="engine"){engineUI.facts(host,m.engine||s.engine,backend);return}
     if(["metrics","history"].includes(key))return;
     if(key==="peers"||key==="rules"){
-      const rows=v.peers.map(p=>key==="peers"?[p.name,p.program_version||"—",p.healthy?"正常":"失联",p.ready==null?"未知":p.ready?"是":"否",nodeTime(p.last_success,true),nodeTime(p.checked,true),p.reason||p.error||"—"]:
+      const rows=v.peers.map(p=>key==="peers"?[p.name,p.program_version||"—",p.healthy?"正常":"失联",p.ready==null?"未知":p.ready?"是":"否",nodeTime(p.last_success,true),nodeTime(p.checked,true),p.identity_error||p.dns_reason||p.reason||p.error||"—"]:
         [p.name,ruleText(p),cut(p.policy_version)+" / "+cut(p.policy_applied),nodeTime(p.policy_updated,true),cut(p.block_version)+" / "+cut(p.block_applied),nodeTime(p.block_updated,true)]);
       const headers=key==="peers"?["后端","版本","心跳","就绪","最后成功","最后检查","原因"]:["后端","同步状态","访问策略 · 目标 / 已用","应用时间","域名屏蔽 · 目标 / 已用","应用时间"];
       const sig=JSON.stringify(rows);
@@ -117,7 +117,7 @@ const nodeTools=(()=>{
         ["异常与提示",v.reasons.join("\n")||"—"]];
       if(backend){
         const g=managementGroups.find(g=>g.members.includes(name));
-        rows.push(["DNS 解析",!v.status?"未知":s.paused?"暂停":s.storage_healthy===false?"存储异常":"提供服务"],["写入资格",v.unsafe||!g?"未知":!g.read_only&&g.master===name?"可写":"只读"],["审计待转存",s.audit_pending]);
+        rows.push(["DNS 解析",!v.status?"未知":s.paused?"暂停":s.storage_healthy===false?"存储异常":s.dns_ready===false?"解析未就绪":"提供服务"],["写入资格",v.unsafe||!g?"未知":!g.read_only&&g.master===name?"可写":"只读"],["审计待转存",s.audit_pending]);
         if(s.maintenance)rows.push(["维护原因",s.maintenance.reason],["维护操作员",s.maintenance.actor],["开始时间",recordTime(s.maintenance.since)],["预计恢复",recordTime(s.maintenance.until)],["自动恢复",s.maintenance.auto?"开启":"关闭"]);
       }else rows.push(["心跳间隔",s.heartbeat_seconds?s.heartbeat_seconds+" 秒":"—"],["故障缓存模式",s.outage==null?"未知":s.outage?"开启":"关闭"]);
     }
@@ -126,10 +126,25 @@ const nodeTools=(()=>{
       const peer=ha&&nodeInfo(ha.peer,true).status;
       rows=[["运行模式",v.mode],["角色",v.role[0]],["当前主节点",ha?.connected===false?"无可写主节点":s.master||"—"],["业务版本",s.revision],["完整解析版本",s.dns_version,true],["数据摘要",s.data_hash,true],["同步状态",v.sync[0]],["只读原因",v.reason||"—"]];
       if(ha)rows.push(["确认的主节点",ha.primary],["角色代次",ha.generation],["对端",ha.peer],["对端连接",ha.connected?"正常":"失联"],["对端业务版本",ha.peer_revision],["对端解析版本",peer?.dns_version,true],["对端摘要",peer?.data_hash,true],["摘要对比",peer?.data_hash?(peer.data_hash===s.data_hash?"一致":"不同"):"无法核对"],["待同步",ha.pending],["最后同步",nodeTime(ha.last_sync)],["交接阶段",phase(ha.phase)],["交接操作 ID",ha.task?.id,true]);
-      if(s.raft)rows.push(["Leader",s.master],["成员",s.members?.join("、")],["任期",s.raft.term],["提交位置",s.raft.commit_index],["应用位置",s.raft.applied_index],["最后联系",s.raft.last_contact]);
+      if(s.raft)rows.push(["Leader",s.master],["成员",s.members?.join("、")],["任期",s.raft.term],["提交位置",s.raft.commit_index],["已投递位置",s.raft.applied_index],["最后联系",s.raft.last_contact]);
+    }
+    if(key==="ha"&&s.ha_schema>=2){
+      const r=s.raft_info||{};
+      rows.push(["解析就绪",s.dns_ready?"是":"否"],["解析说明",s.dns_reason],["解析已用业务版本",s.published_revision],["实际写入资格",s.writable?"可写":"只读"]);
+      if(s.mode==="raft")rows.push(["多数派确认",r.quorum?"是":"否"],["已落库位置",r.durable_index],["已发布位置",r.published_index],["配置位置",r.configuration_index]);
+      if(ha)rows.push(["复制方式",ha.sync_method],["最近探测",nodeTime(ha.last_probe)],["最近复制",nodeTime(ha.last_replication)],["最近异常",ha.task_error||ha.replication_error||ha.probe_error]);
     }
     if(key==="dns")rows=[["索引加载时间",nodeTime(a.loaded_at)],["最近重载",s.load_error||(!a.loaded_at?"—":"成功")],["当前内存业务版本",a.revision],["解析记录",a.records],["屏蔽规则",a.blocks],["来源规则",a.sources],["域名策略",a.policies],["解析区域",a.zones],["启用视图",a.views],["上游组",a.groups],["访问策略版本",a.policy_version,true],["屏蔽快照版本",a.block_version,true]];
+    if(key==="dns"&&s.service_health)rows.push(["健康结果更新",nodeTime(s.service_health.last_success)],["服务检查状态",s.service_health.stale?"结果已过期":s.service_health.total?"检查中":"未启用"],["检查失败原因",s.service_health.error]);
     if(key==="cache")rows=[["缓存用量 / 预算",v.memory],["使用率",usagePercent(v.ratio)],["缓存条数",v.entries],["累计淘汰",v.evictions],["最近采样命中率",Number.isFinite(v.sample?.hit_percent)?fmt(v.sample.hit_percent)+"%":"—"],["累计命中",m.cache_hits],["累计过期响应",m.stale],["故障缓存模式",s.outage==null?"—":s.outage?"开启":"关闭"]];
+    if(key==="cache"){
+      const snapshot=s.cache_detail,scan=snapshot?.scanned_at?snapshot:m.cache_scan;
+      const at=scan?.at||scan?.scanned_at;
+      const valid=!v.expired&&!v.error&&at&&Date.now()/1000-at<Math.max(180,(summary.interval_ms||10000)*0.003);
+      rows.push(["进程常驻内存",cap(m.resources?.rss_bytes)],["故障可用估算",valid?fmt(scan.usable):"—"],
+        ["业务已到期",valid?fmt(scan.hard_expired):"—"],["负缓存",valid?fmt(scan.negative):"—"],
+        ["统计时间",nodeTime(at)],["明细状态",valid?"最近一次网关盘点":s.cache_schema>=2?"等待有效快照":"网关不支持扩展明细"]);
+    }
     facts(host,rows);
   }
   function open(name,backend){
@@ -158,7 +173,20 @@ const nodeTools=(()=>{
         if(backend&&control()){const b=button("维护模式",()=>nodeCommands.maintenance([name]));b.disabled=nodeInfo(name,true).unsafe||!!nodeReport?.running;nav.append(b);}
         nav.append(nodeLink("解析诊断",()=>jump("diagnose")),nodeLink("操作审计",()=>jump("audit")));
         nav.append(nodeLink("运行总览",()=>jump("overview")),nodeLink("访问策略",()=>jump("policies")));
-      }else if(key==="cache")nav.append(button("查看缓存",()=>nodeCache.open(name)));
+      }else if(key==="ha"){
+        const group=managementGroups.find(g=>g.members.includes(name)&&["pair","raft"].includes(g.mode));
+        if(group)nav.append(nodeLink("集群详情",()=>{d.close();haUI.open(group.key)}));
+      }else if(key==="cache"){
+        const period=el("select");period.setAttribute("aria-label","缓存统计范围");
+        for(const ms of overviewRanges)period.add(new Option(overviewRangeLabel(ms),ms/60000));
+        period.value="60";
+        const metrics=button("运行详情",async()=>{
+          const minutes=Number(period.value);
+          const report=await nodeOp("cache_stats",{node:name,minutes});
+          if(host.isConnected&&d.open&&Number(period.value)===minutes)nodeCache.stats(name,report.cache,minutes*60000);
+        });
+        nav.append(period,metrics,button("查看缓存",()=>nodeCache.open(name)));
+      }
       body.append(nav);
     }
     tabs.replaceChildren(...labels.map(([k,title])=>button(title,()=>select(k))));

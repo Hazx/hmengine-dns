@@ -34,7 +34,11 @@ GET | `/api/audit?limit=100&before=时间戳` | 读取 | 兼容接口，按秒�
 POST | `/api/audit/query` | 读取 | 查询审计摘要、明细、导出数据及存储状态
 POST | `/api/audit/restore` | 管理写入 | 审计恢复预览、提交及回执核对
 POST | `/api/control` | 节点控制 | 本地刷新、暂停与恢复
-POST | `/api/cluster/voter` | 管理写入 | 增加或移除投票节点
+GET | `/api/cluster/peer` | 集群 | 已登记节点间核对身份、实际应用位置及成员配置
+POST | `/api/cluster/preview`、`/api/cluster/apply`、`/api/cluster/receipt` | 成员管理 | 预览、提交及查询成员变更或领导权转移
+POST | `/api/operations/receipt` | 回执 | 按原操作 ID、操作者和请求摘要核对业务写入
+POST | `/api/ha/resume`、`/api/ha/cancel`、`/api/ha/receipt` | 主备管理 | 续接、取消准备及双端结果核对
+POST | `/api/ha/audit-conflicts` | 主备管理 | 强制恢复时留存的冲突事件摘要
 POST | `/api/ha/preview` | 主备管理 | 指定 `target`，预览角色切换、数据差异和覆盖方向
 POST | `/api/ha/switch` | 主备管理 | 提交预览参数、唯一 `id` 及 `actor`，执行并恢复主备交接
 
@@ -396,7 +400,18 @@ UDP、TCP 上游使用 IP 和端口。DoT 支持域名或 IP，须指定端口�
 
 `GET /api/status` 返回 `engine_schema=1`、`engine` 和 `service_health`。`GET /api/metrics` 的 `engine` 包含进程累计的 `local`、`authority`、`wildcard`、`cname`、`hops`、`max_hops`、`forced`、`nxdomain`、`nodata`、`tcp_retries`、`merged`、`outbound`、`load_failures`、`doh_429`、`doh_503` 等统计。`loaded_at` 为 Unix 秒，`build_us` 为最近构建微秒数，`certificate_expiry` 表示当前启用上游最近观察到的最早证书到期时间。`pool` 包含活动、空闲、复用、新建、重连和等待次数。
 
-`POST /api/resolve` 支持 `budget_ms`，表示当前尝试的剩余毫秒数。使用 `policies=1` 时，签名响应的访问回执可带 `valid_until`（Unix 秒）、`stamp`（缓存版本）、`group`（使用的上游组）、`owner`、`set_id` 和 `order`。时间上限在所有后端失联时也生效。`GET /heartbeat?blocks=2&since=<缓存版本>` 在可追溯的版本之间返回 `changes`，包含 `from`、`to`、`names`、`zones`、`groups` 和 `views`。版本变化而没有连续依据时按后端完整失效。
+`POST /api/resolve` 支持 `budget_ms`，表示当前尝试的剩余毫秒数。使用 `policies=1` 时，签名响应的媒体类型参数 `access` 是经过 Base64 URL 编码且不带填充的 JSON 回执。
+
+字段 | 含义
+---|---
+`version`、`epoch`、`hit` | 访问策略快照版本、全局到期序号和命中归因。保留到期序号以兼容使用全局期限的调用方
+`scope`、`valid_until` | `scope=2` 表示按当次查询的实际依赖计算截止时间，`valid_until` 为 Unix 秒，无到期限制时省略。所有后端失联时该限制仍生效
+`stamp`、`group` | 缓存版本和实际使用的上游组。跨多个组为 `*`，无需转发时省略组名
+`owner`、`set_id`、`order` | 本地地址集所属名称、标识和排序方式
+
+实际依赖包括命中的来源规则、各跳域名策略与屏蔽或放行规则、临时记录、决定通配或继承范围的临时名称及负应答所用的手动 SOA。解析期间遇到依赖到期或有效配置切换时，在原有超时预算内最多重新判断一次。
+
+`GET /heartbeat?blocks=2&cache_schema=2&since=<缓存版本>` 返回 `cache_schema=2`，可追溯时通过 `changes` 返回 `from`、`to`、`names`、`zones`、`groups`、`views` 和 `policies`。其中 `views` 表示需要重算客户端视图，`policies` 表示需要逐条复核来源和各跳域名策略。零值字段可省略。调用方未声明 `cache_schema=2` 时，涉及策略变化的增量返回 `null`。版本变化而没有连续依据时按后端完整失效。
 
 `POST /api/records/query` 的 `mode=detail` 为地址记录返回 `members`，包含地址、启用状态、上次检查时间、耗时、连续次数和最近失败原因。`health_source` 为检查结果来源。`POST /api/records/preview` 使用下列格式，正式提交通过 `/api/records/apply` 携带原请求和预览令牌。控制器从会话补入操作人。
 
@@ -432,3 +447,26 @@ UDP、TCP 上游使用 IP 和端口。DoT 支持域名或 IP，须指定端口�
 `all_down` | 默认 `all` 仍返回全部有效地址，`servfail` 返回解析失败
 
 运行状态由当前主节点通过 `GET /api/engine/health` 同步。接收方复核集群标识、主节点、解析版本和各条目标识。探测结果不写入业务备份。配置通过普通业务事务进入持久化、审计和复制。
+
+# 高可用协议
+
+`GET /api/status` 的 `ha_schema=2` 表示支持分离的写入与解析就绪判断。管理写入使用 `writable` 和 `write_reason`，实际解析使用 `dns_ready` 和 `dns_reason`。检查 `published_revision` 与业务 `revision` 的差异。网关仍以签名心跳为准，`instance_id` 是数据目录实例标识。健康检查结果的 `service_health.last_success` 为 Unix 秒，`stale` 表示过期，`error` 保存最近同步问题。
+
+- 主备的 `ha` 报告双方角色代次、复制检查点、积压条数及秒数、最近探测及复制时间、提交回执摘要、复制与交接错误。探测与复制不共用执行队列。主备间自动协商完整日志、增量、批次或快照。
+- Raft 的 `raft_info` 分别报告 `last_log_index`、`commit_index`、`applied_index`、`durable_index`、`published_index`。第三项为交付状态机的位置，后两项分别为实际落库和发布的业务日志位置。成员配置和屏障不会产生业务版本，不能直接拿日志编号差当成丢失的业务条数。成员变更依据已提交的 `configuration_index`。投票数量和多数派要求使用 `voters` 与 `required`，管理接口探测的 `online_voters` 不能替代 Raft 多数派确认。`members` 和 `candidates` 区分已加入与预登记成员。
+- `/api/metrics` 的 `raft_io` 含日志、磁盘及快照大小和最近耗时。回执按操作 ID、摘要及修订持久保存，节点本地审计按保留策略回收。快照上限 256 MB，失败时保留旧快照和需要的日志。
+
+## 双节点操作
+
+1. 向待保留节点的 `/api/ha/preview` 提交 `target`、`actor`、`page`、`size`。继续翻页带上 `token`，支持 `category`、`action`、`query`。每页至多 200 项，预览有效期 120 秒。
+2. 核对 `can_switch`、`can_force` 和 `reason`。只有管理员明确确认覆盖方向后才提交强制恢复。向 `/api/ha/switch` 发送原 `target`、`actor`、`token`、`expected`、`generation`、`revision`、`dns_revision`、`result_hash`、`receipt_hash`、`force` 及唯一 `id`。
+3. `/api/ha/receipt` 使用 `id` 核对，提供任务摘要时附 `task_fingerprint`。按 `can_cancel` 或 `can_resume` 使用原任务 ID、操作者和任务摘要调用相应接口。只有双方都未安装时才允许撤销。交接中断后沿用原操作，不要以新 ID 重发覆盖指令。
+4. `/api/ha/audit-conflicts` 输入 `limit`（1 至 100），按需查看当前节点留存的冲突 ID、版本和摘要，完整正文只在本机业务库保存。
+
+## Raft 成员与业务回执
+
+`/api/cluster/preview` 输入 `id`、`actor`、`target`、`action`。支持 `join`、`promote`、`replace`、`remove`、`transfer`。替换时 `target` 是已追平的非投票节点，`replace` 是将被替换的旧投票成员。目标从配置目录选择。预览返回 `token`、`expires_at`、`description` 与 `warnings`。提交到同一主节点的 `/api/cluster/apply` 时带上原参数及令牌。旧的 `/api/cluster/voter` 直接变更请求返回 409。
+
+`/api/cluster/receipt` 使用原 `id`、`actor` 在原发起节点核对。结果含 `found`、`result`、`message`。结果为 `partial` 时先检查已生效的成员列表并重新预览剩余步骤。没有确切回执不能仅凭后来达成相同的目标判定本次成功。
+
+业务提交超时、失主或连接中断时，向当前可写主节点 `/api/operations/receipt` 提交 `id`、`actor`、`request_hash`。摘要为后端 API 路径（不含查询串）、一个换行符及实际提交的请求体字节依次拼接后的 SHA-256 小写十六进制值。须核对 `found`、`matched`、`revision`。缺少请求摘要的旧回执只供人工核对。未查到不能推断失败。

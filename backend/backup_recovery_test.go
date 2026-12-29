@@ -103,7 +103,7 @@ func TestLargeBackupLogTransfer(t *testing.T) {
 func TestRaftBackupRestore(t *testing.T) {
 	var peers []Peer
 	for _, name := range []string{"a", "b", "c"} {
-		peers = append(peers, Peer{ID: name, Raft: freeAddress(t), API: "http://127.0.0.1"})
+		peers = append(peers, Peer{ID: name, Raft: freeAddress(t), API: "http://" + freeAddress(t)})
 	}
 	var nodes []*Backend
 	for _, peer := range peers {

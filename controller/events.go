@@ -148,7 +148,7 @@ func (c *Controller) loadEvents() error {
 		if !active {
 			continue
 		}
-		if _, exists := c.node(e.Node); !exists && !strings.HasPrefix(e.Kind, "controller_") && !strings.HasPrefix(e.Kind, "backup_") && e.Kind != "schedule_error" && e.Kind != "no_master" && e.Kind != "cluster_sync" {
+		if _, exists := c.node(e.Node); !exists && !strings.HasPrefix(e.Kind, "controller_") && !strings.HasPrefix(e.Kind, "backup_") && e.Kind != "schedule_error" && !haGroupKind(e.Kind) {
 			c.endMonitoring(e.alertKey)
 			continue
 		}
@@ -250,6 +250,10 @@ func eventLabels(kind string, source pathSource) (level, category, message strin
 		level = "提醒"
 		category = "解析延迟"
 	}
+	if strings.HasPrefix(base, "cache_") {
+		level = "提醒"
+		category = "缓存异常"
+	}
 	if strings.HasSuffix(base, "_critical") {
 		level = "严重"
 	}
@@ -274,6 +278,10 @@ func eventLabels(kind string, source pathSource) (level, category, message strin
 	if strings.HasPrefix(base, "controller_") {
 		category = "控制器"
 		level = "严重"
+	}
+	if strings.HasPrefix(base, "ha_") || base == "no_master" || base == "replication_error" || base == "replication_conflict" || base == "peer_offline" {
+		level = haSeverity(base)
+		category = "数据同步"
 	}
 	if recovered {
 		level = "恢复"
@@ -539,49 +547,67 @@ func (c *Controller) queryEvents(r *http.Request) (eventPage, error) {
 }
 
 var eventMessages = map[string][2]string{
-	"engine_certificate": {"上游证书即将到期或已到期", "上游证书到期提醒解除"},
-	"engine_down":        {"记录集存在异常地址", "记录集地址恢复正常"},
-	"engine_checks":      {"记录集检查目标未授权", "记录集检查授权正常"},
-	"engine_index":       {"解析索引加载失败", "解析索引已恢复"},
+	"cache_pressure":          {"缓存接近容量上限且淘汰频繁", "缓存淘汰压力恢复正常"},
+	"cache_hit_drop":          {"可缓存请求命中率持续下降", "可缓存请求命中率恢复正常"},
+	"cache_prefetch":          {"缓存预刷新失败率偏高", "缓存预刷新失败率恢复正常"},
+	"cache_full":              {"缓存频繁整代失效", "缓存整代失效频率恢复正常"},
+	"cache_outage_critical":   {"故障缓存持续无法满足请求", "故障缓存未命中告警解除"},
+	"cache_overload_critical": {"网关回源并发额度持续耗尽", "网关回源并发恢复正常"},
+	"engine_certificate":      {"上游证书即将到期或已到期", "上游证书到期提醒解除"},
+	"engine_down":             {"记录集存在异常地址", "记录集地址恢复正常"},
+	"engine_checks":           {"记录集检查目标未授权", "记录集检查授权正常"},
+	"engine_index":            {"解析索引加载失败", "解析索引已恢复"},
 
-	"record_expiring":      {"域名记录即将到期", ""},
-	"record_expired":       {"域名记录已到期", ""},
-	"collect_error":        {"节点状态或指标采集失败", "采集恢复正常"},
-	"dns_error_rate":       {"解析错误率超过阈值", "解析错误率恢复正常"},
-	"dns_latency_critical": {"P95 延迟严重超限", "严重延迟告警解除"},
-	"dns_latency":          {"P95 延迟超过阈值", "延迟告警解除"},
-	"backend_unhealthy":    {"后端心跳异常", "后端心跳恢复"},
-	"stale_cache_mode":     {"所有后端失联，已进入故障缓存模式", "已退出故障缓存模式"},
-	"storage_error":        {"业务存储异常", "业务存储恢复正常"},
-	"audit_transfer":       {"审计存储或转存异常", "审计转存恢复正常"},
-	"peer_offline":         {"主备节点失联", "主备连接恢复"},
-	"no_master":            {"集群没有可确认的可写主节点", "集群已恢复可写主节点"},
-	"replication_conflict": {"主备数据冲突，需要管理员确认", "主备冲突已解除"},
-	"replication_error":    {"复制异常", "复制恢复正常"},
-	"replication_lag":      {"数据同步滞后", "已追平同步进度"},
-	"cluster_sync":         {"节点数据正在同步", "节点数据已同步"},
-	"paused":               {"解析服务已暂停", "解析服务已恢复"},
-	"maintenance":          {"计划维护中", "计划维护结束"},
-	"maintenance_error":    {"维护状态异常", "维护状态恢复"},
-	"planned_heartbeat":    {"后端计划维护", "后端维护结束"},
-	"backup_exhausted":     {"自动备份重试耗尽", "自动备份重试异常解除"},
-	"backup_late":          {"自动备份已逾期", "备份逾期解除"},
-	"backup_damaged":       {"备份文件缺失、损坏或不兼容", "备份文件异常解除"},
-	"backup_directory":     {"备份目录不可用", "备份目录恢复正常"},
-	"backup_index":         {"备份清单或索引异常", "备份索引恢复正常"},
-	"backup_space":         {"备份磁盘空间提醒", "备份磁盘空间提醒解除"},
-	"backup_full":          {"备份磁盘可用空间严重不足", "备份磁盘容量告警解除"},
-	"controller_collect":   {"指标采集长时间未更新", "指标采集恢复"},
-	"controller_scheduler": {"备份调度器未更新", "备份调度器恢复"},
-	"controller_events":    {"事件数据库读写异常", "事件数据库恢复"},
-	"controller_audit":     {"控制器审计异常", "控制器审计恢复"},
-	"controller_disk":      {"控制器磁盘空间不足或不可用", "控制器磁盘恢复"},
-	"controller_backends":  {"控制器无法采集任何后端", "控制器后端连接恢复"},
-	"backup_cleanup":       {"备份清理或清单修复需要处理", "备份清理恢复正常"},
-	"backup_uncertain":     {"备份恢复结果待核对", "备份恢复结果已核对"},
-	"backup_restored":      {"全局备份恢复已提交", ""},
-	"backup_failed":        {"定时备份失败，请查看备份与恢复", "定时备份告警解除"},
-	"schedule_error":       {"无法加载定时备份计划", "备份计划加载恢复正常"},
-	"backup_ok":            {"定时备份执行成功"},
-	"master_change":        {"主节点发生变更"},
+	"record_expiring":           {"域名记录即将到期", ""},
+	"record_expired":            {"域名记录已到期", ""},
+	"collect_error":             {"节点状态或指标采集失败", "采集恢复正常"},
+	"dns_error_rate":            {"解析错误率超过阈值", "解析错误率恢复正常"},
+	"dns_latency_critical":      {"P95 延迟严重超限", "严重延迟告警解除"},
+	"dns_latency":               {"P95 延迟超过阈值", "延迟告警解除"},
+	"backend_unhealthy":         {"后端心跳异常", "后端心跳恢复"},
+	"stale_cache_mode":          {"所有后端失联，已进入故障缓存模式", "已退出故障缓存模式"},
+	"storage_error":             {"业务存储异常", "业务存储恢复正常"},
+	"audit_transfer":            {"审计存储或转存异常", "审计转存恢复正常"},
+	"ha_elections":              {"Raft 频繁重新选举", "Raft 选举频率恢复正常"},
+	"ha_tolerance":              {"Raft 已达到故障容忍上限", "Raft 冗余恢复"},
+	"ha_quorum_critical":        {"Raft 失去多数派", "Raft 多数派恢复"},
+	"ha_raft_lag":               {"Raft 成员落后或正在恢复", "Raft 成员已追平"},
+	"ha_snapshot_critical":      {"集群快照生成或恢复失败", "集群快照恢复正常"},
+	"ha_disk_critical":          {"复制日志或快照可用空间不足", "复制日志及快照空间恢复正常"},
+	"ha_identity_critical":      {"节点与集群身份不一致", "集群身份检查恢复正常"},
+	"ha_node_identity_critical": {"节点身份与纳管配置不一致", "纳管节点身份恢复正常"},
+	"ha_switch_critical":        {"主备交接超时或发生异常", "主备交接异常已解除"},
+	"ha_protected_critical":     {"主备复制积压触发写入保护", "主备积压保护已解除"},
+	"ha_stale_health":           {"业务服务健康检查结果已过期", "业务服务健康检查结果已更新"},
+	"ha_publish_critical":       {"业务已落库但解析索引未生效", "解析索引已生效"},
+	"peer_offline":              {"主备节点失联", "主备连接恢复"},
+	"no_master":                 {"集群没有可确认的可写主节点", "集群已恢复可写主节点"},
+	"replication_conflict":      {"主备数据冲突，需要管理员确认", "主备冲突已解除"},
+	"replication_error":         {"复制异常", "复制恢复正常"},
+	"replication_lag":           {"数据同步滞后", "已追平同步进度"},
+	"cluster_sync":              {"节点数据正在同步", "节点数据已同步"},
+	"paused":                    {"解析服务已暂停", "解析服务已恢复"},
+	"maintenance":               {"计划维护中", "计划维护结束"},
+	"maintenance_error":         {"维护状态异常", "维护状态恢复"},
+	"planned_heartbeat":         {"后端计划维护", "后端维护结束"},
+	"backup_exhausted":          {"自动备份重试耗尽", "自动备份重试异常解除"},
+	"backup_late":               {"自动备份已逾期", "备份逾期解除"},
+	"backup_damaged":            {"备份文件缺失、损坏或不兼容", "备份文件异常解除"},
+	"backup_directory":          {"备份目录不可用", "备份目录恢复正常"},
+	"backup_index":              {"备份清单或索引异常", "备份索引恢复正常"},
+	"backup_space":              {"备份磁盘空间提醒", "备份磁盘空间提醒解除"},
+	"backup_full":               {"备份磁盘可用空间严重不足", "备份磁盘容量告警解除"},
+	"controller_collect":        {"指标采集长时间未更新", "指标采集恢复"},
+	"controller_scheduler":      {"备份调度器未更新", "备份调度器恢复"},
+	"controller_events":         {"事件数据库读写异常", "事件数据库恢复"},
+	"controller_audit":          {"控制器审计异常", "控制器审计恢复"},
+	"controller_disk":           {"控制器磁盘空间不足或不可用", "控制器磁盘恢复"},
+	"controller_backends":       {"控制器无法采集任何后端", "控制器后端连接恢复"},
+	"backup_cleanup":            {"备份清理或清单修复需要处理", "备份清理恢复正常"},
+	"backup_uncertain":          {"备份恢复结果待核对", "备份恢复结果已核对"},
+	"backup_restored":           {"全局备份恢复已提交", ""},
+	"backup_failed":             {"定时备份失败，请查看备份与恢复", "定时备份告警解除"},
+	"schedule_error":            {"无法加载定时备份计划", "备份计划加载恢复正常"},
+	"backup_ok":                 {"定时备份执行成功"},
+	"master_change":             {"主节点发生变更"},
 }

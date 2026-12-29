@@ -106,7 +106,8 @@ func upstreamDelta(cur, prev pathSample, success, failed float64) *totals {
 }
 
 type minuteStats struct {
-	at time.Time
+	cache *cachePeriod
+	at    time.Time
 	totals
 	upstream map[pathSource]*totals
 }
@@ -127,6 +128,9 @@ func (c *Controller) recordMinute(node string, s Sample, hist []Sample, h, last 
 	c.rollups[node] = rows
 	m := rows[len(rows)-1]
 	m.at = s.Time
+	if !c.isBackend(node) {
+		c.recordCache(node, s, m)
+	}
 	if s.RateMissing || len(hist) == 0 {
 		return
 	}
@@ -150,7 +154,7 @@ func (c *Controller) recordMinute(node string, s Sample, hist []Sample, h, last 
 		m.Partial = true
 	}
 	for src, p := range c.pathStates[node] {
-		if p.window == nil || p.window.Requests == 0 {
+		if src.Path != "upstream" || p.window == nil || p.window.Requests == 0 {
 			continue
 		}
 		if m.upstream == nil {
@@ -174,6 +178,10 @@ func (c *Controller) minuteSnapshot(node string, from, to time.Time) ([]*minuteS
 		last := rows[n-1]
 		copy := &minuteStats{at: last.at, upstream: make(map[pathSource]*totals)}
 		copy.add(&last.totals)
+		if last.cache != nil {
+			copy.cache = &cachePeriod{}
+			copy.cache.add(last.cache)
+		}
 		for k, v := range last.upstream {
 			u := &totals{}
 			u.add(v)
@@ -223,9 +231,10 @@ type upstreamView struct {
 	States map[string]string `json:"states"`
 }
 type windowReport struct {
-	Nodes     map[string]*totals `json:"nodes"`
-	Clients   totals             `json:"clients"`
-	Upstreams []*upstreamView    `json:"upstreams"`
+	Cache     map[string]map[string]any `json:"cache"`
+	Nodes     map[string]*totals        `json:"nodes"`
+	Clients   totals                    `json:"clients"`
+	Upstreams []*upstreamView           `json:"upstreams"`
 }
 type qualityMinute struct {
 	clients, remote totals
@@ -233,7 +242,7 @@ type qualityMinute struct {
 }
 
 func (c *Controller) windowStats(from, to time.Time, limit int) (windowReport, map[string]chartSeries, map[string][]Sample) {
-	report := windowReport{Nodes: map[string]*totals{}, Upstreams: []*upstreamView{}}
+	report := windowReport{Cache: map[string]map[string]any{}, Nodes: map[string]*totals{}, Upstreams: []*upstreamView{}}
 	type scopedSource struct {
 		scope string
 		pathSource
@@ -251,6 +260,9 @@ func (c *Controller) windowStats(from, to time.Time, limit int) (windowReport, m
 	for _, name := range names {
 		backend := c.isBackend(name)
 		series, states, scope := c.minuteSnapshot(name, from, to)
+		if !backend {
+			report.Cache[name] = cacheWindowReport(series, to)
+		}
 		for src, state := range states {
 			if sources[scopedSource{scope, src}] == nil {
 				sources[scopedSource{scope, src}] = &upstreamView{Scope: scope, pathSource: src, States: map[string]string{}}

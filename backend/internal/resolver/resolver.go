@@ -219,72 +219,94 @@ func (e *Engine) ResolveDetailed(ctx context.Context, q *dns.Msg, source netip.A
 }
 func (e *Engine) ResolveAccess(ctx context.Context, q *dns.Msg, source netip.Addr, receipt *model.AccessReceipt) (answer *dns.Msg, resultView, stamp string, blocked *model.BlockRule, failure error) {
 	forwarded := false
-	defer func() {
-		if answer != nil {
-			if receipt.HardUntil != 0 && time.Now().Unix() >= receipt.HardUntil {
-				answer = Failure(q, dns.RcodeServerFailure)
-				failure = errors.New("查询期间临时记录已到期")
-				blocked = nil
-			}
-			UniformTTL(answer)
-			Cap(answer, receipt.HardUntil)
-			Finalize(q, answer)
-			e.countAnswer(answer, forwarded)
-		}
-	}()
-	i := e.index.Load()
 	start := time.Now()
 	e.Metrics.Requests.Add(1)
 	e.Metrics.Inflight.Add(1)
 	defer e.Metrics.Inflight.Add(-1)
 	defer e.Metrics.Observe(start)
-	if i == nil {
-		return Failure(q, dns.RcodeServerFailure), "", "", nil, errors.New("解析数据未加载")
+	ctx, cancel := context.WithTimeout(ctx, e.Timeout)
+	defer cancel()
+	// 回源期间发生配置切换或依赖到期时，仅在原有预算内重判一次。不能把
+	// 第一次尝试的命中、截止时间、别名地址顺序带入第二次尝试的回执。
+	for attempt := 0; ; attempt++ {
+		i := e.index.Load()
+		if i == nil {
+			return Failure(q, dns.RcodeServerFailure), "", "", nil, errors.New("解析数据未加载")
+		}
+		resultView, stamp = i.views.Match(source), i.Version
+		var sent bool
+		answer, blocked, failure = e.resolveAt(ctx, i, q, source, resultView, &sent, receipt)
+		forwarded = forwarded || sent
+		if failure != errAnswerChanged && !e.answerChanged(i, receipt) {
+			break
+		}
+		if attempt > 0 || ctx.Err() != nil {
+			answer, blocked, failure = Failure(q, dns.RcodeServerFailure), nil, errAnswerChanged
+			break
+		}
 	}
-	view := i.views.Match(source)
-	*receipt = model.AccessReceipt{Version: i.accessVersion, CacheStamp: i.CacheVersion}
-	receipt.Epoch = i.access.Epoch(start.Unix())
-	if allowed, _ := i.access.Source(source, start.Unix()); !allowed {
-		return Failure(q, dns.RcodeRefused), view, i.Version, nil, nil
+	if !forwarded {
+		e.localLatency.Observe(start)
+	}
+	if failure != nil {
+		e.Metrics.Errors.Add(1)
+	}
+	UniformTTL(answer)
+	Cap(answer, receipt.HardUntil)
+	Finalize(q, answer)
+	e.countAnswer(answer, forwarded)
+	return
+}
+
+var errAnswerChanged = errors.New("解析期间配置已变化或相关记录已到期")
+
+func (e *Engine) answerChanged(i *Index, receipt *model.AccessReceipt) bool {
+	if receipt.HardUntil > 0 && time.Now().Unix() >= receipt.HardUntil {
+		return true
+	}
+	current := e.index.Load()
+	return current != i && (current == nil || current.CacheVersion != i.CacheVersion ||
+		current.accessVersion != i.accessVersion || current.BlockVersion != i.BlockVersion)
+}
+
+func (e *Engine) resolveAt(ctx context.Context, i *Index, q *dns.Msg, source netip.Addr, view string, forwarded *bool, receipt *model.AccessReceipt) (*dns.Msg, *model.BlockRule, error) {
+	now := time.Now().Unix()
+	*receipt = model.AccessReceipt{Scope: 2, Version: i.accessVersion, CacheStamp: i.CacheVersion, Epoch: i.access.Epoch(now)}
+	allowed, sourceRule := i.access.Source(source, now)
+	if !allowed {
+		return Failure(q, dns.RcodeRefused), nil, nil
+	}
+	if sourceRule != nil {
+		receipt.Limit(sourceRule.ExpiresAt)
 	}
 	if code := RequestError(q); code != 0 {
 		e.stats.invalid.Add(1)
-		return Failure(q, code), view, i.Version, nil, nil
+		return Failure(q, code), nil, nil
 	}
-	defer func() {
-		if !forwarded {
-			e.localLatency.Observe(start)
+	if hit := i.Blocks.Decide(q.Question[0].Name, view, now); hit != nil {
+		receipt.Limit(hit.ExpiresAt)
+		if hit.Action != "allow" {
+			return receipt.BlockedReply(q), hit, nil
 		}
-	}()
-	if hit := i.Blocks.Match(q.Question[0].Name, view); hit != nil {
-		return model.BlockedReply(q), view, i.Version, hit, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, e.Timeout)
-	defer cancel()
-	m, err := e.resolve(ctx, i, q.Copy(), view, &forwarded, nil, &receipt.Hit, receipt)
+	m, err := e.resolve(ctx, i, q.Copy(), view, forwarded, nil, &receipt.Hit, receipt)
 	if err != nil {
-		e.Metrics.Errors.Add(1)
-		return Failure(q, dns.RcodeServerFailure), view, i.Version, nil, err
+		return Failure(q, dns.RcodeServerFailure), nil, err
 	}
-	if hit := i.Blocks.MatchAliases(m, view); hit != nil {
-		return model.BlockedReply(q), view, i.Version, hit, nil
+	now = time.Now().Unix()
+	if hit := i.Blocks.DecideAliasesFor(m, view, now, receipt); hit != nil && hit.Action != "allow" {
+		return receipt.BlockedReply(q), hit, nil
 	}
-	if !forwarded && receipt.Hit.Action == "forward" {
+	if !*forwarded && receipt.Hit.Action == "forward" {
 		receipt.Hit = model.AccessMark{}
 	}
-	now := time.Now().Unix()
-	if p := i.access.Alias(q, m, view, now); p != nil {
+	if p := i.access.AliasFor(q, m, view, now, receipt); p != nil {
 		receipt.Hit = p.Mark(p.Effect(q.Question[0].Qtype))
 		m = p.Reply(q, i.State.DNSRevision, now)
 	}
-	i.access.CapTTL(m, now)
-	return m, view, i.Version, nil, nil
+	return m, nil, nil
 }
-func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string, forwarded *bool, trace *routeMatch, mark *model.AccessMark, meta ...*model.AccessReceipt) (*dns.Msg, error) {
-	receipt := &model.AccessReceipt{}
-	if len(meta) > 0 {
-		receipt = meta[0]
-	}
+func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string, forwarded *bool, trace *routeMatch, mark *model.AccessMark, receipt *model.AccessReceipt) (*dns.Msg, error) {
 	name := model.Name(q.Question[0].Name)
 	typ := q.Question[0].Qtype
 	group := ""
@@ -304,13 +326,18 @@ func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string,
 		}
 		seen[depth] = name
 		group = ""
-		if depth > 0 && i.Blocks.Match(name, view) != nil {
-			return m, nil
-		}
 		// 每跳先检查屏蔽，再执行访问策略；指定上游只在正常解析确实需要转发时使用。
 		now := time.Now().Unix()
+		if depth > 0 {
+			if hit := i.Blocks.Decide(name, view, now); hit != nil {
+				receipt.Limit(hit.ExpiresAt)
+				if hit.Action != "allow" {
+					return m, nil
+				}
+			}
+		}
 		if p := i.access.Domain(name, view, typ, now); p != nil {
-			minDeadline(&receipt.HardUntil, p.ExpiresAt)
+			receipt.Limit(p.ExpiresAt)
 			effect := p.Effect(typ)
 			if trace != nil {
 				trace.detail.Link("policies", p.ID, p.Label())
@@ -341,7 +368,7 @@ func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string,
 		if depth == 0 {
 			m.Authoritative = zone != ""
 		}
-		entries, exists := i.lookup(view, name)
+		entries, exists := i.lookupAt(view, name, now, receipt)
 		if trace != nil {
 			if zone != "" {
 				if trace.detail != nil {
@@ -377,6 +404,7 @@ func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string,
 		}
 		found := false
 		forceResolve := false
+		var forceUntil int64
 		next := ""
 		healthy := false
 		if len(i.down) > 0 {
@@ -401,9 +429,11 @@ func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string,
 					trace.detail.Link("common_records", rec.CommonRecordID, "关联常用记录")
 				}
 			}
-			forceResolve = forceResolve || x.forceResolve
 			if x.forceResolve {
-				minDeadline(&receipt.HardUntil, x.expires)
+				if !forceResolve || forceUntil != 0 && (x.expires == 0 || x.expires > forceUntil) {
+					forceUntil = x.expires
+				}
+				forceResolve = true
 			}
 			header := x.rr.Header()
 			if header.Rrtype != typ && typ != dns.TypeANY && header.Rrtype != dns.TypeCNAME {
@@ -433,7 +463,7 @@ func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string,
 			if trace == nil && !found && header.Name != name {
 				e.stats.wildcard.Add(1)
 			}
-			minDeadline(&receipt.HardUntil, x.expires)
+			receipt.Limit(x.expires)
 			rr := dns.Copy(x.rr)
 			rr.Header().Name = name
 			if x.expires > 0 {
@@ -485,19 +515,11 @@ func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string,
 					}
 				}
 			}
-			// 保留 CNAME 供外层统一判定，禁止继续查询被屏蔽的目标。
-			if i.Blocks.Match(next, view) != nil {
-				return m, nil
-			}
+			// 保留 CNAME，下一跳先检查屏蔽再解析。
 			name = model.Name(next)
 			continue
 		}
 		if zone != "" {
-			for _, x := range entries {
-				if x.expires > now {
-					minDeadline(&receipt.HardUntil, x.expires)
-				}
-			}
 			if trace != nil {
 				trace.step("命中权威区域 %s，不转发", zone)
 				if trace.detail != nil && !(name == zone && typ == dns.TypeSOA) {
@@ -514,11 +536,12 @@ func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string,
 				if !exists {
 					m.Rcode = dns.RcodeNameError
 				}
-				m.Ns = []dns.RR{i.negativeSOA(authority, view, now)}
+				m.Ns = []dns.RR{i.negativeSOA(authority, view, now, receipt)}
 			}
 			return m, nil
 		}
 		if forceResolve {
+			receipt.Limit(forceUntil)
 			if trace == nil {
 				e.stats.forced.Add(1)
 			}
@@ -527,6 +550,9 @@ func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string,
 			}
 			// 本地记录已确定该名称存在。未配置的类型返回 NODATA。
 			return m, nil
+		}
+		if trace == nil && e.answerChanged(i, receipt) {
+			return nil, errAnswerChanged
 		}
 		*forwarded = true
 		selected := group
@@ -656,15 +682,19 @@ func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string,
 	return nil, errors.New("CNAME 链过长或存在循环")
 }
 func (i *Index) lookup(view, name string) ([]entry, bool) {
-	t := time.Now().Unix()
-	key := view + "/" + name
-	if rs := i.live(key, t); len(rs) > 0 {
+	return i.lookupAt(view, name, time.Now().Unix(), nil)
+}
+func (i *Index) lookupAt(view, name string, t int64, receipt *model.AccessReceipt) ([]entry, bool) {
+	if view != "" {
+		if rs := i.live(view+"/"+name, t, receipt); len(rs) > 0 {
+			return rs, true
+		}
+	}
+	if rs := i.live("/"+name, t, receipt); len(rs) > 0 {
 		return rs, true
 	}
-	if rs := i.live("/"+name, t); len(rs) > 0 {
-		return rs, true
-	}
-	if i.exists(key, t) || i.exists("/"+name, t) {
+	if until, exists := i.enclosing(view, name, t); exists {
+		receipt.Limit(until)
 		return nil, true
 	}
 	parent := name
@@ -673,16 +703,21 @@ func (i *Index) lookup(view, name string) ([]entry, bool) {
 		if parent == "" {
 			parent = "."
 		}
-		if i.exists(view+"/"+parent, t) || i.exists("/"+parent, t) {
+		if until, exists := i.enclosing(view, parent, t); exists {
 			wild := "*." + parent
 			if parent == "." {
 				wild = "*."
 			}
-			if rs := i.live(view+"/"+wild, t); len(rs) > 0 {
+			if view != "" {
+				if rs := i.live(view+"/"+wild, t, receipt); len(rs) > 0 {
+					return rs, true
+				}
+			}
+			if rs := i.live("/"+wild, t, receipt); len(rs) > 0 {
 				return rs, true
 			}
-			if rs := i.live("/"+wild, t); len(rs) > 0 {
-				return rs, true
+			if receipt != nil && until != 0 && i.shadowsWildcard(view, parent, until) {
+				receipt.Limit(until)
 			}
 			break
 		}

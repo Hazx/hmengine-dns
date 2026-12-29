@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"sort"
+
 	"sync"
 	"time"
 
@@ -21,11 +21,16 @@ type syncNode struct {
 	Error  string         `json:"error,omitempty"`
 }
 type syncGroup struct {
-	ID       string   `json:"id"`
-	Mode     string   `json:"mode"`
-	Nodes    []string `json:"nodes"`
-	State    string   `json:"state"`
-	Revision uint64   `json:"revision"`
+	Master     string   `json:"master,omitempty"`
+	Writable   bool     `json:"writable"`
+	Reason     string   `json:"reason,omitempty"`
+	Modern     bool     `json:"modern"`
+	Candidates []string `json:"candidates,omitempty"`
+	ID         string   `json:"id"`
+	Mode       string   `json:"mode"`
+	Nodes      []string `json:"nodes"`
+	State      string   `json:"state"`
+	Revision   uint64   `json:"revision"`
 }
 type synchronizationView struct {
 	Time       time.Time         `json:"time"`
@@ -134,7 +139,7 @@ func groupSynchronization(nodes []syncNode) []syncGroup {
 	groups := []syncGroup{}
 	seen := map[string]bool{}
 	for _, node := range nodes {
-		if node.Error != "" || node.Status == nil {
+		if node.Error != "" || node.Status == nil || node.Status["retired"] == true {
 			continue
 		}
 		mode, _ := node.Status["mode"].(string)
@@ -151,28 +156,11 @@ func groupSynchronization(nodes []syncNode) []syncGroup {
 		}
 		seen[key] = true
 		members := []string{node.Name}
+		var candidates []string
 		if mode != "standalone" {
-			memberSet := map[string]bool{}
-			for _, candidate := range nodes {
-				if candidate.Status["cluster_id"] != cluster || candidate.Status["mode"] != mode {
-					continue
-				}
-				memberSet[candidate.Name] = true
-				if list, ok := candidate.Status["members"].([]any); ok {
-					for _, value := range list {
-						if name, ok := value.(string); ok {
-							memberSet[name] = true
-						}
-					}
-				}
-			}
-			members = nil
-			for name := range memberSet {
-				members = append(members, name)
-			}
-			sort.Strings(members)
+			members, candidates = haMembers(nodes, mode, cluster)
 		}
-		group := syncGroup{ID: cluster, Mode: mode, Nodes: members, State: "synced"}
+		group := syncGroup{ID: cluster, Mode: mode, Nodes: members, Candidates: candidates, State: "synced"}
 		var hash string
 		for _, name := range members {
 			value, ok := byName[name]
@@ -224,9 +212,22 @@ func groupSynchronization(nodes []syncNode) []syncGroup {
 				}
 			}
 		}
+		haSynchronization(&group, byName)
 		groups = append(groups, group)
 	}
+	known := map[string]bool{}
+	for _, g := range groups {
+		for _, name := range g.Nodes {
+			known[name] = true
+		}
+		for _, name := range g.Candidates {
+			known[name] = true
+		}
+	}
 	for _, node := range nodes {
+		if known[node.Name] || node.Status["retired"] == true {
+			continue
+		}
 		if node.Error != "" || node.Status == nil {
 			state := "unknown"
 			if node.Error != "" {

@@ -66,6 +66,7 @@ type serviceResult struct {
 	Sign        string `json:"signature"`
 }
 type healthSheet struct {
+	Epoch   string                   `json:"epoch,omitempty"`
 	Cluster string                   `json:"cluster"`
 	Leader  string                   `json:"leader"`
 	Version string                   `json:"version"`
@@ -203,7 +204,7 @@ func (b *Backend) probeLeader() (string, string) {
 func (b *Backend) authorizeSheet(w http.ResponseWriter, r *http.Request) {
 	name, _ := b.probeLeader()
 	sheet := b.sheet()
-	if name != b.Config.Name || sheet.Leader != name || sheet.Version != b.Engine.Version() {
+	if name != b.Config.Name || sheet.Leader != name || sheet.Version != b.Engine.Version() || sheet.Epoch != b.serviceEpoch() {
 		platform.Error(w, 409, errors.New("等待主节点检查结果"))
 		return
 	}
@@ -227,6 +228,7 @@ func (b *Backend) monitorServices() {
 		id      string
 		value   serviceResult
 		version string
+		epoch   string
 	}
 	done := make(chan probeResult, cfg.Workers)
 	inFlight := map[string]bool{}
@@ -274,6 +276,8 @@ func (b *Backend) monitorServices() {
 			if len(b.sheet().Rows) > 0 {
 				b.services.mu.Lock()
 				b.services.sheet = healthSheet{}
+				b.ha.serviceLast.Store(0)
+				b.ha.serviceErr.Store(nil)
 				b.services.mu.Unlock()
 			}
 			continue
@@ -283,12 +287,18 @@ func (b *Backend) monitorServices() {
 		}
 		leader, addr := b.probeLeader()
 		if leader == "" {
+			b.healthIssue("主节点未确认，沿用上次检查结果")
 			continue
 		}
+		epoch := b.serviceEpoch()
 		version := b.Engine.Version()
-		next := healthSheet{Cluster: b.Config.ClusterID, Version: version, Leader: leader, Time: time.Now().Unix(), Rows: map[string]serviceResult{}}
+		next := healthSheet{Epoch: epoch, Cluster: b.Config.ClusterID, Version: version, Leader: leader, Time: time.Now().Unix(), Rows: map[string]serviceResult{}}
 		if leader != b.Config.Name {
-			if time.Now().Before(nextFetch) || addr == "" {
+			if addr == "" {
+				b.healthIssue("未登记当前主节点 API")
+				continue
+			}
+			if time.Now().Before(nextFetch) {
 				continue
 			}
 			nextFetch = time.Now().Add(cfg.Sync)
@@ -298,11 +308,13 @@ func (b *Backend) monitorServices() {
 			}
 			resp, e := client.Do(req)
 			if e != nil {
+				b.healthIssue("获取主节点检查结果失败")
 				continue
 			}
 			raw, e := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 			resp.Body.Close()
-			if e != nil || resp.StatusCode != 200 || json.Unmarshal(raw, &next) != nil || next.Version != version || next.Leader != leader || next.Cluster != b.Config.ClusterID || next.Time < time.Now().Unix()-int64(cfg.Sync.Seconds())-15 {
+			if e != nil || resp.StatusCode != 200 || json.Unmarshal(raw, &next) != nil || next.Epoch != epoch || next.Version != version || next.Leader != leader || next.Cluster != b.Config.ClusterID || next.Time < time.Now().Unix()-int64(cfg.Sync.Seconds())-15 {
+				b.healthIssue("检查结果过期、代次不符或内容不可用")
 				continue
 			}
 		} else {
@@ -315,7 +327,7 @@ func (b *Backend) monitorServices() {
 				if p.Sign != signatures[row.ID] {
 					p = serviceResult{Sign: signatures[row.ID]}
 				}
-				if result, ok := completed[row.ID]; ok && result.value.Sign == p.Sign && result.version == version && prior.Leader == leader {
+				if result, ok := completed[row.ID]; ok && result.value.Sign == p.Sign && result.version == version && result.epoch == epoch && prior.Leader == leader && prior.Epoch == epoch {
 					p = result.value
 				}
 				if !cfg.allows(row) {
@@ -339,7 +351,7 @@ func (b *Backend) monitorServices() {
 					start := time.Now()
 					v := p.observe(row.RRSet, cfg.probe(ctx, row), start)
 					select {
-					case done <- probeResult{row.ID, v, version}:
+					case done <- probeResult{row.ID, v, version, epoch}:
 					case <-ctx.Done():
 					}
 				}()
@@ -349,7 +361,7 @@ func (b *Backend) monitorServices() {
 		if ctx.Err() != nil || st != b.Store.State.Load() {
 			continue
 		}
-		if current, _ := b.probeLeader(); current != leader {
+		if current, _ := b.probeLeader(); current != leader || epoch != b.serviceEpoch() {
 			continue
 		}
 		down := map[string]bool{}
@@ -361,7 +373,11 @@ func (b *Backend) monitorServices() {
 		if b.Engine.ApplyHealth(version, down) {
 			b.services.mu.Lock()
 			b.services.sheet = next
+			b.ha.serviceLast.Store(next.Time)
+			b.ha.serviceErr.Store(nil)
 			b.services.mu.Unlock()
 		}
 	}
 }
+
+func (b *Backend) healthIssue(reason string) { b.ha.serviceErr.Store(&reason) }

@@ -37,6 +37,8 @@
 !block_stats.go
 !block_stats_test.go
 !build.sh
+!cache_monitor.go
+!cache_monitor_test.go
 !cache_window.go
 !cache_window_test.go
 !config.example.yaml
@@ -55,6 +57,10 @@
 !forward_alerts_test.go
 !go.mod
 !go.sum
+!ha_alerts.go
+!ha_commands.go
+!ha_status.go
+!ha_test.go
 !history.go
 !history_test.go
 !internal/audit/audit.go
@@ -173,6 +179,7 @@
 !web/engine.js
 !web/events.js
 !web/forms.js
+!web/ha.js
 !web/index.html
 !web/library-impact.css
 !web/library-impact.js

@@ -6,7 +6,7 @@
 // 每个资源只注册一次，登录页不请求业务代码。沿用服务端构建标识。
 const desk=(()=>{
  const manifest=[...document.querySelectorAll("meta[data-asset]")],loaded=new Map();
- const core="engine nodes audit diagnostics common trend events overview routing records record-operations library-links node-commands node-tools node-cache";
+ const core="engine nodes audit diagnostics common trend events overview routing records record-operations library-links node-commands node-tools node-cache ha";
  const business="record-editor record-insights library library-impact library-tools zone-ptr";
  const rules="zones zone-dialogs views view-details policies policy-edit policy-tools policy-stats";
  const specific={

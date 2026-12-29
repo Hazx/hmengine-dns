@@ -93,7 +93,24 @@ func (c *Controller) measure(name string, s *Sample, hist []Sample, h latencyHis
 	c.histograms[name] = h
 	s.RateMissing = true
 	s.ErrorRateMissing = true
-	c.alert(name, "collect_error", s.Error != "", s.Error)
+	wrongIdentity := s.Error == "节点身份与纳管配置不一致"
+	plannedOffline := false
+	if s.Error != "" && !wrongIdentity {
+		for i := len(hist) - 1; i >= 0; i-- {
+			if hist[i].Error != "" || hist[i].Status == nil {
+				continue
+			}
+			maintenance := haObject(hist[i].Status["maintenance"])
+			until := haNumber(maintenance["until"])
+			plannedOffline = hist[i].Status["paused"] == true && until > uint64(s.Time.Unix())
+			break
+		}
+	}
+	c.alert(name, "collect_error", s.Error != "" && !wrongIdentity && !plannedOffline, s.Error)
+	c.alert(name, "planned_heartbeat/"+name, plannedOffline, nil)
+	if s.Error == "" || wrongIdentity {
+		c.alert(name, "ha_node_identity_critical", wrongIdentity, nil)
+	}
 	if s.Error != "" {
 		return
 	}
@@ -135,6 +152,7 @@ func (c *Controller) measure(name string, s *Sample, hist []Sample, h latencyHis
 			healthy = healthy || good
 			planned := !good && peer["reason"] == "计划维护"
 			c.alert(name, "planned_heartbeat/"+target, planned, nil)
+			c.haObserve(c.haObserver(name, "gateway"), name, "ha_identity_critical/"+target, haText(peer["identity_error"]) != "", nil)
 			c.alert(name, "backend_unhealthy/"+target, !good && !planned, peer["error"])
 		}
 		c.alert(name, "stale_cache_mode", len(backs) > 0 && !healthy, "所有后端心跳不健康")
@@ -167,12 +185,17 @@ func (c *Controller) clusterAlerts() {
 		c.observedClusters = make(map[string]string)
 	}
 	offline := make(map[string]bool)
+	var sampled time.Time
 	for _, node := range c.Config.Backends {
 		samples := c.history[node.Name]
 		if len(samples) == 0 {
 			continue
 		}
 		s := samples[len(samples)-1]
+		if sampled.Before(s.Time) {
+			sampled = s.Time
+		}
+		c.haNodeAlert(node.Name, s)
 		view.Nodes = append(view.Nodes, syncNode{Name: node.Name, Status: s.Status, Error: s.Error})
 		if s.Error != "" {
 			if id := c.observedClusters[node.Name]; id != "" {
@@ -186,30 +209,27 @@ func (c *Controller) clusterAlerts() {
 			delete(c.observedClusters, node.Name)
 		}
 		ha, _ := s.Status["ha"].(map[string]any)
-		c.alert(node.Name, "peer_offline", ha["connected"] == false || ha["sync"] == "offline", nil)
-		c.alert(node.Name, "replication_conflict", ha["sync"] == "conflict", nil)
-		c.alert(node.Name, "replication_error", ha["sync"] == "error", nil)
-		pending, _ := ha["pending"].(float64)
-		c.alert(node.Name, "replication_lag", pending > 0 || ha["sync"] == "syncing", pending)
+		if haModern(s.Status) {
+			w := c.haObserver(node.Name, "node")
+			c.haObserve(w, node.Name, "peer_offline", ha["connected"] == false || ha["sync"] == "offline", nil)
+			c.haObserve(w, node.Name, "replication_conflict", ha["sync"] == "conflict", nil)
+			c.haObserve(w, node.Name, "replication_error", ha["sync"] == "error" || haText(ha["replication_error"]) != "", nil)
+			c.haObserve(w, node.Name, "replication_lag", ha["warning"] == true, ha["pending"])
+		} else {
+			c.alert(node.Name, "peer_offline", ha["connected"] == false || ha["sync"] == "offline", nil)
+			c.alert(node.Name, "replication_conflict", ha["sync"] == "conflict", nil)
+			c.alert(node.Name, "replication_error", ha["sync"] == "error", nil)
+			pending, _ := ha["pending"].(float64)
+			c.alert(node.Name, "replication_lag", pending > 0 || ha["sync"] == "syncing", pending)
+		}
 	}
+	index := haStatusIndex(view.Nodes)
 	for _, group := range groupSynchronization(view.Nodes) {
 		if group.Mode != "pair" && group.Mode != "raft" {
 			continue
 		}
 		delete(offline, group.ID)
-		// 主节点必须实际可写，不能把失联后临时接管的只读节点当作可写主节点。
-		writable := 0
-		for _, n := range view.Nodes {
-			if n.Error != "" || !slices.Contains(group.Nodes, n.Name) {
-				continue
-			}
-			ha, _ := n.Status["ha"].(map[string]any)
-			if n.Status["master"] == n.Name && n.Status["storage_healthy"] != false && (group.Mode == "raft" || ha["read_only"] == false) {
-				writable++
-			}
-		}
-		c.alert(group.ID, "no_master", writable != 1, nil)
-		c.alert(group.ID, "cluster_sync", group.State == "syncing", nil)
+		c.haGroupAlert(group, index, sampled)
 	}
 	for id := range offline {
 		c.alert(id, "no_master", true, nil)

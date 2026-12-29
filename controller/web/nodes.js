@@ -56,9 +56,9 @@ async function copyNodeField(value) {
 const backendColumns=[["name","节点"],["version","版本"],["mode","运行模式"],["role","角色"],["state","状态"],["revision","数据版本"],["sync","同步状态"],["last","最后同步"],["actions","操作"]];
 const gatewayColumns=[["name","节点"],["version","版本"],["state","状态"],["links","后端连接"],["rules","规则同步"],["memory","缓存用量"],["entries","缓存条数"],["evictions","淘汰次数"],["actions","操作"]];
 let nodeLists={},nodeAccount,nodeFaults=false,nodeGrids=[],nodeReport;
-const nodeActionNames={diagnose:"解析诊断",refresh:"重载",pause:"暂停",resume:"恢复",maintenance:"维护模式",clear:"清理缓存",switch:"主备切换"};
-const nodeResults={running:"执行中",success:"成功",failed:"失败",skipped:"未执行",timeout:"超时",unknown:"结果不确定",pending:"等待执行"};
-const nodeOp=(op,data={})=>api("/api/node-ops",{method:"POST",body:JSON.stringify({op,...data})});
+const nodeActionNames={diagnose:"解析诊断",refresh:"重载",pause:"暂停",resume:"恢复",maintenance:"维护模式",clear:"清理缓存",switch:"主备切换","ha.cancel":"取消交接","ha.resume":"续接交接","raft.join":"加入非投票成员","raft.promote":"提升投票资格","raft.transfer":"转移领导权","raft.remove":"移除成员","raft.replace":"替换投票成员"};
+const nodeResults={cancelled:"已取消",partial:"部分完成",running:"执行中",success:"成功",failed:"失败",skipped:"未执行",timeout:"超时",unknown:"结果不确定",pending:"等待执行"};
+const nodeOp=(op,data={},signal)=>api("/api/node-ops",{method:"POST",signal,body:JSON.stringify({op,...data})});
 const nodeFlag=(text,color)=>el("span",text,"badge node-"+color);
 const nodeLink=(text,fn)=>button(text,fn,"plain node-link");
 function nodeInfo(name,backend){
@@ -81,22 +81,35 @@ function nodeInfo(name,backend){
   const issue=(label,color,why="")=>{issues.push([label,color]);reasons.push(why?label+" · "+why:label);};
   let role=["—",""];
   if(status?.mode==="standalone")role=["独立","neutral"];
+  else if(status?.mode==="raft"&&status.raft_info){
+    const r=status.raft_info;
+    const self=r.members?.find(x=>x.id===name);
+    role=r.state==="Candidate"?["候选","warn"]:r.state==="Leader"?["主节点","primary"]:self?.voter===false?["非投票成员","neutral"]:!self?["未加入","neutral"]:["跟随节点","neutral"];
+  }
   else if(primary){
     if(ha&&ha.primary!==primary)role=["临时接管","warn"];
     else role=primary===name?["主节点","primary"]:[ha?"备节点":"跟随节点","neutral"];
   }
   const standby=ha&&ha.primary!==name&&ha.connected&&ha.reason==="备节点只读";
-  const reason=ha?.reason||(status?.mode==="raft"&&!primary?"未选出主节点":"");
+  const reason=status?.write_reason||ha?.reason||(status?.mode==="raft"&&!primary?"未选出主节点":"");
   const ruleError=peers.find(x=>x.policy_error||x.block_error);
   const pending=peers.some(x=>x.block_pending||x.policy_pending);
   const rules=ruleError?["同步异常","bad"]:pending?["同步中","warn"]:!peers.length||peers.some(x=>!x.healthy||!x.policy_applied||!x.block_applied)?["待核对","neutral"]:["已同步","good"];
   if(!status)issue(error?"离线":"暂无数据",error?"bad":"neutral",error);
+  if(status?.retired)issue("已退役","warn","该节点已从集群移除");
   if(status?.storage_healthy===false)issue("存储异常","bad");
   if(ha?.sync==="conflict"||sync[0]==="数据不一致")issue("数据冲突","bad",reason);
   if(expired)issue("数据已过期","bad",nodeTime(checked));
   if(!expired&&oldMetrics)issue("指标过期","warn",nodeTime(sample.time));
   if(status&&error)issue("采集异常","warn",error);
   if(status?.maintenance_error)issue("维护异常","bad",status.maintenance_error);
+  if(status?.retired)role=["已退役","neutral"];
+  else if(status?.raft_info?.recovering)issue("正在恢复","warn",status.dns_reason);
+  if(status?.dns_ready===false&&!status?.paused&&!status?.raft_info?.recovering)issue("解析未就绪","warn",status.dns_reason);
+  if(status?.service_health?.stale)issue("探测结果过期","warn",status.service_health.error);
+  if(status?.ha?.protected)issue("积压保护","bad",reason);
+  if(status?.ha?.replication_error)issue("复制异常","bad",status.ha.replication_error);
+  if(status?.raft_info?.state==="Leader"&&status.writable===false)issue("异常只读","warn",reason);
   if(status?.load_error)issue("重载失败","warn",status.load_error);
   if(status?.audit_error)issue("审计异常","warn",status.audit_error);
   if(status?.maintenance)issue("维护中","neutral",status.maintenance.reason);
@@ -113,6 +126,7 @@ function nodeInfo(name,backend){
       const maintenance=peers.filter(x=>!x.healthy).every(x=>x.reason==="计划维护");
       issue(maintenance?"部分后端维护":"部分后端失联",maintenance?"neutral":"warn");
     }
+    if(peers.some(p=>p.identity_error))issue("节点身份不符","bad",peers.find(p=>p.identity_error)?.identity_error);
     if(ruleError)issue("规则同步异常","bad",ruleError.policy_error||ruleError.block_error);
     else if(pending)issue("规则同步中","primary");
   }
@@ -127,7 +141,7 @@ function nodeInfo(name,backend){
     last:ha?.last_sync,links:peers.length?healthy+"/"+peers.length:"—",
     memory:ratio===null?"—":nodeCapacity(used)+" / "+nodeCapacity(budget),
     entries:status?.cache_entries?.toLocaleString()??"—",evictions:status?.cache_evictions?.toLocaleString()??"—",
-    unsafe:!status||expired||!!fresh?.error&&!useLive||!!status.maintenance_error};
+    unsafe:!status||status.retired||expired||!!fresh?.error&&!useLive||!!status.maintenance_error};
 }
 function nodeActions(name,backend){
   const actions=el("div",undefined,"node-buttons");
@@ -175,9 +189,12 @@ function updateNodeRow(row,info){
   for(const b of row.querySelectorAll("[data-op]")){
     const key=b.dataset.op;
     if(key==="switch"){
-      b.hidden=!(status?.mode==="pair"&&(status.master!==info.name||status.ha?.sync==="conflict"));
-      b.disabled=info.unsafe||!status?.ha?.connected||!["synced","conflict"].includes(status.ha.sync)||info.sync[1]==="warn";
-      b.title=b.disabled?"请先核对连接、同步和交接状态":"预览角色切换与数据差异";
+      const pair=status?.mode==="pair",raft=status?.mode==="raft";
+      const g=managementGroups.find(x=>x.members.includes(info.name));
+      const voter=status?.raft_info?.members?.find(x=>x.id===info.name)?.voter;
+      b.hidden=!(pair&&(status.ha?.primary!==info.name||info.sync[0]==="数据不一致")||raft&&voter&&g?.master!==info.name);
+      b.disabled=info.unsafe||!status?.ha_schema||!g||(pair?(!status.ha?.connected||status.ha?.sync==="switching"):g.read_only||!g.master||status.raft_info?.recovering);
+      b.title=b.disabled?"请先核对连接、协议及交接状态":pair?"预览主备交接与数据差异":"预览 Raft 领导权转移";
     }else if(key==="toggle"){
       b.dataset.action=status?.paused?"resume":"pause";b.textContent=status?.paused?"恢复":"暂停";
       b.title=status?.paused?"恢复 DNS 解析":"暂停 DNS 解析，保留管理接口和集群同步";
@@ -193,7 +210,7 @@ function nodePage(){
   filters.setAttribute("aria-pressed",String(nodeFaults));
   header.append(bar,filters,nodeLink("版本核对",nodeTools.versions),nodeLink("操作历史",()=>nodeCommands.history()));
   const report=el("div");report.id="node-results";report.hidden=true;
-  $("#content").append(header,report);nodeCommands.results();
+  $("#content").append(header,report);nodeCommands.results();haUI.setup();
   nodeGrids=[nodeSection(true),nodeSection(false)];workspace.controllerPanel();
   updateNodeStatuses();
 }
@@ -301,6 +318,6 @@ function updateNodeStatuses(){
     }
   }
   for(const x of nodeGrids)x.draw();
-  nodeTools.update();
+  haUI.update();nodeTools.update();
 }
 function openNodeDetails(name,backend){nodeTools.open(name,backend);}

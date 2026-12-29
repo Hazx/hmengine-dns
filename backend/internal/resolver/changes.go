@@ -4,25 +4,42 @@
 package resolver
 
 import (
-	"hmengine-dns/backend/internal/model"
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/miekg/dns"
+	"hmengine-dns/backend/internal/model"
 )
+
+func containsSOA(rows []entry) bool {
+	for _, e := range rows {
+		if e.rr.Header().Rrtype == dns.TypeSOA {
+			return true
+		}
+	}
+	return false
+}
 
 func impacts(a, b *Index) (model.CacheChange, bool) {
 	change := model.CacheChange{From: a.CacheVersion, To: b.CacheVersion, Views: a.viewHash != b.viewHash}
-	// 有效视图单独由网关按地址重算，访问动作或引导配置变更采用保守的整代失效。
+	// 策略变化由支持逐条依赖复核的网关处理，引导配置变化仍保守失效。
 	aa, bb := a.snapshot, b.snapshot
 	aa.Views = nil
 	bb.Views = nil
-	if aa.Version() != bb.Version() || !slices.Equal(a.State.EffectiveBootstrap(), b.State.EffectiveBootstrap()) {
+	change.Policies = aa.Version() != bb.Version()
+	if !slices.Equal(a.State.EffectiveBootstrap(), b.State.EffectiveBootstrap()) {
 		return change, false
 	}
 	names, zones, groups := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	ancestors, wildcards := map[string]bool{}, map[string]bool{}
 	for _, pair := range [][2]*Index{{a, b}, {b, a}} {
 		x, y := pair[0], pair[1]
 		for k, v := range x.records {
+			name := v[0].rr.Header().Name
+			if strings.HasPrefix(name, "*.") {
+				wildcards[relationParent(name)] = true
+			}
 			other := y.records[k]
 			if len(v) == len(other) {
 				equal := true
@@ -38,27 +55,23 @@ func impacts(a, b *Index) (model.CacheChange, bool) {
 					continue
 				}
 			}
-			n := v[0].rr.Header().Name
-			names[n] = true
-			// 新增或移除空非终结点也可能改变最近通配父节点。
-			if strings.HasPrefix(n, "*.") {
-				zones[strings.TrimPrefix(n, "*.")] = true
+			names[name] = true
+			if strings.HasPrefix(name, "*.") {
+				zones[relationParent(name)] = true
 			}
-			if !y.names[k] {
-				zones[n] = true
-			}
-			if v[0].rr.Header().Rrtype == 6 {
-				zones[n] = true
+			// SOA 不一定排在首条。视图新增同名记录也可能遮挡继承的手动 SOA。
+			if containsSOA(v) || len(other) == 0 && containsSOA(x.records["/"+name]) {
+				zones[name] = true
 			}
 			if len(zones)+len(names) > 128 {
 				return change, false
 			}
 		}
 		for k := range x.names {
-			if !y.names[k] {
+			if !y.names[k] || x.until[k] != y.until[k] {
 				_, n, _ := strings.Cut(k, "/")
-				zones[n] = true
-				if len(zones) > 128 {
+				ancestors[n] = true
+				if len(ancestors) > 128 {
 					return change, false
 				}
 			}
@@ -92,6 +105,18 @@ func impacts(a, b *Index) (model.CacheChange, bool) {
 			}
 		}
 	}
+	// 空非终结点自身可从 NXDOMAIN 变为 NODATA 或反向变化。
+	// 只有存在更高层通配时，最近祖先切换才会改变其他子域名的答案。
+	for name := range ancestors {
+		names[name] = true
+		for parent := name; parent != "." && len(wildcards) > 0; {
+			parent = relationParent(parent)
+			if wildcards[parent] {
+				zones[name] = true
+				break
+			}
+		}
+	}
 	if len(names)+len(zones)+len(groups) > 128 {
 		return change, false
 	}
@@ -122,20 +147,32 @@ func (e *Engine) Changes(from, to string) *model.CacheChange {
 		return nil
 	}
 	d := model.CacheChange{From: from, To: to}
+	names, zones, groups := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	cursor := from
 	for _, v := range i.changes {
 		if v.From != cursor {
 			continue
 		}
-		d.Names = append(d.Names, v.Names...)
-		d.Zones = append(d.Zones, v.Zones...)
-		d.Groups = append(d.Groups, v.Groups...)
+		// 统计不同的影响范围，反复修改同一条记录只占一个名额。
+		for _, name := range v.Names {
+			names[name] = true
+		}
+		for _, zone := range v.Zones {
+			zones[zone] = true
+		}
+		for _, group := range v.Groups {
+			groups[group] = true
+		}
 		d.Views = d.Views || v.Views
+		d.Policies = d.Policies || v.Policies
 		cursor = v.To
-		if len(d.Names)+len(d.Zones)+len(d.Groups) > 128 {
+		if len(names)+len(zones)+len(groups) > 128 {
 			return nil
 		}
 		if cursor == to {
+			d.Names = slices.Sorted(maps.Keys(names))
+			d.Zones = slices.Sorted(maps.Keys(zones))
+			d.Groups = slices.Sorted(maps.Keys(groups))
 			return &d
 		}
 	}

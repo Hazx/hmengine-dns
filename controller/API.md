@@ -24,9 +24,31 @@
 
 - `GET /api/node-status` 返回各节点最近的指标、节点状态、最近成功采样时间和采集间隔。指定 `fresh=1` 读取实时状态。`GET /api/node-resources?node=<名称>&minutes=60` 查询资源趋势，省略节点名称读取本控制器的数据。历史范围受 `history_retention` 限制。
 - `POST /api/node-ops` 使用 `op` 选择操作。`history` 按 `node` 和 `page` 查询本控制器的操作日志，`cache` 使用 `node`、`filter`、`page` 和 `size` 查询网关缓存。两者需要读取权限。
-- `preview` 使用 `nodes` 和 `action`，动作包括 `refresh`、`pause`、`resume`、`maintenance`、`clear`。维护使用 `reason`、`until` 和 `auto`，清理使用 `filter`。返回各节点操作 `id`、`impact`、`risk` 和预计清理条数。预览绑定当前账号和本控制器，2 分钟内有效。
+- `cache` 可指定 `sort` 为 `hits`、`last`、`ttl`、`bytes`，`desc=true` 时降序。支持扩展筛选的网关在状态中提供 `cache_schema=2`。筛选项及返回字段见[网关 API](../gateway/API.md)。用 `filter.id` 查询完整单条应答。
+- `cache_stats` 由控制器按 `node` 读取本地分钟汇总，`minutes` 为 1 至 1440，默认 60。返回的 `cache` 与趋势中的单个网关明细一致。此操作仅需读取权限，不会主动发起解析或扫描缓存。
+- `preview` 使用 `nodes` 和 `action`，动作包括 `refresh`、`pause`、`resume`、`maintenance`、`clear`。维护使用 `reason`、`until` 和 `auto`，清理使用 `filter`。返回各节点操作 `id`、`impact`、`risk` 和预计清理条数 `count`。扩展预览带预计释放字节 `bytes`、故障时可用条数 `usable` 和关联别名数量 `alias_count`。指定域名或区域时可用 `filter.include_aliases=true` 包含指向该目标的别名。预览绑定当前账号和本控制器，2 分钟内有效。
 - `execute` 逐个提交预览返回的操作 `id`。有风险的变更需要明确确认并提交 `confirm=true`。状态变动时重新预览。超时后用 `receipt` 和原操作 ID 核对结果。控制请求限管理员及运维用户。控制器从登录会话取得操作员。
-- 主备切换仅限管理员，沿用 `/api/node` 代理的 `/api/ha/preview` 和 `/api/ha/switch`。强制覆盖时使用 `X-HM-Confirm-Primary` 传入按 URL 路径片段编码的保留节点名称。操作历史按控制器实例独立保存，使用 `audit_retention_days` 和 `audit_max_entries`。
+- 清理回执按节点提供 `expected`（预计）、`count`（实际清理）、`skipped`（跳过）和支持时的 `freed_bytes`。故障模式切换导致分段清理提前停止时，`result` 为 `partial`。请先核对实际清理结果，再创建新的预览。
+- `GET /api/sync-status` 的分组增加 `master`、`writable`、`reason`、`modern`、`candidates`。主节点必须确认自身角色，新版 Raft 同时检查任期、多数派和写入资格，候选与退役节点不计入在役成员。解析索引发布滞后时不会标为已同步。
+
+### 集群管理
+
+以下操作只允许管理员使用 `POST /api/node?node=<节点>&path=<接口>&group=<管理组标识>`。浏览器只传业务字段，控制器以登录身份注入操作者，由服务端对已纳管目标签名调用。成员变更需指向当前可写的 Raft 主节点，主备切换指向需要保留的目标。原操作 ID 不得用于其他命令。
+
+接口 | 参数和行为
+---|---
+`/api/ha/preview` | 传入 `target`、`page`、`size`，分页时携带原 `token`，可选 `category`、`action`（`add`、`remove`、`change`）及 `query`。查看 `can_switch`、`can_force`、`reason`、`expires` 以及两端状态和差异
+`/api/ha/switch` | 传入新 `id` 和预览的 `token`、`target`、`expected`、`generation`、`revision`、`dns_revision`、`force`、`result_hash`、`receipt_hash`。强制覆盖用 `X-HM-Confirm-Primary` 传入按 URL 路径片段编码的保留节点名
+`/api/ha/resume`、`/api/ha/cancel` | 传原任务 `id` 和 `task_fingerprint`，依照当前阶段续接或安全撤销
+`/api/ha/audit-conflicts` | 仅查询指定主备节点最近 20 条恢复审计冲突摘要
+`/api/cluster/preview` | 传 `id`、`action`、`target`，支持 `join`、`promote`、`replace`、`remove` 和 `transfer`。替换时 `target` 是已追平的非投票成员，`replace` 是原投票成员
+`/api/cluster/apply` | 原参数加 `token`。新版成员管理统一使用预览和确认，控制器不转发直接调整投票成员的旧命令
+`/api/ha/receipt`、`/api/cluster/receipt` | 只读核对原操作 `id`。主备要求双方共同确认，Raft 核对发起节点或同组新主，不执行写入
+
+操作响应区分 `running`、`success`、`partial`、`unknown`、`failed`、`cancelled`。控制器独立保存节点操作日志，按 `audit_retention_days` 和 `audit_max_entries` 保留。业务写入结果不明确时，在「任务」使用原记录核对，控制器先按原管理组重新发现主节点，再按操作 ID、操作者和原始请求摘要查询，旧版专用操作沿用业务指纹。没有匹配回执时保留待核对状态。
+
+集群监控覆盖主备连接、分叉、持续复制失败、积压保护、交接超时、Raft 多数派及容错余量、频繁选举、成员落后、快照、磁盘、身份、业务索引发布和健康结果过期。处理与恢复事件归入「数据同步」。
+
 
 ## 访问策略
 
@@ -66,6 +88,12 @@
 事件类型 | 含义
 ---|---
 `cache_latency` | 网关直接命中缓存的响应延迟
+`cache_pressure` | 容量使用率与淘汰速率持续同时达到阈值
+`cache_hit_drop` | 可缓存请求命中率相对加权历史基线持续下降，基线在超限时保持不变
+`cache_prefetch` | 成功或失败的预刷新样本充足，失败率持续超限
+`cache_full` | 最近一分钟缓存整代失效频繁
+`cache_outage_critical` | 故障模式下持续出现未命中请求
+`cache_overload_critical` | 连续达到回源并发拒绝阈值
 `local_latency` | 后端无需转发的本地解析延迟
 `upstream_latency` | 后端某条上游成功请求的延迟，按 UDP、TCP 或 DoH、DoT 选择阈值
 `forward_latency` | 网关转发端到端 P95 持续超过普通阈值
@@ -157,6 +185,10 @@
 
 `GET /api/trend?all=1&points=600&window=6h` 读取节点趋势。响应包含 `from`、`to`、`interval_ms`、`retention_ms`、`window_ms` 和 `charts`。其中 `qps`（次/秒）、`hit`（网关命中率，百分数）、`latency`（各采集间隔的 P95 毫秒上界）均以节点名为索引。
 
+- `overview=1` 的 `report.cache` 按网关名称提供缓存统计。字段 `samples`、`seconds` 表示有效采样段数及覆盖秒数，`partial` 表示时段内部分请求采样缺少扩展明细。旧网关或无有效基线时返回 `null`。
+- `eligible` 是实际参与缓存查找的客户端请求数。总命中 `hits` 包含 `fresh_hits` 和 `stale_hits`，其中负缓存命中另计入 `negative_hits`。`miss_absent`、`miss_ttl`、`miss_business`、`miss_changed` 分别表示没有缓存、TTL 到期、业务到期、版本或策略变化。`bypassed` 是绕过缓存的次数。
+- `merged` 表示请求合并数。`prefetch_started`、`prefetch_success`、`prefetch_failed`、`prefetch_skipped`、`prefetch_discarded` 分别统计预刷新启动、成功、失败、跳过和丢弃。`oversized`、`overload`、`stale_misses`、`evictions` 表示单条超预算、并发拒绝、故障未命中、容量淘汰次数。`delta`、`full` 和 `invalidated` 统计增量失效次数、整代失效次数、实际失效条数。
+- 缓存命中延迟按采样间隔的桶增量合并，毫秒上界为 `p95_ms` 和 `p99_ms`，溢出使用下界 `p95_over_ms` 和 `p99_over_ms`。最近盘点数据在 `latest[节点名].metrics.cache_scan` 中，`at` 表示 Unix 秒，`usable` 为故障时可用条数估算。
 - 增加 `overview=1` 可读取最长 24 小时的总览窗口，只返回 `qps` 和 `quality` 两组曲线。窗口长于原始采样保留期时使用分钟汇总。响应中的 `report.clients` 为网关合计，`report.nodes` 为节点统计，`report.upstreams` 在各管理对象内按组、层级和目标合并各后端的请求及延迟桶，不含引导 DNS。状态 `states` 按节点返回。质量曲线 `charts.quality` 含客户端平均延迟、客户端 P95 上界及上游平均延迟（毫秒）。分钟统计使用有效采样之间的增量，按采样结束时间归入分钟，窗口边界精度为一分钟。
 - 每个序列提供 `points`、`current`、`average`、`peak` 和 `peak_time`。统计使用降采样前的有效样本。速率按时长加权，命中率按请求数加权，延迟平均值为各有效采集间隔 P95 上界的算术平均值。
 - 点的 `t` 和峰值时间均为 Unix 毫秒。点值 `v` 为零时可省略，`missing` 表示无有效值，`break_before` 表示该点前有采集空档。降采样时速率和延迟取峰值，命中率按请求量加权。

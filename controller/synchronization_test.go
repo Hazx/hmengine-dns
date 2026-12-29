@@ -40,23 +40,41 @@ func TestSynchronizationRequiresEveryMemberAndDigest(t *testing.T) {
 
 func TestHASwitchRequiresAdminAndUsesSessionActor(t *testing.T) {
 	var actor string
-	target := httptest.NewServer(platform.NewAuth("secret-backend-token-12345678", nil).Wrap(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/ha/switch" {
-			t.Errorf("主备指令被路由到其他接口 %s", r.URL.Path)
-		}
-		var command struct {
-			Actor string `json:"actor"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&command); err != nil {
-			t.Error(err)
-		}
-		actor = command.Actor
-		platform.JSON(w, 200, map[string]bool{"ok": true})
-	}))
+	serve := func(name string) *httptest.Server {
+		return httptest.NewServer(platform.NewAuth("secret-backend-token-12345678", nil).Wrap(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/status":
+				platform.JSON(w, 200, map[string]any{"name": name, "ha_schema": 2, "mode": "pair", "cluster_id": "test", "members": []string{"backend-1", "backend-2"}, "master": "backend-1", "writable": name == "backend-1", "ha": map[string]any{"primary": "backend-1", "read_only": name != "backend-1", "sync": "synced"}})
+			case "/api/ha/switch":
+				if name != "backend-1" {
+					t.Error("交接发往错误节点")
+				}
+				var command struct {
+					Actor string `json:"actor"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&command); err != nil {
+					t.Error(err)
+				}
+				actor = command.Actor
+				platform.JSON(w, 200, map[string]bool{"ok": true})
+			case "/api/ha/receipt":
+				platform.JSON(w, 200, map[string]any{"found": true, "id": "switch", "result": "success", "confirmed": true, "primary": "backend-1", "generation": 9})
+			default:
+				t.Errorf("主备指令被路由到其他接口 %s", r.URL.Path)
+			}
+		}))
+	}
+	target, peer := serve("backend-1"), serve("backend-2")
 	defer target.Close()
+	defer peer.Close()
 	for _, role := range []string{"readonly", "operator", "admin"} {
 		c := controller(t, role, target.URL)
-		req := httptest.NewRequest("POST", "/api/node?node=backend-1&path=/api/ha/switch", strings.NewReader(`{"id":"switch","actor":"forged"}`))
+		c.Config.Backends = append(c.Config.Backends, platform.Node{Name: "backend-2", URL: peer.URL})
+		if err := c.openJournal(t.TempDir() + "/events.db"); err != nil {
+			t.Fatal(err)
+		}
+		defer c.journal.db.Close()
+		req := httptest.NewRequest("POST", "/api/node?node=backend-1&path=/api/ha/switch", strings.NewReader(`{"id":"switch","actor":"forged","target":"backend-1","token":"opaque"}`))
 		req.AddCookie(&http.Cookie{Name: "hm_dns", Value: "test"})
 		req.Header.Set("Content-Type", "application/json")
 		response := httptest.NewRecorder()

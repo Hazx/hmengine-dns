@@ -149,6 +149,11 @@ func (b *BlockIndex) Match(raw, view string) *BlockRule {
 
 // 一条精确例外只放行该名称。每一跳都需单独判断，有屏蔽时以首个被屏蔽目标为准。
 func (b *BlockIndex) DecideAliases(m *dns.Msg, view string, now int64) *BlockRule {
+	return b.DecideAliasesFor(m, view, now, nil)
+}
+
+// 多跳临时例外分别约束 TTL，不能只使用用于命中统计的第一条规则。
+func (b *BlockIndex) DecideAliasesFor(m *dns.Msg, view string, now int64, receipt *AccessReceipt) *BlockRule {
 	var permitted *BlockRule
 	if b == nil || m == nil || len(m.Question) != 1 {
 		return nil
@@ -166,6 +171,7 @@ func (b *BlockIndex) DecideAliases(m *dns.Msg, view string, now int64) *BlockRul
 			break
 		}
 		if hit := b.Decide(next, view, now); hit != nil {
+			receipt.Limit(hit.ExpiresAt)
 			hit.Matched = next
 			if hit.Action != "allow" {
 				return hit
@@ -190,12 +196,21 @@ func (b *BlockIndex) MatchAliases(m *dns.Msg, view string) *BlockRule {
 }
 
 func BlockedReply(q *dns.Msg) *dns.Msg {
+	return (&AccessReceipt{}).BlockedReply(q)
+}
+
+// 只调整本地合成的 SOA。权威区及上游 SOA 的字段不随临时规则改写。
+func (r *AccessReceipt) BlockedReply(q *dns.Msg) *dns.Msg {
 	m := new(dns.Msg)
 	m.SetRcode(q, dns.RcodeNameError)
 	m.RecursionAvailable = true
+	ttl := uint32(30)
+	if r.HardUntil != 0 {
+		ttl = uint32(min(int64(ttl), max(int64(0), r.HardUntil-time.Now().Unix())))
+	}
 	m.Ns = []dns.RR{&dns.SOA{
-		Hdr: dns.RR_Header{Name: q.Question[0].Name, Rrtype: dns.TypeSOA, Class: dns.ClassINET, Ttl: 30},
-		Ns:  "ns.invalid.", Mbox: "hostmaster.invalid.", Serial: 1, Refresh: 3600, Retry: 600, Expire: 86400, Minttl: 30,
+		Hdr: dns.RR_Header{Name: q.Question[0].Name, Rrtype: dns.TypeSOA, Class: dns.ClassINET, Ttl: ttl},
+		Ns:  "ns.invalid.", Mbox: "hostmaster.invalid.", Serial: 1, Refresh: 3600, Retry: 600, Expire: 86400, Minttl: ttl,
 	}}
 	return m
 }

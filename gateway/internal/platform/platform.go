@@ -26,8 +26,9 @@ type HTTPConfig struct {
 	AllowedCIDRs []string `yaml:"allowed_cidrs"`
 }
 type Node struct {
-	Name string `yaml:"name" json:"name"`
-	URL  string `yaml:"url" json:"url"`
+	ExpectedName string `yaml:"expected_name" json:"expected_name,omitempty"`
+	Name         string `yaml:"name" json:"name"`
+	URL          string `yaml:"url" json:"url"`
 }
 
 func Load(path string, v any) error {

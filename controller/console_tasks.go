@@ -69,7 +69,7 @@ func (c *Controller) consoleTasks(ctx context.Context, me session) (any, error) 
 			if t.ID == "" {
 				t.ID = t.Key
 			}
-			if a.Receipt != "" && me.User == a.Actor {
+			if (a.Receipt != "" || a.RequestHash != "") && me.User == a.Actor {
 				t.Check = "business"
 			}
 			if a.Action == "backup.restore" && me.User == a.Actor {
@@ -95,27 +95,38 @@ func (c *Controller) consoleTasks(ctx context.Context, me session) (any, error) 
 func (c *Controller) taskReceipt(ctx context.Context, q consoleQuery, s session) (any, error) {
 	var a localAudit
 	var raw []byte
-	if c.journal == nil || c.journal.db.QueryRowContext(ctx, "SELECT data FROM admin_audit WHERE id=? AND actor=?", q.ID, s.User).Scan(&raw) != nil || json.Unmarshal(raw, &a) != nil || a.Request == "" || len(a.Receipt) != 64 || a.Group == "" || !strings.HasSuffix(a.Object, "/apply") {
+	if c.journal == nil || c.journal.db.QueryRowContext(ctx, "SELECT data FROM admin_audit WHERE id=? AND actor=?", q.ID, s.User).Scan(&raw) != nil || json.Unmarshal(raw, &a) != nil || a.Request == "" || a.Group == "" || len(a.RequestHash) != 64 && (len(a.Receipt) != 64 || !strings.HasSuffix(a.Object, "/apply")) {
 		return nil, errors.New("没有可用的原始回执")
 	}
-	g, node, e := c.managementTarget(ctx, a.Node, true, a.Group)
-	if e != nil {
-		return nil, e
-	}
-	body, _ := json.Marshal(map[string]string{"mode": "receipt", "actor": s.User, "id": a.Request, "fingerprint": a.Receipt})
-	code, reply, e := c.call(ctx, node, "POST", "/api/workspace", body, nil)
 	var result struct {
 		Committed bool   `json:"committed"`
 		Revision  uint64 `json:"revision"`
 	}
-	if e != nil || code != 200 || json.Unmarshal(reply, &result) != nil {
-		return nil, errors.New("暂时无法核对，请查看操作审计")
+	var target string
+	if len(a.RequestHash) == 64 {
+		ok, rev, node, e := c.businessReceipt(ctx, a.Group, a.Request, s.User, a.RequestHash)
+		if e != nil && len(a.Receipt) != 64 {
+			return nil, e
+		}
+		result.Committed, result.Revision, target = ok, rev, node
+	}
+	if !result.Committed && len(a.Receipt) == 64 {
+		_, node, e := c.managementTarget(ctx, a.Node, true, a.Group)
+		if e != nil {
+			return nil, e
+		}
+		body, _ := json.Marshal(map[string]string{"mode": "receipt", "actor": s.User, "id": a.Request, "fingerprint": a.Receipt})
+		code, reply, e := c.call(ctx, node, "POST", "/api/workspace", body, nil)
+		if e != nil || code != 200 || json.Unmarshal(reply, &result) != nil {
+			return nil, errors.New("暂时无法核对，请查看操作审计")
+		}
+		target = node.Name
 	}
 	if result.Committed {
 		op := newLocal(s, "business", "task.confirm", audit.Short(a.Action, 64))
-		op.Group = g.Key
+		op.Group = a.Group
 		op.Request = a.Request
-		op.Node = node.Name
+		op.Node = target
 		op.Revision = result.Revision
 		op.At = time.Now().UnixMilli()
 		if c.recordLocal(op) != nil {

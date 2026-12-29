@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -23,6 +25,7 @@ import (
 	"hmengine-dns/backend/internal/audit"
 	"hmengine-dns/backend/internal/model"
 	"hmengine-dns/backend/internal/platform"
+	"hmengine-dns/backend/internal/resolver"
 	"hmengine-dns/backend/internal/store"
 )
 
@@ -31,6 +34,67 @@ const testToken = "test-backend-token-1234567890"
 func baseConfig(t *testing.T, name string) Config {
 	t.Helper()
 	return Config{InternalPassword: testToken, Name: name, ClusterID: "test", DataDir: t.TempDir(), HTTP: platform.HTTPConfig{Listen: "127.0.0.1:0"}}
+}
+
+func TestCacheScopeNegotiation(t *testing.T) {
+	b := &Backend{Config: baseConfig(t, "scope"), Store: &store.Store{}, Engine: resolver.New()}
+	defer b.Engine.Close()
+	b.Store.Healthy.Store(true)
+	s := model.Default()
+	s.Records = []model.Record{{ID: "a", Name: "a.example.", Type: "A", TTL: 300, Value: "192.0.2.1"}}
+	b.Engine.Set(s)
+	_, _, _, old, _ := b.Engine.AccessHeartbeat(true)
+	s.Policies = []model.Policy{{ID: "local", Match: "exact", Suffix: "a.example.", Action: "allow", ExpiresAt: time.Now().Unix() + 55}}
+	s.DNSRevision++
+	b.Engine.Set(s)
+	_, _, _, current, _ := b.Engine.AccessHeartbeat(true)
+	server := httptest.NewServer(b.Handler())
+	defer server.Close()
+	client := http.Client{Transport: platform.NewTransport(testToken, &http.Transport{}), Timeout: 3 * time.Second}
+	defer client.CloseIdleConnections()
+	for _, schema := range []string{"", "&cache_schema=1", "&cache_schema=2"} {
+		r, err := client.Get(server.URL + "/heartbeat?blocks=2&since=" + old + schema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var reply struct {
+			Schema int                `json:"cache_schema"`
+			Change *model.CacheChange `json:"changes"`
+		}
+		err = json.NewDecoder(r.Body).Decode(&reply)
+		r.Body.Close()
+		if err != nil || r.StatusCode != 200 || reply.Schema != 2 {
+			t.Fatal(r.StatusCode, err, reply)
+		}
+		if schema == "&cache_schema=2" {
+			if reply.Change == nil || !reply.Change.Policies || reply.Change.From != old || reply.Change.To != current || reply.Change.Views {
+				t.Fatalf("新网关缺少策略变化提示 %+v", reply.Change)
+			}
+		} else if reply.Change != nil {
+			t.Fatalf("旧网关不应收到需要逐项复核的策略增量 %+v", reply.Change)
+		}
+	}
+	wire, err := new(dns.Msg).SetQuestion("a.example.", dns.TypeA).Pack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, err := http.NewRequest(http.MethodPost, server.URL+"/api/resolve?policies=1&blocks=2&details=1", bytes.NewReader(wire))
+	if err != nil {
+		t.Fatal(err)
+	}
+	q.Header.Set("X-DNS-Client-IP", "192.0.2.8")
+	q.Header.Set("Content-Type", "application/dns-message")
+	r, err := client.Do(q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Body.Close()
+	_, token, ok := strings.Cut(r.Header.Get("Content-Type"), "; access=")
+	data, err := base64.RawURLEncoding.DecodeString(token)
+	var receipt model.AccessReceipt
+	if r.StatusCode != 200 || !ok || err != nil || json.Unmarshal(data, &receipt) != nil || receipt.Scope != 2 || receipt.HardUntil != s.Policies[0].ExpiresAt || receipt.CacheStamp != current {
+		t.Fatalf("签名回执缺少依赖范围 %d %v %+v", r.StatusCode, err, receipt)
+	}
 }
 func TestBackendControlAndResolve(t *testing.T) {
 	b, e := Open(baseConfig(t, "one"))
@@ -108,7 +172,7 @@ func eventually(t *testing.T, d time.Duration, f func() bool) {
 func TestThreeNodeRaftFailoverAndQuorum(t *testing.T) {
 	peers := []Peer{}
 	for _, name := range []string{"a", "b", "c"} {
-		peers = append(peers, Peer{ID: name, Raft: freeAddress(t), API: "http://" + name})
+		peers = append(peers, Peer{ID: name, Raft: freeAddress(t), API: "http://" + freeAddress(t)})
 	}
 	backends := []*Backend{}
 	for _, p := range peers {

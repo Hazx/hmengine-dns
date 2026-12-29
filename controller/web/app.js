@@ -156,11 +156,11 @@ async function apiFetch(path, options = {}, asFile = false) {
   }
   if (path.startsWith("/api/node?") && options.method && options.method !== "GET") {
     const route = new URLSearchParams(path.split("?")[1]).get("path");
-    if (["/api/policies/apply","/api/views/apply","/api/zones/apply","/api/routing/apply", "/api/blocks/apply", "/api/state", "/api/common_records/apply", "/api/records/apply", "/api/backup/restore", "/api/ha/switch"].includes(route)) {
+    if (["/api/policies/apply","/api/views/apply","/api/zones/apply","/api/routing/apply", "/api/blocks/apply", "/api/state", "/api/common_records/apply", "/api/records/apply", "/api/backup/restore", "/api/ha/switch", "/api/ha/resume", "/api/ha/cancel", "/api/cluster/apply"].includes(route)&&!["failed","unknown","cancelled"].includes(value.result)) {
       const command = JSON.parse(options.body || "{}");
       const node = r.headers.get("X-HM-Sync-Node") || current;
       const revision = value.revision || command.revision || command.expected + 1;
-      if (Number.isFinite(revision)) syncTargets.set(node, Math.max(syncTargets.get(node) || 0, revision));
+      if (Number.isFinite(revision)&&!route.startsWith("/api/ha/")) syncTargets.set(node, Math.max(syncTargets.get(node) || 0, revision));
       showSyncStatus("syncing");
       updateSynchronization();
     }
@@ -195,7 +195,7 @@ async function updateSynchronization() {
       const states = data.groups.map(group => group.state);
       for (const [node, revision] of syncTargets) {
         const group = data.groups.find(group => group.nodes.includes(node));
-        if (group?.state === "synced" && group.revision >= revision) syncTargets.delete(node);
+        if(group?.state==="synced"&&group.revision>=revision||data.nodes.some(n=>n.name===node&&n.status?.retired))syncTargets.delete(node);
         else states.push("syncing");
       }
       const priority = ["conflict", "offline", "error", "unknown", "checking", "syncing"];
@@ -252,7 +252,7 @@ function pauseMessage() {
   messagePopup.classList.remove("leaving");
 }
 function syncMessageSurface() {
-  const parent = $("#routing-test[open]") || $("#about-dialog[open]") || $("#record-review[open]") || $("#record-tools[open]") || $("#common-window[open]") || $("dialog[open]") || document.body;
+  const parent = $("#ha-switch[open]") || $("#routing-test[open]") || $("#about-dialog[open]") || $("#record-review[open]") || $("#record-tools[open]") || $("#common-window[open]") || $("dialog[open]") || document.body;
   if (messagePopup.parentElement !== parent) parent.append(messagePopup);
 }
 function notice(text, success = false) {

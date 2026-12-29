@@ -31,9 +31,15 @@ type pairFixture struct {
 	stopSync   atomic.Bool
 	blockRoute atomic.Value
 	client     *http.Client
+	syncDelay  atomic.Int64
+	oneWay     atomic.Bool
 }
 
 func newPairFixture(t *testing.T) *pairFixture {
+	t.Helper()
+	return configuredPair(t, nil)
+}
+func configuredPair(t *testing.T, configure func(*Config)) *pairFixture {
 	t.Helper()
 	f := &pairFixture{client: &http.Client{Transport: platform.NewTransport(testToken, nil), Timeout: 5 * time.Second}}
 	for i := range f.server {
@@ -43,6 +49,17 @@ func newPairFixture(t *testing.T) *pairFixture {
 			if b == nil || f.offline.Load() {
 				http.Error(w, "offline", 503)
 				return
+			}
+			if i == 1 && f.oneWay.Load() && r.URL.Path == "/api/ha/probe" {
+				http.Error(w, "one way", 503)
+				return
+			}
+			if delay := f.syncDelay.Load(); delay > 0 && r.URL.Path == "/api/ha/sync" {
+				select {
+				case <-time.After(time.Duration(delay)):
+				case <-r.Context().Done():
+					return
+				}
 			}
 			if f.stopSync.Load() && r.URL.Path == "/api/ha/sync" {
 				http.Error(w, "replication paused", 503)
@@ -59,6 +76,9 @@ func newPairFixture(t *testing.T) *pairFixture {
 	for i, name := range []string{"a", "b"} {
 		cfg := baseConfig(t, name)
 		cfg.Cluster = ClusterConfig{Mode: "pair", Primary: "a", Peers: peers, ProbeInterval: 20 * time.Millisecond, ProbeTimeout: 30 * time.Millisecond, FailureTimeout: 150 * time.Millisecond, LogEntries: 4}
+		if configure != nil {
+			configure(&cfg)
+		}
 		f.config[i] = cfg
 		b, err := Open(cfg)
 		if err != nil {

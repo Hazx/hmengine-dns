@@ -22,6 +22,9 @@ import (
 )
 
 type nodeOperation struct {
+	Sort    string          `json:"sort"`
+	Desc    bool            `json:"desc"`
+	Minutes int             `json:"minutes"`
 	Op      string          `json:"op"`
 	Node    string          `json:"node"`
 	Nodes   []string        `json:"nodes"`
@@ -36,20 +39,29 @@ type nodeOperation struct {
 	Confirm bool            `json:"confirm"`
 }
 type nodeOutcome struct {
-	IP       string `json:"ip,omitempty"`
-	Count    int    `json:"count,omitempty"`
-	High     bool   `json:"high,omitempty"`
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Actor    string `json:"actor"`
-	Action   string `json:"action"`
-	Time     int64  `json:"time"`
-	Duration int64  `json:"duration"`
-	Result   string `json:"result"`
-	Message  string `json:"message"`
-	Before   string `json:"before"`
-	After    string `json:"after"`
-	Details  string `json:"details"`
+	Group        string `json:"group,omitempty"`
+	Binding      string `json:"binding,omitempty"`
+	TaskID       string `json:"task_id,omitempty"`
+	Expected     *int   `json:"expected,omitempty"`
+	Skipped      *int   `json:"skipped,omitempty"`
+	FreedBytes   *int64 `json:"freed_bytes,omitempty"`
+	PlannedBytes *int64 `json:"bytes,omitempty"`
+	Usable       *int   `json:"usable,omitempty"`
+	AliasCount   *int   `json:"alias_count,omitempty"`
+	IP           string `json:"ip,omitempty"`
+	Count        int    `json:"count"`
+	High         bool   `json:"high,omitempty"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Actor        string `json:"actor"`
+	Action       string `json:"action"`
+	Time         int64  `json:"time"`
+	Duration     int64  `json:"duration"`
+	Result       string `json:"result"`
+	Message      string `json:"message"`
+	Before       string `json:"before"`
+	After        string `json:"after"`
+	Details      string `json:"details"`
 }
 type nodeTicket struct {
 	nodeOutcome
@@ -87,7 +99,7 @@ func (c *Controller) nodeLog(row nodeOutcome) error {
 		return err
 	}
 	_, err = c.journal.db.Exec("INSERT INTO node_log(id,node,at,data) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data", row.ID, row.Name, row.Time, data)
-	if err == nil && row.Result == "success" && row.High {
+	if err == nil && (row.Result == "success" || row.Result == "partial") && row.High {
 		c.riskNotice(row.Name, row.ID)
 	}
 	return err
@@ -212,7 +224,7 @@ func (c *Controller) pauseImpact(states map[string]map[string]any, targets []str
 			if ready {
 				before++
 				other := states[name]
-				if !targeted && other != nil && other["paused"] == false && other["storage_healthy"] == true && other["cluster_id"] == p["cluster_id"] {
+				if !targeted && other != nil && other["paused"] == false && other["dns_ready"] != false && other["storage_healthy"] == true && other["cluster_id"] == p["cluster_id"] {
 					after++
 				}
 			}
@@ -227,7 +239,8 @@ func (c *Controller) pauseImpact(states map[string]map[string]any, targets []str
 		}
 		notes = append(notes, text)
 	}
-	return notes, risk
+	cluster, high := c.haImpact(states, targets)
+	return append(notes, cluster...), risk || high
 }
 func (c *Controller) previewNode(ctx context.Context, q nodeOperation, user string) ([]nodeTicket, error) {
 	manager := &c.nodeOps
@@ -262,11 +275,20 @@ func (c *Controller) previewNode(ctx context.Context, q nodeOperation, user stri
 			plan.Result = "skipped"
 			plan.Message = "节点不可用或版本不支持此操作"
 		} else if q.Action == "clear" {
+			if st["cache_schema"] != float64(2) && cacheNeedsV2(q.Filter) {
+				plan.Result = "skipped"
+				plan.Message = "该网关不支持所选清理条件，请分开预览"
+				result = append(result, plan)
+				continue
+			}
 			data := map[string]any{"id": plan.ID, "actor": user, "filter": q.Filter}
 			raw, _ := json.Marshal(data)
 			code, reply, e := c.call(ctx, node, "POST", "/api/cache/preview", raw, nil)
 			var res struct {
 				Token, Error string
+				Bytes        *int64
+				Usable       *int
+				AliasCount   *int `json:"alias_count"`
 				Count        int
 				Outage       bool
 				Filter       json.RawMessage
@@ -276,6 +298,10 @@ func (c *Controller) previewNode(ctx context.Context, q nodeOperation, user stri
 				plan.Message = "清理条件核验失败 " + res.Error
 			} else {
 				plan.Count = res.Count
+				plan.Expected = &res.Count
+				plan.PlannedBytes = res.Bytes
+				plan.Usable = res.Usable
+				plan.AliasCount = res.AliasCount
 				plan.Details = string(res.Filter)
 				plan.Risk = true
 				if res.Outage {
@@ -312,7 +338,9 @@ func (c *Controller) previewNode(ctx context.Context, q nodeOperation, user stri
 	defer manager.mu.Unlock()
 	if manager.tickets == nil {
 		manager.tickets = map[string]nodeTicket{}
-		manager.running = map[string]bool{}
+		if manager.running == nil {
+			manager.running = map[string]bool{}
+		}
 	}
 	for k, t := range manager.tickets {
 		if time.Since(time.UnixMilli(t.Time)) > 2*time.Minute {
@@ -346,6 +374,13 @@ func (c *Controller) checkOperation(ctx context.Context, id string, user session
 	if row.Action == "diagnose" || row.Result != "unknown" && row.Result != "timeout" && row.Result != "running" {
 		return row, nil
 	}
+	if row.Action == "switch" || strings.HasPrefix(row.Action, "ha.") || strings.HasPrefix(row.Action, "raft.") {
+		if user.Role != "admin" {
+			return nodeOutcome{}, errors.New("成员操作需管理员核对")
+		}
+		row = c.refreshHAReceipt(ctx, row)
+		return row, c.nodeLog(row)
+	}
 	n, ok := c.node(row.Name)
 	if !ok {
 		return row, errors.New("节点不再纳管")
@@ -359,12 +394,12 @@ func (c *Controller) checkOperation(ctx context.Context, id string, user session
 	var result struct {
 		Found                 bool
 		Actor, Action, Result string
-		Cleared               int
+		cacheReceipt
 	}
 	if err != nil || code != 200 || json.Unmarshal(data, &result) != nil || !result.Found || result.Result == "requested" {
 		return row, nil
 	}
-	if c.isBackend(row.Name) && (result.Actor != row.Actor || result.Action != row.Action && !strings.HasPrefix(result.Action, "pair.switch.")) {
+	if c.isBackend(row.Name) && (result.Actor != row.Actor || result.Action != row.Action) {
 		return row, errors.New("回执与操作不匹配")
 	}
 	row.Result = "success"
@@ -374,7 +409,13 @@ func (c *Controller) checkOperation(ctx context.Context, id string, user session
 		row.Message = result.Result
 	}
 	if row.Action == "clear" {
-		row.Message = fmt.Sprintf("已核对清理 %d 条", result.Cleared)
+		if result.Result == "success" || result.Result == "partial" {
+			row.Result = result.Result
+			if !result.cacheReceipt.apply(&row) {
+				return row, errors.New("缓存清理回执与预览不符")
+			}
+			row.Message = "已核对 · " + row.Message
+		}
 	}
 	st, _ := c.liveNode(ctx, row.Name)
 	row.After = describeNode(st)
@@ -402,7 +443,9 @@ func (c *Controller) executeNode(ctx context.Context, q nodeOperation, s session
 	row := plan.nodeOutcome
 	row.IP = s.Remote
 	row.High = plan.Risk
-	row.Count = plan.Count
+	if plan.Action != "clear" {
+		row.Count = plan.Count
+	}
 	start := time.Now()
 	row.Time = start.UnixMilli()
 	row.Result = "running"
@@ -453,9 +496,10 @@ func (c *Controller) executeNode(ctx context.Context, q nodeOperation, s session
 		return finish("unknown", "未收到完整回执，请核对后再操作")
 	}
 	var reply struct {
-		Error   string
-		OK      bool
-		Cleared int
+		Error  string
+		OK     bool
+		Result string
+		cacheReceipt
 	}
 	if json.Unmarshal(data, &reply) != nil {
 		return finish("unknown", "无法识别返回结果")
@@ -467,8 +511,14 @@ func (c *Controller) executeNode(ctx context.Context, q nodeOperation, s session
 		return finish("failed", reply.Error)
 	}
 	if plan.Action == "clear" {
-		row.Count = reply.Cleared
-		return finish("success", fmt.Sprintf("清理 %d 条", reply.Cleared))
+		row.Result = reply.Result
+		if row.Result == "" {
+			row.Result = "success"
+		}
+		if !reply.cacheReceipt.apply(&row) {
+			return finish("unknown", "清理回执不完整，请通过原操作 ID 核对")
+		}
+		return finish(row.Result, row.Message)
 	}
 	if !reply.OK || st == nil {
 		return finish("unknown", "已下发，节点状态待核对")
@@ -487,7 +537,7 @@ func (c *Controller) nodeOperationAPI(w http.ResponseWriter, r *http.Request, s 
 		platform.Error(w, 400, e)
 		return
 	}
-	if q.Op != "history" && q.Op != "cache" && !platform.Can(s.Role, "control") {
+	if q.Op != "history" && q.Op != "cache" && q.Op != "cache_stats" && !platform.Can(s.Role, "control") {
 		http.Error(w, "权限不足", 403)
 		return
 	}
@@ -503,13 +553,27 @@ func (c *Controller) nodeOperationAPI(w http.ResponseWriter, r *http.Request, s 
 			}
 		}
 		out = map[string]any{"items": list[:min(len(list), 25)], "more": len(list) > 25}
-	case "cache":
+	case "cache", "cache_stats":
 		n, ok := c.node(q.Node)
 		if !ok || c.isBackend(q.Node) {
 			platform.Error(w, 400, errors.New("请选择网关"))
 			return
 		}
-		raw, _ := json.Marshal(map[string]any{"filter": q.Filter, "page": q.Page, "size": q.Size})
+		if q.Op == "cache_stats" {
+			if q.Minutes <= 0 || q.Minutes > 1440 {
+				q.Minutes = 60
+			}
+			now := time.Now()
+			rows, _, _ := c.minuteSnapshot(q.Node, now.Add(-time.Duration(q.Minutes)*time.Minute), now)
+			platform.JSON(w, 200, map[string]any{"minutes": q.Minutes, "cache": cacheWindowReport(rows, now)})
+			return
+		}
+		params := map[string]any{"filter": q.Filter, "page": q.Page, "size": q.Size}
+		if q.Sort != "" {
+			params["sort"] = q.Sort
+			params["desc"] = q.Desc
+		}
+		raw, _ := json.Marshal(params)
 		code, data, e := c.call(r.Context(), n, "POST", "/api/cache/query", raw, nil)
 		if e != nil || !json.Valid(data) {
 			platform.Error(w, 503, errors.New("网关缓存列表不可用，请检查连接与版本"))
@@ -553,4 +617,65 @@ func samePauseImpact(a, b []string) bool {
 		return name + " → " + after
 	}
 	return slices.EqualFunc(a, b, func(x, y string) bool { return normalize(x) == normalize(y) })
+}
+
+// 新筛选条件不可静默降级为更宽的清理范围。
+func cacheNeedsV2(filter json.RawMessage) bool {
+	var f map[string]any
+	if json.Unmarshal(filter, &f) != nil {
+		return true
+	}
+	for k, v := range f {
+		switch k {
+		case "id", "source", "backend", "type", "name", "zone", "view", "all":
+		case "state":
+			if v != "" && v != "active" && v != "negative" && v != "expired" {
+				return true
+			}
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+type cacheReceipt struct {
+	Cleared    *int   `json:"cleared"`
+	Expected   *int   `json:"expected,omitempty"`
+	Skipped    *int   `json:"skipped,omitempty"`
+	FreedBytes *int64 `json:"freed_bytes,omitempty"`
+}
+
+func (r cacheReceipt) apply(row *nodeOutcome) bool {
+	if r.Cleared == nil || *r.Cleared < 0 || (row.Result != "partial" && row.Result != "success") {
+		return false
+	}
+	expected := row.Expected
+	if r.Expected != nil {
+		if expected != nil && *r.Expected != *expected {
+			return false
+		}
+		expected = r.Expected
+	}
+	if expected == nil && row.Count > 0 {
+		n := row.Count
+		expected = &n
+	}
+	if expected == nil {
+		n := *r.Cleared
+		expected = &n
+	}
+	skipped := *expected - *r.Cleared
+	if skipped < 0 || r.Skipped != nil && *r.Skipped != skipped || r.FreedBytes != nil && *r.FreedBytes < 0 {
+		return false
+	}
+	row.Expected = expected
+	row.Skipped = &skipped
+	row.FreedBytes = r.FreedBytes
+	row.Count = *r.Cleared
+	row.Message = fmt.Sprintf("预计 %d 条 · 实际清理 %d 条 · 跳过 %d 条", *expected, row.Count, skipped)
+	if row.Result == "partial" {
+		row.Message += " · 故障模式改变，请重新预览"
+	}
+	return true
 }

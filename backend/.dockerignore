@@ -5,6 +5,7 @@
 !API.md
 !COPYRIGHT
 !Dockerfile
+!HIGH-AVAILABILITY.md
 !LICENSE
 !LICENSING.md
 !README.md
@@ -44,6 +45,12 @@
 !diagnostics.go
 !go.mod
 !go.sum
+!ha_cluster_test.go
+!ha_disk_linux.go
+!ha_disk_other.go
+!ha_disk_windows.go
+!ha_identity.go
+!ha_runtime.go
 !internal/audit/audit.go
 !internal/diagnostic/diagnostic.go
 !internal/model/access.go
@@ -83,6 +90,7 @@
 !internal/resolver/blocks_test.go
 !internal/resolver/bootstrap.go
 !internal/resolver/bootstrap_test.go
+!internal/resolver/cache_scope_test.go
 !internal/resolver/catalog.go
 !internal/resolver/changes.go
 !internal/resolver/common_test.go
@@ -119,6 +127,11 @@
 !internal/store/common_history.go
 !internal/store/common_index_test.go
 !internal/store/common_test.go
+!internal/store/ha_delta.go
+!internal/store/ha_raft.go
+!internal/store/ha_snapshot.go
+!internal/store/ha_store.go
+!internal/store/ha_test.go
 !internal/store/history_index.go
 !internal/store/policy_history.go
 !internal/store/record_history.go
@@ -180,6 +193,12 @@
 !node_runtime.go
 !node_runtime_test.go
 !pair.go
+!pair_ha_test.go
+!pair_preview.go
+!pair_probe.go
+!pair_replication.go
+!pair_switch.go
+!pair_tasks.go
 !pair_test.go
 !pair_transfer.go
 !policy_api.go
@@ -188,6 +207,8 @@
 !policy_query.go
 !raft_auth.go
 !raft_auth_test.go
+!raft_members.go
+!raft_write.go
 !record_insights.go
 !record_insights_test.go
 !record_plan.go

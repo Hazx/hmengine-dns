@@ -187,7 +187,19 @@ func Age(m *dns.Msg, seconds uint32, stale bool) {
 	}
 }
 func UniformTTL(m *dns.Msg) {
-	if m.Rcode == dns.RcodeNameError || m.Rcode == dns.RcodeSuccess && len(m.Answer) == 0 {
+	// CNAME 链末端的 NODATA 也按负应答收窄 SOA TTL。
+	negative := m.Rcode == dns.RcodeNameError
+	if m.Rcode == dns.RcodeSuccess && len(m.Ns) > 0 && len(m.Question) == 1 {
+		negative = true
+		typ := m.Question[0].Qtype
+		for _, rr := range m.Answer {
+			if rr.Header().Rrtype == typ || typ == dns.TypeANY {
+				negative = false
+				break
+			}
+		}
+	}
+	if negative {
 		for _, rr := range m.Ns {
 			if soa, ok := rr.(*dns.SOA); ok {
 				soa.Hdr.Ttl = min(soa.Hdr.Ttl, soa.Minttl)

@@ -8,8 +8,8 @@
 
 # 组件版本
 
-- 本组件版本：`1.11-r0`
-- 默认镜像：`hazx/hmengine-dns:gateway-1.11-r0`
+- 本组件版本：`1.13-r0`
+- 默认镜像：`hazx/hmengine-dns:gateway-1.13-r0`
 
 - Go 语言基线：1.24
 - DNS 协议库：`github.com/miekg/dns v1.1.68`
@@ -30,7 +30,7 @@ docker run -d \
     -v /path/to/hmengine-dns/config-gateway.yaml:/etc/hmengine-dns/config.yaml:ro \
     --network host \
     --restart unless-stopped \
-    hazx/hmengine-dns:gateway-1.11-r0
+    hazx/hmengine-dns:gateway-1.13-r0
 ```
 
 路径或端口 | 用途
@@ -46,6 +46,7 @@ docker run -d \
 `name` | 网关名称 | 非空字符串 | 必填
 `listen` | TCP 与 UDP DNS 监听地址 | IP:端口 | `0.0.0.0:53`
 `backends` | 后端名称、URL | 节点列表 | 必填
+`backends[].expected_name` | 后端实际节点名，使用本地别名时填写，空时按 `name` 核对 | 节点名 | 空字符串
 `heartbeat_interval` | 后端心跳检测间隔 | 时间字符串 | `10s`
 `heartbeat_timeout` | 单次心跳超时 | 时间字符串 | `2s`
 `query_timeout` | 请求总超时，包括其他后端重试 | 时间字符串 | `4s`
@@ -54,8 +55,14 @@ docker run -d \
 `max_prefetch` | 预刷新并发上限，实际不超过 `max_inflight` 的四分之一 | 1 至 65536 | `128`
 `cache_memory` | 缓存内存预算 | 正整数加 `MB` 或 `GB` | `128MB`
 `cache_entries` | 可选缓存总条数上限，`0` 时仅按预算控制 | 非负整数 | `0`
-`max_inflight` | 缓存未命中与预刷新并发上限 | 正整数 | `4096`
-`prefetch_before` | 缓存剩余 TTL 达阈值时后台刷新，0 禁用 | 时间字符串 | `5s`
+`max_inflight` | 同时执行的回源任务总上限，含后台预刷新 | 正整数 | `4096`
+`max_waiters_per_key` | 单个查询允许附加的等待者 | 1 至 65536 | `256`
+`max_waiters` | 所有查询允许附加的等待者总数 | 1 至 1048576 | `8192`
+`prefetch_before` | 提前刷新窗口上限，0s 关闭 | 非负时长 | `5s`
+`prefetch_ratio` | 提前刷新窗口占原始有效期的最大比例 | (0, 1] | `0.1`
+`prefetch_min_hits` | 同一条目触发预刷新前的最低命中次数 | 1 至 1000000 | `3`
+`prefetch_retry_min` | 刷新失败后的初始退避间隔 | 至少 1ms | `2s`
+`prefetch_retry_max` | 失败退避间隔上限 | 不小于初始间隔且不超过 1h | `30s`
 `block_top_domains` | 是否记录通配规则命中的热门子域名 | 布尔值 | `false`
 `http.listen` | 管理监听地址 | IP:端口 | `0.0.0.0:8054`
 `http.cert` / `http.key` | HTTPS 证书及私钥 | 同时配置 | 空
@@ -64,7 +71,11 @@ docker run -d \
 
 # 缓存与健康行为
 
-- 网关通过心跳判定后端健康状态，并轮询健康后端。转发失败时，可在请求总超时范围内尝试其他健康后端。
+同一查询的等待者共享回源任务。实际回源与合并等待分别限流。热点缓存的提前刷新窗口取固定上限和有效期比例中的较小值，再略微错开刷新时间。刷新失败逐步延长重试间隔，正常有效期不变。
+
+故障期间先复核来源、视图、域名及别名、解析变更和业务期限。同组候选优先使用有效答案，再按已确认的解析修订和写入时间选择。已知被替代的答案不会因副本掉线再次生效。
+
+- 网关通过签名心跳核对后端身份和健康状态，并轮询符合当前数据、策略条件的健康后端。落后副本不消耗新回源的重试名额。转发失败时，可在请求总超时范围内尝试其他健康后端。
 - 网关按原始客户端 IP 隔离缓存和合并请求。屏蔽快照使用已启用视图的名称、来源网段及顺序，按优先级首次命中。视图匹配范围变化由心跳版本通知，管理备注不影响缓存。
 - 访问策略由控制器集中管理。网关通过签名心跳按组按需加载来源与域名策略，按最长来源前缀判断权限，在正常缓存、故障缓存和转发响应上检查域名及别名。策略快照下载失败时保留上次成功版本，在线节点与快照不一致时暂停使用该节点的答案。心跳健康独立判定。
 - `GET /api/policies/stats?cluster_id=组标识&minutes=1440` 返回策略同步状态、动作汇总与规则命中。指定 `id` 查看规则的各版本趋势，`sync=1` 仅查询同步状态。统计驻留内存，最多保留最近 24 小时，明细受容量限制，`limited` 标记不完整的明细。
@@ -96,7 +107,7 @@ POST | `/api/cache/clear` | 兼容条件清理，须明确提供后端、精确�
 
 「网关诊断」按查询来源、报文参数和各后端的缓存键检查当前快照。检查不会转发 DNS 请求、更新 LRU、触发预刷新或改变轮询和命中计数。后端全部失联时继续按故障缓存规则推演。
 
-分页查询发送 `{"page":1,"size":25,"filter":{"zone":"example.com"}}`。每页最多 200 条，支持 `search`、`name`、`zone`、`type`、`backend`、`source`（单个 IP 或对齐网段）、`view`（默认视图用 `@default`）和 `state`（`active`、`expired`、`negative`）。缓存视图和来源取自写入时的查询上下文。
+分页查询发送 `{"page":1,"size":25,"filter":{"zone":"example.com"}}`。每页最多 200 条。默认视图使用 `@default`，客户端可填写单个 IP 或对齐的 CIDR。筛选、排序、关联别名、完整应答及缓存指标见[管理接口说明](API.md#网关缓存管理)。
 
 清理时使用 `id`、`actor` 和 `filter` 预览。搜索词不用于清理，单条清理用条目标识 `filter.id`，全量清理必须单独指定 `filter.all=true`。提交时带上原参数和预览返回的 `token`。预览有效期 2 分钟，切换故障模式后须重新预览。已替换的条目及预览后新增的缓存保留。使用同一操作 ID 和操作者查询回执，回执在网关内存中最多保留 30 分钟，重启后清空。
 
@@ -126,7 +137,7 @@ POST | `/api/cache/clear` | 兼容条件清理，须明确提供后端、精确�
 
 ```shell
 bash build.sh
-bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:gateway-1.11-r0
+bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:gateway-1.13-r0
 ```
 
 `BASE_IMAGE`、`IMAGE_PATH`、`IMAGE_TAG`、`IMAGE_REF`、`OUTPUT_DIR`、`SOURCE_URL` 也可通过环境变量设置，命令行参数优先。归档默认导出至本组件 `build.sh` 同级的 `output/`。构建上下文仅为本目录，其中排除 `output/`。构建支持 amd64、arm64，继承打包节点的大小写 HTTP 代理变量。基础镜像拉取由 Docker 引擎网络配置负责。
@@ -138,14 +149,14 @@ bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengi
 
 ```shell
 IMAGE_PATH=${IMAGE_PATH:-hazx/hmengine-dns}
-IMAGE_TAG=${IMAGE_TAG:-gateway-1.11-r0}
+IMAGE_TAG=${IMAGE_TAG:-gateway-1.13-r0}
 ```
 
 支持 `--image-path`、`--image-tag`，以及对应环境变量；也可使用 `--image` 或 `IMAGE_REF` 指定包含 tag 的完整镜像引用。命令行按出现顺序覆盖环境中的对应配置。
 
-tag 必须符合 `gateway-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-gateway-1.11-r0-<架构>.tar.gz`。
+tag 必须符合 `gateway-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-gateway-1.13-r0-<架构>.tar.gz`。
 
-默认版本保持 `1.11-r0`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-gateway -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.11-r0"` 显式指定版本。
+默认版本保持 `1.13-r0`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-gateway -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.13-r0"` 显式指定版本。
 
 ## 源码归档与构建清单
 
@@ -153,14 +164,14 @@ tag 必须符合 `gateway-大版本号.小版本号-r修订版本号`。程序�
 
 每次构建在输出目录生成以下配套文件。
 
-- `hmengine-dns-gateway-1.11-r0-<架构>.tar.gz` 为 Docker 镜像，可交给 `docker load`。
-- `hmengine-dns-gateway-1.11-r0-source-<SHA256>.tar.gz` 为组件源码，解压后可在该目录运行 `bash build.sh`。
-- `hmengine-dns-gateway-1.11-r0-<架构>-build.json` 记录镜像 ID、源码信息、构建时间和两份归档的 SHA-256。重新构建相同 tag 会更新镜像归档和清单，可按 `source_digest` 区分源码。
+- `hmengine-dns-gateway-1.13-r0-<架构>.tar.gz` 为 Docker 镜像，可交给 `docker load`。
+- `hmengine-dns-gateway-1.13-r0-source-<SHA256>.tar.gz` 为组件源码，解压后可在该目录运行 `bash build.sh`。
+- `hmengine-dns-gateway-1.13-r0-<架构>-build.json` 记录镜像 ID、源码信息、构建时间和两份归档的 SHA-256。重新构建相同 tag 会更新镜像归档和清单，可按 `source_digest` 区分源码。
 
 `SOURCE_URL` 默认留空，也可在构建时指定用户可访问的 HTTP(S) 源码地址，命令行参数优先。该地址会公开显示，请使用固定版本的地址，不含账号、密码、查询参数或片段。
 
 ```shell
-bash build.sh --source-url https://example.org/releases/gateway-1.11-r0/source/
+bash build.sh --source-url https://example.org/releases/gateway-1.13-r0/source/
 ```
 
 在官方仓库中构建时，脚本核对工作区、远端跟踪引用和快照内容。能确认提交且未指定地址时使用该提交的 GitHub 目录。独立目录或存在本地修改时仍可构建，无法确认的提交号留空。脚本不会上传文件。分发前请核对实际源码获取渠道及第三方材料，`source_digest` 仅校验本次生成的源码包。
@@ -194,7 +205,7 @@ bash build.sh
 # 离线查询
 
 ```shell
-docker run --rm hazx/hmengine-dns:gateway-1.11-r0 -about
+docker run --rm hazx/hmengine-dns:gateway-1.13-r0 -about
 ```
 
 用 `-version` 仅查看版本，`-build-info` 输出构建信息 JSON，`-license` 输出许可正文，`-notices` 输出第三方声明和许可材料，`-source` 查看源码获取方式。以上命令均支持双连字符，无需配置文件，不启动服务。

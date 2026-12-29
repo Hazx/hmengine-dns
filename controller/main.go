@@ -37,13 +37,15 @@ type User struct {
 	PasswordEnv  string `yaml:"password_env" json:"-"`
 }
 type Config struct {
-	CertWarnDays               int           `yaml:"upstream_certificate_warning_days"`
-	MinBackupSpace             string        `yaml:"backup_min_free_space"`
-	BackupAlert                int           `yaml:"backup_storage_alert_percent"`
-	BackupCritical             int           `yaml:"backup_storage_critical_percent"`
-	VerifyInterval             time.Duration `yaml:"backup_verify_interval"`
-	VerifyWorkers              int           `yaml:"backup_verify_concurrency"`
-	BackupGrace                time.Duration `yaml:"backup_overdue_grace"`
+	HAAlerts                   haAlertConfig    `yaml:"ha_alerts"`
+	CacheAlerts                cacheAlertConfig `yaml:"cache_alerts"`
+	CertWarnDays               int              `yaml:"upstream_certificate_warning_days"`
+	MinBackupSpace             string           `yaml:"backup_min_free_space"`
+	BackupAlert                int              `yaml:"backup_storage_alert_percent"`
+	BackupCritical             int              `yaml:"backup_storage_critical_percent"`
+	VerifyInterval             time.Duration    `yaml:"backup_verify_interval"`
+	VerifyWorkers              int              `yaml:"backup_verify_concurrency"`
+	BackupGrace                time.Duration    `yaml:"backup_overdue_grace"`
 	reserve                    uint64
 	AuditDays                  int                 `yaml:"audit_retention_days"`
 	AuditLimit                 int                 `yaml:"audit_max_entries"`
@@ -118,6 +120,8 @@ type attempt struct {
 	Start time.Time
 }
 type Controller struct {
+	haWatch            map[string]*haWatch
+	cacheWatch         map[string]*cacheWatch
 	console            consoleState
 	syncFlight         *syncSample
 	vault              backupVault
@@ -151,6 +155,9 @@ type Controller struct {
 }
 
 func New(c Config) (*Controller, error) {
+	if e := c.HAAlerts.defaults(); e != nil {
+		return nil, e
+	}
 	if c.CertWarnDays == 0 {
 		c.CertWarnDays = 14
 	}
@@ -189,6 +196,9 @@ func New(c Config) (*Controller, error) {
 	}
 	if c.ErrorThreshold < 0 || c.ErrorThreshold > 1 {
 		return nil, errors.New("错误率告警阈值必须在 0 到 1 之间")
+	}
+	if err := c.CacheAlerts.defaults(); err != nil {
+		return nil, err
 	}
 	if err := c.latencyDefaults(); err != nil {
 		return nil, err
@@ -308,7 +318,7 @@ func (c *Controller) call(ctx context.Context, node platform.Node, method, path 
 		req.Header.Set(k, v)
 	}
 	client := c.Client
-	if strings.HasPrefix(path, "/api/workspace") || strings.HasPrefix(path, "/api/backup/restore") {
+	if haRoute(path) || strings.HasPrefix(path, "/api/workspace") || strings.HasPrefix(path, "/api/backup/restore") {
 		client = &http.Client{Transport: c.Client.Transport, Timeout: 20 * time.Second, CheckRedirect: c.Client.CheckRedirect}
 	}
 	resp, e := client.Do(req)
@@ -577,11 +587,8 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		case path == "/api/cache/clear" && r.Method == "POST":
 			allowed = true
 			action = "control"
-		case path == "/api/cluster/voter" && r.Method == "POST":
-			allowed = true
-			action = "write"
-		case (path == "/api/ha/preview" || path == "/api/ha/switch") && r.Method == "POST":
-			allowed = true
+		case haRoute(path) && r.Method == "POST":
+			allowed = c.isBackend(node.Name)
 			action = "write"
 		}
 	}
@@ -616,9 +623,10 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		http.Error(w, "权限不足", 403)
 		return
 	}
-	finishAudit := c.trackProxy(r, s, path, body)
-	if finishAudit != nil {
-		defer func() { finishAudit(w, node.Name) }()
+	if !haRoute(path) {
+		if finishAudit := c.trackProxy(r, s, path, body); finishAudit != nil {
+			defer func() { finishAudit(w, node.Name) }()
+		}
 	}
 	blockQuery := path == "/api/blocks/query" || path == "/api/blocks/stats"
 	recordQuery := blockQuery || path == "/api/policies/query" || path == "/api/views/query" || path == "/api/zones/query" || path == "/api/routing/query" || path == "/api/records/query" || path == "/api/common_records/query"
@@ -654,7 +662,7 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		}
 		body, _ = json.Marshal(cmd)
 	}
-	if recordQuery || strings.HasPrefix(path, "/api/policies/") || strings.HasPrefix(path, "/api/views/") || strings.HasPrefix(path, "/api/zones/") || strings.HasPrefix(path, "/api/routing/") || path == "/api/blocks/apply" || path == "/api/blocks/preview" || path == "/api/control" || path == "/api/backup/restore" || path == "/api/ha/switch" || path == "/api/records/apply" || path == "/api/records/preview" || path == "/api/common_records/apply" || path == "/api/common_records/preview" {
+	if recordQuery || strings.HasPrefix(path, "/api/policies/") || strings.HasPrefix(path, "/api/views/") || strings.HasPrefix(path, "/api/zones/") || strings.HasPrefix(path, "/api/routing/") || path == "/api/blocks/apply" || path == "/api/blocks/preview" || path == "/api/control" || path == "/api/backup/restore" || haRoute(path) || path == "/api/records/apply" || path == "/api/records/preview" || path == "/api/common_records/apply" || path == "/api/common_records/preview" {
 		var obj map[string]json.RawMessage
 		if e := json.Unmarshal(body, &obj); e != nil || obj == nil {
 			if e == nil {
@@ -682,6 +690,10 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 		}
 		obj["actor"], _ = json.Marshal(s.User)
 		body, _ = json.Marshal(obj)
+	}
+	if haRoute(path) {
+		c.proxyHA(w, r, s, node, path, body)
+		return
 	}
 	if path == "/api/cache/clear" {
 		platform.Error(w, 409, errors.New("请先通过节点管理预览清理范围"))
@@ -728,53 +740,26 @@ func (c *Controller) proxy(w http.ResponseWriter, r *http.Request, s session) {
 			}
 		}
 		setManagementHeaders(w, group)
-	} else if action == "write" && path != "/api/preview" && path != "/api/backup/preview" && path != "/api/ha/preview" && path != "/api/ha/switch" {
-		code, raw, e := c.call(r.Context(), node, "GET", "/api/status", nil, nil)
-		if e != nil || code != 200 {
-			platform.Error(w, 503, errors.New("无法发现 master"))
-			return
-		}
-		var status struct {
-			Master string `json:"master"`
-		}
-		if json.Unmarshal(raw, &status) != nil || status.Master == "" {
-			platform.Error(w, 503, errors.New("集群暂时没有 master"))
-			return
-		}
-		target, exists := c.node(status.Master)
-		if !exists || !c.isBackend(target.Name) {
-			platform.Error(w, 503, errors.New("master 未在控制器纳管列表中"))
+	} else if action == "write" && path == "/api/state" {
+		group, target, err := c.managementTarget(r.Context(), anchor, true, "")
+		if err != nil {
+			platform.Error(w, 503, err)
 			return
 		}
 		node = target
+		setManagementHeaders(w, group)
 	}
 	if path == "/api/audit" {
 		path += "?limit=100"
-	}
-	var sw nodeOutcome
-	if path == "/api/ha/switch" {
-		var err error
-		sw, err = c.startSwitch(node.Name, body, s, r.Header.Get("X-HM-Confirm-Primary"))
-		if err != nil {
-			platform.Error(w, 409, err)
-			return
-		}
 	}
 	callPath := path
 	if strings.HasSuffix(path, "/apply") || path == "/api/backup/restore" || path == "/api/state" && r.Method == "PUT" {
 		callPath += "?origin=web"
 	}
 	code, raw, e := c.call(r.Context(), node, r.Method, callPath, body, nil)
-	if sw.ID != "" && c.journal != nil {
-		sw.Duration = time.Now().UnixMilli() - sw.Time
-		sw.Result = "unknown"
-		sw.Message = "需核对节点交接状态"
-		if e == nil && code == 200 {
-			sw.Result = "success"
-			sw.Message = "已完成交接"
-		}
-		if err := c.nodeLog(sw); err != nil {
-			log.Printf("节点交接回执保存失败 %v", err)
+	if callPath != path {
+		if aw, ok := w.(*auditWriter); ok {
+			aw.requestHash = receiptHash(path, body)
 		}
 	}
 	retryDiscovery := managed && action == "read" && (e != nil || code == http.StatusServiceUnavailable)

@@ -301,11 +301,11 @@ func (o *Orderer) Apply(m *dns.Msg, mode, key, owner, client string) {
 		}
 	}
 }
+
+// Write 接收本次查询专属、已按请求重建 OPT 的报文，在原副本上执行截断。
 func Write(w dns.ResponseWriter, q, r *dns.Msg) {
 	if r == nil {
 		r = Failure(q, dns.RcodeServerFailure)
-	} else {
-		r = Finalize(q, r.Copy())
 	}
 	size := dns.MaxMsgSize
 	if strings.HasPrefix(w.RemoteAddr().Network(), "udp") {

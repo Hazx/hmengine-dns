@@ -8,8 +8,8 @@
 
 # 组件版本
 
-- 本组件版本：`1.38-r0`
-- 默认镜像：`hazx/hmengine-dns:controller-1.38-r0`
+- 本组件版本：`1.40-r0`
+- 默认镜像：`hazx/hmengine-dns:controller-1.40-r0`
 
 - Go 语言基线：1.24
 - DNS 协议库：`github.com/miekg/dns v1.1.68`，用于解析诊断
@@ -32,7 +32,7 @@ docker run -d \
     -v /path/to/hmengine-dns/data-controller:/var/lib/hmengine-dns \
     --network host \
     --restart unless-stopped \
-    hazx/hmengine-dns:controller-1.38-r0
+    hazx/hmengine-dns:controller-1.40-r0
 ```
 
 默认通过 `http://服务器地址:8080` 登录。需要 HTTPS 时配置 `http.cert`、`http.key` 并挂载相应文件。
@@ -91,6 +91,20 @@ docker run -d \
 `error_rate_threshold` | 区间 DNS 错误率告警阈值 | 0 至 1 的小数 | `0.05`
 `cache_latency_alert_ms` | 网关缓存命中普通阈值 | 毫秒 | `20`
 `cache_latency_critical_ms` | 网关缓存命中严重阈值 | 毫秒 | `100`
+`ha_alerts.leader_timeout` | Raft 未选出主节点的等待时间 | 至少 `1s` | `15s`
+`ha_alerts.switch_timeout` | 主备交接持续时间告警阈值 | 至少 `1s` | `2m`
+`ha_alerts.election_window` | 观察 Raft 任期变化的窗口 | 至少 `1s` | `5m`
+`ha_alerts.elections` | 窗口内观察到的任期变化次数 | 2 至 1000 | `3`
+`ha_alerts.raft_lag_entries` | 成员落后于主节点的日志数 | 正整数 | `100`
+`cache_alerts.min_samples` | 每周期判断命中率下降、缓存延迟所需的最少可缓存请求数、命中次数 | 正整数 | `20`
+`cache_alerts.min_prefetch` | 每周期预刷新成功和失败的最少合计次数 | 正整数 | `5`
+`cache_alerts.capacity_percent` | 淘汰压力告警的最低用量百分比 | 1 至 100 | `95`
+`cache_alerts.evictions_per_second` | 淘汰压力告警的最低淘汰速率 | 每秒条数，正整数 | `100`
+`cache_alerts.hit_drop_points` | 可缓存请求命中率相对历史基线下降的百分点 | 1 至 100 | `25`
+`cache_alerts.prefetch_error_rate` | 预刷新失败率阈值 | 大于 0 且不超过 1 | `0.5`
+`cache_alerts.full_per_minute` | 最近一分钟内整代失效的次数阈值 | 正整数 | `3`
+`cache_alerts.stale_misses` | 故障缓存模式下每周期未命中的严重阈值 | 正整数 | `3`
+`cache_alerts.overload` | 每周期回源并发拒绝的严重阈值 | 正整数 | `3`
 `local_latency_alert_ms` | 后端本地解析普通阈值 | 毫秒 | `20`
 `local_latency_critical_ms` | 后端本地解析严重阈值 | 毫秒 | `100`
 `upstream_latency_alert_ms` | UDP、TCP 上游和引导 DNS 普通阈值 | 毫秒 | `300`
@@ -142,7 +156,7 @@ users: []
 ```shell
 docker run --rm \
     -e HM_DNS_PASSWORD=替换为至少12字符的密码 \
-    hazx/hmengine-dns:controller-1.38-r0 -hash-password
+    hazx/hmengine-dns:controller-1.40-r0 -hash-password
 ```
 
 将结果填入用户的 `password_hash`，不同时设置 `password_env`。登录使用 HttpOnly、SameSite=Strict 会话 Cookie，HTTPS 下增加 Secure。服务端检查角色，修改请求执行来源和内容类型检查。
@@ -217,8 +231,11 @@ docker run --rm \
 - 纳管同组全部后端以及对接这些后端的网关。后端连接数来自心跳，转发就绪数还考虑规则同步。查看详情可核对最后成功心跳、规则版本、运行资源和集群写入资格。程序摘要只在同类组件间比较。
 - 重载仅更新目标节点的内存解析数据。暂停或维护前检查每台网关剩余的转发能力。所有后端心跳都不健康时，网关可使用已有过期缓存，未命中的查询将返回 `SERVFAIL`。未纳管的网关无法纳入影响计算。
 - 维护模式可填写原因和北京时间，按需开启自动恢复。维护期间保留管理接口和数据同步。恢复解析后，网关在下次有效心跳后重新纳入节点。
-- 选择一个或多个网关，先预览清理条件及预计条数。全量清理需明确选择「全部缓存」并长按 3 秒确认。故障期间清除过期缓存可能直接减少可解析的名称。
-- 管理员可在「设为主节点」核对双方版本、摘要和分类差异。发生冲突时，输入要保留数据的节点名并长按确认，另一节点的业务数据将被覆盖。
+- 选择网关并预览清理条数、预计释放空间和故障可用条数。按域名或区域清理时可勾选「同时清理关联别名」。搜索词仅用于浏览。长按 3 秒确认后按预览范围清理，保留随后新增或替换的条目。故障模式切换后需重新预览，部分完成时先核对已清理和跳过的数量。
+- 「集群详情」按管理组展示写入资格、业务版本、解析发布、网关应用情况和历史。双节点交接前核对预览方向、业务与回执摘要。发生分叉时输入保留节点名称并长按 3 秒，另一端业务数据将被覆盖。交接中断后在「角色交接」核对原任务。仅在后端确认尚可撤销时取消准备，安装后按原任务续接，最终结果以双方回执为准。
+- Raft 新成员须先在各后端的 `cluster.peers` 和控制器的 `backends` 中登记名称、地址和集群归属，再在「成员节点」预览加入。先加入非投票成员，追平后提升投票资格或替换原成员。维护或移除主节点前先选择其他投票成员转移领导权。保留至少三个投票成员，移除后核对各网关和控制器的纳管地址。成员变更由管理员预览并长按确认。
+- 维护预览同时展示主备写入影响、投票节点预计剩余数量及网关可转发数。计划维护保留集群通信。请在实际停机前再次核对同步、可写状态和多数派。计票与成员资格由后端确定。
+- 混合版本保留基础状态和原有业务操作。主备交接、Raft 成员管理及可信回执核对需要相应节点支持新版接口。滚动升级期间先核对协议能力，再执行成员变更。
 - 批量指令在当前页面按节点依次提交。操作历史保存在本控制器的数据目录中。超时或结果不确定时先核对回执，避免重复执行。运行资源复用指标采集周期和保留时间。Linux 上的 CPU 按单核 100% 计量，进程常驻内存、Go 堆和可读取的容器限额分别显示。
 
 ## 操作审计
@@ -276,9 +293,15 @@ CSV、HTML 导出摘要，JSON 支持完整变更。脱敏导出会去除来源�
 
 延迟阈值为正数，严重阈值不能低于普通阈值。默认连续 3 个有效周期普通超限时提醒，连续 2 个有效周期正常后解除。无样本时维持当前状态。节点重启或计数回退后重建采样基线。
 
-网关端到端延迟按每个网关完成的转发请求数判断，排除缓存命中和后台预刷新。默认 P95 连续 3 个有效周期超过 2000ms 时提醒。连续 2 个有效周期各至少完成 10 次转发且 P95 均超过 2500ms 时严重告警。同一请求耗时超过 2500ms 且最终失败时立即严重告警，不受样本量限制。其他解析路径仍在严重超限时立即告警。
+网关端到端延迟按每个网关完成的转发请求数判断，排除缓存命中和后台预刷新。默认 P95 连续 3 个有效周期超过 2000ms 时提醒。连续 2 个有效周期各至少完成 10 次转发且 P95 均超过 2500ms 时严重告警。同一请求耗时超过 2500ms 且最终失败时立即严重告警，不受样本量限制。后端本地及上游延迟严重超限时立即告警。
 
 运行总览会折叠同轮采集且有关联证据的转发失败和节点错误率告警。点击展开可查看原始事件，恢复记录单独分组。
+
+集群告警在 `ha_alerts` 下配置，省略或填 0 采用默认值。连续触发与恢复周期沿用 `latency_alert_consecutive` 和 `latency_recovery_consecutive`。主备滞后与积压保护阈值由后端独立配置。计划维护期间可识别已采集且设有预计恢复时间的节点，实际集群写入或多数派风险继续报告。
+
+缓存告警在 `cache_alerts` 下配置。各项省略或填 0 时使用默认值。明细由网关提供时，按 `latency_alert_consecutive` 和 `latency_recovery_consecutive` 判断连续触发及恢复。缓存容量占满只在淘汰速率同时达到阈值时提醒。命中率下降比较最近有足够样本的历史基线，默认至少先采集 3 个有效周期。整代失效频率需要 `collect_interval` 不超过 60 秒。
+
+总览保留按全部客户端请求计算的命中率。缓存详情另按实际进入缓存查找的请求计算命中率，正常命中不含过期响应。预刷新失败率只计算已成功或失败的刷新。故障可用条数取自网关定期盘点，执行清理前以实时预览为准。
 
 “更多事件”查询本控制器保留的全部事件，独立于总览的时间范围。事件库使用 SQLite，各控制器应独立挂载可写的数据目录。超过保留天数或条数上限时分批清理最早的记录。事件历史不包含在 DNS 全局备份中。
 
@@ -290,10 +313,10 @@ CSV、HTML 导出摘要，JSON 支持完整变更。脱敏导出会去除来源�
 
 ```shell
 bash build.sh
-bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:controller-1.38-r0
+bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:controller-1.40-r0
 ```
 
-支持 `--base-image`、`--image-path`、`--image-tag`、`--image`、`--output`、`--source-url`，以及对应的 `BASE_IMAGE`、`IMAGE_PATH`、`IMAGE_TAG`、`IMAGE_REF`、`OUTPUT_DIR`、`SOURCE_URL` 环境变量。默认镜像为 `hazx/hmengine-dns:controller-1.38-r0`，归档默认导出至本组件 `build.sh` 同级的 `output/`。Docker 上下文只使用本目录，其中排除 `output/`。
+支持 `--base-image`、`--image-path`、`--image-tag`、`--image`、`--output`、`--source-url`，以及对应的 `BASE_IMAGE`、`IMAGE_PATH`、`IMAGE_TAG`、`IMAGE_REF`、`OUTPUT_DIR`、`SOURCE_URL` 环境变量。默认镜像为 `hazx/hmengine-dns:controller-1.40-r0`，归档默认导出至本组件 `build.sh` 同级的 `output/`。Docker 上下文只使用本目录，其中排除 `output/`。
 
 构建阶段继承打包节点的大小写 HTTP 代理环境变量；基础镜像拉取由 Docker daemon/BuildKit 配置控制，构建代理不自动进入运行容器。
 
@@ -304,14 +327,14 @@ bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengi
 
 ```shell
 IMAGE_PATH=${IMAGE_PATH:-hazx/hmengine-dns}
-IMAGE_TAG=${IMAGE_TAG:-controller-1.38-r0}
+IMAGE_TAG=${IMAGE_TAG:-controller-1.40-r0}
 ```
 
 支持 `--image-path`、`--image-tag`，以及对应环境变量；也可使用 `--image` 或 `IMAGE_REF` 指定包含 tag 的完整镜像引用。命令行按出现顺序覆盖环境中的对应配置。
 
-tag 必须符合 `controller-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-controller-1.38-r0-<架构>.tar.gz`。
+tag 必须符合 `controller-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-controller-1.40-r0-<架构>.tar.gz`。
 
-默认版本保持 `1.38-r0`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-controller -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.38-r0"` 显式指定版本。
+默认版本保持 `1.40-r0`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-controller -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.40-r0"` 显式指定版本。
 
 ## 源码归档与构建清单
 
@@ -319,14 +342,14 @@ tag 必须符合 `controller-大版本号.小版本号-r修订版本号`。程�
 
 每次构建在输出目录生成以下配套文件。
 
-- `hmengine-dns-controller-1.38-r0-<架构>.tar.gz` 为 Docker 镜像，可交给 `docker load`。
-- `hmengine-dns-controller-1.38-r0-source-<SHA256>.tar.gz` 为组件源码，解压后可在该目录运行 `bash build.sh`。
-- `hmengine-dns-controller-1.38-r0-<架构>-build.json` 记录镜像 ID、源码信息、构建时间和两份归档的 SHA-256。重新构建相同 tag 会更新镜像归档和清单，可按 `source_digest` 区分源码。
+- `hmengine-dns-controller-1.40-r0-<架构>.tar.gz` 为 Docker 镜像，可交给 `docker load`。
+- `hmengine-dns-controller-1.40-r0-source-<SHA256>.tar.gz` 为组件源码，解压后可在该目录运行 `bash build.sh`。
+- `hmengine-dns-controller-1.40-r0-<架构>-build.json` 记录镜像 ID、源码信息、构建时间和两份归档的 SHA-256。重新构建相同 tag 会更新镜像归档和清单，可按 `source_digest` 区分源码。
 
 `SOURCE_URL` 默认留空，也可在构建时指定用户可访问的 HTTP(S) 源码地址，命令行参数优先。该地址可通过 `-source` 和公开的 `/api/about` 查询，请使用固定版本的地址，不含账号、密码、查询参数或片段。
 
 ```shell
-bash build.sh --source-url https://example.org/releases/controller-1.38-r0/source/
+bash build.sh --source-url https://example.org/releases/controller-1.40-r0/source/
 ```
 
 在官方仓库中构建时，脚本核对工作区、远端跟踪引用和快照内容。能确认提交且未指定地址时使用该提交的 GitHub 目录。独立目录或存在本地修改时仍可构建，无法确认的提交号留空。脚本不会上传文件。分发前请核对实际源码获取渠道及第三方材料，`source_digest` 仅校验本次生成的源码包。
@@ -360,7 +383,7 @@ bash build.sh
 # 离线查询
 
 ```shell
-docker run --rm hazx/hmengine-dns:controller-1.38-r0 -about
+docker run --rm hazx/hmengine-dns:controller-1.40-r0 -about
 ```
 
 用 `-version` 仅查看版本，`-build-info` 输出构建信息 JSON，`-license` 输出许可正文，`-notices` 输出第三方声明和许可材料，`-source` 查看源码获取方式。以上命令均支持双连字符，无需配置文件，不启动服务。

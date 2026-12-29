@@ -63,6 +63,21 @@ cluster:
   failure_timeout: 10s
   # 主备保留的最近复制日志条数，至少 1 条。日志已压缩时按共同检查点恢复快照
   log_entries: 1024
+  # 主备出现复制积压时的提醒阈值，任一达到即提醒
+  replication_warning_entries: 100
+  replication_warning_time: 30s
+  # 达到任一上限后保护性只读，追平并确认角色后恢复
+  replication_max_pending: 1000
+  replication_max_delay: 5m
+  # Raft 写入等待上限，1s 到 2m。已受理但超时的任务须按原 ID 核对
+  write_timeout: 10s
+  # Raft 快照检查间隔、触发快照的新增日志数、压缩后保留的日志数
+  snapshot_interval: 30s
+  snapshot_threshold: 1024
+  trailing_logs: 512
+  # 仅首次引导生效。空列表表示将 peers 中的所有节点作为初始投票成员
+  initial_voters: []
+  # initial_voters: [backend-1, backend-2, backend-3]
   # 仅需初始化新集群时启用 bootstrap
   bootstrap: false
   # 集群同步监听地址。advertise 为空时使用监听地址

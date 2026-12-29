@@ -4,19 +4,22 @@
 package store
 
 import (
+	"cmp"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"hmengine-dns/backend/internal/model"
+	"slices"
 )
 
 // ReplicaEntry 保存已提交的确定结果，复制时不重新生成时间或记录管理字段。
 type ReplicaEntry struct {
+	Patch     *StatePatch     `json:"patch,omitempty"`
 	Chunked   bool            `json:"-"`
 	Before    string          `json:"before"`
 	After     string          `json:"after"`
-	State     model.State     `json:"state"`
+	State     model.State     `json:"state,omitzero"`
 	Operation Operation       `json:"operation"`
 	Event     json.RawMessage `json:"event"`
 }
@@ -45,16 +48,11 @@ func encodeReplicaEntry(entry ReplicaEntry) ([]byte, error) {
 	return raw, nil
 }
 
-func putReplicaEntry(tx *sql.Tx, entry ReplicaEntry) error {
-	raw, err := encodeReplicaEntry(entry)
-	if err != nil {
-		return err
-	}
-	_, err = tx.Exec("INSERT INTO replica_log(revision,before_hash,after_hash,data) VALUES(?,?,?,?)", entry.State.Revision, entry.Before, entry.After, raw)
+func putReplicaEntry(tx *sql.Tx, entry ReplicaEntry, raw []byte) error {
+	_, err := tx.Exec("INSERT INTO replica_log(revision,before_hash,after_hash,data) VALUES(?,?,?,?)", entry.State.Revision, entry.Before, entry.After, raw)
 	return err
 }
-
-func (s *Store) ReplicaNext(revision uint64, hash string) (*ReplicaEntry, error) {
+func (s *Store) ReplicaNextV2(revision uint64, hash string) (*ReplicaEntry, error) {
 	var raw []byte
 	err := s.DB.QueryRow("SELECT data FROM replica_log WHERE revision=? AND before_hash=?", revision+1, hash).Scan(&raw)
 	if err == sql.ErrNoRows {
@@ -64,70 +62,69 @@ func (s *Store) ReplicaNext(revision uint64, hash string) (*ReplicaEntry, error)
 		return nil, err
 	}
 	var entry ReplicaEntry
-	err = json.Unmarshal(raw, &entry)
-	entry.Chunked = len(raw) > (8<<20)-4096
-	return &entry, err
+	if err = json.Unmarshal(raw, &entry); err != nil {
+		return nil, err
+	}
+	if entry.Before != hash || entry.Revision() != revision+1 {
+		return nil, errors.New("日志元数据与内容不匹配")
+	}
+	entry.Chunked = len(raw) > normalLimit
+	return &entry, nil
 }
 
+// 旧端只接受完整状态。末尾日志复用当前版本，不再可重建的旧增量转为有依据的快照追平。
+func (s *Store) ReplicaNext(revision uint64, hash string) (*ReplicaEntry, error) {
+	entry, err := s.ReplicaNextV2(revision, hash)
+	if err != nil || entry == nil {
+		return entry, err
+	}
+	entry.Operation.Actor = ""
+	entry.Operation.RequestHash = ""
+	if entry.Patch == nil {
+		return entry, nil
+	}
+	st := s.State.Load()
+	if entry.Revision() != st.Revision || entry.After != s.Digest(st) {
+		return nil, nil
+	}
+	entry.Patch = nil
+	entry.State = *st
+	raw, err := encodeReplicaEntry(*entry)
+	if err != nil {
+		return nil, err
+	}
+	entry.Chunked = len(raw) > normalLimit
+	return entry, nil
+}
 func (s *Store) ReplicaHash(revision uint64) (string, error) {
 	var hash string
-	err := s.DB.QueryRow("SELECT after_hash FROM replica_log WHERE revision=?", revision).Scan(&hash)
+	var n int
+	err := s.DB.QueryRow("SELECT count(*),coalesce(min(h),'') FROM (SELECT after_hash h FROM replica_log WHERE revision=? UNION SELECT before_hash h FROM replica_log WHERE revision=?)", revision, revision+1).Scan(&n, &hash)
+	if err == nil && n > 1 {
+		return "", errors.New("本地复制日志前后摘要不连续")
+	}
 	if err == sql.ErrNoRows {
 		return "", nil
 	}
 	return hash, err
 }
-
 func (s *Store) ApplyReplica(entry ReplicaEntry) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	old := s.State.Load()
-	if entry.State.Revision == old.Revision && entry.After == model.Hash(*old) {
+	if entry.Revision() == old.Revision && entry.After == s.Digest(old) {
+		var existing string
+		if err := s.DB.QueryRow("SELECT hash FROM operations WHERE id=? AND revision=?", entry.Operation.ID, old.Revision).Scan(&existing); err != nil || existing != entry.Operation.Hash {
+			return errors.New("复制回执与本地历史冲突")
+		}
 		return nil
 	}
-	if entry.State.Revision != old.Revision+1 || entry.Before != model.Hash(*old) || entry.After != model.Hash(entry.State) {
-		return errors.New("复制日志不连续或摘要不匹配")
-	}
-	if err := model.Normalize(&entry.State); err != nil {
-		return err
-	}
-	if entry.After != model.Hash(entry.State) {
-		return errors.New("复制数据未规范化")
-	}
-	var event Event
-	if err := json.Unmarshal(entry.Event, &event); err != nil {
-		return err
-	}
-	if event.ID != entry.Operation.ID || event.Revision != entry.State.Revision || entry.Operation.Revision != entry.State.Revision {
-		return errors.New("复制审计和操作版本不匹配")
-	}
-	tx, err := s.DB.Begin()
+	actor, err := expandChange(old, &entry)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
-	if err = persistState(tx, entry.State, old); err != nil {
-		return err
-	}
-	if _, err = tx.Exec("INSERT INTO operations(id,hash,revision) VALUES(?,?,?)", entry.Operation.ID, entry.Operation.Hash, entry.Operation.Revision); err != nil {
-		return err
-	}
-	if _, err = tx.Exec("INSERT INTO outbox(id,data) VALUES(?,?) ON CONFLICT(id) DO NOTHING", event.ID, []byte(entry.Event)); err != nil {
-		return err
-	}
-	if err = putReplicaEntry(tx, entry); err != nil {
-		return err
-	}
-	if err = trimReplicaTx(tx, s.ReplicaLogLimit); err != nil {
-		return err
-	}
-	if err = tx.Commit(); err != nil {
-		return err
-	}
-	s.publishState(&entry.State)
-	return nil
+	return s.persistChange(old, entry, actor, nil, nil)
 }
-
 func trimReplicaTx(tx *sql.Tx, keep int) error {
 	if keep < 1 {
 		keep = 1024
@@ -161,121 +158,99 @@ func (s *Store) ExportReplica() (SnapshotData, error) {
 	}
 	defer snap.Release()
 	var data SnapshotData
-	err = json.Unmarshal([]byte(snap.(snapshot)), &data)
-	if err != nil {
-		return data, err
+	raw, ok := snap.(snapshot)
+	if !ok {
+		return data, errors.New("Raft 快照不能用作主备同步数据")
 	}
-	// 快照恢复同时携带保留期内的业务审计，避免压缩复制日志后丢失变更依据。
-	seen := map[string]bool{}
-	for _, raw := range data.Pending {
-		var event Event
-		if err = json.Unmarshal(raw, &event); err != nil {
-			return data, err
+	err = json.Unmarshal([]byte(raw), &data)
+	return data, err
+}
+func SnapshotReceiptDigest(data SnapshotData) string {
+	ops := slices.Clone(data.Operations)
+	slices.SortFunc(ops, func(a, b Operation) int {
+		if a.Revision != b.Revision {
+			return cmp.Compare(a.Revision, b.Revision)
 		}
-		seen[event.ID] = true
+		return cmp.Compare(a.ID, b.ID)
+	})
+	h := ""
+	for _, op := range ops {
+		h = nextReceipt(h, op)
 	}
-	// 与本次快照内的操作回执匹配，避免遗漏新模块或带入另一条提交历史。节点指令没有业务版本。
-	receipts := make(map[string]uint64, len(data.Operations))
-	for _, op := range data.Operations {
-		receipts[op.ID] = op.Revision
-	}
-	rows, err := s.Audi.Query("SELECT e.data FROM audit_catalog c JOIN events e ON e.id=c.id WHERE c.revision>0 AND c.revision<=? ORDER BY c.at,c.id", data.State.Revision)
-	if err != nil {
-		return data, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var raw []byte
-		if err = rows.Scan(&raw); err != nil {
-			return data, err
-		}
-		var event Event
-		if err = json.Unmarshal(raw, &event); err != nil {
-			return data, err
-		}
-		if !seen[event.ID] && receipts[event.ID] == event.Revision {
-			data.Pending = append(data.Pending, json.RawMessage(raw))
-			seen[event.ID] = true
-		}
-	}
-	return data, rows.Err()
+	return h
 }
 
 // InstallReplica 原子替换业务状态和幂等历史，保留本节点的审计依据及审计历史。
 func (s *Store) InstallReplica(data SnapshotData, meta any) error {
+	return s.InstallReplicaWithRecovery(data, meta, false)
+}
+
+// 仅已获管理员明确授权、持有角色交接任务的覆盖恢复可接收同 ID 分叉审计。
+func (s *Store) InstallReplicaWithRecovery(data SnapshotData, meta any, force bool) error {
+	digest := model.Hash(data.State)
 	if err := model.Normalize(&data.State); err != nil {
 		return err
 	}
+	if digest != model.Hash(data.State) {
+		return errors.New("快照规范化导致摘要改变")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	knownAudit := map[string]bool{}
-	rows, err := s.Audi.Query("SELECT id FROM events")
-	if err != nil {
-		return err
+	old := s.State.Load()
+	if s.raftMode {
+		return errors.New("Raft 成员不能安装主备快照")
 	}
-	for rows.Next() {
-		var id string
-		if err = rows.Scan(&id); err != nil {
-			rows.Close()
-			return err
-		}
-		knownAudit[id] = true
+	if force && (meta == nil || data.State.Revision <= old.Revision) {
+		return errors.New("强制恢复缺少高于当前版本的交接记录")
 	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return err
+	if data.State.Revision < old.Revision || data.State.Revision == old.Revision && digest != s.Digest(old) {
+		return errors.New("禁止回退或覆盖同版本冲突的业务数据")
 	}
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if err = persistState(tx, data.State, s.State.Load()); err != nil {
+	if err = persistState(tx, data.State, old); err != nil {
 		return err
 	}
-	for _, q := range []string{"DELETE FROM operations", "DELETE FROM replica_log"} {
-		if _, err = tx.Exec(q); err != nil {
-			return err
-		}
+	if _, err = tx.Exec("DELETE FROM operations;DELETE FROM operation_actor;DELETE FROM replica_log"); err != nil {
+		return err
 	}
 	for _, op := range data.Operations {
-		if _, err = tx.Exec("INSERT INTO operations(id,hash,revision) VALUES(?,?,?)", op.ID, op.Hash, op.Revision); err != nil {
+		if err = saveOperation(tx, op, op.Actor); err != nil {
 			return err
 		}
 	}
+	h, err := historyDigest(tx, data.State.Revision)
+	if err != nil {
+		return err
+	}
+	if data.State.Revision == old.Revision && h != s.ReceiptDigest() {
+		return errors.New("同一版本的操作历史不匹配")
+	}
 	for _, event := range data.Pending {
-		var ev Event
-		if err = json.Unmarshal(event, &ev); err != nil {
-			return err
-		}
-		if ev.ID == "" {
-			return fmt.Errorf("快照审计缺少 ID")
-		}
-		if knownAudit[ev.ID] {
-			continue
-		}
-		if _, err = tx.Exec("INSERT INTO outbox(id,data) VALUES(?,?) ON CONFLICT(id) DO NOTHING", ev.ID, []byte(event)); err != nil {
+		if err = s.mergeHistory(tx, event, force); err != nil {
 			return err
 		}
 	}
 	if meta != nil {
-		raw, err := json.Marshal(meta)
-		if err != nil {
-			return err
+		raw, e := json.Marshal(meta)
+		if e != nil {
+			return e
 		}
-		if _, err = tx.Exec("UPDATE replica_meta SET data=? WHERE id=1", raw); err != nil {
+		if _, err = tx.Exec("INSERT INTO replica_meta(id,data) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data", raw); err != nil {
 			return err
 		}
 	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}
+	s.receipts.Store(&h)
 	s.publishState(&data.State)
 	s.Healthy.Store(true)
 	return nil
 }
-
 func (s *Store) TrimReplica(keep int) error {
 	_, err := s.DB.Exec("DELETE FROM replica_log WHERE revision IN (SELECT revision FROM replica_log ORDER BY revision DESC LIMIT -1 OFFSET ?)", keep)
 	return err

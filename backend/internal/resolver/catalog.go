@@ -60,14 +60,60 @@ func (i *Index) rememberName(key string, until int64) {
 func (i *Index) exists(key string, t int64) bool {
 	return i.names[key] && (i.until[key] == 0 || i.until[key] > t)
 }
-func (i *Index) live(key string, t int64) []entry {
+
+// 只要同名记录还有一条生效，就会遮挡继承或通配。记录集里每一条真正参与
+// 应答的记录另行限制有效期，这里只计算整组都消失的时刻。
+func (i *Index) live(key string, t int64, receipt *model.AccessReceipt) []entry {
 	entries := i.records[key]
+	var last int64
 	for _, v := range entries {
-		if v.expires == 0 || v.expires > t {
+		if v.expires == 0 {
 			return entries
 		}
+		if v.expires > t {
+			last = max(last, v.expires)
+		}
+	}
+	if last != 0 {
+		receipt.Limit(last)
+		return entries
 	}
 	return nil
+}
+
+// 空非终结点的寿命由当前视图和默认视图中最后一个有效子记录决定。
+func (i *Index) enclosing(view, name string, now int64) (int64, bool) {
+	base := "/" + name
+	key := view + base
+	if i.exists(base, now) {
+		until := i.until[base]
+		if until != 0 && view != "" && i.exists(key, now) {
+			if i.until[key] == 0 {
+				return 0, true
+			}
+			until = max(until, i.until[key])
+		}
+		return until, true
+	}
+	if view != "" && i.exists(key, now) {
+		return i.until[key], true
+	}
+	return 0, false
+}
+
+// 到期的最近祖先只有在遮挡更高层通配时才影响其他主机的查询。
+func (i *Index) shadowsWildcard(view, parent string, until int64) bool {
+	for parent != "." {
+		parent = relationParent(parent)
+		wild := "*." + parent
+		if parent == "." {
+			wild = "*."
+		}
+		if i.live("/"+wild, until, nil) != nil || view != "" && i.live(view+"/"+wild, until, nil) != nil {
+			return true
+		}
+	}
+	return false
 }
 func (i *Index) compileRecords(previous *Index, now int64) error {
 	s := i.State
@@ -200,11 +246,6 @@ func (i *Index) matchGroup(name, view string) string {
 		}
 	}
 	return "default"
-}
-func minDeadline(cur *int64, expiry int64) {
-	if expiry > 0 && (*cur == 0 || expiry < *cur) {
-		*cur = expiry
-	}
 }
 func (e *Engine) countAnswer(msg *dns.Msg, forwarded bool) {
 	if msg == nil || len(msg.Question) != 1 {

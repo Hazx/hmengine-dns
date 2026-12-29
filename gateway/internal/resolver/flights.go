@@ -5,7 +5,9 @@ package resolver
 
 import (
 	"context"
+	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -17,11 +19,22 @@ type flight struct {
 	err    error
 }
 type Flights struct {
-	mu    sync.Mutex
-	calls map[string]*flight
+	mu      sync.Mutex
+	calls   map[string]*flight
+	waiting atomic.Int64
+	shared  *atomic.Int64
 }
 
+// ShareWaitLimit 只在初始化时调用。两层合并共用总等待预算。
+func (g *Flights) ShareWaitLimit(other *Flights) { g.shared = &other.waiting }
+
 func (g *Flights) Do(ctx context.Context, key string, limit time.Duration, fn func(context.Context) (any, error)) (any, error, bool) {
+	return g.DoBounded(ctx, key, limit, 0, 0, fn)
+}
+
+var ErrBusy = errors.New("合并等待者达到上限")
+
+func (g *Flights) DoBounded(ctx context.Context, key string, limit time.Duration, perKey, total int, fn func(context.Context) (any, error)) (any, error, bool) {
 	if ctx.Err() != nil {
 		return nil, ctx.Err(), false
 	}
@@ -31,6 +44,18 @@ func (g *Flights) Do(ctx context.Context, key string, limit time.Duration, fn fu
 	}
 	f := g.calls[key]
 	joined := f != nil
+	if joined {
+		waiting := g.shared
+		if waiting == nil {
+			waiting = &g.waiting
+		}
+		count := waiting.Add(1)
+		defer waiting.Add(-1)
+		if perKey > 0 && f.wait-1 >= perKey || total > 0 && count > int64(total) {
+			g.mu.Unlock()
+			return nil, ErrBusy, false
+		}
+	}
 	if !joined {
 		work, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
 		f = &flight{done: make(chan struct{}), cancel: cancel}

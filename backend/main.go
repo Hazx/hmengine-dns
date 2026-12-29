@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -20,6 +21,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -39,6 +41,15 @@ type Peer struct {
 	API  string `yaml:"api"`
 }
 type ClusterConfig struct {
+	WriteTimeout       time.Duration `yaml:"write_timeout"`
+	SnapshotInterval   time.Duration `yaml:"snapshot_interval"`
+	SnapshotThreshold  uint64        `yaml:"snapshot_threshold"`
+	TrailingLogs       uint64        `yaml:"trailing_logs"`
+	InitialVoters      []string      `yaml:"initial_voters"`
+	WarningEntries     int           `yaml:"replication_warning_entries"`
+	WarningTime        time.Duration `yaml:"replication_warning_time"`
+	MaxPending         int           `yaml:"replication_max_pending"`
+	MaxDelay           time.Duration `yaml:"replication_max_delay"`
 	Mode               string        `yaml:"mode"`
 	Primary            string        `yaml:"primary"`
 	ProbeInterval      time.Duration `yaml:"probe_interval"`
@@ -69,6 +80,7 @@ type Config struct {
 	MaxUpstream      int                 `yaml:"max_upstream_queries"`
 }
 type Backend struct {
+	ha                          haRuntime
 	services                    serviceMonitor
 	workspace                   workCatalog
 	restores                    restoreStaging
@@ -124,11 +136,21 @@ func Open(c Config) (b *Backend, err error) {
 	if c.AuditRetention <= 0 {
 		c.AuditRetention = 30 * 24 * time.Hour
 	}
+	if err = validateHA(&c); err != nil {
+		return nil, err
+	}
+	if err = checkDirectory(c); err != nil {
+		return nil, err
+	}
 	s, err := store.Open(c.DataDir)
 	if err != nil {
 		return nil, err
 	}
 	b = &Backend{Config: c, Store: s, Engine: resolver.New(), stop: make(chan struct{})}
+	if b.ha.identity, err = bindStore(c, s); err != nil {
+		s.Close()
+		return nil, err
+	}
 	if c.MaxPending > 0 {
 		s.MaxPending = c.MaxPending
 	}
@@ -168,6 +190,15 @@ func Open(c Config) (b *Backend, err error) {
 			return nil, err
 		}
 	}
+	if err = b.persistBinding(); err != nil {
+		b.Close()
+		return nil, err
+	}
+	if b.Raft != nil {
+		b.publish()
+		b.workers.Add(1)
+		go b.watchRaft()
+	}
 	s.SetFailureHandler(func() {
 		if b.Raft != nil {
 			go func() { _ = b.Raft.Shutdown().Error() }()
@@ -184,6 +215,10 @@ func Open(c Config) (b *Backend, err error) {
 			select {
 			case <-b.stop:
 				return
+			case <-s.Published():
+				if b.Raft != nil {
+					b.publish()
+				}
 			case <-t.C:
 				b.checkMaintenance()
 				st := b.Store.State.Load()
@@ -202,6 +237,9 @@ func (b *Backend) startRaft() error {
 		return e
 	}
 	b.raftDB = db
+	if e = b.Store.BeginRaft(); e != nil {
+		return e
+	}
 	var advertised net.Addr
 	if c.Cluster.Advertise != "" {
 		advertised, e = net.ResolveTCPAddr("tcp", c.Cluster.Advertise)
@@ -221,30 +259,36 @@ func (b *Backend) startRaft() error {
 	}
 	rc := raft.DefaultConfig()
 	rc.LocalID = raft.ServerID(c.Name)
-	rc.SnapshotInterval = 30 * time.Second
-	rc.SnapshotThreshold = 1024
-	rc.TrailingLogs = 512
+	rc.SnapshotInterval = c.Cluster.SnapshotInterval
+	rc.SnapshotThreshold = c.Cluster.SnapshotThreshold
+	rc.TrailingLogs = c.Cluster.TrailingLogs
 	has, e := raft.HasExistingState(db, db, snaps)
 	if e != nil {
 		return e
 	}
-	r, e := raft.NewRaft(rc, b.Store, db, db, snaps, transport)
-	if e != nil {
+	if e = b.setupRaft(has, snaps); e != nil {
 		return e
 	}
-	b.Raft = r
 	if !has && c.Cluster.Bootstrap {
 		conf := raft.Configuration{}
 		for _, p := range c.Cluster.Peers {
+			if len(c.Cluster.InitialVoters) > 0 && !slices.Contains(c.Cluster.InitialVoters, p.ID) {
+				continue
+			}
 			conf.Servers = append(conf.Servers, raft.Server{ID: raft.ServerID(p.ID), Address: raft.ServerAddress(p.Raft), Suffrage: raft.Voter})
 		}
 		if len(conf.Servers) == 0 {
 			return errors.New("集群初始化必须配置 peers")
 		}
-		if e = r.BootstrapCluster(conf).Error(); e != nil {
+		if e = raft.BootstrapCluster(rc, db, db, snaps, transport, conf); e != nil {
 			return e
 		}
 	}
+	r, e := raft.NewRaft(rc, &observedFSM{Store: b.Store, b: b}, db, db, snaps, transport)
+	if e != nil {
+		return e
+	}
+	b.Raft = r
 	return nil
 }
 func (b *Backend) Close() {
@@ -256,8 +300,11 @@ func (b *Backend) Close() {
 			close(b.stop)
 		}
 		b.workers.Wait()
-		if b.Engine != nil {
-			b.Engine.Close()
+		if b.Raft != nil {
+			_ = b.Raft.Shutdown().Error()
+			b.ha.client.CloseIdleConnections()
+			b.ha.busy <- struct{}{}
+			defer func() { <-b.ha.busy }()
 		}
 		b.switchMu.Lock()
 		defer b.switchMu.Unlock()
@@ -265,12 +312,14 @@ func (b *Backend) Close() {
 		defer b.writeMu.Unlock()
 		if b.pair != nil {
 			b.pair.client.CloseIdleConnections()
+			b.pair.transferMu.Lock()
 			for _, transfer := range b.pair.transfers {
 				_ = os.Remove(transfer.file)
 			}
+			b.pair.transferMu.Unlock()
 		}
-		if b.Raft != nil {
-			b.Raft.Shutdown().Error()
+		if b.Engine != nil {
+			b.Engine.Close()
 		}
 		if b.transport != nil {
 			b.transport.Close()
@@ -288,9 +337,6 @@ func (b *Backend) leader() (string, string) {
 		b.writeMu.Lock()
 		defer b.writeMu.Unlock()
 		name := b.pair.meta.Primary
-		if !b.pairConnectedLocked() {
-			name = b.Config.Name
-		}
 		for _, peer := range b.Config.Cluster.Peers {
 			if peer.ID == name {
 				return name, peer.API
@@ -310,22 +356,44 @@ func (b *Backend) leader() (string, string) {
 }
 func (b *Backend) Handler() http.Handler {
 	mux := http.NewServeMux()
-	wrap := platform.NewAuth(b.Config.InternalPassword, b.Config.HTTP.AllowedCIDRs).Wrap
+	auth := platform.NewAuth(b.Config.InternalPassword, b.Config.HTTP.AllowedCIDRs)
+	wrap := func(fn http.HandlerFunc) http.HandlerFunc {
+		return auth.Wrap(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == "PUT" || r.Method == "POST" && (strings.HasSuffix(r.URL.Path, "/apply") || r.URL.Path == "/api/audit/restore" || r.URL.Path == "/api/backup/restore") {
+				raw, err := io.ReadAll(r.Body)
+				if err != nil {
+					platform.Error(w, 400, err)
+					return
+				}
+				r.Body = io.NopCloser(bytes.NewReader(raw))
+				r = r.WithContext(context.WithValue(r.Context(), requestHashKey{}, operationHash(r, raw)))
+			}
+			fn(w, r)
+		})
+	}
 	b.pairRoutes(mux, wrap)
+	b.clusterRoutes(mux, wrap)
+	mux.HandleFunc("POST /api/operations/receipt", wrap(b.operationReceipt))
 	mux.HandleFunc("GET /api/engine/health", wrap(b.authorizeSheet))
 	mux.HandleFunc("POST /api/audit/query", wrap(b.auditQuery))
 	mux.HandleFunc("POST /api/audit/restore", wrap(b.auditRestore))
 	mux.HandleFunc("GET /api/control/receipt", wrap(b.controlReceipt))
 	mux.HandleFunc("GET /heartbeat", wrap(func(w http.ResponseWriter, r *http.Request) {
-		healthy := !b.paused.Load() && b.Store.Healthy.Load()
+		reason := b.dnsBlock()
+		healthy := reason == ""
 		status := 200
 		if !healthy {
 			status = 503
 		}
-		state, version, blockVersion, cacheVersion, policyVersion := b.Engine.AccessHeartbeat(r.URL.Query().Get("blocks") == "2")
+		params := r.URL.Query()
+		state, version, blockVersion, cacheVersion, policyVersion := b.Engine.AccessHeartbeat(params.Get("blocks") == "2")
+		changes := b.Engine.Changes(params.Get("since"), cacheVersion)
+		if changes != nil && changes.Policies && params.Get("cache_schema") != "2" {
+			changes = nil
+		}
 		platform.JSON(w, status, map[string]any{
-			"healthy": healthy, "paused": b.paused.Load(), "maintenance": b.maintenance.Load() != nil, "storage_healthy": b.Store.Healthy.Load(), "name": b.Config.Name, "cluster_id": b.Config.ClusterID,
-			"version": version, "program_version": Version, "block_version": blockVersion, "cache_version": cacheVersion, "changes": b.Engine.Changes(r.URL.Query().Get("since"), cacheVersion), "engine_schema": 1, "policy_version": policyVersion, "policy_schema": 1,
+			"ha_schema": 2, "instance_id": b.ha.identity.Instance, "retired": b.ha.retired.Load(), "dns_ready": healthy, "dns_reason": reason, "published_revision": state.Revision, "healthy": healthy, "paused": b.paused.Load(), "maintenance": b.maintenance.Load() != nil, "storage_healthy": b.Store.Healthy.Load(), "name": b.Config.Name, "cluster_id": b.Config.ClusterID,
+			"version": version, "program_version": Version, "block_version": blockVersion, "cache_version": cacheVersion, "changes": changes, "cache_schema": 2, "engine_schema": 1, "policy_version": policyVersion, "policy_schema": 1,
 			"query_acl": map[string]any{
 				"revision": state.DNSRevision, "allowed_cidrs": append([]string{}, state.AllowedCIDRs...),
 			},
@@ -375,25 +443,7 @@ func (b *Backend) Handler() http.Handler {
 		out["data_hash"] = b.Store.Digest(state)
 		b.nodeFields(out)
 		out["ha"] = b.haStatus()
-		members := []string{b.Config.Name}
-		if b.Config.Cluster.Mode != "standalone" {
-			members = nil
-			for _, p := range b.Config.Cluster.Peers {
-				members = append(members, p.ID)
-			}
-		}
-		out["members"] = members
-		if b.Raft != nil {
-			out["raft"] = b.Raft.Stats()
-			configuration := b.Raft.GetConfiguration()
-			if configuration.Error() == nil && len(configuration.Configuration().Servers) > 0 {
-				members = nil
-				for _, member := range configuration.Configuration().Servers {
-					members = append(members, string(member.ID))
-				}
-				out["members"] = members
-			}
-		}
+		b.haFields(out)
 		if e := b.Store.AuditError.Load(); e != nil {
 			out["audit_error"] = *e
 		}
@@ -408,6 +458,9 @@ func (b *Backend) Handler() http.Handler {
 	mux.HandleFunc("GET /api/metrics", wrap(func(w http.ResponseWriter, r *http.Request) {
 		out := b.Engine.MetricsSnapshot()
 		out["engine"] = b.Engine.Runtime()
+		if b.Raft != nil {
+			out["raft_io"] = b.raftIO()
+		}
 		out["resources"] = platform.Resources()
 		out["slots_used"] = len(b.Engine.UpstreamSlots)
 		out["slots_limit"] = cap(b.Engine.UpstreamSlots)
@@ -486,6 +539,12 @@ func (b *Backend) Handler() http.Handler {
 		platform.JSON(w, 200, map[string]any{"valid": true, "changes": model.Diff(*old, s), "affected_records": model.CommonImpact(*old, s)})
 	}))
 	mux.HandleFunc("GET /api/backup", wrap(func(w http.ResponseWriter, r *http.Request) {
+		if b.Raft != nil {
+			if err := b.verifyPrimary(r.Context()); err != nil {
+				platform.Error(w, 503, err)
+				return
+			}
+		}
 		s := *b.Store.State.Load()
 		s.BootstrapDNS = s.EffectiveBootstrap()
 		platform.JSON(w, 200, map[string]any{"format": "hmengine-dns/1", "state": s, "sha256": model.Hash(s)})
@@ -514,43 +573,9 @@ func (b *Backend) Handler() http.Handler {
 		platform.JSON(w, 200, events)
 	}))
 	mux.HandleFunc("POST /api/control", wrap(b.control))
+	// 旧管理入口不得绕过新成员变更预览。
 	mux.HandleFunc("POST /api/cluster/voter", wrap(func(w http.ResponseWriter, r *http.Request) {
-		if b.Raft == nil {
-			platform.Error(w, 400, errors.New("节点未启用 Raft"))
-			return
-		}
-		if b.Raft.State() != raft.Leader {
-			b.notMaster(w)
-			return
-		}
-		var p struct {
-			ID      string `json:"id"`
-			Address string `json:"address"`
-			Remove  bool   `json:"remove"`
-		}
-		if e := platform.Decode(w, r, &p); e != nil {
-			platform.Error(w, 400, e)
-			return
-		}
-		if p.ID == "" {
-			platform.Error(w, 400, errors.New("缺少节点 ID"))
-			return
-		}
-		var e error
-		if p.Remove {
-			e = b.Raft.RemoveServer(raft.ServerID(p.ID), 0, 5*time.Second).Error()
-		} else {
-			if _, err := net.ResolveTCPAddr("tcp", p.Address); err != nil {
-				platform.Error(w, 400, err)
-				return
-			}
-			e = b.Raft.AddVoter(raft.ServerID(p.ID), raft.ServerAddress(p.Address), 0, 5*time.Second).Error()
-		}
-		if e != nil {
-			platform.Error(w, 503, e)
-			return
-		}
-		platform.JSON(w, 200, map[string]bool{"ok": true})
+		platform.Error(w, 409, errors.New("变更投票成员请先预览并使用集群确认接口"))
 	}))
 	return mux
 }
@@ -619,6 +644,7 @@ func (b *Backend) putState(w http.ResponseWriter, r *http.Request) {
 	b.commitState(w, r, c)
 }
 func (b *Backend) commitState(w http.ResponseWriter, r *http.Request, c store.Command) {
+	c.RequestHash, _ = r.Context().Value(requestHashKey{}).(string)
 	c.Origin = "internal"
 	if r.URL.Query().Get("origin") == "web" {
 		c.Origin = "web"
@@ -658,6 +684,9 @@ func (b *Backend) commitCommand(ctx context.Context, c store.Command) (int, any)
 		}
 	}
 	c.TrackRecordHistory = true
+	if b.Raft != nil {
+		return b.submitRaft(ctx, c)
+	}
 	b.writeMu.Lock()
 	defer b.writeMu.Unlock()
 	if b.pair != nil {
@@ -677,29 +706,16 @@ func (b *Backend) commitCommand(ctx context.Context, c store.Command) (int, any)
 		return 200, existing
 	}
 	var result store.Result
-	if b.Raft != nil {
-		if b.Raft.State() != raft.Leader {
-			leader, api := b.leader()
-			return 409, map[string]string{"error": "not_master", "master": leader, "master_api": api}
-		}
-		raw, err := json.Marshal(c)
-		if err != nil {
-			return 400, err
-		}
-		f := b.Raft.Apply(raw, 10*time.Second)
-		if e := f.Error(); e != nil {
-			return 503, e
-		}
-		var ok bool
-		result, ok = f.Response().(store.Result)
-		if !ok {
-			return 500, errors.New("集群应用响应无效")
-		}
+	if b.pair != nil {
+		result = b.Store.ApplyGuarded(c, b.pairCommitGuardLocked)
 	} else {
 		result = b.Store.ApplyCommand(c)
 	}
 	if result.Error != "" {
 		return 409, result
+	}
+	if b.pair != nil {
+		b.pairCommittedLocked()
 	}
 	b.publish()
 	b.wakePair()
@@ -756,7 +772,7 @@ func (b *Backend) control(w http.ResponseWriter, r *http.Request) {
 	platform.JSON(w, 200, map[string]bool{"ok": true})
 }
 func (b *Backend) resolveHTTP(w http.ResponseWriter, r *http.Request) {
-	if b.paused.Load() || !b.Store.Healthy.Load() {
+	if b.dnsBlock() != "" {
 		http.Error(w, "解析服务暂停或存储异常", 503)
 		return
 	}
@@ -841,7 +857,7 @@ func (b *Backend) resolveHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 func (b *Backend) ServeDNS(w dns.ResponseWriter, q *dns.Msg) {
-	if b.paused.Load() || !b.Store.Healthy.Load() {
+	if b.dnsBlock() != "" {
 		resolver.Write(w, q, resolver.Failure(q, dns.RcodeServerFailure))
 		return
 	}

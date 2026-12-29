@@ -40,6 +40,35 @@ error_rate_threshold: 0.05
 # 网关直接命中缓存
 cache_latency_alert_ms: 20
 cache_latency_critical_ms: 100
+# 集群告警。时长均不得小于 1s，持续触发和恢复沿用延迟告警的连续采样设置。
+ha_alerts:
+  # Raft 未选出主节点的等待时长
+  leader_timeout: 15s
+  # 双节点交接任务超时提醒
+  switch_timeout: 2m
+  # 任期变化观察窗口和触发次数（2 至 1000）
+  election_window: 5m
+  elections: 3
+  # Raft 成员落后的日志数，正整数
+  raft_lag_entries: 100
+# 缓存告警共用 latency_alert_consecutive 和 latency_recovery_consecutive。省略或填 0 使用默认值。
+cache_alerts:
+  # 每周期判断命中率下降和缓存延迟所需的最少请求数
+  min_samples: 20
+  # 每周期最少预刷新完成数（成功或失败）
+  min_prefetch: 5
+  # 用量达到此百分比且淘汰速率达到阈值才提醒
+  capacity_percent: 95
+  evictions_per_second: 100
+  # 可缓存请求命中率比历史基线下降的百分点
+  hit_drop_points: 25
+  # 预刷新失败率，范围大于 0 至 1
+  prefetch_error_rate: 0.5
+  # 最近一分钟整代失效次数
+  full_per_minute: 3
+  # 每周期故障未命中次数和并发拒绝次数，持续达到阈值时严重告警
+  stale_misses: 3
+  overload: 3
 # 后端本地解析
 local_latency_alert_ms: 20
 local_latency_critical_ms: 100

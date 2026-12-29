@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -15,7 +16,7 @@ import (
 
 type updateFilter struct {
 	names, zones, groups map[string]bool
-	views                bool
+	views, policies      bool
 	through              uint64
 }
 
@@ -23,7 +24,7 @@ func compileChange(d *model.CacheChange, old, current health, through uint64) *u
 	if d == nil || d.From != old.CacheVersion || d.To != current.CacheVersion || old.Cluster != current.Cluster || old.CacheVersion == "" || old.pendingChange != nil || len(d.Names)+len(d.Zones)+len(d.Groups) > 128 {
 		return nil
 	}
-	f := &updateFilter{map[string]bool{}, map[string]bool{}, map[string]bool{}, d.Views, through}
+	f := &updateFilter{map[string]bool{}, map[string]bool{}, map[string]bool{}, d.Views, d.Policies, through}
 	for _, n := range d.Names {
 		f.names[n] = true
 	}
@@ -57,6 +58,9 @@ func (f *updateFilter) changed(v *cachedReply, h health) bool {
 	if f == nil || v.sequence > f.through {
 		return false
 	}
+	if f.policies && (v.receipt.Scope < 2 || !v.policy.matches(h, v.source, v.Name, v.qtype, v.aliases, time.Now().Unix())) {
+		return true
+	}
 	if v.receipt.CacheStamp == "" || f.matches(v.Name) || f.views && v.view != h.clientView(v.source) || f.groups[v.receipt.Group] || v.receipt.Group == "*" && len(f.groups) > 0 {
 		return true
 	}
@@ -72,29 +76,23 @@ func (f *updateFilter) changed(v *cachedReply, h health) bool {
 func (g *Gateway) purgeDelta(n int, h health) {
 	f := h.pendingChange
 	c := g.Cache
-	for k := range c.Shards {
-		shard := &c.Shards[k]
-		shard.RLock()
-		lim := len(shard.order)
-		shard.RUnlock()
-		for start := 0; start < lim; start += 128 {
-			c.mu.Lock()
-			shard.Lock()
-			for _, v := range shard.order[start:min(start+128, lim)] {
-				if v != nil && v.Backend == g.Config.Backends[n].Name && f.changed(v, h) {
-					if item := shard.items[v.key]; item != nil && item.Value == v {
-						c.remove(shard, item)
-						g.engine.evicted.Add(1)
-					}
-				}
+	var result cachePage
+	_ = c.visit(context.Background(), f.through, func(k int, rows []cacheSample) error {
+		// 匹配策略和检查别名在锁外完成，仅短暂锁定目标分片删除未被替换的条目。
+		batch := rows[:0]
+		for _, row := range rows {
+			if row.x.Backend == g.Config.Backends[n].Name && f.changed(row.x, h) {
+				batch = append(batch, row)
 			}
-			shard.Unlock()
-			c.mu.Unlock()
 		}
-	}
+		result.remove(c, k, batch)
+		return nil
+	})
+	g.engine.evicted.Add(uint64(result.Cleared))
 	g.mu.Lock()
 	if g.health[n].pendingChange == f {
 		g.health[n].pendingChange = nil
+		g.publishHealth()
 	}
 	g.mu.Unlock()
 }

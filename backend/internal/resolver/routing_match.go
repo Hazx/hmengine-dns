@@ -31,10 +31,11 @@ func (i *Index) zone(name, view string) string {
 	}
 	return ""
 }
-func (i *Index) negativeSOA(z *model.Zone, view string, now int64) *dns.SOA {
-	entries, _ := i.lookup(view, z.Name)
+func (i *Index) negativeSOA(z *model.Zone, view string, now int64, receipt *model.AccessReceipt) *dns.SOA {
+	entries, _ := i.lookupAt(view, z.Name, now, receipt)
 	for _, item := range entries {
 		if rr, ok := item.rr.(*dns.SOA); ok && (item.expires == 0 || item.expires > now) {
+			receipt.Limit(item.expires)
 			answer := *rr
 			answer.Hdr.Ttl = min(answer.Hdr.Ttl, answer.Minttl)
 			if item.expires > 0 && int64(answer.Hdr.Ttl) > item.expires-now {
@@ -138,7 +139,7 @@ func (e *Engine) matchIndex(s model.State) *Index {
 		sameTable(i.State.Records, s.Records) && sameTable(i.State.Zones, s.Zones) &&
 		sameTable(i.State.Blocks, s.Blocks) && sameTable(i.State.Views, s.Views) {
 		acl, _ := s.AccessSnapshot().Compile()
-		return &Index{State: s, Blocks: i.Blocks, records: i.records, names: i.names, zones: i.zones, access: acl}
+		return &Index{State: s, Blocks: i.Blocks, records: i.records, names: i.names, until: i.until, zones: i.zones, access: acl}
 	}
 	return &buildRecordGraph(s, time.Now().Unix(), false).index
 }
@@ -151,23 +152,28 @@ func (e *Engine) RoutingMatch(s model.State, name, qtype, source string) (any, e
 		return nil, err
 	}
 	trace := &routeMatch{Name: q.Question[0].Name, Type: dns.TypeToString[q.Question[0].Qtype], Source: strings.TrimSpace(source), Candidates: []routeCandidate{}}
+	var receipt model.AccessReceipt
 	if trace.Source != "" {
 		addr, err := netip.ParseAddr(trace.Source)
 		if err != nil || addr.Zone() != "" {
 			return nil, errors.New("模拟来源必须为有效 IP 地址")
 		}
 		acl, _ := s.AccessSnapshot().Compile()
-		if allowed, _ := acl.Source(addr, time.Now().Unix()); !allowed {
+		allowed, rule := acl.Source(addr, time.Now().Unix())
+		if !allowed {
 			trace.Result = "来源网段拒绝查询（REFUSED）"
 			trace.step("来源 %s 不在允许查询的网段内", trace.Source)
 			return trace, nil
+		}
+		if rule != nil {
+			receipt.Limit(rule.ExpiresAt)
 		}
 		trace.View = model.SelectView(s, addr)
 		trace.step("来源网段允许查询")
 	} else {
 		trace.step("未模拟客户端 IP，跳过来源限制，使用默认视图")
 	}
-	return e.traceView(e.matchIndex(s), q, trace)
+	return e.traceView(e.matchIndex(s), q, trace, &receipt)
 }
 
 // 多视图对比共用单次读取的解析快照。和解析处理共用本地决策，在访问上游前停止。
@@ -180,7 +186,7 @@ func (e *Engine) PreviewViews(s model.State, name, qtype string, names []string)
 	out := make([]any, 0, len(names))
 	for _, view := range names {
 		trace := &routeMatch{Name: q.Question[0].Name, Type: dns.TypeToString[q.Question[0].Qtype], View: view, Candidates: []routeCandidate{}}
-		value, err := e.traceView(idx, q, trace)
+		value, err := e.traceView(idx, q, trace, &model.AccessReceipt{})
 		if err != nil {
 			return nil, err
 		}
@@ -189,17 +195,27 @@ func (e *Engine) PreviewViews(s model.State, name, qtype string, names []string)
 	return out, nil
 }
 
-func (e *Engine) traceView(i *Index, q *dns.Msg, trace *routeMatch) (any, error) {
+func (e *Engine) traceView(i *Index, q *dns.Msg, trace *routeMatch, receipt *model.AccessReceipt) (any, error) {
 	trace.step("查询视图 · %s", displayView(trace.View))
-	if hit := i.Blocks.Match(trace.Name, trace.View); hit != nil {
+	block := func(hit *model.BlockRule, label string) {
 		trace.Blocked = true
-		trace.Result = "命中屏蔽规则 " + hit.Name + "（NXDOMAIN）"
-		trace.step("命中域名屏蔽规则 %s", hit.Name)
-		return trace, nil
+		trace.Result = label + "命中屏蔽规则 " + hit.Name + "（NXDOMAIN）"
+		trace.step("%s命中域名屏蔽规则 %s", label, hit.Name)
+		reply := receipt.BlockedReply(q)
+		Cap(reply, receipt.HardUntil)
+		ttl := TTL(reply)
+		trace.TTL = &ttl
+	}
+	if hit := i.Blocks.Decide(trace.Name, trace.View, time.Now().Unix()); hit != nil {
+		receipt.Limit(hit.ExpiresAt)
+		if hit.Action != "allow" {
+			block(hit, "")
+			return trace, nil
+		}
 	}
 	trace.step("未命中域名屏蔽")
 	var forwarded bool
-	r, err := e.resolve(context.Background(), i, q, trace.View, &forwarded, trace, &trace.Access)
+	r, err := e.resolve(context.Background(), i, q, trace.View, &forwarded, trace, &trace.Access, receipt)
 	if err != nil {
 		return nil, err
 	}
@@ -210,18 +226,17 @@ func (e *Engine) traceView(i *Index, q *dns.Msg, trace *routeMatch) (any, error)
 	if forwarded {
 		return trace, nil
 	}
-	if hit := i.Blocks.MatchAliases(r, trace.View); hit != nil {
-		trace.Blocked = true
-		trace.Result = "别名命中屏蔽规则 " + hit.Name + "（NXDOMAIN）"
-		trace.step("命中域名屏蔽规则 %s", hit.Name)
+	now := time.Now().Unix()
+	if hit := i.Blocks.DecideAliasesFor(r, trace.View, now, receipt); hit != nil && hit.Action != "allow" {
+		block(hit, "别名")
 	} else {
-		now := time.Now().Unix()
-		if alias := i.access.Alias(q, r, trace.View, now); alias != nil {
+		if alias := i.access.AliasFor(q, r, trace.View, now, receipt); alias != nil {
 			trace.Access = alias.Mark(alias.Effect(q.Question[0].Qtype))
 			trace.step("别名命中访问策略 %s", alias.Label())
 			r = alias.Reply(q, i.State.DNSRevision, now)
 		}
-		i.access.CapTTL(r, now)
+		UniformTTL(r)
+		Cap(r, receipt.HardUntil)
 		if len(r.Answer)+len(r.Ns) > 0 {
 			ttl := TTL(r)
 			trace.TTL = &ttl

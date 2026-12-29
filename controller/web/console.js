@@ -11,7 +11,7 @@ const workspace=(()=>{
  const fmt=ms=>ms>0?beijingTime(new Date(ms)):"—";
  const age=ms=>ms>3600000?Math.floor(ms/3600000)+" 小时 "+Math.floor(ms/60000)%60+" 分钟":ms>60000?Math.floor(ms/60000)+" 分钟":Math.max(0,Math.floor(ms/1000))+" 秒";
  const call=(op,args={},signal,file=false)=>api("/api/console",{method:"POST",body:JSON.stringify({op,node:current,group:managementKey,...args}),signal},file);
- const statuses={running:"执行中",unknown:"待核对",timeout:"超时",denied:"拒绝",success:"成功",failed:"失败",partial:"部分成功",skipped:"未执行",canceled:"已取消",waiting:"等待中"};
+ const statuses={cancelled:"已取消",running:"执行中",unknown:"待核对",timeout:"超时",denied:"拒绝",success:"成功",failed:"失败",partial:"部分成功",skipped:"未执行",canceled:"已取消",waiting:"等待中"};
  function dialog(title,kind=""){
   const d=el("dialog",undefined,"desk-dialog "+kind),heading=el("div",undefined,"dialog-heading"),body=el("div",undefined,"desk-body");
   const ctrl=new AbortController(),owner=user,previous=document.activeElement,group=managementKey;
@@ -259,6 +259,7 @@ const workspace=(()=>{
    for(const g of managementGroups){
     const nodesIn=synchronization.nodes.filter(n=>g.members.includes(n.name));
     body.append(el("h3",g.label+" · 主节点 "+(g.master||"未确认")));
+    if(["raft","pair"].includes(g.mode))body.append(button("集群详情",()=>{closeAll();haUI.open(g.key)}));
     if(g.reason)body.append(el("p",g.reason,"zone-warning"));
     for(const v of nodesIn){
      const a=v.status||{},ha=a.ha||{},ratio=nodeSync(a,synchronization.groups.find(x=>x.nodes.includes(v.name)));
@@ -285,7 +286,10 @@ const workspace=(()=>{
    if(n.backend&&!activeGroup()?.members.includes(n.name))continue;
    if(!n.ok)issue("nodes",n.name,"采集异常或数据已过期，请核对节点状态","warn",n.name);
    const engineSample=summary.latest?.[n.name]?.status;
-   if(engineSample?.load_error)issue("nodes",n.name,"解析索引加载失败","error",n.name);
+   if(engineSample?.ha_schema>=2&&engineSample?.published_revision!==engineSample?.revision)issue("nodes",n.name,"业务版本与解析发布版本不一致","warn",n.name);
+    if(engineSample?.service_health?.stale)issue("nodes",n.name,"旧健康结果仍在使用，请核对主节点状态","warn",n.name);
+    if(engineSample?.ha?.protected)issue("nodes",n.name,"复制积压保护已限制新增写入","error",n.name);
+    if(engineSample?.load_error)issue("nodes",n.name,"解析索引加载失败","error",n.name);
    if(engineSample?.service_health?.down)issue("nodes",n.name,"记录集存在异常地址","warn",n.name);
    if(n.backend&&n.ok&&n.schema!==1)issue("nodes",n.name,"不支持联合查询协议","warn",n.name);
    if(n.version)(versions[n.backend?"后端":"网关"]??=new Set()).add(n.version);
@@ -332,8 +336,8 @@ const workspace=(()=>{
   },"primary");body.append(actions(b))
  }
  let syncSince=0,activeServer=0;
- const scopeNames={record:"域名记录",common:"常用记录",block:"域名屏蔽",zone:"解析区域",routing:"上游与转发",view:"解析视图",policy:"访问策略",backup:"备份",node:"节点",audit:"审计",console:"控制器",session:"会话",alert:"告警"};
- const taskNames={update:"更新",edit:"编辑",save:"保存",add:"添加",create:"创建",delete:"删除",clear:"清理缓存",control:"运行控制",refresh:"刷新",resume:"恢复",pause:"暂停",maintenance:"维护",restore:"恢复",verify:"校验",manual:"手动备份",auto:"定时备份",switch:"主备切换",apply:"提交",execute:"执行",export:"导出",download:"下载",settings:"修改计划",pre:"恢复前备份",import:"导入",batch:"批量变更",scan:"扫描",report:"导出报告",check:"配置检查",zip:"打包下载",enable:"启用",disable:"停用",note:"备注",protect:"保护",confirm:"核对",ack:"确认",mute:"静默",revoke:"注销"};
+ const scopeNames={ha:"主备交接",raft:"Raft",record:"域名记录",common:"常用记录",block:"域名屏蔽",zone:"解析区域",routing:"上游与转发",view:"解析视图",policy:"访问策略",backup:"备份",node:"节点",audit:"审计",console:"控制器",session:"会话",alert:"告警"};
+ const taskNames={join:"加入非投票成员",promote:"升为投票成员",transfer:"转移领导权",replace:"替换投票成员",remove:"移除成员",cancel:"取消",update:"更新",edit:"编辑",save:"保存",add:"添加",create:"创建",delete:"删除",clear:"清理缓存",control:"运行控制",refresh:"刷新",resume:"恢复",pause:"暂停",maintenance:"维护",restore:"恢复",verify:"校验",manual:"手动备份",auto:"定时备份",switch:"主备切换",apply:"提交",execute:"执行",export:"导出",download:"下载",settings:"修改计划",pre:"恢复前备份",import:"导入",batch:"批量变更",scan:"扫描",report:"导出报告",check:"配置检查",zip:"打包下载",enable:"启用",disable:"停用",note:"备注",protect:"保护",confirm:"核对",ack:"确认",mute:"静默",revoke:"注销"};
  function taskName(raw){
   const pair=raw.split(".");
   return (pair.length>1?(scopeNames[pair[0]]||pair[0])+" · ":"")+(taskNames[pair.at(-1)]||pair.at(-1));
@@ -345,9 +349,9 @@ const workspace=(()=>{
  async function request(path,opt,file,send){
   const owner=user,route=path.startsWith("/api/node?")?new URLSearchParams(path.split("?")[1]).get("path"):path.split("?")[0];
   let data={};if(opt.body&&typeof opt.body==="string")try{data=JSON.parse(opt.body)}catch{}
-  const write=route.endsWith("/apply")||route==="/api/ha/switch"||route==="/api/backups/settings"||route==="/api/backups/run"||route==="/api/backups/manage"&&["apply","delete","repair","verify","verify_all","protect","note"].includes(data.op)||route==="/api/node-ops"&&data.op==="execute"||route==="/api/audit"&&data.recovery?.mode==="apply";
+  const write=route.endsWith("/apply")||route==="/api/state"&&opt.method==="PUT"||["/api/ha/switch","/api/ha/resume","/api/ha/cancel"].includes(route)||route==="/api/backups/settings"||route==="/api/backups/run"||route==="/api/backups/manage"&&["apply","delete","repair","verify","verify_all","protect","note"].includes(data.op)||route==="/api/node-ops"&&data.op==="execute"||route==="/api/audit"&&data.recovery?.mode==="apply";
   const track=write||file||data.mode==="export"||["report","check","zip"].includes(data.op);
-  const slow=track||route.includes("backup")||route.includes("audit")||route.includes("diagnos")||route.includes("import")||route==="/api/console"&&data.op==="links";
+  const slow=track||route.startsWith("/api/ha/")||route.startsWith("/api/cluster/")||route.includes("backup")||route.includes("audit")||route.includes("diagnos")||route.includes("import")||route==="/api/console"&&data.op==="links";
   const abort=new AbortController(),cancel=()=>abort.abort();
   if(opt.signal?.aborted)cancel();
   opt.signal?.addEventListener("abort",cancel,{once:true});
@@ -369,6 +373,7 @@ const workspace=(()=>{
     receipts.set(stamp,out.fingerprint);
    }
    if(task) {
+    if(out?.task_id&&out?.id)task.id=out.id;
     task.result=out?.result||(out?.invalid?"partial":"success");
     if(out?.job?.manual?.id&&route==="/api/backups/run")task.id=out.job.manual.id;
     if(route==="/api/console"&&data.op==="check")task.message="已检查 "+out.objects+" 个对象";

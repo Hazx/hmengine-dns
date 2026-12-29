@@ -8,8 +8,8 @@
 
 # 组件版本
 
-- 本组件版本：`1.24-r0`
-- 默认镜像：`hazx/hmengine-dns:backend-1.24-r0`
+- 本组件版本：`1.26-r0`
+- 默认镜像：`hazx/hmengine-dns:backend-1.26-r0`
 
 - Go 语言基线：1.24；镜像编译阶段使用基础发行版提供的 `golang-go`
 - DNS 协议库：`github.com/miekg/dns v1.1.68`
@@ -50,10 +50,10 @@ docker run -d \
     -v /path/to/hmengine-dns/data-backend:/var/lib/hmengine-dns \
     --network host \
     --restart unless-stopped \
-    hazx/hmengine-dns:backend-1.24-r0
+    hazx/hmengine-dns:backend-1.26-r0
 ```
 
-示例使用宿主机网络。跨主机部署时，使用可访问的后端 API 地址。启用高可用集群时，各后端的 Raft 端口也需互通。
+示例使用宿主机网络。跨主机部署时，使用可访问的后端 API 地址。双节点只需要互通后端 API。Raft 成员还须互通 Raft 端口。
 
 # 配置参数
 
@@ -89,6 +89,15 @@ docker run -d \
 `cluster.replication_timeout` | 主备单次复制、快照分块及交接请求超时 | 正时间字符串 | `30s`
 `cluster.failure_timeout` | 判定失联并进入只读的时间阈值 | 大于间隔与超时之和 | `10s`
 `cluster.log_entries` | 主备保留的最近复制日志条数 | 正整数 | `1024`
+`cluster.replication_warning_entries` | 主备积压条数提醒 | 正整数 | `100`
+`cluster.replication_warning_time` | 最早未确认变更的积压提醒 | 至少 1ms | `30s`
+`cluster.replication_max_pending` | 主备积压达到此条数暂停新增管理写入 | 正整数 | `1000`
+`cluster.replication_max_delay` | 最早未确认变更超过此时限暂停新增管理写入 | 至少 1ms | `5m`
+`cluster.write_timeout` | Raft 管理写入等待时限，超时须核对回执 | 1s 至 2m | `10s`
+`cluster.snapshot_interval` | Raft 快照检查间隔 | 1s 至 24h | `30s`
+`cluster.snapshot_threshold` | 触发快照所需的新增日志数 | 正整数 | `1024`
+`cluster.trailing_logs` | 压缩日志后保留的尾部日志数 | 正整数 | `512`
+`cluster.initial_voters` | Raft 首次引导使用的投票成员 ID，空时使用所有登记节点 | 至少 3 个不同的已登记 ID 或空列表 | `[]`
 `cluster.bootstrap` | 对没有集群历史的节点初始化固定成员配置 | 布尔值 | `false`
 `cluster.listen` | Raft 监听地址 | IP:端口 | `0.0.0.0:8750`
 `cluster.advertise` | 其他节点连接本节点的地址 | IP:端口 | 空时使用监听地址
@@ -100,13 +109,13 @@ docker run -d \
 
 # 高可用集群
 
-单节点使用 `standalone`。双节点使用 `pair`，三个及以上节点使用 `raft`。默认 `auto` 在 `cluster.enabled: true` 时按成员数选择。各节点使用独立数据目录。
+单节点使用 `standalone`。双节点使用 `pair`，三个及以上节点使用 `raft`。默认 `auto` 在 `cluster.enabled: true` 时按成员数选择。各节点使用独立数据目录。节点首次启动后，数据目录与本机名称、集群标识及模式绑定。换机、替换成员及灾难恢复参见[高可用运维](HIGH-AVAILABILITY.md)。
 
 双节点在双方配置相同的 `primary` 和完整 `peers` 列表，`peers` 中的 `api` 为各自可访问的管理接口地址。网关和控制器的 `backends` 列表也需配置双方地址。主节点本地持久化变更后返回成功，备节点异步复制，两个节点均提供 DNS 解析。判定对端失联后停止管理写入，保留现有解析能力。重连后先恢复可追平的日志或快照，数据一致后恢复最后确认的主备关系。
 
 无法自动确认一致性时，在控制器「节点管理」中选择保留数据的节点，预览后执行「设为主节点」。双方在线后才能交接，目标节点的业务数据将覆盖另一节点，覆盖前的快照保存在各节点数据目录的 `recovery/`，审计历史分别保留。切换中断后由后端继续恢复，完成一致性检查后开放主节点写入。
 
-异步复制期间，备节点可能返回较早的解析数据。主节点永久损坏时，尚未复制的已确认修改可能丢失。
+主备探测和数据复制独立执行。积压达到任一提醒阈值时告警，达到任一保护阈值时暂停新增管理写入，追平并核实角色后恢复。没有待复制变更时不会因长时间没有写入而触发保护。异步复制期间，备节点可能返回较早的解析数据。主节点永久损坏时，尚未复制的已确认修改可能丢失。
 
 双节点配置示例如下，分别设置各节点的 `name` 和 `data_dir`，双方的 `cluster` 配置一致。
 
@@ -136,7 +145,7 @@ cluster:
     - {id: backend-3, raft: "10.0.0.13:8750", api: "http://10.0.0.13:8053"}
 ```
 
-仅新建集群时对初始成员使用相同的 bootstrap 成员列表；已有 Raft 状态的节点重启后继续使用持久化状态。加入节点使用管理 API 的成员变更能力；节点 API 地址同时维护在部署配置及控制器纳管列表中。
+仅新建集群时在初始投票节点使用相同的引导列表，完成选举后将 `bootstrap` 设为 `false`。其他节点必须关闭引导。新增节点先登记到所有后端的成员目录和控制器纳管列表，再执行成员变更。已有节点按持久化的成员配置恢复，编辑目录本身不会加票或减票。
 
 只有获得多数派提交的公共变更才会应用。失去多数派时停止业务写入，已有解析数据继续提供查询。暂停 DNS 服务时，心跳返回不可承接解析，API 和 Raft 继续运行，以便恢复及同步。
 
@@ -152,7 +161,9 @@ Raft 使用 TLS 1.3 双向证书认证并加密传输，集群信任根由 `inte
 
 支持 A、AAAA、CNAME、TXT、MX、SRV、PTR、SOA 和 NS 记录。内网区域由本地解析，解析视图可按客户端来源返回不同结果。条件转发按域名后缀选择上游组，上游支持 UDP、TCP、DoT 和 DoH。
 
-域名屏蔽在来源检查后执行。优先采用更具体的名称，同一名称下精确匹配或仅子域名优先于本域及子域名，相同模式优先采用指定视图。命中屏蔽时返回 `NXDOMAIN`，负缓存 TTL 为 30 秒。精确放行只豁免当前名称，访问策略和 CNAME 目标仍单独检查。规则、分类、来源、导入批次及回收站参与集群同步和全局备份。使用放行和到期功能前，请确保所有节点都支持这些规则。
+域名屏蔽在来源检查后执行。优先采用更具体的名称，同一名称下精确匹配或仅子域名优先于本域及子域名，相同模式优先采用指定视图。命中屏蔽时返回 `NXDOMAIN`，负缓存 TTL 最长 30 秒。精确放行只豁免当前名称，访问策略和 CNAME 目标仍单独检查。规则、分类、来源、导入批次及回收站参与集群同步和全局备份。
+
+后端按查询实际依赖的记录、来源规则、域名策略、屏蔽和放行例外限制 TTL。临时记录遮挡的通配或继承关系以及手动 SOA 的有效期也会影响缓存。网关通过[签名解析回执](API.md#解析引擎与记录集)取得最早业务截止时间，后端全部失联时也不能超过此期限。
 
 [访问策略](API.md#访问策略)在来源检查、视图选择和域名屏蔽之后匹配域名规则。允许时继续正常解析，指定上游组只影响需要转发的查询。规则与来源默认动作保存在业务库中。请将所有接入的网关和同组后端升级至支持策略快照的版本后再启用新规则。
 
@@ -224,14 +235,14 @@ Raft 使用 TLS 1.3 双向证书认证并加密传输，集群信任根由 `inte
 
 ```shell
 bash build.sh
-bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:backend-1.24-r0
+bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengine-dns:backend-1.26-r0
 ```
 
 参数 | 功能 | 默认值
 ---|---|---
 `--base-image` / `BASE_IMAGE` | 编译和运行基础镜像 | `ubuntu:resolute-20261123`
 `--image-path` / `IMAGE_PATH` | 镜像路径 | `hazx/hmengine-dns`
-`--image-tag` / `IMAGE_TAG` | 组件与版本 tag | `backend-1.24-r0`
+`--image-tag` / `IMAGE_TAG` | 组件与版本 tag | `backend-1.26-r0`
 `--image` / `IMAGE_REF` | 完整镜像引用，拆分为路径与 tag | 按上述两项组合
 `--source-url` / `SOURCE_URL` | 本次构建的公开源码地址 | 空，按 Git 状态判断
 `--output` / `OUTPUT_DIR` | 镜像、源码及清单导出目录 | 本组件 `build.sh` 同级的 `output/`
@@ -245,14 +256,14 @@ bash build.sh --base-image ubuntu:resolute-20261123 --image your-registry/hmengi
 
 ```shell
 IMAGE_PATH=${IMAGE_PATH:-hazx/hmengine-dns}
-IMAGE_TAG=${IMAGE_TAG:-backend-1.24-r0}
+IMAGE_TAG=${IMAGE_TAG:-backend-1.26-r0}
 ```
 
 支持 `--image-path`、`--image-tag`，以及对应环境变量；也可使用 `--image` 或 `IMAGE_REF` 指定包含 tag 的完整镜像引用。命令行按出现顺序覆盖环境中的对应配置。
 
-tag 必须符合 `backend-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-backend-1.24-r0-<架构>.tar.gz`。
+tag 必须符合 `backend-大版本号.小版本号-r修订版本号`。程序版本从 tag 提取并在 Docker 编译阶段注入，镜像版本标签及导出文件使用同一版本；默认归档名为 `hmengine-dns-backend-1.26-r0-<架构>.tar.gz`。
 
-默认版本保持 `1.24-r0`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-backend -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.24-r0"` 显式指定版本。
+默认版本保持 `1.26-r0`，不会因构建、提交或功能修改自动递增。程序启动日志输出版本，也可用 `hmengine-dns-backend -version` 单独查询；直接从源码试编译时，可通过 `-ldflags="-X main.Version=1.26-r0"` 显式指定版本。
 
 ## 源码归档与构建清单
 
@@ -260,14 +271,14 @@ tag 必须符合 `backend-大版本号.小版本号-r修订版本号`。程序�
 
 每次构建在输出目录生成以下配套文件。
 
-- `hmengine-dns-backend-1.24-r0-<架构>.tar.gz` 为 Docker 镜像，可交给 `docker load`。
-- `hmengine-dns-backend-1.24-r0-source-<SHA256>.tar.gz` 为组件源码，解压后可在该目录运行 `bash build.sh`。
-- `hmengine-dns-backend-1.24-r0-<架构>-build.json` 记录镜像 ID、源码信息、构建时间和两份归档的 SHA-256。重新构建相同 tag 会更新镜像归档和清单，可按 `source_digest` 区分源码。
+- `hmengine-dns-backend-1.26-r0-<架构>.tar.gz` 为 Docker 镜像，可交给 `docker load`。
+- `hmengine-dns-backend-1.26-r0-source-<SHA256>.tar.gz` 为组件源码，解压后可在该目录运行 `bash build.sh`。
+- `hmengine-dns-backend-1.26-r0-<架构>-build.json` 记录镜像 ID、源码信息、构建时间和两份归档的 SHA-256。重新构建相同 tag 会更新镜像归档和清单，可按 `source_digest` 区分源码。
 
 `SOURCE_URL` 默认留空，也可在构建时指定用户可访问的 HTTP(S) 源码地址，命令行参数优先。该地址会公开显示，请使用固定版本的地址，不含账号、密码、查询参数或片段。
 
 ```shell
-bash build.sh --source-url https://example.org/releases/backend-1.24-r0/source/
+bash build.sh --source-url https://example.org/releases/backend-1.26-r0/source/
 ```
 
 在官方仓库中构建时，脚本核对工作区、远端跟踪引用和快照内容。能确认提交且未指定地址时使用该提交的 GitHub 目录。独立目录或存在本地修改时仍可构建，无法确认的提交号留空。脚本不会上传文件。分发前请核对实际源码获取渠道及第三方材料，`source_digest` 仅校验本次生成的源码包。
@@ -301,7 +312,7 @@ bash build.sh
 # 离线查询
 
 ```shell
-docker run --rm hazx/hmengine-dns:backend-1.24-r0 -about
+docker run --rm hazx/hmengine-dns:backend-1.26-r0 -about
 ```
 
 用 `-version` 仅查看版本，`-build-info` 输出构建信息 JSON，`-license` 输出许可正文，`-notices` 输出第三方声明和许可材料，`-source` 查看源码获取方式。以上命令均支持双连字符，无需配置文件，不启动服务。

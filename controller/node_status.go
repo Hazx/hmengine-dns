@@ -4,14 +4,12 @@
 package main
 
 import (
-	"encoding/json"
-	"errors"
-	"hmengine-dns/controller/internal/platform"
 	"net/http"
-	"net/url"
 	"slices"
 	"strconv"
 	"time"
+
+	"hmengine-dns/controller/internal/platform"
 )
 
 type resourcePoint struct {
@@ -102,33 +100,4 @@ func (c *Controller) nodeSummary(w http.ResponseWriter, r *http.Request, _ sessi
 		m.refresh.Unlock()
 	}
 	platform.JSON(w, 200, out)
-}
-func (c *Controller) startSwitch(name string, raw []byte, user session, confirmed string) (nodeOutcome, error) {
-	var q struct {
-		ID, Target string
-		Force      bool
-	}
-	if !c.isBackend(name) || json.Unmarshal(raw, &q) != nil || q.ID == "" || len(q.ID) > 128 || q.Target != "" && q.Target != name {
-		return nodeOutcome{}, errors.New("主备切换目标无效")
-	}
-	confirmed, _ = url.PathUnescape(confirmed)
-	if q.Force && (q.Target == "" || confirmed != q.Target) {
-		return nodeOutcome{}, errors.New("强制覆盖时请核对主节点名称")
-	}
-	row := nodeOutcome{IP: user.Remote, High: true, ID: q.ID, Name: name, Actor: user.User, Time: time.Now().UnixMilli(), Action: "switch", Result: "running", Details: "主备角色交接"}
-	if q.Force {
-		row.Details = "强制覆盖 · 保留 " + q.Target
-	}
-	if c.journal != nil {
-		if old, e := c.nodeOutcome(row.ID); e == nil {
-			if old.Name != name || old.Actor != row.Actor || old.Action != "switch" {
-				return row, errors.New("操作 ID 已被占用")
-			}
-			return old, nil
-		}
-		if e := c.nodeLog(row); e != nil {
-			return row, e
-		}
-	}
-	return row, nil
 }

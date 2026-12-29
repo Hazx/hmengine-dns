@@ -145,7 +145,7 @@ func (h health) epoch() int {
 	return h.access.index.Epoch(time.Now().Unix())
 }
 func (h health) accessKey() string {
-	if h.access == nil {
+	if h.access == nil || h.CacheSchema >= 2 {
 		return h.namespace
 	}
 	scope := h.access.scope
@@ -158,7 +158,7 @@ func (h health) accepts(receipt model.AccessReceipt) bool {
 	if h.access == nil {
 		return receipt.Version == ""
 	}
-	return h.readyAccess(false) && h.access.applied == receipt.Version && h.epoch() == receipt.Epoch
+	return h.readyAccess(false) && h.access.applied == receipt.Version && (receipt.Scope >= 2 || h.epoch() == receipt.Epoch)
 }
 func (h health) accessDecision(q, m *dns.Msg, ip netip.Addr) (*dns.Msg, model.AccessMark) {
 	if h.access == nil || h.access.index == nil || q.Question[0].Qclass != dns.ClassINET {
@@ -171,13 +171,13 @@ func (h health) accessDecision(q, m *dns.Msg, ip netip.Addr) (*dns.Msg, model.Ac
 	p := a.Domain(q.Question[0].Name, v, typ, now)
 	if p != nil {
 		if response := p.Reply(q, h.access.revision, now); response != nil {
-			a.CapTTL(response, now)
+			resolver.Cap(response, h.decisionDeadline(q, m, ip, now))
 			return response, p.Mark(p.Effect(typ))
 		}
 	}
 	if alias := a.Alias(q, m, v, now); alias != nil {
 		response := alias.Reply(q, h.access.revision, now)
-		a.CapTTL(response, now)
+		resolver.Cap(response, h.decisionDeadline(q, m, ip, now))
 		return response, alias.Mark(alias.Effect(typ))
 	}
 	return nil, model.AccessMark{}
@@ -202,9 +202,13 @@ type accessMeter struct {
 	mark    model.AccessMark
 	blocked bool
 	epoch   int
+	began   int64
+	served  bool
 }
 
-func (m *accessMeter) selectNode(h health, n int) { *m = accessMeter{h: h, index: n, epoch: h.epoch()} }
+func (m *accessMeter) selectNode(h health, n int) {
+	*m = accessMeter{h: h, index: n, epoch: h.epoch(), began: time.Now().Unix()}
+}
 func (g *Gateway) finishAccess(m accessMeter, q *dns.Msg, ip netip.Addr, answer **dns.Msg, err *error) {
 	if m.h.Cluster == "" || m.h.access == nil || m.h.access.index == nil {
 		return
@@ -213,7 +217,7 @@ func (g *Gateway) finishAccess(m accessMeter, q *dns.Msg, ip netip.Addr, answer 
 	current := g.health[m.index]
 	g.mu.RUnlock()
 	now := time.Now().Unix()
-	if current.Cluster != m.h.Cluster || current.access == nil || current.access.index == nil || current.PolicyApplied != m.h.PolicyApplied || current.epoch() != m.epoch || current.Healthy && current.access.failure != "" {
+	if current.Cluster != m.h.Cluster || current.access == nil || current.access.index == nil || current.PolicyApplied != m.h.PolicyApplied || current.epoch() != m.epoch && (current.CacheSchema < 2 || !current.sameDecision(m.h, q, *answer, ip, m.began, now)) || current.Healthy && current.access.failure != "" {
 		*answer = resolver.Failure(q, dns.RcodeServerFailure)
 		*err = errors.New("访问策略正在切换")
 		return
@@ -231,7 +235,7 @@ func (g *Gateway) finishAccess(m accessMeter, q *dns.Msg, ip netip.Addr, answer 
 		m.mark = model.AccessMark{}
 	}
 	if *answer != nil {
-		current.access.index.CapTTL(*answer, now)
+		resolver.Cap(*answer, current.decisionDeadline(q, *answer, ip, now))
 	}
 	g.policyStats.count(m.h.Cluster, now, source, m.mark, !allowed)
 }

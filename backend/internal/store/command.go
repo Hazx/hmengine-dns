@@ -186,7 +186,7 @@ func (s *Store) prepareChange(old *model.State, c *Command, fingerprint string) 
 	if err != nil {
 		return ReplicaEntry{}, err
 	}
-	entry := ReplicaEntry{State: c.State, Operation: Operation{ID: c.ID, Hash: fingerprint, Revision: c.State.Revision}, Event: event}
+	entry := ReplicaEntry{State: c.State, Operation: Operation{RequestHash: c.RequestHash, ID: c.ID, Hash: fingerprint, Revision: c.State.Revision}, Event: event}
 	if s.Replication {
 		entry.Before, entry.After = model.Hash(*old), model.Hash(c.State)
 	}

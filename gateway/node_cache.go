@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/miekg/dns"
@@ -21,20 +22,26 @@ import (
 )
 
 type cacheFilter struct {
-	ID      string `json:"id,omitempty"`
-	Source  string `json:"source,omitempty"`
-	Backend string `json:"backend,omitempty"`
-	Type    string `json:"type,omitempty"`
-	Name    string `json:"name,omitempty"`
-	Zone    string `json:"zone,omitempty"`
-	View    string `json:"view,omitempty"`
-	State   string `json:"state,omitempty"`
-	Search  string `json:"search,omitempty"`
-	All     bool   `json:"all,omitempty"`
-	prefix  netip.Prefix
+	ID             string `json:"id,omitempty"`
+	Source         string `json:"source,omitempty"`
+	Backend        string `json:"backend,omitempty"`
+	Type           string `json:"type,omitempty"`
+	Name           string `json:"name,omitempty"`
+	Zone           string `json:"zone,omitempty"`
+	View           string `json:"view,omitempty"`
+	State          string `json:"state,omitempty"`
+	Origin         string `json:"origin,omitempty"`
+	Usable         string `json:"usable,omitempty"`
+	Search         string `json:"search,omitempty"`
+	IncludeAliases bool   `json:"include_aliases,omitempty"`
+	All            bool   `json:"all,omitempty"`
+	prefix         netip.Prefix
 }
 
 func (f *cacheFilter) normalize(clear bool) error {
+	if len(f.ID)+len(f.Source)+len(f.Backend)+len(f.Type)+len(f.Name)+len(f.Zone)+len(f.View)+len(f.State)+len(f.Origin)+len(f.Usable)+len(f.Search) > 4096 {
+		return errors.New("缓存检索条件过长")
+	}
 	f.Search = strings.ToLower(strings.TrimSpace(f.Search))
 	f.Type = strings.ToUpper(strings.TrimSpace(f.Type))
 	if f.Type != "" && dns.StringToType[f.Type] == 0 {
@@ -49,6 +56,9 @@ func (f *cacheFilter) normalize(clear bool) error {
 			*name = s
 		}
 	}
+	if f.IncludeAliases && (f.ID != "" || f.Name == "" && f.Zone == "") {
+		return errors.New("关联别名需指定域名或区域，不能同时选择单条缓存")
+	}
 	if f.Source != "" {
 		if ip, e := netip.ParseAddr(f.Source); e == nil && ip.Zone() == "" {
 			ip = ip.Unmap()
@@ -62,157 +72,97 @@ func (f *cacheFilter) normalize(clear bool) error {
 		}
 	}
 	switch f.State {
-	case "", "active", "expired", "negative":
+	case "", "active", "expired", "positive", "negative", "business", "stale", "changed", "denied":
 	default:
 		return errors.New("缓存状态无效")
 	}
+	if f.Origin != "" && f.Origin != "local" && f.Origin != "upstream" || f.Usable != "" && f.Usable != "yes" && f.Usable != "no" {
+		return errors.New("缓存来源或故障可用状态无效")
+	}
 	if clear {
-		empty := f.ID == "" && f.Backend == "" && f.Name == "" && f.Zone == "" && f.Type == "" && f.View == "" && f.Source == "" && f.State == ""
+		empty := *f == (cacheFilter{All: f.All})
 		if f.Search != "" || f.All != empty {
 			return errors.New("清理必须指定明确的条件，不能以搜索词或空条件清理全部")
 		}
 	}
 	return nil
 }
-func (f cacheFilter) match(x *cachedReply, at time.Time) bool {
-	if f.ID != "" && f.ID != x.id || f.Backend != "" && f.Backend != x.Backend || f.Type != "" && f.Type != x.Type || f.Name != "" && f.Name != x.Name || f.Zone != "" && !model.Under(x.Name, f.Zone) {
+
+func (f cacheFilter) nameMatches(name string) bool {
+	return (f.Name == "" || f.Name == name) && (f.Zone == "" || model.Under(name, f.Zone))
+}
+
+func (f cacheFilter) dynamic() bool {
+	return f.Usable != "" || f.State == "business" || f.State == "stale" || f.State == "changed" || f.State == "denied"
+}
+
+func cacheOrigin(x *cachedReply) string {
+	if x.receipt.Group != "" {
+		return "upstream"
+	}
+	return "local"
+}
+
+func isUsable(state string) bool { return state == "fresh" || state == "stale" }
+
+// 搜索词只用于列表。关联别名扩大名称匹配范围，不改变后端、类型、来源或视图条件。
+func (f cacheFilter) matches(x *cachedReply, at time.Time, state string) bool {
+	if f.ID != "" && f.ID != x.id || f.Backend != "" && f.Backend != x.Backend || f.Type != "" && f.Type != x.Type || f.Origin != "" && f.Origin != cacheOrigin(x) {
 		return false
 	}
-	if f.View != "" && !(f.View == "@default" && x.view == "") && f.View != x.view {
-		return false
-	}
-	if f.prefix.IsValid() && !f.prefix.Contains(x.source) {
+	if f.View != "" && !(f.View == "@default" && x.view == "") && f.View != x.view || f.prefix.IsValid() && !f.prefix.Contains(x.source) {
 		return false
 	}
 	expired := !at.Before(x.Expires)
-	if f.State == "expired" && !expired || f.State == "active" && expired || f.State == "negative" && !x.negative {
+	if f.State == "expired" && !expired || f.State == "active" && expired || f.State == "negative" && !x.negative || f.State == "positive" && x.negative {
 		return false
 	}
-	if f.Search != "" && !strings.Contains(x.Name, f.Search) && !strings.Contains(x.source.String(), f.Search) && !strings.Contains(strings.ToLower(cacheAnswer(x)), f.Search) {
-		return false
-	}
-	return true
-}
-func cacheAnswer(x *cachedReply) string {
-	var m dns.Msg
-	if m.Unpack(x.wire) != nil {
-		return "—"
-	}
-	if m.Rcode == dns.RcodeNameError {
-		return "NXDOMAIN"
-	}
-	if len(m.Answer) == 0 {
-		return "NODATA"
-	}
-	var vals []string
-	for _, rr := range m.Answer {
-		v := strings.SplitN(rr.String(), "\t", 5)
-		vals = append(vals, v[len(v)-1])
-		if len(vals) >= 8 {
-			break
+	switch f.State {
+	case "business", "stale", "changed", "denied":
+		if state != f.State {
+			return false
 		}
 	}
-	answer := strings.Join(vals, " · ")
-	if len(answer) > 2048 {
-		answer = answer[:2048] + "…"
+	if f.Usable != "" && (f.Usable == "yes") != isUsable(state) {
+		return false
 	}
-	return answer
-}
-
-type cachePage struct {
-	Budget  int64            `json:"budget"`
-	Used    int64            `json:"used"`
-	Items   []map[string]any `json:"items"`
-	Total   int              `json:"total"`
-	Expired int              `json:"expired"`
-	Entries int              `json:"entries"`
-	Matched int              `json:"matched"`
-	Cleared int              `json:"cleared"`
-}
-type cacheSample struct {
-	x           *cachedReply
-	last        time.Time
-	hits, stale uint64
-}
-
-// 以写入序号和预览时刻约束删除范围。分段复制元数据，DNS 解包、过滤和格式化都在锁外做。
-func (c *Cache) walk(ctx context.Context, f cacheFilter, at time.Time, until uint64, offset, limit int, remove bool) (cachePage, error) {
-	var result cachePage
-	for i := range c.Shards {
-		sh := &c.Shards[i]
-		sh.RLock()
-		size := len(sh.order)
-		sh.RUnlock()
-		for first := 0; first < size; first += 128 {
-			if !remove && ctx.Err() != nil {
-				return result, ctx.Err()
-			}
-			var buf [128]cacheSample
-			n := 0
-			sh.RLock()
-			for _, x := range sh.order[first:min(size, first+128)] {
-				if x != nil && x.sequence <= until {
-					buf[n] = cacheSample{x, x.lastUsed, x.hits, x.staleHits}
-					n++
-				}
-			}
-			sh.RUnlock()
-			var batch []*cachedReply
-			for _, row := range buf[:n] {
-				x := row.x
-				result.Entries++
-				if !at.Before(x.Expires) {
-					result.Expired++
-				}
-				if !f.match(x, at) {
-					continue
-				}
-				result.Matched++
-				if remove {
-					batch = append(batch, x)
-					continue
-				}
-				if result.Matched <= offset || len(result.Items) >= limit {
-					continue
-				}
-				result.Items = append(result.Items, map[string]any{"id": x.id, "name": x.Name, "type": x.Type, "backend": x.Backend, "view": x.view, "source": x.source.String(), "answer": cacheAnswer(x), "created": x.Created.Unix(), "expires": x.Expires.Unix(), "ttl": max(0, int64(x.Expires.Sub(at).Seconds())), "last": row.last.Unix(), "hits": row.hits, "stale_hits": row.stale, "expired": !at.Before(x.Expires), "negative": x.negative, "version": x.Version})
-			}
-			if len(batch) > 0 {
-				c.mu.Lock()
-				sh.Lock()
-				for _, x := range batch {
-					if elem := sh.items[x.key]; elem != nil && elem.Value == x {
-						c.remove(sh, elem)
-						result.Cleared++
-					}
-				}
-				sh.Unlock()
-				c.mu.Unlock()
+	if f.nameMatches(x.Name) {
+		return true
+	}
+	if f.IncludeAliases {
+		for _, target := range x.aliases {
+			if f.nameMatches(target) {
+				return true
 			}
 		}
 	}
-	c.mu.Lock()
-	result.Budget = c.budget
-	result.Used = c.used
-	c.mu.Unlock()
-	result.Total = result.Entries - result.Expired
-	return result, nil
+	return false
 }
-func (c *Cache) watermark() uint64 { c.mu.Lock(); defer c.mu.Unlock(); return c.sequence }
 
 type cacheOp struct {
 	ID, Actor, Token string
 	Filter           cacheFilter
 	Page, Size       int
+	Sort             string
+	Desc             bool
 }
+
 type cachePlan struct {
 	cmd    cacheOp
 	at     time.Time
 	until  uint64
 	outage bool
-	result *cachePage
+	epoch  uint64
+	count  int
+	// 可用性等动态条件需额外固定命中集合。只持有位图，不拖住被淘汰的报文和策略快照。
+	selected *cacheBits
+	result   *cachePage
 }
+
 type cacheManager struct {
+	controls sync.Mutex
+	readers  atomic.Int32
+	search   atomic.Pointer[cacheSearch]
 	sync.Mutex
 	plans map[string]*cachePlan
 }
@@ -225,23 +175,15 @@ func (g *Gateway) cacheAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	op := strings.TrimPrefix(r.URL.Path, "/api/cache/")
 	a := &g.cacheAdmin
-	if !a.TryLock() {
-		platform.Error(w, 429, errors.New("网关正在处理缓存操作，请稍后重试"))
-		return
-	}
-	defer a.Unlock()
-	now := time.Now()
-	if a.plans == nil {
-		a.plans = make(map[string]*cachePlan)
-	}
-	for id, p := range a.plans {
-		if now.Sub(p.at) > 30*time.Minute {
-			delete(a.plans, id)
-		}
-	}
 	if op == "query" {
 		if err := q.Filter.normalize(false); err != nil {
 			platform.Error(w, 400, err)
+			return
+		}
+		switch q.Sort {
+		case "", "hits", "last", "ttl", "bytes":
+		default:
+			platform.Error(w, 400, errors.New("缓存排序字段无效"))
 			return
 		}
 		if q.Size <= 0 || q.Size > 200 {
@@ -250,11 +192,17 @@ func (g *Gateway) cacheAPI(w http.ResponseWriter, r *http.Request) {
 		if q.Page < 1 || q.Page > 100000000 {
 			q.Page = 1
 		}
+		if a.readers.Add(1) > 2 {
+			a.readers.Add(-1)
+			platform.Error(w, 429, errors.New("网关缓存检索繁忙，请稍后重试"))
+			return
+		}
+		defer a.readers.Add(-1)
 		ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
 		defer cancel()
-		result, e := g.Cache.walk(ctx, q.Filter, now, g.Cache.watermark(), (q.Page-1)*q.Size, q.Size, false)
+		result, e := g.cacheBrowse(ctx, q, nil)
 		if e != nil {
-			platform.Error(w, 503, errors.New("缓存检索超时，请缩小范围"))
+			platform.Error(w, 503, e)
 			return
 		}
 		platform.JSON(w, 200, result)
@@ -264,40 +212,70 @@ func (g *Gateway) cacheAPI(w http.ResponseWriter, r *http.Request) {
 		platform.Error(w, 400, errors.New("需要操作人及操作 ID"))
 		return
 	}
-	p := a.plans[q.ID]
+	// 核对回执与长时间的检索、清理互不阻塞。预览和执行在单网关上仍然串行。
 	if op == "receipt" {
-		if p == nil || p.cmd.Actor != q.Actor || p.result == nil {
-			platform.JSON(w, 200, map[string]bool{"found": false})
-			return
+		a.Lock()
+		var receipt *cachePage
+		if p := a.plans[q.ID]; p != nil && p.cmd.Actor == q.Actor && time.Since(p.at) <= 30*time.Minute {
+			receipt = p.result
 		}
-		platform.JSON(w, 200, map[string]any{"found": true, "result": "success", "cleared": p.result.Cleared})
+		a.Unlock()
+		if receipt == nil {
+			platform.JSON(w, 200, map[string]bool{"found": false})
+		} else {
+			platform.JSON(w, 200, receipt)
+		}
 		return
 	}
+	if !a.controls.TryLock() {
+		platform.Error(w, 429, errors.New("网关正在处理缓存操作，请稍后重试"))
+		return
+	}
+	defer a.controls.Unlock()
 	if err := q.Filter.normalize(true); err != nil {
 		platform.Error(w, 400, err)
 		return
 	}
-	outage := true
-	for _, h := range g.statuses() {
-		if h.Healthy {
-			outage = false
+	now := time.Now()
+	a.Lock()
+	if a.plans == nil {
+		a.plans = make(map[string]*cachePlan)
+	}
+	var retained int
+	for id, p := range a.plans {
+		if now.Sub(p.at) > 30*time.Minute || p.result == nil && now.Sub(p.at) > 2*time.Minute {
+			delete(a.plans, id)
+		} else if p.selected != nil && id != q.ID {
+			retained += p.selected.bytes
 		}
 	}
+	p := a.plans[q.ID]
+	full := len(a.plans) >= 2048
+	a.Unlock()
+	outage, epoch := g.outageSnapshot()
 	if op == "preview" {
 		if p != nil && (p.cmd.Actor != q.Actor || p.cmd.Filter != q.Filter || p.result != nil) {
 			platform.Error(w, 409, errors.New("操作标识已被使用，请核对操作结果"))
 			return
 		}
-		if len(a.plans) >= 2048 {
+		if p == nil && full {
 			platform.Error(w, 429, errors.New("缓存操作过于频繁"))
 			return
 		}
-		until := g.Cache.watermark()
+		q.Sort = ""
+		p = &cachePlan{cmd: q, at: now, until: g.Cache.watermark(), outage: outage, epoch: epoch}
+		if q.Filter.dynamic() {
+			p.selected = &cacheBits{limit: (8 << 20) - retained}
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
 		defer cancel()
-		result, e := g.Cache.walk(ctx, q.Filter, now, until, 0, 0, false)
+		result, e := g.cacheBrowse(ctx, q, p)
 		if e != nil {
 			platform.Error(w, 503, e)
+			return
+		}
+		if changed, seq := g.outageSnapshot(); changed != outage || seq != epoch {
+			platform.Error(w, 409, errors.New("故障模式已改变，请重新预览"))
 			return
 		}
 		var nonce [20]byte
@@ -305,9 +283,12 @@ func (g *Gateway) cacheAPI(w http.ResponseWriter, r *http.Request) {
 			platform.Error(w, 500, e)
 			return
 		}
-		q.Token = hex.EncodeToString(nonce[:])
-		a.plans[q.ID] = &cachePlan{cmd: q, until: until, at: now, outage: outage}
-		platform.JSON(w, 200, map[string]any{"count": result.Matched, "token": q.Token, "outage": outage, "filter": q.Filter})
+		p.cmd.Token = hex.EncodeToString(nonce[:])
+		p.count = result.Matched
+		a.Lock()
+		a.plans[q.ID] = p
+		a.Unlock()
+		platform.JSON(w, 200, map[string]any{"count": result.Matched, "bytes": result.MatchedBytes, "usable": result.MatchedUsable, "alias_count": result.AliasCount, "token": p.cmd.Token, "outage": outage, "filter": q.Filter})
 		return
 	}
 	if p == nil || p.cmd.Actor != q.Actor || p.cmd.Token != q.Token || p.cmd.Filter != q.Filter {
@@ -318,16 +299,19 @@ func (g *Gateway) cacheAPI(w http.ResponseWriter, r *http.Request) {
 		platform.JSON(w, 200, p.result)
 		return
 	}
-	if now.Sub(p.at) > 2*time.Minute || outage != p.outage {
+	if outage != p.outage || epoch != p.epoch {
+		a.Lock()
+		delete(a.plans, q.ID)
+		a.Unlock()
 		platform.Error(w, 409, errors.New("预览已过期或故障模式改变，请重新预览"))
 		return
 	}
-	result, e := g.Cache.walk(r.Context(), p.cmd.Filter, p.at, p.until, 0, 0, true)
-	if e != nil {
-		platform.Error(w, 500, e)
-		return
-	}
+	// 一旦执行，不因客户端断线而丢弃结果，使用原操作 ID 核对。
+	result := g.executeCachePlan(p)
+	a.Lock()
+	p.selected = nil
 	p.result = &result
-	fmt.Printf("缓存清理 操作者=%q 操作ID=%q 清理条数=%d\n", q.Actor, q.ID, result.Cleared)
+	a.Unlock()
+	fmt.Printf("缓存清理 操作者=%q 操作ID=%q 预计=%d 清理=%d 跳过=%d 结果=%s\n", q.Actor, q.ID, result.Expected, result.Cleared, result.Skipped, result.Result)
 	platform.JSON(w, 200, result)
 }

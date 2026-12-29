@@ -30,10 +30,11 @@ type auditManager struct {
 	failures          map[string]*localAudit
 }
 type localAudit struct {
-	Receipt string `json:"receipt,omitempty"`
-	Bytes   int64  `json:"bytes,omitempty"`
-	Attempt int    `json:"attempt,omitempty"`
-	flushed int
+	RequestHash string `json:"request_hash,omitempty"`
+	Receipt     string `json:"receipt,omitempty"`
+	Bytes       int64  `json:"bytes,omitempty"`
+	Attempt     int    `json:"attempt,omitempty"`
+	flushed     int
 	audit.Row
 	Group   string         `json:"scope,omitempty"`
 	Request string         `json:"request,omitempty"`
@@ -43,6 +44,7 @@ type localAudit struct {
 	Changes []audit.Change `json:"changes,omitempty"`
 }
 type auditWriter struct {
+	requestHash string
 	http.ResponseWriter
 	code    int
 	outcome *audit.Row
@@ -342,9 +344,6 @@ func (c *Controller) trackProxy(r *http.Request, s session, path string, body []
 	case path == "/api/backup":
 		category = "backup"
 		op = "download"
-	case path == "/api/cluster/voter":
-		category = "node"
-		op = "voter"
 	case path == "/api/control":
 		category = "node"
 		request = v.ID
@@ -374,6 +373,12 @@ func (c *Controller) trackProxy(r *http.Request, s session, path string, body []
 	return func(w http.ResponseWriter, node string) {
 		defer done()
 		a.Node = node
+		if aw, ok := w.(*auditWriter); ok && aw.requestHash != "" {
+			a.RequestHash = aw.requestHash
+			if a.Group == "" {
+				a.Group = w.Header().Get("X-HM-Management-Key")
+			}
+		}
 		code := statusOf(w)
 		a.Result = auditResult(code)
 		a.Note = fmt.Sprintf("HTTP %d", code)

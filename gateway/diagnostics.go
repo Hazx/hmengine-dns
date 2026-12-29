@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/miekg/dns"
@@ -93,7 +94,14 @@ func (g *Gateway) inspect(ctx context.Context, q *dns.Msg, ip netip.Addr) (out d
 	var candidates []int
 	known := false
 	for n, h := range hs {
+		if h.IdentityError != "" {
+			step("%s · %s", h.Name, h.IdentityError)
+			continue
+		}
 		if h.Healthy == d.Outage {
+			if h.DNSReason != "" {
+				step("%s · %s", h.Name, h.DNSReason)
+			}
 			continue
 		}
 		known = known || h.acl != nil
@@ -124,11 +132,15 @@ func (g *Gateway) inspect(ctx context.Context, q *dns.Msg, ip netip.Addr) (out d
 		}
 		return
 	}
+	suffix := ip.String() + "/" + resolver.Key(q, "")
+	if d.Outage {
+		g.rankOutage(hs, candidates, suffix, start)
+	}
 	offset := 0
 	if !d.Outage {
 		offset = int(g.next.Load() % uint64(len(candidates)))
 	}
-	keySuffix := ip.String() + "/" + resolver.Key(q, "")
+	keySuffix := suffix
 	selectPeer := func(h health) {
 		d.Backend = h.Name
 		d.Cluster = h.Cluster
@@ -161,7 +173,10 @@ func (g *Gateway) inspect(ctx context.Context, q *dns.Msg, ip netip.Addr) (out d
 			view = "默认"
 		}
 		step("%s · 来源允许 · %s 视图", h.Name, view)
-		if !d.Outage && !h.behindBlockPolicy() {
+		if h.outdated() {
+			step("%s · 同组解析版本落后，仅复核无关缓存", h.Name)
+		}
+		if !d.Outage && h.canForward() {
 			d.Candidates = append(d.Candidates, h.Name)
 			if first == nil {
 				first = &hs[n]
@@ -177,6 +192,12 @@ func (g *Gateway) inspect(ctx context.Context, q *dns.Msg, ip netip.Addr) (out d
 					out.Block = hit
 					step("命中屏蔽规则 %s %s", hit.Name, hit.Matched)
 					m = model.BlockedReply(q)
+					end := h.decisionDeadline(q, answer, ip, start.Unix())
+					deadlineMin(&end, hit.ExpiresAt)
+					resolver.Cap(m, end)
+					if a, ok := m.Ns[0].(*dns.SOA); ok {
+						a.Minttl = a.Hdr.Ttl
+					}
 					return true
 				}
 				if answer == nil || hit.Matched != "" {
@@ -210,13 +231,32 @@ func (g *Gateway) inspect(ctx context.Context, q *dns.Msg, ip netip.Addr) (out d
 			step("%s · 屏蔽快照同步中，跳过缓存", h.Name)
 			continue
 		}
+		if !resolver.Cacheable(q) {
+			step("%s · 请求携带不参与缓存的查询参数", h.Name)
+			continue
+		}
 		x := g.Cache.peek(g.Config.Backends[n].Name + "/" + h.accessKey() + keySuffix)
 		if x == nil {
 			step("%s · 精确缓存未命中", h.Name)
 			continue
 		}
 		found = true
-		expired := !start.Before(x.Expires)
+		state := cacheState(x, h, start)
+		if state == "business" {
+			step("%s · 业务有效期已结束，故障时也不可用", h.Name)
+			continue
+		}
+		if state == "changed" {
+			if x.view != h.clientView(ip) {
+				step("%s · 解析视图已变化", h.Name)
+			} else if x.receipt.Version != h.PolicyApplied || x.receipt.Epoch != h.epoch() {
+				step("%s · 访问策略已变化", h.Name)
+			} else {
+				step("%s · 解析版本已失效", h.Name)
+			}
+			continue
+		}
+		expired := state == "stale"
 		if expired && !d.Outage {
 			step("%s · 缓存已过期，正常模式不使用", h.Name)
 			continue
@@ -242,8 +282,11 @@ func (g *Gateway) inspect(ctx context.Context, q *dns.Msg, ip netip.Addr) (out d
 		if x.Version != h.Version {
 			step("缓存写入版本与心跳版本不同，当前缓存键仍有效，已复核规则")
 		}
-		if h.access != nil && h.access.index != nil {
-			h.access.index.CapTTL(answer, start.Unix())
+		resolver.Cap(answer, h.decisionDeadline(q, answer, ip, start.Unix()))
+		resolver.Cap(answer, x.receipt.HardUntil)
+		resolver.Finalize(q, answer)
+		if x.receipt.Order == "source" {
+			g.order.Apply(answer, x.receipt.Order, x.receipt.SetID, x.receipt.Owner, ip.String())
 		}
 		out.Origin = "网关缓存"
 		if expired {
@@ -257,12 +300,27 @@ func (g *Gateway) inspect(ctx context.Context, q *dns.Msg, ip netip.Addr) (out d
 	if !found {
 		scan, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
 		defer cancel()
-		page, err := g.Cache.walk(scan, cacheFilter{Name: model.Name(q.Question[0].Name), Type: dns.TypeToString[q.Question[0].Qtype]}, start, g.Cache.watermark(), 0, 0, false)
+		name, typ := model.Name(q.Question[0].Name), dns.TypeToString[q.Question[0].Qtype]
+		var otherSource, otherQuery int
+		err := g.Cache.visit(scan, g.Cache.watermark(), func(_ int, rows []cacheSample) error {
+			for _, row := range rows {
+				x := row.x
+				if x.Name != name || x.Type != typ {
+					continue
+				}
+				d.Other++
+				if x.source != ip {
+					otherSource++
+				} else if !strings.HasSuffix(x.key, "/"+keySuffix) {
+					otherQuery++
+				}
+			}
+			return nil
+		})
 		if err != nil {
 			step("同名缓存补充检查超时")
-		} else if page.Matched > 0 {
-			d.Other = page.Matched
-			step("另有 %d 条同名缓存，来源、查询参数、版本或后端条件不同", d.Other)
+		} else if d.Other > 0 {
+			step("另有 %d 条同名缓存，客户端来源不同 %d 条，查询参数不同 %d 条，版本或后端条件不同 %d 条", d.Other, otherSource, otherQuery, d.Other-otherSource-otherQuery)
 		}
 	}
 	if first != nil {

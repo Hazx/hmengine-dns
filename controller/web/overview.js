@@ -18,8 +18,26 @@ const overviewMessages = {"engine_certificate": ["上游证书即将到期或已
   dns_latency: ["P95 延迟超过阈值", "延迟告警解除"],
   backend_unhealthy: ["后端心跳异常", "后端心跳恢复"],
   stale_cache_mode: ["所有后端失联，已进入故障缓存模式", "已退出故障缓存模式"],
+  cache_pressure:["缓存接近容量上限且淘汰频繁","缓存淘汰压力恢复正常"],
+  cache_hit_drop:["可缓存请求命中率持续下降","可缓存请求命中率恢复正常"],
+  cache_prefetch:["缓存预刷新失败率偏高","缓存预刷新失败率恢复正常"],
+  cache_full:["缓存频繁整代失效","缓存整代失效频率恢复正常"],
+  cache_outage_critical:["故障缓存持续无法满足请求","故障缓存未命中告警解除"],
+  cache_overload_critical:["网关回源并发额度持续耗尽","网关回源并发恢复正常"],
   storage_error: ["业务存储异常", "业务存储恢复正常"],
   audit_transfer: ["审计存储或转存异常", "审计转存恢复正常"],
+  ha_elections:["Raft 频繁重新选举","Raft 选举频率恢复正常"],
+  ha_tolerance:["Raft 已达到故障容忍上限","Raft 冗余恢复"],
+  ha_quorum_critical:["Raft 失去多数派","Raft 多数派恢复"],
+  ha_raft_lag:["Raft 成员落后或正在恢复","Raft 成员已追平"],
+  ha_snapshot_critical:["集群快照生成或恢复失败","集群快照恢复正常"],
+  ha_disk_critical:["复制日志或快照可用空间不足","复制日志及快照空间恢复正常"],
+  ha_identity_critical:["节点与集群身份不一致","集群身份检查恢复正常"],
+  ha_node_identity_critical:["节点身份与纳管配置不一致","纳管节点身份恢复正常"],
+  ha_switch_critical:["主备交接超时或发生异常","主备交接异常已解除"],
+  ha_protected_critical:["主备复制积压触发写入保护","主备积压保护已解除"],
+  ha_stale_health:["业务服务健康检查结果已过期","业务服务健康检查结果已更新"],
+  ha_publish_critical:["业务已落库但解析索引未生效","解析索引已生效"],
   peer_offline: ["主备节点失联", "主备连接恢复"],
   no_master: ["集群没有可确认的可写主节点", "集群已恢复可写主节点"],
   replication_conflict: ["主备数据冲突，需要管理员确认", "主备冲突已解除"],
@@ -90,6 +108,16 @@ function overviewEvent(event) {
   const recovered = event.kind.endsWith("_recovered");
   const [kind, peer] = event.kind.replace(/_recovered$/, "").split("/");
   if (event.source?.path) return pathEvent(event, kind, recovered);
+  if(kind.startsWith("ha_")||["peer_offline","no_master","replication_error","replication_conflict"].includes(kind)){
+    const severe=!kind.startsWith("ha_")||kind.endsWith("_critical");
+    const hint=!recovered&&typeof event.value==="string"&&event.value?" · "+event.value:"";
+    return {level:recovered?["恢复","good"]:severe?["严重","bad"]:["提醒","warn"],message:(overviewMessages[kind]?.[recovered?1:0]||"集群状态变化")+(peer?" · "+peer:"")+hint};
+  }
+  if(kind.startsWith("cache_")){
+    const hint=!recovered&&typeof event.value==="string"?" · "+event.value:"";
+    return {level:recovered?["恢复","good"]:kind.endsWith("_critical")?["严重","bad"]:["提醒","warn"],
+      message:(overviewMessages[kind]?.[recovered?1:0]||"缓存状态变化")+hint};
+  }
   if(kind.startsWith("backup_")||kind==="schedule_error"){
     const critical=["backup_damaged","backup_directory","backup_index","backup_full","backup_exhausted","schedule_error"].includes(kind);
     return {message:overviewMessages[kind]?.[recovered?1:0]||"备份状态变化",level:recovered?["恢复","good"]:["backup_ok","backup_restored"].includes(kind)?["信息",""]:critical?["严重","bad"]:["提醒","warn"]};
@@ -253,7 +281,7 @@ function overviewUpstreams(report) {
 }
 
 function overviewCache(members, report) {
-  return overviewTable(["网关", "缓存用量 / 预算", "使用率", "缓存条数", "命中率", "淘汰次数", "过期缓存响应"],
+  return overviewTable(["网关", "缓存用量 / 预算", "使用率", "条数 / 故障可用", "命中率 / 可缓存命中率", "命中 P95 / P99", "淘汰 / 过期响应","统计"],
     members.filter(m => !m.backend).map(m => {
       const t = report.nodes[m.name];
       const usage = el("div", usagePercent(m.ratio), "cache-percent");
@@ -262,8 +290,17 @@ function overviewCache(members, report) {
         progress.value = Math.min(m.ratio, 1);
         usage.append(progress);
       }
-      return [button(m.name, () => openNodeDetails(m.name, false), "plain overview-node"), m.memory, usage, m.entries,
-        overviewPercent(t.hits, t.requests), t.samples ? t.evictions.toLocaleString() : "—", t.samples ? t.stale.toLocaleString() : "—"];
+      const data=report.cache?.[m.name],scan=m.sample?.metrics?.cache_scan;
+      const valid=!m.error&&!m.expired&&scan?.at&&Date.now()/1000-scan.at<Math.max(180,(summary.interval_ms||10000)*0.003);
+      const entries=el("span",m.entries+" / "+(valid?scan.usable?.toLocaleString()??"—":"—"));
+      entries.title=valid?"最近一次故障可用性估算 · "+nodeTime(scan.at):"没有有效的故障可用性估算";
+      const split=(a,b)=>{const box=el("div",a,"cache-cell");box.append(el("small",b));return box};
+      const ratios=split(overviewPercent(t.hits,t.requests),overviewPercent(data?.hits,data?.eligible));
+      const delays=split(nodeCache.q(data,"p95"),nodeCache.q(data,"p99"));
+      const link=button("详情",()=>nodeCache.stats(m.name,data,trend.window_ms),"plain overview-node");
+      link.setAttribute("aria-label",m.name+" 缓存运行详情");
+      return [button(m.name, () => openNodeDetails(m.name, false), "plain overview-node"), m.memory, usage, entries,
+        ratios,delays,t.samples?t.evictions.toLocaleString()+" / "+t.stale.toLocaleString():"—",link];
     }));
 }
 
@@ -390,7 +427,9 @@ function createOverview() {
       const old = box.querySelector(".table-wrap");
       if (old) {
         const left = old.scrollLeft;
+        const active=old.contains(document.activeElement)?[...old.querySelectorAll("button")].indexOf(document.activeElement):-1;
         old.replaceWith(view);
+        if(active>=0)view.querySelectorAll("button")[active]?.focus({preventScroll:true});
         view.scrollLeft = left;
       } else box.append(view);
     }

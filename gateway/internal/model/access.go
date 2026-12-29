@@ -200,16 +200,6 @@ func (a *AccessIndex) Epoch(now int64) int {
 	n, _ := slices.BinarySearch(a.deadlines, now+1)
 	return n
 }
-func (a *AccessIndex) NextExpiry(now int64) int64 {
-	if a == nil {
-		return 0
-	}
-	n := a.Epoch(now)
-	if n < len(a.deadlines) {
-		return a.deadlines[n]
-	}
-	return 0
-}
 func (a *AccessIndex) View(ip netip.Addr) string {
 	if a == nil {
 		return ""
@@ -379,6 +369,7 @@ func (a *AccessIndex) Alias(q, m *dns.Msg, view string, now int64) *Policy {
 }
 
 type AccessReceipt struct {
+	Scope      int    `json:"scope,omitempty"`
 	HardUntil  int64  `json:"valid_until,omitempty"`
 	CacheStamp string `json:"stamp,omitempty"`
 	Group      string `json:"group,omitempty"`
@@ -389,19 +380,4 @@ type AccessReceipt struct {
 	Version string     `json:"version"`
 	Epoch   int        `json:"epoch"`
 	Hit     AccessMark `json:"hit"`
-}
-
-func (a *AccessIndex) CapTTL(m *dns.Msg, now int64) {
-	deadline := a.NextExpiry(now)
-	if deadline == 0 || m == nil {
-		return
-	}
-	for _, set := range [][]dns.RR{m.Answer, m.Ns, m.Extra} {
-		for _, rr := range set {
-			h := rr.Header()
-			if h.Rrtype != dns.TypeOPT && int64(h.Ttl) > deadline-now {
-				h.Ttl = uint32(deadline - now)
-			}
-		}
-	}
 }

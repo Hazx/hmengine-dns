@@ -250,9 +250,10 @@ func TestConfigurationVersionIsBoundToAnswer(t *testing.T) {
 	if err != nil || v != e.Version() || m.Answer[0].(*dns.A).A.String() != "192.0.2.2" {
 		t.Fatalf("新查询混入旧版本请求: %v %s", err, m)
 	}
-	old := <-first
-	if old.err != nil || old.version != oldVersion || old.m.Answer[0].(*dns.A).A.String() != "192.0.2.1" {
-		t.Fatalf("旧响应被标为新版本: %+v", old)
+	rechecked := <-first
+	if rechecked.err != nil || rechecked.version == oldVersion || rechecked.version != e.Version() ||
+		len(rechecked.m.Answer) != 1 || rechecked.m.Answer[0].(*dns.A).A.String() != "192.0.2.2" {
+		t.Fatalf("回源期间配置已变更，必须按新版本重判且不能把旧答案标为新版本: %+v", rechecked)
 	}
 }
 

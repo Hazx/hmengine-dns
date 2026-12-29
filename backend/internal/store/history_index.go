@@ -133,40 +133,69 @@ LEFT JOIN pending.outbox p ON p.id=page.event_id
 LEFT JOIN audit.events a ON a.id=page.event_id
 ORDER BY page.time DESC,page.revision DESC,page.event_id DESC`
 
-func (s *Store) withHistory(ctx context.Context, fn func(*sql.Tx) error) error {
+type historyView struct {
+	db *sql.DB
+	tx *sql.Tx
+}
+
+func (v *historyView) close() {
+	_ = v.tx.Rollback()
+	_ = v.db.Close()
+}
+func (s *Store) openHistory(ctx context.Context) (*historyView, error) {
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer db.Close()
+	defer func() {
+		if err != nil {
+			db.Close()
+		}
+	}()
 	db.SetMaxOpenConns(1)
 	if _, err = db.ExecContext(ctx, "PRAGMA busy_timeout=5000"); err != nil {
-		return err
+		return nil, err
 	}
 	readOnly := func(file string) string {
 		path := url.URL{Path: filepath.ToSlash(filepath.Join(s.historyDir, file))}
 		return "file:" + path.EscapedPath() + "?mode=ro"
 	}
 	if _, err = db.ExecContext(ctx, "ATTACH DATABASE ? AS pending", readOnly("business.db")); err != nil {
-		return err
+		return nil, err
 	}
 	if _, err = db.ExecContext(ctx, "ATTACH DATABASE ? AS audit", readOnly("audit.db")); err != nil {
-		return err
+		return nil, err
 	}
 	if _, err = db.ExecContext(ctx, "PRAGMA query_only=ON"); err != nil {
-		return err
+		return nil, err
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer tx.Rollback()
+	defer func() {
+		if err != nil {
+			_ = tx.Rollback()
+		}
+	}()
 	// 转存先写入 audit，再从 pending 删除。先固定 pending 的读取快照，避免恰好漏读。
 	var found int
 	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pending.outbox)").Scan(&found); err != nil {
+		return nil, err
+	}
+
+	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM audit.events)").Scan(&found); err != nil {
+		return nil, err
+	}
+	return &historyView{db, tx}, nil
+}
+func (s *Store) withHistory(ctx context.Context, fn func(*sql.Tx) error) error {
+	v, err := s.openHistory(ctx)
+	if err != nil {
 		return err
 	}
-	return fn(tx)
+	defer v.close()
+	return fn(v.tx)
 }
 
 func (s *Store) historyPage(ctx context.Context, id string, page int, kind string, visit func([]byte) error) error {

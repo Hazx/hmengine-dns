@@ -21,6 +21,10 @@
 !blocks_test.go
 !build.sh
 !cache.go
+!cache_browse.go
+!cache_policy.go
+!cache_runtime.go
+!cache_safety_test.go
 !cache_test.go
 !cache_window.go
 !cache_window_test.go
@@ -32,6 +36,7 @@
 !engine_cache_test.go
 !go.mod
 !go.sum
+!ha_dispatch_test.go
 !internal/diagnostic/diagnostic.go
 !internal/model/access.go
 !internal/model/block_index.go
@@ -48,6 +53,7 @@
 !internal/platform/resources_other.go
 !internal/resolver/dns.go
 !internal/resolver/flights.go
+!internal/resolver/flights_test.go
 !licenses/Apache-2.0.txt
 !licenses/Unicode-3.0.txt
 !licenses/go-yaml-v3/LICENSE.txt
@@ -63,6 +69,7 @@
 !main_test.go
 !node_cache.go
 !node_cache_test.go
+!prefetch.go
 !query_acl.go
 !query_acl_test.go
 !version.go

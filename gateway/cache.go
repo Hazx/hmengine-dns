@@ -12,7 +12,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+	"unsafe"
 
 	"github.com/miekg/dns"
 	"hmengine-dns/gateway/internal/model"
@@ -22,8 +24,8 @@ import (
 const defaultCacheMemory = "128MB"
 const cacheShards = 32
 
-// 每条记录的结构、LRU 节点、哈希表等管理开销按 384 字节计费。
-const cacheEntryOverhead = 384
+// 按实际内联结构、链表节点、哈希桶、槽位、ID 和分配器的摊销余量计费，另计可变载荷。
+const cacheEntryOverhead = int64(unsafe.Sizeof(cachedReply{})+unsafe.Sizeof(list.Element{})) + 176
 
 func parseCacheMemory(value string) (int64, error) {
 	if value == "" {
@@ -56,6 +58,11 @@ type cacheEntry struct {
 
 type cachedReply struct {
 	receipt                   model.AccessReceipt
+	recency                   uint64
+	nextRetry                 time.Time
+	failures                  uint8
+	qtype                     uint16
+	policy                    *dependencies
 	aliases                   []string
 	id, view                  string
 	source                    netip.Addr
@@ -71,6 +78,8 @@ type cachedReply struct {
 }
 
 type shard struct {
+	high  int
+	tail  atomic.Uint64
 	order []*cachedReply
 	free  []int
 	sync.RWMutex
@@ -79,9 +88,12 @@ type shard struct {
 }
 
 type Cache struct {
-	sequence uint64
-	boot     string
-	Shards   [cacheShards]shard
+	clock      atomic.Uint64
+	oversized  atomic.Uint64
+	clearEpoch atomic.Uint64
+	sequence   uint64
+	boot       string
+	Shards     [cacheShards]shard
 	// 写入和删除串行更新总预算。普通命中只锁定所属分片。
 	mu                      sync.Mutex
 	budget, used, evictions int64
@@ -115,37 +127,71 @@ func (c *Cache) get(key string, stale bool, meta *model.AccessReceipt, h health,
 		s.Unlock()
 		return nil, false, false
 	}
-	reply := item.Value.(*cachedReply)
+	x := item.Value.(*cachedReply)
 	now := time.Now()
-	expired := !now.Before(reply.Expires)
-	if reply.receipt.HardUntil > 0 && now.Unix() >= reply.receipt.HardUntil || h.pendingChange.changed(reply, h) || h.access != nil && reply.receipt.CacheStamp != "" && reply.view != h.clientView(reply.source) {
+	state := cacheState(x, h, now)
+	if state != "fresh" && !(stale && state == "stale") {
 		s.Unlock()
+		return nil, false, false
+	}
+	c.touchLocked(s, item, x, now, state == "stale")
+	s.Unlock()
+	m := x.unpack(now, state == "stale")
+	if m == nil {
 		return nil, false, false
 	}
 	if meta != nil {
-		*meta = reply.receipt
+		*meta = x.receipt
 	}
-	if expired && !stale {
-		s.Unlock()
-		return nil, false, false
-	}
-	reply.hits++
-	if expired {
-		reply.staleHits++
-	}
-	reply.lastUsed = now
-	s.lru.MoveToFront(item)
-	s.Unlock()
-
-	message := new(dns.Msg)
-	if err := message.Unpack(reply.wire); err != nil {
-		return nil, false, false
-	}
-	resolver.Age(message, uint32(now.Sub(reply.Created)/time.Second), expired)
 	if len(marks) > 0 {
-		*marks[0] = reply.mark
+		*marks[0] = x.mark
 	}
-	return message, true, expired
+	return m, true, state == "stale"
+}
+func (x *cachedReply) unpack(now time.Time, stale bool) *dns.Msg {
+	m := new(dns.Msg)
+	if m.Unpack(x.wire) != nil {
+		return nil
+	}
+	resolver.Age(m, uint32(max(0, now.Sub(x.Created)/time.Second)), stale)
+	return m
+}
+func (s *shard) updateTail() {
+	if e := s.lru.Back(); e != nil {
+		s.tail.Store(e.Value.(*cachedReply).recency)
+	} else {
+		s.tail.Store(0)
+	}
+}
+func (c *Cache) touch(x *cachedReply, now time.Time, stale bool, verify ...func(time.Time) bool) bool {
+	s := c.slot(x.key)
+	s.Lock()
+	defer s.Unlock()
+	item := s.items[x.key]
+	if item == nil || item.Value != x {
+		return false
+	}
+	if len(verify) > 0 {
+		now = time.Now()
+		if !verify[0](now) {
+			return false
+		}
+	}
+	c.touchLocked(s, item, x, now, stale)
+	return true
+}
+func (c *Cache) touchLocked(s *shard, item *list.Element, x *cachedReply, now time.Time, stale bool) {
+	tail := s.lru.Back() == item
+	x.hits++
+	if stale {
+		x.staleHits++
+	}
+	x.lastUsed = now
+	x.recency = c.clock.Add(1)
+	s.lru.MoveToFront(item)
+	if tail {
+		s.updateTail()
+	}
 }
 
 func (c *Cache) remove(s *shard, item *list.Element) {
@@ -154,6 +200,7 @@ func (c *Cache) remove(s *shard, item *list.Element) {
 	s.order[reply.position] = nil
 	s.free = append(s.free, reply.position)
 	s.lru.Remove(item)
+	s.updateTail()
 	c.used -= reply.bytes
 	c.entries--
 }
@@ -165,20 +212,36 @@ func (c *Cache) put(key string, message *dns.Msg, entry cacheEntry, source netip
 	c.putEngine(key, message, entry, source, view, model.AccessReceipt{}, marks...)
 }
 func (c *Cache) putEngine(key string, message *dns.Msg, entry cacheEntry, source netip.Addr, view string, receipt model.AccessReceipt, marks ...model.AccessMark) {
+	c.publish(key, message, entry, source, view, receipt, cacheGuard{}, marks...)
+}
+
+// 条件提交在同一写临界区内核实序号，避免被清理或新响应替换的值重新出现。
+type cacheGuard struct {
+	original *cachedReply
+	deps     *dependencies
+	epoch    uint64
+	before   uint64
+	guarded  bool
+}
+
+func (c *Cache) publish(key string, message *dns.Msg, entry cacheEntry, source netip.Addr, view string, receipt model.AccessReceipt, guard cacheGuard, marks ...model.AccessMark) bool {
 	if receipt.HardUntil > 0 {
 		hard := time.Unix(receipt.HardUntil, 0)
 		if !hard.After(entry.Created) {
-			return
+			return false
 		}
 		if entry.Expires.After(hard) {
 			entry.Expires = hard
 		}
 	}
-	clean := message.Copy()
-	resolver.StripOPT(clean)
+	clean := *message
+	if message.IsEdns0() != nil {
+		clean.Extra = append([]dns.RR(nil), message.Extra...)
+		resolver.StripOPT(&clean)
+	}
 	wire, err := clean.Pack()
 	if err != nil {
-		return
+		return false
 	}
 	size := int64(cap(wire)) + int64(len(view)+len(key)+len(entry.Backend)+len(entry.Name)+len(entry.Type)+len(entry.Version)) + cacheEntryOverhead
 	var aliases []string
@@ -188,8 +251,11 @@ func (c *Cache) putEngine(key string, message *dns.Msg, entry cacheEntry, source
 			size += int64(len(a.Target) + 16)
 		}
 	}
-	if receipt.CacheStamp != "" {
-		size += int64(144 + len(receipt.CacheStamp) + len(receipt.Version) + len(receipt.Owner) + len(receipt.SetID) + len(receipt.Group) + len(receipt.Order))
+	if guard.deps != nil {
+		size += guard.deps.bytes()
+	}
+	if receipt.CacheStamp != "" || receipt.Version != "" {
+		size += int64(len(receipt.CacheStamp) + len(receipt.Version) + len(receipt.Owner) + len(receipt.SetID) + len(receipt.Group) + len(receipt.Order))
 	}
 	var mark model.AccessMark
 	if len(marks) > 0 {
@@ -197,37 +263,35 @@ func (c *Cache) putEngine(key string, message *dns.Msg, entry cacheEntry, source
 		size += int64(len(mark.ID) + len(mark.Action))
 	}
 	if size > c.budget {
-		return
+		c.oversized.Add(1)
+		return false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s := c.slot(key)
 	s.Lock()
 	old := s.items[key]
-	available := c.budget - c.used
-	if old != nil {
-		available += old.Value.(*cachedReply).bytes
-	}
-	if size > available || (old == nil && c.entryLimit > 0 && c.entries >= c.entryLimit) {
+	if guard.guarded && (guard.epoch != c.clearEpoch.Load() || guard.original == nil && old != nil && old.Value.(*cachedReply).sequence > guard.before) || guard.original != nil && (old == nil || old.Value != guard.original) {
 		s.Unlock()
-		for i := range c.Shards {
-			c.Shards[i].Lock()
-		}
-		defer func() {
-			for i := range c.Shards {
-				c.Shards[i].Unlock()
-			}
-		}()
-	} else {
-		defer s.Unlock()
+		return false
 	}
 	if old != nil {
 		c.remove(s, old)
 	}
-	c.evict(size)
+	if c.needsSpace(size) {
+		s.Unlock()
+		c.evict(size)
+		s.Lock()
+	}
+	defer s.Unlock()
 	reply := &cachedReply{aliases: aliases, receipt: receipt, mark: mark, cacheEntry: entry, key: key, wire: wire, bytes: size, lastUsed: time.Now()}
 	c.sequence++
 	reply.sequence = c.sequence
+	reply.policy = guard.deps
+	reply.recency = c.clock.Add(1)
+	if len(message.Question) == 1 {
+		reply.qtype = message.Question[0].Qtype
+	}
 	reply.id = c.boot + "-" + strconv.FormatUint(c.sequence, 36)
 	reply.source = source.Unmap()
 	reply.view = view
@@ -257,8 +321,11 @@ func (c *Cache) putEngine(key string, message *dns.Msg, entry cacheEntry, source
 		s.order = append(s.order, reply)
 	}
 	s.items[key] = s.lru.PushFront(reply)
+	s.high = max(s.high, len(s.items))
+	s.updateTail()
 	c.used += size
 	c.entries++
+	return true
 }
 
 func (c *Cache) needsSpace(size int64) bool {
@@ -266,19 +333,67 @@ func (c *Cache) needsSpace(size int64) bool {
 }
 
 func (c *Cache) evict(size int64) {
-	// 只有需要淘汰时，调用方才会同时持有所有分片的锁。
+	// 写入串行预留总预算；读者只会将尾部向更新方向推进。
+	// 选取全局最小值后锁一个分片复核。若候选刚被访问则重选。
 	for c.needsSpace(size) {
-		var oldest *list.Element
 		var owner *shard
+		var oldest uint64
 		for i := range c.Shards {
 			s := &c.Shards[i]
-			tail := s.lru.Back()
-			if tail != nil && (oldest == nil || tail.Value.(*cachedReply).lastUsed.Before(oldest.Value.(*cachedReply).lastUsed)) {
-				oldest, owner = tail, s
+			if t := s.tail.Load(); t != 0 && (oldest == 0 || t < oldest) {
+				owner, oldest = s, t
 			}
 		}
-		c.remove(owner, oldest)
-		c.evictions++
+		if owner == nil {
+			panic("缓存计费与索引不一致")
+		}
+		owner.Lock()
+		if owner.tail.Load() == oldest {
+			c.remove(owner, owner.lru.Back())
+			c.evictions++
+		}
+		owner.Unlock()
+	}
+}
+
+// 只回收末尾连续的空槽，保持并行分段扫描使用的序号和位置。
+func (c *Cache) compact() {
+	for i := range c.Shards {
+		s := &c.Shards[i]
+		c.mu.Lock()
+		s.Lock()
+		// 清理后保留的位置仍用于正在进行的预览，重建哈希表不能重新编号。
+		if len(s.items) > 0 && len(s.items) <= 8192 && s.high > 1024 && len(s.items)*4 < s.high {
+			m := make(map[string]*list.Element, len(s.items))
+			for k, v := range s.items {
+				m[k] = v
+			}
+			s.items = m
+			s.high = len(m)
+		}
+		if len(s.items) == 0 {
+			s.high = 0
+			s.items = make(map[string]*list.Element)
+			s.free = nil
+			s.order = nil
+		} else if len(s.free) > 1024 && len(s.free) > len(s.order)/2 {
+			n := len(s.order)
+			for n > 0 && s.order[n-1] == nil {
+				n--
+			}
+			if n*4 < cap(s.order)*3 {
+				s.order = append([]*cachedReply(nil), s.order[:n]...)
+				slots := make([]int, 0, n-len(s.items))
+				for _, idx := range s.free {
+					if idx < n {
+						slots = append(slots, idx)
+					}
+				}
+				s.free = slots
+			}
+		}
+		s.Unlock()
+		c.mu.Unlock()
 	}
 }
 
@@ -287,6 +402,8 @@ func (c *Cache) Clear(backend, name, zone, typ string) int {
 	if f.normalize(false) != nil {
 		return 0
 	}
+	c.clearEpoch.Add(1)
+	defer c.clearEpoch.Add(1)
 	result, _ := c.walk(context.Background(), f, time.Now(), c.watermark(), 0, 0, true)
 	return result.Cleared
 }

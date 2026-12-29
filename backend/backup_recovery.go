@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -70,6 +71,9 @@ func (b *Backend) restoreEpoch() (string, error) {
 	if b.Raft != nil {
 		if b.Raft.State() != raft.Leader {
 			return "", errors.New("请选择当前主节点")
+		}
+		if err := b.verifyPrimary(context.Background()); err != nil {
+			return "", err
 		}
 		return b.Raft.Stats()["term"], nil
 	}

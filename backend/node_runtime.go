@@ -156,6 +156,13 @@ func (b *Backend) publish() {
 	for {
 		current := b.Store.State.Load()
 		b.Engine.Set(*current)
+		if b.Raft != nil && b.Engine.LoadError() == "" {
+			pos := b.Store.Applied()
+			if pos.Revision == current.Revision && b.Store.State.Load() == current {
+				b.ha.liveIndex.Store(pos.Index)
+				b.ha.publishedAt.Store(time.Now().Unix())
+			}
+		}
 		if b.Store.State.Load() == current {
 			return
 		}
