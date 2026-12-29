@@ -38,6 +38,7 @@ type bootstrapAnswer struct {
 	reason                   string
 }
 type bootstrapHost struct {
+	cursor     atomic.Uint64
 	answer     atomic.Pointer[bootstrapAnswer]
 	refreshing atomic.Bool
 }
@@ -116,9 +117,11 @@ func (b *bootstrapResolver) dial(ctx context.Context, network, address string) (
 		return nil, bootstrapError{err}
 	}
 	dialer := net.Dialer{Timeout: time.Second}
-	for _, ip := range ips {
+	for j, ip := range ips {
 		var conn net.Conn
-		conn, err = dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		attempt, cancel := addressBudget(ctx, len(ips)-j)
+		conn, err = dialer.DialContext(attempt, network, net.JoinHostPort(ip.String(), port))
+		cancel()
 		if err == nil {
 			return conn, nil
 		}
@@ -129,7 +132,21 @@ func (b *bootstrapResolver) dial(ctx context.Context, network, address string) (
 	return nil, err
 }
 
+func addressBudget(ctx context.Context, n int) (context.Context, context.CancelFunc) {
+	if d, ok := ctx.Deadline(); ok && n > 1 {
+		return context.WithTimeout(ctx, time.Until(d)/time.Duration(n))
+	}
+	return context.WithCancel(ctx)
+}
 func (b *bootstrapResolver) lookup(ctx context.Context, host string) ([]netip.Addr, error) {
+	ips, err := b.lookupRaw(ctx, host)
+	if h := b.hosts[strings.ToLower(host)]; h != nil && len(ips) > 1 {
+		off := int((h.cursor.Add(1) - 1) % uint64(len(ips)))
+		ips = append(slices.Clone(ips[off:]), ips[:off]...)
+	}
+	return ips, err
+}
+func (b *bootstrapResolver) lookupRaw(ctx context.Context, host string) ([]netip.Addr, error) {
 	return b.lookupMode(ctx, host, false)
 }
 

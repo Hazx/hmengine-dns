@@ -821,7 +821,7 @@ function routingStatus(tab, container, signal, focus) {
   const groups = panel("转发结果"), pressure = panel("上游并发压力");
   const groupRows = el("div"), pressureRows = el("div");
   groups.append(groupRows);
-  pressure.append(pressureRows);
+  const poolRows=el("div",undefined,"engine-pools");pressure.append(pressureRows,poolRows);
   root.append(...(isStats ? [controls,warning,cards,box,groups,pressure] : [box]));
   container.append(root);
   let timer, version = 0, pending, list, cache, data, health;
@@ -883,7 +883,7 @@ function routingStatus(tab, container, signal, focus) {
     upstreamSummaryCards(cards,data,!!data.groups.length);
     list.update(data.rows);
     upstreamGroupTable(groupRows,data,test);
-    upstreamPressureTable(pressureRows,reports);
+    upstreamPressureTable(pressureRows,reports);engineUI.pools(poolRows,reports);
     details.refresh();
   }
   async function refreshStats() {

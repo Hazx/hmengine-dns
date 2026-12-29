@@ -220,6 +220,7 @@ type routingRow struct {
 	Trend          []*trendPoint                   `json:"trend,omitempty"`
 }
 type routingReport struct {
+	Pool           map[string]any    `json:"pool"`
 	Now            int64             `json:"now"`
 	Minutes        int               `json:"minutes"`
 	Revision       uint64            `json:"revision"`
@@ -303,7 +304,7 @@ func (e *Engine) RoutingStats(minutes int, detail bool, filter ...string) any {
 	now := time.Now().Unix()
 	end := now / 60
 	start := end - int64(minutes) + 1
-	out := routingReport{
+	out := routingReport{Pool: e.pool.metrics(),
 		Now: now, Minutes: minutes,
 		QueryTimeoutMS: float64(e.Timeout) / float64(time.Millisecond), Bounds: upstreamBounds[:],
 		Rows: []routingRow{}, Pressure: e.readPressure(start, end),

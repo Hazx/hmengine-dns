@@ -13,6 +13,7 @@ GET | `/api/blocks` | 解析 | 已启用的域名屏蔽规则和视图快照
 POST | `/api/blocks/query`、`/api/blocks/match`、`/api/blocks/stats` | 读取 | 列表、历史、本地匹配与网关统计汇总
 POST | `/api/blocks/preview`、`/api/blocks/apply` | 写入 | 变更预览和原子提交
 GET | `/heartbeat` | 解析 | 网关健康、数据归属及解析版本
+GET | `/api/engine/health` | 集群 | 主节点发布本组记录集检查快照
 POST | `/api/resolve` | 解析 | DNS wire 请求与响应
 POST | `/api/diagnose` | 读取 | DNS wire 诊断
 GET | `/api/about` | 读取 | 本节点的版本、版权和构建来源，不依赖主节点
@@ -390,3 +391,44 @@ UDP、TCP 上游使用 IP 和端口。DoT 支持域名或 IP，须指定端口�
 `receipt` | `actor`、原操作 `id`、`fingerprint` | `committed` 和已提交的业务版本。查询不重放更新
 
 `kind` 可选 `records`、`common_records`、`blocks`、`views`、`zones`、`groups`、`forwards`、`source_rules` 或 `policies`。`offset` 从 0 开始，`limit` 每类默认 6 条，最大 100 条。指定非零 `revision` 时，快照变化返回 409。每节点同时处理最多 8 个联合读取，配置检查最多 1 个，繁忙时返回 429。
+
+## 解析引擎与记录集
+
+`GET /api/status` 返回 `engine_schema=1`、`engine` 和 `service_health`。`GET /api/metrics` 的 `engine` 包含进程累计的 `local`、`authority`、`wildcard`、`cname`、`hops`、`max_hops`、`forced`、`nxdomain`、`nodata`、`tcp_retries`、`merged`、`outbound`、`load_failures`、`doh_429`、`doh_503` 等统计。`loaded_at` 为 Unix 秒，`build_us` 为最近构建微秒数，`certificate_expiry` 表示当前启用上游最近观察到的最早证书到期时间。`pool` 包含活动、空闲、复用、新建、重连和等待次数。
+
+`POST /api/resolve` 支持 `budget_ms`，表示当前尝试的剩余毫秒数。使用 `policies=1` 时，签名响应的访问回执可带 `valid_until`（Unix 秒）、`stamp`（缓存版本）、`group`（使用的上游组）、`owner`、`set_id` 和 `order`。时间上限在所有后端失联时也生效。`GET /heartbeat?blocks=2&since=<缓存版本>` 在可追溯的版本之间返回 `changes`，包含 `from`、`to`、`names`、`zones`、`groups` 和 `views`。版本变化而没有连续依据时按后端完整失效。
+
+`POST /api/records/query` 的 `mode=detail` 为地址记录返回 `members`，包含地址、启用状态、上次检查时间、耗时、连续次数和最近失败原因。`health_source` 为检查结果来源。`POST /api/records/preview` 使用下列格式，正式提交通过 `/api/records/apply` 携带原请求和预览令牌。控制器从会话补入操作人。
+
+```json
+{
+  "action": "rrset",
+  "id": "operation-id",
+  "expected": 12,
+  "record": {
+    "id": "record-id",
+    "rrset": {
+      "order": "rotate",
+      "check": "https",
+      "port": 443,
+      "path": "/ready",
+      "interval": 30,
+      "timeout": 2,
+      "failures": 3,
+      "successes": 2,
+      "all_down": "all"
+    }
+  }
+}
+```
+
+字段 | 取值及默认行为
+---|---
+`order` | 默认 `fixed`，另有 `rotate`、`random`、`source`
+`check` | 默认 `off`，另有 `tcp`、`http`、`https`
+`port`、`path` | 启用时端口为 1 至 65535，HTTP 路径默认 `/`，最长 512 字节，不含查询或片段
+`interval`、`timeout` | 分别为 5 至 3600 秒和 1 至 10 秒，默认 30 和 2，超时须小于间隔
+`failures`、`successes` | 1 至 10 次，默认 3 和 2
+`all_down` | 默认 `all` 仍返回全部有效地址，`servfail` 返回解析失败
+
+运行状态由当前主节点通过 `GET /api/engine/health` 同步。接收方复核集群标识、主节点、解析版本和各条目标识。探测结果不写入业务备份。配置通过普通业务事务进入持久化、审计和复制。

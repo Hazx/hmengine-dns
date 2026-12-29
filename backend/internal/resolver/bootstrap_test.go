@@ -113,6 +113,15 @@ func TestBootstrapDoHDoT(t *testing.T) {
 	if sni.Load() != "example.com" || a.calls.Load() != 2 || b.calls.Load() != 2 || doh.calls.Load() != 1 {
 		t.Fatal(sni.Load(), a.calls.Load(), b.calls.Load(), doh.calls.Load())
 	}
+	defer e.Close()
+	for _, addr := range []string{https, dot} {
+		if _, err := e.Exchange(ctx, addr, question("again.test.", dns.TypeA)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if e.pool.reused.Load() < 1 || e.pool.httpHits.Load() < 1 {
+		t.Fatal("加密连接未复用", e.pool.metrics())
+	}
 	if _, err := e.Exchange(ctx, dot+"?server_name=wrong.invalid", question("inside.test.", dns.TypeA)); err == nil {
 		t.Fatal("invalid certificate accepted")
 	}

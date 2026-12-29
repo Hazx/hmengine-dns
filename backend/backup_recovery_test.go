@@ -127,13 +127,13 @@ func TestRaftBackupRestore(t *testing.T) {
 		return false
 	})
 	s := model.Default()
-	s.Records = []model.Record{{ID: "test", Name: "restore.example.", Type: "A", Value: "192.0.2.123", TTL: 30}}
+	s.Records = []model.Record{{ID: "test", Name: "restore.example.", Type: "A", Value: "192.0.2.123", TTL: 30, RRSet: model.RRSetOptions{Order: "source"}}}
 	b := model.Backup{State: s}
 	b.Seal(model.BackupMeta{Created: 1, Group: "test", Kind: "manual"})
 	exerciseBackup(t, primary, b, signedRestore(t, primary))
 	eventually(t, 8*time.Second, func() bool {
 		for _, n := range nodes {
-			if st := n.Store.State.Load(); st.Revision != 1 || len(st.Records) != 1 || st.Records[0].Value != "192.0.2.123" {
+			if st := n.Store.State.Load(); st.Revision != 1 || len(st.Records) != 1 || st.Records[0].Value != "192.0.2.123" || st.Records[0].RRSet.Order != "source" {
 				return false
 			}
 		}

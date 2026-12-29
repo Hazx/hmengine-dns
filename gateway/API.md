@@ -18,3 +18,9 @@
 `version`、`policy_version`、`block_version` | 当前后端解析版本及已应用的访问和屏蔽快照标识
 
 同名条目可能因来源、查询参数或所属后端而不同。诊断只读取当前状态，不能还原历史请求。查看和清理缓存仍须使用独立的管理接口。
+
+## 解析引擎状态
+
+`GET /api/status` 返回 `engine_schema=1`。`GET /api/status` 和 `GET /api/metrics` 的 `engine` 展示合并等待数 `merged`、后端尝试数 `attempts`、增量及完整失效批次 `delta` 和 `full`、按条件清理数 `invalidated`、预刷新并发 `prefetch_active`、上限 `prefetch_limit` 及跳过次数 `prefetch_skipped`。进程重启后重新计数。
+
+心跳携带上一缓存版本，命中历史时按[变更范围](../backend/API.md#解析引擎与记录集)失效。未提供连续变化的后端仍可按整代更新。新建的地址记录集顺序、别名依赖、业务到期时间及上游组来源由后端的签名解析应答提供。

@@ -32,6 +32,8 @@ collect_interval: 10s
 sync_interval: 2s
 # 每次检查所有后端的总超时，至少 1s
 sync_timeout: 2s
+# 提前多少天提醒已观察到的上游证书到期，1 至 365
+upstream_certificate_warning_days: 14
 # 错误率告警阈值，范围大于 0 至 1。0 使用默认值 0.05
 error_rate_threshold: 0.05
 # 分类延迟阈值，单位毫秒。各类阈值须为正数，严重阈值不能低于普通阈值

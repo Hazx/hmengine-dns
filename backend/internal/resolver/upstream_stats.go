@@ -110,6 +110,7 @@ func (c *upstreamCounter) record(now time.Time, duration time.Duration, err erro
 
 func (e *Engine) MetricsSnapshot() map[string]any {
 	m := e.Metrics.Snapshot()
+	var nearest int64
 	idx := e.index.Load()
 	paths := make([]any, 0, len(idx.endpoints)+1)
 	paths = append(paths, map[string]any{"path": "local", "counts": e.localLatency.Counts()})
@@ -120,6 +121,9 @@ func (e *Engine) MetricsSnapshot() map[string]any {
 		counter := idx.counters[key]
 		counter.mu.Lock()
 		sample := counter.interval
+		if expiry := counter.details.TLSExpiresAt; expiry > 0 && (nearest == 0 || expiry < nearest) {
+			nearest = expiry
+		}
 		counter.mu.Unlock()
 		u, err := url.Parse(key.Address)
 		if err != nil {
@@ -134,6 +138,7 @@ func (e *Engine) MetricsSnapshot() map[string]any {
 		})
 	}
 	m["latency_paths"] = paths
+	m["certificate_expiry"] = nearest
 	m["upstream_bounds_ms"] = upstreamBounds
 	return m
 }

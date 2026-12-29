@@ -174,6 +174,9 @@ func (b *Backend) nodeFields(out map[string]any) {
 	out["maintenance_error"] = b.maintenanceError.Load()
 	out["load_error"] = b.loadError.Load()
 	out["resolution"] = b.Engine.NodeSnapshot()
+	if msg := b.Engine.LoadError(); msg != "" {
+		out["load_error"] = msg
+	}
 }
 func (b *Backend) controlReceipt(w http.ResponseWriter, r *http.Request) {
 	ev, e := b.Store.GetEvent(r.URL.Query().Get("id"))

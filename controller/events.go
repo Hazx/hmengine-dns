@@ -264,6 +264,13 @@ func eventLabels(kind string, source pathSource) (level, category, message strin
 	if strings.HasPrefix(base, "backup_") {
 		category = "定时备份"
 	}
+	if strings.HasPrefix(base, "engine_") {
+		category = "解析引擎"
+		level = "提醒"
+		if base == "engine_index" {
+			level = "严重"
+		}
+	}
 	if strings.HasPrefix(base, "controller_") {
 		category = "控制器"
 		level = "严重"
@@ -532,6 +539,11 @@ func (c *Controller) queryEvents(r *http.Request) (eventPage, error) {
 }
 
 var eventMessages = map[string][2]string{
+	"engine_certificate": {"上游证书即将到期或已到期", "上游证书到期提醒解除"},
+	"engine_down":        {"记录集存在异常地址", "记录集地址恢复正常"},
+	"engine_checks":      {"记录集检查目标未授权", "记录集检查授权正常"},
+	"engine_index":       {"解析索引加载失败", "解析索引已恢复"},
+
 	"record_expiring":      {"域名记录即将到期", ""},
 	"record_expired":       {"域名记录已到期", ""},
 	"collect_error":        {"节点状态或指标采集失败", "采集恢复正常"},

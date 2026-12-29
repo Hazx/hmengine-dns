@@ -5,7 +5,7 @@
 
 const auditDetails=(()=>{
   const labels={record:"域名记录",common_record:"常用记录",block:"域名屏蔽",group:"上游组",forward:"条件转发",bootstrap_dns:"引导 DNS",view:"解析视图",zone:"解析区域",policy:"域名策略",source_rule:"来源规则",source_default:"来源默认动作",recycle_bin:"域名回收站",common_recycle_bin:"常用记录回收站",block_recycle_bin:"屏蔽回收站",node:"节点状态",schedule:"备份设置",block_category:"屏蔽分类",block_source:"屏蔽来源",block_batch:"屏蔽批次"};
-  const fields={name:"名称",id:"对象 ID",type:"类型",ttl:"TTL（秒）",view:"视图",value:"记录值",force_resolve:"强制解析",owner:"负责人",project:"项目",remark:"备注",created_at:"创建时间",updated_at:"修改时间",expires_at:"到期时间",disabled:"停用",enabled:"启用",deleted_at:"删除时间",deleted_by:"删除人",created_by:"创建人",common_record_id:"关联常用记录 ID",reverse_of:"反向关联 ID",category:"分类",source:"来源",cidr:"来源网段",cidrs:"网段",action:"动作",priority:"优先级",addresses:"地址",match:"匹配方式",group:"上游组",servers:"首选上游",fallback_servers:"备用上游",suffix:"后缀",at:"执行时间",every:"执行间隔",keep:"留存份数",unit:"时间单位",retry_count:"重试次数",retry_minutes:"重试间隔（分钟）",catch_up:"补备份",data:"内容",generation:"规则代次"};
+  const fields={rrset:"记录集设置",name:"名称",id:"对象 ID",type:"类型",ttl:"TTL（秒）",view:"视图",value:"记录值",force_resolve:"强制解析",owner:"负责人",project:"项目",remark:"备注",created_at:"创建时间",updated_at:"修改时间",expires_at:"到期时间",disabled:"停用",enabled:"启用",deleted_at:"删除时间",deleted_by:"删除人",created_by:"创建人",common_record_id:"关联常用记录 ID",reverse_of:"反向关联 ID",category:"分类",source:"来源",cidr:"来源网段",cidrs:"网段",action:"动作",priority:"优先级",addresses:"地址",match:"匹配方式",group:"上游组",servers:"首选上游",fallback_servers:"备用上游",suffix:"后缀",at:"执行时间",every:"执行间隔",keep:"留存份数",unit:"时间单位",retry_count:"重试次数",retry_minutes:"重试间隔（分钟）",catch_up:"补备份",data:"内容",generation:"规则代次"};
   const ops={create:"新增",edit:"修改",delete:"删除"};
   function format(v,k){
     if(v==null||v==="")return "—";

@@ -55,6 +55,8 @@ type cacheEntry struct {
 }
 
 type cachedReply struct {
+	receipt                   model.AccessReceipt
+	aliases                   []string
 	id, view                  string
 	source                    netip.Addr
 	hits, staleHits, sequence uint64
@@ -103,6 +105,9 @@ func (c *Cache) slot(k string) *shard {
 }
 
 func (c *Cache) Get(key string, stale bool, marks ...*model.AccessMark) (*dns.Msg, bool, bool) {
+	return c.get(key, stale, nil, health{}, marks...)
+}
+func (c *Cache) get(key string, stale bool, meta *model.AccessReceipt, h health, marks ...*model.AccessMark) (*dns.Msg, bool, bool) {
 	s := c.slot(key)
 	s.Lock()
 	item := s.items[key]
@@ -113,6 +118,13 @@ func (c *Cache) Get(key string, stale bool, marks ...*model.AccessMark) (*dns.Ms
 	reply := item.Value.(*cachedReply)
 	now := time.Now()
 	expired := !now.Before(reply.Expires)
+	if reply.receipt.HardUntil > 0 && now.Unix() >= reply.receipt.HardUntil || h.pendingChange.changed(reply, h) || h.access != nil && reply.receipt.CacheStamp != "" && reply.view != h.clientView(reply.source) {
+		s.Unlock()
+		return nil, false, false
+	}
+	if meta != nil {
+		*meta = reply.receipt
+	}
 	if expired && !stale {
 		s.Unlock()
 		return nil, false, false
@@ -150,11 +162,35 @@ func (c *Cache) Put(key string, message *dns.Msg, entry cacheEntry, marks ...mod
 	c.put(key, message, entry, netip.Addr{}, "", marks...)
 }
 func (c *Cache) put(key string, message *dns.Msg, entry cacheEntry, source netip.Addr, view string, marks ...model.AccessMark) {
-	wire, err := message.Pack()
+	c.putEngine(key, message, entry, source, view, model.AccessReceipt{}, marks...)
+}
+func (c *Cache) putEngine(key string, message *dns.Msg, entry cacheEntry, source netip.Addr, view string, receipt model.AccessReceipt, marks ...model.AccessMark) {
+	if receipt.HardUntil > 0 {
+		hard := time.Unix(receipt.HardUntil, 0)
+		if !hard.After(entry.Created) {
+			return
+		}
+		if entry.Expires.After(hard) {
+			entry.Expires = hard
+		}
+	}
+	clean := message.Copy()
+	resolver.StripOPT(clean)
+	wire, err := clean.Pack()
 	if err != nil {
 		return
 	}
 	size := int64(cap(wire)) + int64(len(view)+len(key)+len(entry.Backend)+len(entry.Name)+len(entry.Type)+len(entry.Version)) + cacheEntryOverhead
+	var aliases []string
+	for _, rr := range message.Answer {
+		if a, ok := rr.(*dns.CNAME); ok {
+			aliases = append(aliases, model.Name(a.Target))
+			size += int64(len(a.Target) + 16)
+		}
+	}
+	if receipt.CacheStamp != "" {
+		size += int64(144 + len(receipt.CacheStamp) + len(receipt.Version) + len(receipt.Owner) + len(receipt.SetID) + len(receipt.Group) + len(receipt.Order))
+	}
 	var mark model.AccessMark
 	if len(marks) > 0 {
 		mark = marks[0]
@@ -189,7 +225,7 @@ func (c *Cache) put(key string, message *dns.Msg, entry cacheEntry, source netip
 		c.remove(s, old)
 	}
 	c.evict(size)
-	reply := &cachedReply{mark: mark, cacheEntry: entry, key: key, wire: wire, bytes: size, lastUsed: time.Now()}
+	reply := &cachedReply{aliases: aliases, receipt: receipt, mark: mark, cacheEntry: entry, key: key, wire: wire, bytes: size, lastUsed: time.Now()}
 	c.sequence++
 	reply.sequence = c.sequence
 	reply.id = c.boot + "-" + strconv.FormatUint(c.sequence, 36)

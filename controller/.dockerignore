@@ -77,6 +77,7 @@
 !internal/model/record_import.go
 !internal/model/record_import_test.go
 !internal/model/routing.go
+!internal/model/rrset.go
 !internal/model/upstream.go
 !internal/model/upstream_test.go
 !internal/model/view_index.go
@@ -169,6 +170,7 @@
 !web/diagnostic-report.js
 !web/diagnostics.css
 !web/diagnostics.js
+!web/engine.js
 !web/events.js
 !web/forms.js
 !web/index.html

@@ -28,11 +28,14 @@
 !config_test.go
 !diagnostics.go
 !diagnostics_test.go
+!engine_cache.go
+!engine_cache_test.go
 !go.mod
 !go.sum
 !internal/diagnostic/diagnostic.go
 !internal/model/access.go
 !internal/model/block_index.go
+!internal/model/cache_change.go
 !internal/model/model.go
 !internal/model/view_index.go
 !internal/model/view_index_test.go
@@ -44,6 +47,7 @@
 !internal/platform/resources_linux.go
 !internal/platform/resources_other.go
 !internal/resolver/dns.go
+!internal/resolver/flights.go
 !licenses/Apache-2.0.txt
 !licenses/Unicode-3.0.txt
 !licenses/go-yaml-v3/LICENSE.txt

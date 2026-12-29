@@ -419,13 +419,14 @@ function filterDialog(data, apply) {
   dialog.append(form);
 }
 
-const domainFields=[
+const domainFields=[["rrset","记录集设置"],
   ["name","域名"],["type","类型"],["value","记录值"],["ttl","TTL / 秒"],["view","解析视图"],
   ["force_resolve","强制解析"],["common_record_id","常用记录关联"],["disabled","状态"],["expires_at","到期时间"],
   ["owner","负责人"],["project","项目"],["remark","备注"],
 ];
 function domainText(r,key) {
   if (!r)return "—";
+  if(key==="rrset")return engineUI.describe(r.rrset);
   if (key==="view")return r.view||"默认";
   if (key==="force_resolve")return r[key]?"开启":"关闭";
   if (key==="disabled")return r.disabled?"停用":"启用";
@@ -537,6 +538,18 @@ async function domainDetails(id){
     showRecordRelations(body,result.relations);
   });
   tabs.append(info,relations,history);
+  if(data.members){
+   const config=button("记录集设置",async()=>{
+     const serial=++request;
+     const latest=await recordQuery("detail",{id});
+     if(!dialog.open||!tabs.isConnected||request!==serial)return;
+     for(const child of tabs.children)child.classList.toggle("primary",child===config);
+     engineUI.members(body,latest);
+     if(businessEditable())body.append(button("编辑记录集",()=>{dialog.close();engineUI.edit(latest)},"primary"));
+   });
+   tabs.append(config);
+   for(const b of [info,history,relations])b.addEventListener("click",()=>config.classList.remove("primary"));
+  }
   const actions=el("div",undefined,"dialog-actions");
   if (businessEditable() && !r.common_record_id) {
     actions.append(button("创建常用记录",()=>commonFromDomain(r,dialog,data.revision)));
@@ -549,7 +562,7 @@ async function domainDetails(id){
   dialog.append(tabs,body,actions);showInfo();
 }
 
-const recordActions={recover:"恢复已删除记录",retention:"修改回收站期限",create:"添加记录",edit:"编辑记录",restore:"恢复历史版本",enable:"启用",disable:"停用",delete:"删除",owner:"修改负责人",project:"修改项目",ttl:"修改 TTL",expiry:"修改有效期",replace:"替换记录值",import:"导入记录"};
+const recordActions={rrset:"修改记录集设置",recover:"恢复已删除记录",retention:"修改回收站期限",create:"添加记录",edit:"编辑记录",restore:"恢复历史版本",enable:"启用",disable:"停用",delete:"删除",owner:"修改负责人",project:"修改项目",ttl:"修改 TTL",expiry:"修改有效期",replace:"替换记录值",import:"导入记录"};
 
 function domainBatch(){
   requireBusinessWrite();
@@ -707,7 +720,7 @@ async function planRecordChange(change,{revision=state.revision,parent,direct=fa
       const prefix="hmengine-dns.changes.";
       const list={key:"changes",prefix,page:1,size:readRecordPageSize(prefix)};
       const pager=recordPager(draw,list);
-      const text=v=>change.action==="expiry"?v?recordTime(v):"永久":v===""?"（清空）":v??"—";
+      const text=v=>change.action==="rrset"?engineUI.describe(v):change.action==="expiry"?v?recordTime(v):"永久":v===""?"（清空）":v??"—";
       function draw(){
         const start=(list.page-1)*list.size;
         body.replaceChildren(table(["域名","视图","类型","原值","新值",...(hidden?["范围"]:[])],rows.slice(start,start+list.size).map(v=>[

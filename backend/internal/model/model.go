@@ -20,23 +20,24 @@ import (
 )
 
 type Record struct {
-	ReverseOf      string `json:"reverse_of,omitempty"`
-	CommonRecordID string `json:"common_record_id,omitempty"`
-	ID             string `json:"id"`
-	Name           string `json:"name"`
-	Type           string `json:"type"`
-	Value          string `json:"value"`
-	TTL            uint32 `json:"ttl"`
-	View           string `json:"view,omitempty"`
-	Disabled       bool   `json:"disabled,omitempty"`
-	ExpiresAt      int64  `json:"expires_at,omitempty"`
-	ForceResolve   bool   `json:"force_resolve,omitempty"`
-	Owner          string `json:"owner,omitempty"`
-	Project        string `json:"project,omitempty"`
-	Remark         string `json:"remark,omitempty"`
-	CreatedBy      string `json:"created_by,omitempty"`
-	CreatedAt      int64  `json:"created_at,omitempty"`
-	UpdatedAt      int64  `json:"updated_at,omitempty"`
+	RRSet          RRSetOptions `json:"rrset,omitzero"`
+	ReverseOf      string       `json:"reverse_of,omitempty"`
+	CommonRecordID string       `json:"common_record_id,omitempty"`
+	ID             string       `json:"id"`
+	Name           string       `json:"name"`
+	Type           string       `json:"type"`
+	Value          string       `json:"value"`
+	TTL            uint32       `json:"ttl"`
+	View           string       `json:"view,omitempty"`
+	Disabled       bool         `json:"disabled,omitempty"`
+	ExpiresAt      int64        `json:"expires_at,omitempty"`
+	ForceResolve   bool         `json:"force_resolve,omitempty"`
+	Owner          string       `json:"owner,omitempty"`
+	Project        string       `json:"project,omitempty"`
+	Remark         string       `json:"remark,omitempty"`
+	CreatedBy      string       `json:"created_by,omitempty"`
+	CreatedAt      int64        `json:"created_at,omitempty"`
+	UpdatedAt      int64        `json:"updated_at,omitempty"`
 }
 type Domain struct {
 	Name   string            `json:"name"`
@@ -479,6 +480,9 @@ func Normalize(s *State) error {
 			return fmt.Errorf("重复 DNS 记录：%s %s %s（视图 %q）", r.Name, r.Type, r.Value, r.View)
 		}
 		records[rk] = true
+	}
+	if err := normalizeSets(s.Records); err != nil {
+		return err
 	}
 	for k := range cnames {
 		if others[k] {

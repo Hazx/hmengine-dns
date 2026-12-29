@@ -186,6 +186,8 @@ func recordPlan(old model.State, req recordRequest, now int64) (model.State, rec
 
 func fieldValue(r model.Record, action string) any {
 	switch action {
+	case "rrset":
+		return r.RRSet
 	case "ttl":
 		return r.TTL
 	case "owner":
@@ -213,6 +215,32 @@ func matchesValue(v, from, kind string) bool {
 	return v == from
 }
 func patchRecords(s *model.State, q recordRequest, p *recordPreview, now int64) error {
+	if q.Action == "rrset" {
+		if q.Record.ID == "" {
+			return errors.New("请选择记录集")
+		}
+		var target *model.Record
+		for i := range s.Records {
+			if s.Records[i].ID == q.Record.ID {
+				target = &s.Records[i]
+				break
+			}
+		}
+		if target == nil || target.Type != "A" && target.Type != "AAAA" {
+			return errors.New("请选择有效的地址记录集")
+		}
+		opts := q.Record.RRSet
+		if e := opts.Normalize(); e != nil {
+			return e
+		}
+		for i, v := range s.Records {
+			if v.SetKey() == target.SetKey() {
+				s.Records[i].RRSet = opts
+			}
+		}
+		p.Warnings = append(p.Warnings, "此设置对同一域名、视图和类型的全部地址生效。启用探测时请确认所有后端均已授权这些服务地址。")
+		return nil
+	}
 	if q.Action == "create" || q.Action == "edit" || q.Action == "restore" {
 		v := q.Record
 		v.Name = strings.TrimSpace(v.Name)
@@ -234,6 +262,13 @@ func patchRecords(s *model.State, q recordRequest, p *recordPreview, now int64) 
 			if q.Action == "create" {
 				return errors.New("记录 ID 已存在")
 			}
+			if q.Action == "edit" {
+				if v.SetKey() == prior.SetKey() {
+					v.RRSet = prior.RRSet
+				} else {
+					v.RRSet = model.RRSetOptions{}
+				}
+			}
 			v.CreatedBy, v.CreatedAt, v.UpdatedAt = prior.CreatedBy, prior.CreatedAt, prior.UpdatedAt
 			s.Records[i] = v
 			return nil
@@ -241,6 +276,7 @@ func patchRecords(s *model.State, q recordRequest, p *recordPreview, now int64) 
 		if q.Action != "create" {
 			return errors.New("记录已不存在")
 		}
+		v.RRSet = model.RRSetOptions{}
 		v.CreatedBy, v.CreatedAt, v.UpdatedAt = "", 0, 0
 		s.Records = append(s.Records, v)
 		return nil

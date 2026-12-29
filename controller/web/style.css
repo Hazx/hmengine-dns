@@ -1757,3 +1757,11 @@ canvas {
   #overview-window { min-width: 0; padding-inline: 6px; }
   .header-refresh { flex-wrap: wrap; }
 }
+
+.engine-overview .panel{margin:0}
+.engine-overview .desk-metrics{margin:2px 0 6px}
+.engine-overview .help,.engine-pools .help{font-size:11px;color:var(--muted)}
+.engine-pools h3{font-size:15px;margin:22px 0 4px}
+.engine-overview[hidden],.engine-pools[hidden]{display:none}
+.domain-details .table-wrap + button{display:block;margin:16px 0 0 auto}
+#edit-fields .form-grid > [hidden]{display:none}

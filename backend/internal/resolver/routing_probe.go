@@ -5,7 +5,7 @@ package resolver
 
 import (
 	"context"
-	"crypto/tls"
+
 	"errors"
 	"net"
 	"net/http"
@@ -101,8 +101,7 @@ func (e *Engine) probe(i *Index) *Engine {
 	return p
 }
 func (p *Engine) closeProbe() {
-	p.HTTP.CloseIdleConnections()
-	p.index.Load().bootstrap.http.CloseIdleConnections()
+	p.Close()
 }
 
 func (e *Engine) DiagnoseDetailed(ctx context.Context, q *dns.Msg, source netip.Addr) (*dns.Msg, string, string, *model.BlockRule, error) {
@@ -187,40 +186,11 @@ func (e *Engine) RoutingTest(ctx context.Context, group, tier, address, name, qt
 }
 
 func checkResponse(r *dns.Msg, err error) error {
+	if err == nil && (r == nil || r.Truncated) {
+		return protocolError("上游返回不完整的 DNS 响应")
+	}
 	if err == nil && (r.Rcode == dns.RcodeServerFailure || r.Rcode == dns.RcodeRefused) {
 		return protocolError("上游返回 " + dns.RcodeToString[r.Rcode])
 	}
 	return err
-}
-
-// 分开建立连接和 TLS 握手，遵循同一单次请求上下文及原有证书链校验。
-func exchangeDNS(ctx context.Context, c *dns.Client, q *dns.Msg, address string, peer *upstreamPeer) (*dns.Msg, error) {
-	start := time.Now()
-	peer.stage = "connect"
-	network := c.Net
-	if network == "tcp-tls" {
-		network = "tcp"
-	}
-	d := net.Dialer{Timeout: c.Timeout}
-	conn, err := d.DialContext(ctx, network, address)
-	peer.connect += time.Since(start)
-	if err != nil {
-		return nil, err
-	}
-	defer conn.Close()
-	if c.Net == "tcp-tls" {
-		start = time.Now()
-		peer.stage = "tls"
-		secure := tls.Client(conn, c.TLSConfig)
-		err = secure.HandshakeContext(ctx)
-		peer.handshake += time.Since(start)
-		if err != nil {
-			return nil, err
-		}
-		peer.certificate(secure.ConnectionState())
-		conn = secure
-	}
-	peer.stage = "read"
-	r, _, err := c.ExchangeWithConnContext(ctx, q, &dns.Conn{Conn: conn, UDPSize: c.UDPSize})
-	return r, err
 }

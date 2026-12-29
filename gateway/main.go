@@ -14,8 +14,10 @@ import (
 	"log"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -30,6 +32,9 @@ import (
 )
 
 type Config struct {
+	BackendTimeout   time.Duration       `yaml:"backend_timeout"`
+	Attempts         int                 `yaml:"max_backend_attempts"`
+	PrefetchLimit    int                 `yaml:"max_prefetch"`
 	BlockTopDomains  bool                `yaml:"block_top_domains"`
 	InternalPassword string              `yaml:"internal_password" json:"-"`
 	Name             string              `yaml:"name"`
@@ -45,6 +50,9 @@ type Config struct {
 	Prefetch         time.Duration       `yaml:"prefetch_before"`
 }
 type health struct {
+	Changes       *model.CacheChange `json:"changes,omitempty"`
+	pendingChange *updateFilter
+	EngineSchema  int `json:"engine_schema,omitempty"`
 	namespace     string
 	LastOK        int64  `json:"last_success,omitempty"`
 	Reason        string `json:"reason,omitempty"`
@@ -75,6 +83,9 @@ type health struct {
 	BlockPending          bool `json:"block_pending,omitempty"`
 }
 type Gateway struct {
+	order           resolver.Orderer
+	engine          engineMeter
+	prefetchSlots   chan struct{}
 	diagnosticBusy  atomic.Int32
 	cacheAdmin      cacheManager
 	policyStats     accessStats
@@ -91,7 +102,7 @@ type Gateway struct {
 	mu              sync.RWMutex
 	health          []health
 	next            atomic.Uint64
-	flights         singleflight.Group
+	flights         resolver.Flights
 	blockLoads      singleflight.Group
 	blocked         atomic.Uint64
 	blockStats      *blockStats
@@ -117,7 +128,19 @@ func New(c Config) (*Gateway, error) {
 		c.HeartbeatTimeout = 2 * time.Second
 	}
 	if c.QueryTimeout <= 0 {
-		c.QueryTimeout = 3 * time.Second
+		c.QueryTimeout = 4 * time.Second
+	}
+	if c.BackendTimeout == 0 {
+		c.BackendTimeout = 3200 * time.Millisecond
+	}
+	if c.Attempts == 0 {
+		c.Attempts = 2
+	}
+	if c.PrefetchLimit == 0 {
+		c.PrefetchLimit = 128
+	}
+	if c.BackendTimeout < time.Millisecond || c.Attempts < 1 || c.Attempts > 64 || c.PrefetchLimit < 1 || c.PrefetchLimit > 65536 {
+		return nil, errors.New("后端超时、重试次数或预刷新并发无效")
 	}
 	if c.CacheEntries < 0 {
 		return nil, errors.New("cache_entries 必须为非负整数")
@@ -136,7 +159,7 @@ func New(c Config) (*Gateway, error) {
 		}
 		seen[n.Name] = true
 	}
-	g := &Gateway{Config: c, Client: &http.Client{Timeout: c.QueryTimeout, Transport: platform.NewTransport(c.InternalPassword, &http.Transport{MaxIdleConns: 256, MaxIdleConnsPerHost: 128, IdleConnTimeout: 60 * time.Second}), CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return errors.New("不跟随后端重定向") }}, Cache: NewCache(cacheBudget, c.CacheEntries), health: make([]health, len(c.Backends)), slots: make(chan struct{}, c.MaxInflight)}
+	g := &Gateway{prefetchSlots: make(chan struct{}, min(c.PrefetchLimit, max(0, c.MaxInflight/4))), Config: c, Client: &http.Client{Timeout: c.QueryTimeout, Transport: platform.NewTransport(c.InternalPassword, &http.Transport{MaxIdleConns: 256, MaxIdleConnsPerHost: 128, IdleConnTimeout: 60 * time.Second}), CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return errors.New("不跟随后端重定向") }}, Cache: NewCache(cacheBudget, c.CacheEntries), health: make([]health, len(c.Backends)), slots: make(chan struct{}, c.MaxInflight)}
 	g.policyStats.since = time.Now().Unix()
 	g.cacheWindow = newCacheWindow(time.Now())
 	g.blockStats = newBlockStats(c.BlockTopDomains, time.Now())
@@ -145,9 +168,16 @@ func New(c Config) (*Gateway, error) {
 }
 func (g *Gateway) check(ctx context.Context, n int) {
 	node := g.Config.Backends[n]
+	g.mu.RLock()
+	since := g.health[n].CacheVersion
+	g.mu.RUnlock()
+	tail := "/heartbeat?blocks=2"
+	if since != "" {
+		tail += "&since=" + url.QueryEscape(since)
+	}
 	ctx, cancel := context.WithTimeout(ctx, g.Config.HeartbeatTimeout)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, "GET", strings.TrimRight(node.URL, "/")+"/heartbeat?blocks=2", nil)
+	req, _ := http.NewRequestWithContext(ctx, "GET", strings.TrimRight(node.URL, "/")+tail, nil)
 	var report struct {
 		health
 		Paused      bool          `json:"paused"`
@@ -208,6 +238,8 @@ func (g *Gateway) check(ctx context.Context, n int) {
 		h.Cluster = old.Cluster
 		h.Version = old.Version
 		h.CacheVersion = old.CacheVersion
+		h.pendingChange = old.pendingChange
+		h.EngineSchema = old.EngineSchema
 		h.reportedBlockVersion = old.reportedBlockVersion
 		h.reportedBlockRevision = old.reportedBlockRevision
 		h.acl = old.acl
@@ -224,14 +256,27 @@ func (g *Gateway) check(ctx context.Context, n int) {
 	h.namespace = old.namespace
 	invalidate := h.Healthy && old.Version != "" && (old.cacheGeneration() != h.cacheGeneration() || old.Cluster != h.Cluster)
 	var until uint64
+	var delta *updateFilter
 	if invalidate {
-		// 先切换缓存键，再在心跳锁外分段清理旧条目。
-		h.namespace = fmt.Sprintf("%d/", h.Checked.UnixNano())
 		until = g.Cache.watermark()
+		delta = compileChange(h.Changes, old, h, until)
+		if delta != nil {
+			h.pendingChange = delta
+			g.engine.delta.Add(1)
+		} else {
+			h.namespace = fmt.Sprintf("%d/", h.Checked.UnixNano())
+			g.engine.full.Add(1)
+		}
 	}
+	if !invalidate && old.pendingChange != nil {
+		h.pendingChange = old.pendingChange
+	}
+	h.Changes = nil
 	g.health[n] = h
 	g.mu.Unlock()
-	if invalidate {
+	if delta != nil {
+		g.purgeDelta(n, h)
+	} else if invalidate {
 		_, _ = g.Cache.walk(context.Background(), cacheFilter{Backend: node.Name}, h.Checked, until, 0, 0, true)
 	}
 }
@@ -281,7 +326,11 @@ func (g *Gateway) cached(n int, key string, source netip.Addr, stale bool, q *dn
 		meter.mark = mark
 		return reply, false, true
 	}
-	m, ok, expired := g.Cache.Get(key, stale, &meter.mark)
+	if !resolver.Cacheable(q) {
+		g.mu.RUnlock()
+		return nil, false, false
+	}
+	m, ok, expired := g.Cache.get(key, stale, &meter.receipt, h, &meter.mark)
 	if !ok {
 		g.mu.RUnlock()
 		return nil, false, false
@@ -318,8 +367,9 @@ func (g *Gateway) Query(ctx context.Context, q *dns.Msg, source string) (*dns.Ms
 }
 
 func (g *Gateway) query(ctx context.Context, q *dns.Msg, source string, began time.Time) (response *dns.Msg, queryErr error) {
-	if len(q.Question) != 1 || q.Response || q.Opcode != dns.OpcodeQuery {
-		return resolver.Failure(q, dns.RcodeFormatError), nil
+	if code := resolver.RequestError(q); code != 0 {
+		g.engine.invalid.Add(1)
+		return resolver.Failure(q, code), nil
 	}
 	clientIP, err := netip.ParseAddr(source)
 	if err != nil {
@@ -328,6 +378,7 @@ func (g *Gateway) query(ctx context.Context, q *dns.Msg, source string, began ti
 	clientIP = clientIP.Unmap()
 	hs := g.statuses()
 	var meter accessMeter
+	defer func() { response = g.respond(q, response, source, meter.receipt) }()
 	defer func() { g.finishAccess(meter, q, clientIP, &response, &queryErr) }()
 	for n, h := range hs {
 		if h.Cluster != "" && (meter.h.Cluster == "" || h.Healthy) {
@@ -414,9 +465,19 @@ func (g *Gateway) query(ctx context.Context, q *dns.Msg, source string, began ti
 	}()
 	ctx, cancel := context.WithTimeout(ctx, g.Config.QueryTimeout)
 	defer cancel()
-	flight := g.flights.DoChan(prefix, func() (any, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), g.Config.QueryTimeout)
-		defer cancel()
+	var token strings.Builder
+	token.WriteString(hs[healthy[start]].Cluster)
+	token.WriteByte(0)
+	for _, j := range healthy {
+		token.WriteString(hs[j].BlockVersion)
+		token.WriteByte(0)
+		token.WriteString(hs[j].cacheGeneration())
+		token.WriteByte(0)
+		token.WriteString(hs[j].accessKey())
+		token.WriteByte(0)
+	}
+	val, flightErr, joined := g.flights.Do(ctx, token.String()+prefix, g.Config.QueryTimeout, func(ctx context.Context) (any, error) {
+		attempts := 0
 		var last error
 		var refusedBy []int
 		for offset := range healthy {
@@ -439,7 +500,23 @@ func (g *Gateway) query(ctx context.Context, q *dns.Msg, source string, began ti
 				return forwardedReply{hit: hit, backend: n, cluster: current.Cluster}, nil
 			}
 			var receipt model.AccessReceipt
-			m, version, cluster, hit, e := g.forward(ctx, n, q, source, &receipt)
+			if attempts >= g.Config.Attempts || ctx.Err() != nil {
+				break
+			}
+			attempts++
+			budget := g.Config.BackendTimeout
+			if deadline, ok := ctx.Deadline(); ok {
+				left := time.Until(deadline)
+				if attempts < min(g.Config.Attempts, len(healthy)) {
+					budget = min(budget, left-left/5)
+				} else {
+					budget = min(budget, left)
+				}
+			}
+			attempt, end := context.WithTimeout(ctx, budget)
+			g.engine.attempts.Add(1)
+			m, version, cluster, hit, e := g.forward(attempt, n, q, source, &receipt)
+			end()
 			if e != nil {
 				if errors.Is(e, errBackendServfail) {
 					refusedBy = append(refusedBy, n)
@@ -476,9 +553,9 @@ func (g *Gateway) query(ctx context.Context, q *dns.Msg, source string, began ti
 					continue
 				}
 			}
-			if current.accessKey() == hs[n].accessKey() && cacheableAccess(receipt) && !isDenied(hit) && !current.BlockPending && ttl > 0 && current.Healthy && current.Version == version && current.Cluster == cluster {
+			if resolver.Cacheable(q) && (receipt.CacheStamp == "" || current.CacheVersion == receipt.CacheStamp) && current.cacheGeneration() == hs[n].cacheGeneration() && current.accessKey() == hs[n].accessKey() && cacheableAccess(receipt) && !isDenied(hit) && !current.BlockPending && ttl > 0 && current.Healthy && current.Version == version && current.Cluster == cluster {
 				now := time.Now()
-				g.Cache.put(keyFor(n), m.Copy(), cacheEntry{now, now.Add(time.Duration(ttl) * time.Second), g.Config.Backends[n].Name, model.Name(q.Question[0].Name), dns.TypeToString[q.Question[0].Qtype], version}, clientIP, current.clientView(clientIP), receipt.Hit)
+				g.Cache.putEngine(keyFor(n), m, cacheEntry{now, now.Add(time.Duration(ttl) * time.Second), g.Config.Backends[n].Name, model.Name(q.Question[0].Name), dns.TypeToString[q.Question[0].Qtype], version}, clientIP, current.clientView(clientIP), receipt, receipt.Hit)
 			}
 			g.mu.RUnlock()
 			return forwardedReply{receipt: receipt, hit: hit, message: m, backend: n, cluster: cluster}, nil
@@ -488,23 +565,24 @@ func (g *Gateway) query(ctx context.Context, q *dns.Msg, source string, began ti
 		}
 		return refusedBy, last
 	})
-	select {
-	case <-ctx.Done():
-		return resolver.Failure(q, dns.RcodeServerFailure), ctx.Err()
-	case result := <-flight:
-		if errors.Is(result.Err, errSourceRefused) {
+	if joined {
+		g.engine.merged.Add(1)
+	}
+	{
+		if errors.Is(flightErr, errSourceRefused) {
 			return resolver.Failure(q, dns.RcodeRefused), nil
 		}
-		if result.Err != nil {
-			failedVia, _ = result.Val.([]int)
-			return resolver.Failure(q, dns.RcodeServerFailure), result.Err
+		if flightErr != nil {
+			failedVia, _ = val.([]int)
+			return resolver.Failure(q, dns.RcodeServerFailure), flightErr
 		}
-		reply := result.Val.(forwardedReply)
+		reply := val.(forwardedReply)
 		g.mu.RLock()
 		current := g.health[reply.backend]
 		g.mu.RUnlock()
 		meter.selectNode(current, reply.backend)
 		meter.mark = reply.receipt.Hit
+		meter.receipt = reply.receipt
 		if current.Cluster != reply.cluster || reply.message != nil && !current.accepts(reply.receipt) {
 			return resolver.Failure(q, dns.RcodeServerFailure), errors.New("后端解析数据归属已变化")
 		}
@@ -532,19 +610,28 @@ func (g *Gateway) query(ctx context.Context, q *dns.Msg, source string, began ti
 	}
 }
 func (g *Gateway) prefetch(n int, q *dns.Msg, source, key string) {
+	select {
+	case g.prefetchSlots <- struct{}{}:
+	default:
+		g.engine.skipped.Add(1)
+		return
+	}
 	if _, loaded := g.prefetching.LoadOrStore(key, true); loaded {
+		<-g.prefetchSlots
 		return
 	}
 	select {
 	case g.slots <- struct{}{}:
 	default:
+		<-g.prefetchSlots
+		g.engine.skipped.Add(1)
 		g.prefetching.Delete(key)
 		return
 	}
 	q = q.Copy()
 	go func() {
-		defer func() { <-g.slots; g.prefetching.Delete(key) }()
-		ctx, cancel := context.WithTimeout(context.Background(), g.Config.QueryTimeout)
+		defer func() { <-g.slots; <-g.prefetchSlots; g.prefetching.Delete(key) }()
+		ctx, cancel := context.WithTimeout(context.Background(), min(g.Config.QueryTimeout, g.Config.BackendTimeout))
 		defer cancel()
 		clientIP := platform.IP(source)
 		g.mu.RLock()
@@ -565,11 +652,11 @@ func (g *Gateway) prefetch(n int, q *dns.Msg, source, key string) {
 		g.mu.RLock()
 		defer g.mu.RUnlock()
 		current = g.health[n]
-		if !current.accepts(receipt) || !cacheableAccess(receipt) || !strings.HasPrefix(key, g.Config.Backends[n].Name+"/"+current.accessKey()) || isDenied(hit) || current.BlockPending || current.blocked(q, m, clientIP) || !current.Healthy || current.Version != version || current.Cluster != cluster || !current.allows(clientIP) {
+		if receipt.CacheStamp != "" && receipt.CacheStamp != current.CacheVersion || !current.accepts(receipt) || !cacheableAccess(receipt) || !strings.HasPrefix(key, g.Config.Backends[n].Name+"/"+current.accessKey()) || isDenied(hit) || current.BlockPending || current.blocked(q, m, clientIP) || !current.Healthy || current.Version != version || current.Cluster != cluster || !current.allows(clientIP) {
 			return
 		}
 		now := time.Now()
-		g.Cache.put(key, m, cacheEntry{now, now.Add(time.Duration(ttl) * time.Second), g.Config.Backends[n].Name, model.Name(q.Question[0].Name), dns.TypeToString[q.Question[0].Qtype], version}, clientIP, current.clientView(clientIP), receipt.Hit)
+		g.Cache.putEngine(key, m, cacheEntry{now, now.Add(time.Duration(ttl) * time.Second), g.Config.Backends[n].Name, model.Name(q.Question[0].Name), dns.TypeToString[q.Question[0].Qtype], version}, clientIP, current.clientView(clientIP), receipt, receipt.Hit)
 	}()
 }
 
@@ -582,7 +669,11 @@ func (g *Gateway) forward(ctx context.Context, n int, q *dns.Msg, source string,
 	if e != nil {
 		return nil, "", "", nil, e
 	}
-	req, _ := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(node.URL, "/")+"/api/resolve?details=1&blocks=2&policies=1", bytes.NewReader(raw))
+	tail := "/api/resolve?details=1&blocks=2&policies=1"
+	if deadline, ok := ctx.Deadline(); ok {
+		tail += "&budget_ms=" + strconv.FormatInt(max(1, time.Until(deadline).Milliseconds()-5), 10)
+	}
+	req, _ := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(node.URL, "/")+tail, bytes.NewReader(raw))
 	req.Header.Set("Content-Type", "application/dns-message")
 	req.Header.Set("X-DNS-Client-IP", source)
 	g.Metrics.Forwarded.Add(1)
@@ -602,7 +693,7 @@ func (g *Gateway) forward(ctx context.Context, n int, q *dns.Msg, source string,
 	if e = m.Unpack(raw); e != nil {
 		return nil, "", "", nil, e
 	}
-	if m.Id != q.Id || !m.Response {
+	if len(raw) > dns.MaxMsgSize || m.Id != q.Id || !m.Response || m.Opcode != q.Opcode || len(m.Question) != 1 || !strings.EqualFold(m.Question[0].Name, q.Question[0].Name) || m.Question[0].Qtype != q.Question[0].Qtype || m.Question[0].Qclass != q.Question[0].Qclass {
 		return nil, "", "", nil, errors.New("后端 DNS 响应无效")
 	}
 	if m.Rcode == dns.RcodeServerFailure {
@@ -660,6 +751,8 @@ func (g *Gateway) Handler() http.Handler {
 		status["diagnostic_schema"] = 1
 		status["policy_schema"] = 1
 		status["node_schema"] = 1
+		status["engine_schema"] = 1
+		status["engine"] = g.engineMetrics()
 		status["build_id"] = platform.ProgramDigest()
 		status["heartbeat_seconds"] = g.Config.Heartbeat.Seconds()
 		peers := g.statuses()
@@ -694,6 +787,7 @@ func (g *Gateway) Handler() http.Handler {
 	}))
 	mux.HandleFunc("GET /api/metrics", wrap(func(w http.ResponseWriter, r *http.Request) {
 		metrics := g.Metrics.Snapshot()
+		metrics["engine"] = g.engineMetrics()
 		metrics["resources"] = platform.Resources()
 		metrics["slots_used"] = len(g.slots)
 		metrics["slots_limit"] = cap(g.slots)

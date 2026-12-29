@@ -7,20 +7,21 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/miekg/dns"
-	"golang.org/x/sync/singleflight"
 	"hmengine-dns/backend/internal/model"
 	"hmengine-dns/backend/internal/platform"
 )
@@ -32,32 +33,42 @@ type entry struct {
 	forceResolve bool
 }
 type Index struct {
-	inactive      map[string][]int
-	nodeSnapshot  map[string]any
-	access        *model.AccessIndex
-	snapshot      model.AccessSnapshot
-	accessVersion string
-	views         *model.ViewIndex
-	zones         model.ZoneIndex
-	Blocks        *model.BlockIndex
-	Policy        model.BlockPolicy
-	BlockVersion  string
-	legacyVersion string
-	CacheVersion  string
-	State         model.State
-	Version       string
-	records       map[string][]entry
-	names         map[string]bool
-	upstreams     map[string]*upstreamGroup
-	bootstrap     *bootstrapResolver
-	endpoints     []endpoint
-	counters      map[endpoint]*upstreamCounter
-	disabled      map[endpoint]bool
-	groupCounters map[string]*forwardCounter
+	tableHash, viewHash, zoneHash, routeHash, baseStamp string
+	nextExpiry                                          int64
+	forwardIndex                                        map[string][]int
+	until                                               map[string]int64
+	down                                                map[string]bool
+	changes                                             []model.CacheChange
+	inactive                                            map[string][]int
+	nodeSnapshot                                        map[string]any
+	access                                              *model.AccessIndex
+	snapshot                                            model.AccessSnapshot
+	accessVersion                                       string
+	views                                               *model.ViewIndex
+	zones                                               model.ZoneIndex
+	Blocks                                              *model.BlockIndex
+	Policy                                              model.BlockPolicy
+	BlockVersion                                        string
+	legacyVersion                                       string
+	CacheVersion                                        string
+	State                                               model.State
+	Version                                             string
+	records                                             map[string][]entry
+	names                                               map[string]bool
+	upstreams                                           map[string]*upstreamGroup
+	bootstrap                                           *bootstrapResolver
+	endpoints                                           []endpoint
+	counters                                            map[endpoint]*upstreamCounter
+	disabled                                            map[endpoint]bool
+	groupCounters                                       map[string]*forwardCounter
 }
 type Engine struct {
+	publish       sync.Mutex
+	stats         engineCounters
+	pool          connectionPool
+	order         Orderer
 	index         atomic.Pointer[Index]
-	flights       singleflight.Group
+	flights       Flights
 	Metrics       platform.Metrics
 	localLatency  platform.Latency
 	Timeout       time.Duration
@@ -67,7 +78,7 @@ type Engine struct {
 }
 
 func New() *Engine {
-	return &Engine{
+	e := &Engine{
 		Timeout: 3 * time.Second, UpstreamSlots: make(chan struct{}, 4096),
 		HTTP: &http.Client{
 			Timeout: 3 * time.Second,
@@ -79,8 +90,10 @@ func New() *Engine {
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return errors.New("DoH 不跟随重定向") },
 		},
 	}
+	_ = e.Configure(PoolConfig{})
+	return e
 }
-func (e *Engine) Set(s model.State) {
+func (e *Engine) install(s model.State) error {
 	// 关联值已在管理写入时展开，解析索引无需持有常用记录目录。
 	s.CommonRecords = nil
 	s.PreserveBlockSettings(model.State{})
@@ -90,53 +103,37 @@ func (e *Engine) Set(s model.State) {
 	s.RetentionDays = 0
 	asOf := time.Now()
 	idx := &Index{State: s, Version: model.ExpiryVersion(s, asOf), records: map[string][]entry{}, names: map[string]bool{}}
-	idx.views, _ = model.CompileViews(model.ActiveViews(s.Views))
-	idx.snapshot = s.AccessSnapshot()
-	idx.access, _ = idx.snapshot.Compile()
-	idx.accessVersion = idx.snapshot.Version()
-	idx.Policy = model.NewBlockPolicy(s)
-	// 缓存中仅保存未被屏蔽的答案。屏蔽快照单独演进，变更后逐次复核命中的名称和别名。
+	previous := e.index.Load()
+	if err := idx.compile(previous, asOf.Unix()); err != nil {
+		return err
+	}
 	answers := s
 	answers.Blocks = nil
 	_, expiry, _ := strings.Cut(idx.Version, ":")
-	idx.CacheVersion = model.DNSHash(answers) + ":" + expiry
-	idx.BlockVersion = idx.Policy.Version()
-	idx.legacyVersion = legacyBlockPolicy(idx.Policy).Version()
-	idx.Blocks, _ = idx.Policy.Compile() // State 的视图网段已通过 Normalize 校验。
-	previous := e.index.Load()
-	e.buildRouting(idx, previous)
-	now := asOf.Unix()
-	for row, r := range s.Records {
-		if r.Disabled || (r.ExpiresAt > 0 && r.ExpiresAt <= now) {
-			// 诊断按名称解释跳过的配置，不能将其加入业务查询索引。
-			if idx.inactive == nil {
-				idx.inactive = map[string][]int{}
-			}
-			if len(idx.inactive[r.Name]) < 8 {
-				idx.inactive[r.Name] = append(idx.inactive[r.Name], row)
-			}
-			continue
-		}
-		rr, err := model.RR(r)
-		if err != nil {
-			continue
-		}
-		key := r.View + "/" + r.Name
-		idx.records[key] = append(idx.records[key], entry{row: row, rr: rr, expires: r.ExpiresAt, forceResolve: r.ForceResolve})
-		for n := r.Name; ; {
-			idx.names[r.View+"/"+n] = true
-			if n == "." {
-				break
-			}
-			_, rest, ok := strings.Cut(n, ".")
-			if !ok || rest == "" {
-				n = "."
-			} else {
-				n = rest
+	idx.baseStamp = model.DNSHash(answers) + ":" + expiry
+	if previous != nil && len(previous.down) > 0 {
+		idx.down = map[string]bool{}
+		for _, row := range s.Records {
+			if previous.down[row.ID] && !row.Disabled && row.RRSet.Check != "" {
+				for _, v := range previous.records[row.View+"/"+row.Name] {
+					old := previous.State.Records[v.row]
+					if old.ID == row.ID && old.Value == row.Value && old.RRSet == row.RRSet {
+						idx.down[row.ID] = true
+						break
+					}
+				}
 			}
 		}
 	}
-	idx.installZones(s.Zones)
+	if previous != nil && idx.routeHash == previous.routeHash {
+		idx.upstreams, idx.bootstrap, idx.endpoints, idx.counters, idx.disabled, idx.groupCounters = previous.upstreams, previous.bootstrap, previous.endpoints, previous.counters, previous.disabled, previous.groupCounters
+	} else {
+		e.buildRouting(idx, previous)
+		if previous != nil {
+			e.pool.reset()
+		}
+	}
+	idx.track(previous)
 	var records int
 	for _, entries := range idx.records {
 		records += len(entries)
@@ -146,6 +143,7 @@ func (e *Engine) Set(s model.State) {
 	if previous != nil && previous.bootstrap != idx.bootstrap {
 		previous.bootstrap.http.CloseIdleConnections()
 	}
+	return nil
 }
 func (e *Engine) Version() string {
 	if i := e.index.Load(); i != nil {
@@ -205,18 +203,6 @@ func (e *Engine) BlockSnapshot() (model.State, string, string, model.BlockPolicy
 	i := e.index.Load()
 	return i.State, i.Version, i.BlockVersion, i.Policy
 }
-func Key(q *dns.Msg, view string) string {
-	m := q.Copy()
-	m.Id = 0
-	b, _ := m.Pack()
-	return view + "/" + hex.EncodeToString(b)
-}
-func Failure(q *dns.Msg, code int) *dns.Msg {
-	m := new(dns.Msg)
-	m.SetRcode(q, code)
-	m.RecursionAvailable = true
-	return m
-}
 func (e *Engine) Resolve(ctx context.Context, q *dns.Msg, source netip.Addr) (*dns.Msg, string, error) {
 	m, view, _, _, err := e.ResolveDetailed(ctx, q, source)
 	return m, view, err
@@ -226,9 +212,26 @@ func (e *Engine) ResolveVersion(ctx context.Context, q *dns.Msg, source netip.Ad
 	return m, view, version, err
 }
 func (e *Engine) ResolveDetailed(ctx context.Context, q *dns.Msg, source netip.Addr) (*dns.Msg, string, string, *model.BlockRule, error) {
-	return e.ResolveAccess(ctx, q, source, &model.AccessReceipt{})
+	var rec model.AccessReceipt
+	m, v, stamp, rule, err := e.ResolveAccess(ctx, q, source, &rec)
+	e.order.Apply(m, rec.Order, rec.SetID, rec.Owner, source.String())
+	return m, v, stamp, rule, err
 }
-func (e *Engine) ResolveAccess(ctx context.Context, q *dns.Msg, source netip.Addr, receipt *model.AccessReceipt) (*dns.Msg, string, string, *model.BlockRule, error) {
+func (e *Engine) ResolveAccess(ctx context.Context, q *dns.Msg, source netip.Addr, receipt *model.AccessReceipt) (answer *dns.Msg, resultView, stamp string, blocked *model.BlockRule, failure error) {
+	forwarded := false
+	defer func() {
+		if answer != nil {
+			if receipt.HardUntil != 0 && time.Now().Unix() >= receipt.HardUntil {
+				answer = Failure(q, dns.RcodeServerFailure)
+				failure = errors.New("查询期间临时记录已到期")
+				blocked = nil
+			}
+			UniformTTL(answer)
+			Cap(answer, receipt.HardUntil)
+			Finalize(q, answer)
+			e.countAnswer(answer, forwarded)
+		}
+	}()
 	i := e.index.Load()
 	start := time.Now()
 	e.Metrics.Requests.Add(1)
@@ -239,18 +242,15 @@ func (e *Engine) ResolveAccess(ctx context.Context, q *dns.Msg, source netip.Add
 		return Failure(q, dns.RcodeServerFailure), "", "", nil, errors.New("解析数据未加载")
 	}
 	view := i.views.Match(source)
-	*receipt = model.AccessReceipt{Version: i.accessVersion}
+	*receipt = model.AccessReceipt{Version: i.accessVersion, CacheStamp: i.CacheVersion}
 	receipt.Epoch = i.access.Epoch(start.Unix())
 	if allowed, _ := i.access.Source(source, start.Unix()); !allowed {
 		return Failure(q, dns.RcodeRefused), view, i.Version, nil, nil
 	}
-	if q.Response || len(q.Question) != 1 || q.Opcode != dns.OpcodeQuery {
-		return Failure(q, dns.RcodeFormatError), view, i.Version, nil, nil
+	if code := RequestError(q); code != 0 {
+		e.stats.invalid.Add(1)
+		return Failure(q, code), view, i.Version, nil, nil
 	}
-	if q.Question[0].Qclass != dns.ClassINET {
-		return Failure(q, dns.RcodeRefused), view, i.Version, nil, nil
-	}
-	forwarded := false
 	defer func() {
 		if !forwarded {
 			e.localLatency.Observe(start)
@@ -261,7 +261,7 @@ func (e *Engine) ResolveAccess(ctx context.Context, q *dns.Msg, source netip.Add
 	}
 	ctx, cancel := context.WithTimeout(ctx, e.Timeout)
 	defer cancel()
-	m, err := e.resolve(ctx, i, q.Copy(), view, &forwarded, nil, &receipt.Hit)
+	m, err := e.resolve(ctx, i, q.Copy(), view, &forwarded, nil, &receipt.Hit, receipt)
 	if err != nil {
 		e.Metrics.Errors.Add(1)
 		return Failure(q, dns.RcodeServerFailure), view, i.Version, nil, err
@@ -280,16 +280,37 @@ func (e *Engine) ResolveAccess(ctx context.Context, q *dns.Msg, source netip.Add
 	i.access.CapTTL(m, now)
 	return m, view, i.Version, nil, nil
 }
-func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string, forwarded *bool, trace *routeMatch, mark *model.AccessMark) (*dns.Msg, error) {
+func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string, forwarded *bool, trace *routeMatch, mark *model.AccessMark, meta ...*model.AccessReceipt) (*dns.Msg, error) {
+	receipt := &model.AccessReceipt{}
+	if len(meta) > 0 {
+		receipt = meta[0]
+	}
 	name := model.Name(q.Question[0].Name)
 	typ := q.Question[0].Qtype
 	group := ""
 	m := Failure(q, dns.RcodeSuccess)
 	original := name
-	for depth := 0; depth < 16; depth++ {
+	var seen [17]string
+	var supplied *dns.Msg
+	var via string
+	for depth := 0; depth <= 16; depth++ {
+		for _, prev := range seen[:depth] {
+			if prev == name {
+				if trace != nil {
+					trace.step("CNAME 循环 · %s", name)
+				}
+				return nil, errors.New("CNAME 存在循环")
+			}
+		}
+		seen[depth] = name
+		group = ""
+		if depth > 0 && i.Blocks.Match(name, view) != nil {
+			return m, nil
+		}
 		// 每跳先检查屏蔽，再执行访问策略；指定上游只在正常解析确实需要转发时使用。
 		now := time.Now().Unix()
 		if p := i.access.Domain(name, view, typ, now); p != nil {
+			minDeadline(&receipt.HardUntil, p.ExpiresAt)
 			effect := p.Effect(typ)
 			if trace != nil {
 				trace.detail.Link("policies", p.ID, p.Label())
@@ -357,6 +378,15 @@ func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string,
 		found := false
 		forceResolve := false
 		next := ""
+		healthy := false
+		if len(i.down) > 0 {
+			for _, x := range entries {
+				if x.rr.Header().Rrtype == typ && (x.expires == 0 || x.expires > now) && !i.down[i.State.Records[x.row].ID] {
+					healthy = true
+					break
+				}
+			}
+		}
 		for _, x := range entries {
 			if x.expires > 0 && x.expires <= now {
 				if trace != nil {
@@ -372,10 +402,42 @@ func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string,
 				}
 			}
 			forceResolve = forceResolve || x.forceResolve
+			if x.forceResolve {
+				minDeadline(&receipt.HardUntil, x.expires)
+			}
+			header := x.rr.Header()
+			if header.Rrtype != typ && typ != dns.TypeANY && header.Rrtype != dns.TypeCNAME {
+				continue
+			}
+			if header.Rrtype == dns.TypeA || header.Rrtype == dns.TypeAAAA {
+				if x.row < len(i.State.Records) {
+					row := i.State.Records[x.row]
+					if i.down[row.ID] {
+						if healthy || typ == dns.TypeANY {
+							if trace != nil {
+								trace.step("跳过异常地址 %s", row.Value)
+							}
+							continue
+						}
+						if row.RRSet.AllDown == "servfail" {
+							return nil, errors.New("记录集全部地址异常")
+						}
+					}
+					if row.RRSet.Order != "" {
+						receipt.Order = row.RRSet.Order
+						receipt.Owner = name
+						receipt.SetID = row.SetKey()
+					}
+				}
+			}
+			if trace == nil && !found && header.Name != name {
+				e.stats.wildcard.Add(1)
+			}
+			minDeadline(&receipt.HardUntil, x.expires)
 			rr := dns.Copy(x.rr)
 			rr.Header().Name = name
 			if x.expires > 0 {
-				left := uint32(x.expires - now)
+				left := uint32(min(x.expires-now, int64(1<<32-1)))
 				if rr.Header().Ttl > left {
 					rr.Header().Ttl = left
 					if trace != nil {
@@ -411,6 +473,7 @@ func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string,
 			return m, nil
 		}
 		if next != "" {
+			supplied = nil
 			if trace != nil {
 				trace.step("本地 CNAME %s → %s", name, next)
 				if trace.detail != nil {
@@ -430,6 +493,11 @@ func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string,
 			continue
 		}
 		if zone != "" {
+			for _, x := range entries {
+				if x.expires > now {
+					minDeadline(&receipt.HardUntil, x.expires)
+				}
+			}
 			if trace != nil {
 				trace.step("命中权威区域 %s，不转发", zone)
 				if trace.detail != nil && !(name == zone && typ == dns.TypeSOA) {
@@ -451,68 +519,152 @@ func (e *Engine) resolve(ctx context.Context, i *Index, q *dns.Msg, view string,
 			return m, nil
 		}
 		if forceResolve {
+			if trace == nil {
+				e.stats.forced.Add(1)
+			}
 			if trace != nil {
 				trace.step("命中强制解析 %s，无此类型，不转发", name)
 			}
 			// 本地记录已确定该名称存在。未配置的类型返回 NODATA。
 			return m, nil
 		}
-		// 包含外部 CNAME 的查询和 singleflight 等待者都属于转发路径。
 		*forwarded = true
+		selected := group
+		if selected == "" {
+			selected = i.forwardGroup(name, view)
+		}
+		if receipt.Group != "" && receipt.Group != selected {
+			receipt.Group = "*"
+		} else {
+			receipt.Group = selected
+		}
 		if trace != nil {
 			trace.step("%s 未命中有效本地答案、权威区域和强制解析", name)
 			if group != "" {
 				trace.Group = group
+				trace.Policy = group
 				trace.step("策略指定上游组 %s", group)
 				trace.Result = "转发至上游组 " + group
 			} else {
 				trace.forward(i, name, view)
 			}
 			if trace.detail != nil {
-				trace.detail.Group = trace.Group
-				trace.detail.Link("routing", "", trace.Group)
+				trace.detail.Group = selected
+				trace.detail.Link("routing", "", selected)
 				trace.detail.LocalAnswers = len(m.Answer)
 			}
-			if trace.live {
-				up := q.Copy()
-				if name != original {
-					up.Question[0].Name = name
-				}
-				r, err := e.traceUpstream(ctx, i, up, trace)
-				if err != nil || name == original {
-					return r, err
-				}
-				m.Answer = append(m.Answer, r.Answer...)
-				m.Ns, m.Extra, m.Rcode = r.Ns, r.Extra, r.Rcode
+			if !trace.live {
+				return m, nil
 			}
-			return m, nil
 		}
-		if name != original {
+		if supplied == nil || via != selected || !coversTarget(supplied, name, typ) {
 			up := q.Copy()
-			up.Question[0].Name = name
-			r, err := e.forward(ctx, i, up, view, group)
+			if name != original {
+				up.Question[0].Name = name
+			}
+			var err error
+			if trace != nil {
+				supplied, err = e.traceUpstream(ctx, i, up, trace)
+			} else {
+				supplied, err = e.forward(ctx, i, up, view, selected)
+			}
 			if err != nil {
 				return nil, err
 			}
-			m.Answer = append(m.Answer, r.Answer...)
-			m.Ns = r.Ns
-			m.Extra = r.Extra
-			m.Rcode = r.Rcode
-			return m, nil
+			via = selected
+		} else if trace != nil {
+			trace.step("复用同组应答中 %s 的记录", name)
 		}
-		return e.forward(ctx, i, q, view, group)
+		if supplied.Rcode != dns.RcodeSuccess && supplied.Rcode != dns.RcodeNameError {
+			return Failure(q, supplied.Rcode), nil
+		}
+		// 每次只接受本跳真正需要的答案。遇到别名先回到本地决策，再决定是否复用包内的下一跳。
+		if typ != dns.TypeCNAME && typ != dns.TypeANY {
+			var alias *dns.CNAME
+			for _, rr := range supplied.Answer {
+				if c, ok := rr.(*dns.CNAME); ok && strings.EqualFold(c.Hdr.Name, name) && c.Hdr.Class == dns.ClassINET {
+					if alias != nil && !strings.EqualFold(alias.Target, c.Target) {
+						return nil, errors.New("上游别名目标冲突")
+					}
+					alias = c
+				}
+			}
+			if alias != nil {
+				m.Answer = append(m.Answer, alias)
+				for _, rr := range supplied.Answer {
+					if sig, ok := rr.(*dns.RRSIG); ok && strings.EqualFold(sig.Hdr.Name, name) && sig.TypeCovered == dns.TypeCNAME {
+						m.Answer = append(m.Answer, sig)
+					}
+				}
+				if trace != nil {
+					trace.step("重新匹配别名目标 %s", alias.Target)
+				}
+				name = model.Name(alias.Target)
+				continue
+			}
+		}
+		if depth == 0 {
+			// 显式 CNAME/ANY 不额外追查，已随包到达的可达别名仍要逐跳核对。
+			relevant := map[string]bool{name: true}
+			if typ == dns.TypeCNAME || typ == dns.TypeANY {
+				next := name
+				for range 16 {
+					found := ""
+					for _, rr := range supplied.Answer {
+						if a, ok := rr.(*dns.CNAME); ok && model.Name(a.Hdr.Name) == next {
+							found = model.Name(a.Target)
+							break
+						}
+					}
+					if found == "" {
+						break
+					}
+					if relevant[found] {
+						return nil, errors.New("CNAME 存在循环")
+					}
+					relevant[found] = true
+					next = found
+				}
+			}
+			var rows []dns.RR
+			for _, rr := range supplied.Answer {
+				h := rr.Header()
+				if relevant[model.Name(h.Name)] || h.Rrtype == dns.TypeDNAME && model.Under(name, h.Name) {
+					rows = append(rows, rr)
+				}
+			}
+			if len(rows) != len(supplied.Answer) {
+				supplied.AuthenticatedData = false
+				supplied.Answer = rows
+			}
+			supplied.Answer = dns.Dedup(supplied.Answer, nil)
+			return supplied, nil
+		}
+		for _, rr := range supplied.Answer {
+			h := rr.Header()
+			if h.Class == dns.ClassINET && strings.EqualFold(h.Name, name) && (h.Rrtype == typ || h.Rrtype == dns.TypeRRSIG || typ == dns.TypeANY) {
+				m.Answer = append(m.Answer, rr)
+			}
+		}
+		m.Answer = dns.Dedup(m.Answer, nil)
+		m.Ns = supplied.Ns
+		m.Extra = supplied.Extra
+		m.Rcode = supplied.Rcode
+		m.AuthenticatedData = false
+		return m, nil
 	}
 	return nil, errors.New("CNAME 链过长或存在循环")
 }
 func (i *Index) lookup(view, name string) ([]entry, bool) {
+	t := time.Now().Unix()
 	key := view + "/" + name
-	if rs, ok := i.records[key]; ok {
+	if rs := i.live(key, t); len(rs) > 0 {
 		return rs, true
 	}
-	if rs, ok := i.records["/"+name]; ok {
+	if rs := i.live("/"+name, t); len(rs) > 0 {
 		return rs, true
 	}
-	if i.names[key] || i.names["/"+name] {
+	if i.exists(key, t) || i.exists("/"+name, t) {
 		return nil, true
 	}
 	parent := name
@@ -521,15 +673,15 @@ func (i *Index) lookup(view, name string) ([]entry, bool) {
 		if parent == "" {
 			parent = "."
 		}
-		if i.names[view+"/"+parent] || i.names["/"+parent] {
+		if i.exists(view+"/"+parent, t) || i.exists("/"+parent, t) {
 			wild := "*." + parent
 			if parent == "." {
 				wild = "*."
 			}
-			if rs, ok := i.records[view+"/"+wild]; ok {
+			if rs := i.live(view+"/"+wild, t); len(rs) > 0 {
 				return rs, true
 			}
-			if rs, ok := i.records["/"+wild]; ok {
+			if rs := i.live("/"+wild, t); len(rs) > 0 {
 				return rs, true
 			}
 			break
@@ -542,38 +694,24 @@ func soa(zone string, revision uint64) dns.RR {
 	return rr
 }
 func (e *Engine) forward(ctx context.Context, i *Index, q *dns.Msg, view, group string) (*dns.Msg, error) {
-	timeout := e.Timeout
-	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < timeout {
-		timeout = time.Until(deadline)
-	}
-	leader := false
-	ch := e.flights.DoChan(i.Version+"/"+group+"/"+Key(q, view), func() (any, error) {
-		leader = true
-		c, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
-		return e.forwardOnce(c, i, q.Copy(), view, group)
+	v, err, joined := e.flights.Do(ctx, i.Version+"/"+group+"/"+Key(q, view), e.Timeout, func(work context.Context) (any, error) {
+		return e.forwardOnce(work, i, q.Copy(), view, group)
 	})
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case result := <-ch:
-		// singleflight 的发送发生在工作函数返回之后，只有发起方设置了自己的 leader。
-		if !leader {
-			e.pressure.current().merged.Add(1)
-		}
-		if result.Err != nil {
-			return nil, result.Err
-		}
-		m := result.Val.(*dns.Msg).Copy()
-		m.Id = q.Id
-		return m, nil
+	if joined {
+		e.pressure.current().merged.Add(1)
+		e.stats.upstreamMerged.Add(1)
 	}
+	if err != nil {
+		return nil, err
+	}
+	return Finalize(q, v.(*dns.Msg).Copy()), nil
 }
 func (e *Engine) forwardOnce(ctx context.Context, i *Index, q *dns.Msg, view, group string) (*dns.Msg, error) {
 	select {
 	case e.UpstreamSlots <- struct{}{}:
 		defer func() { <-e.UpstreamSlots }()
 		e.pressure.observe(len(e.UpstreamSlots))
+		e.stats.outbound.Add(1)
 	default:
 		e.pressure.current().rejected.Add(1)
 		return nil, errors.New("上游并发查询已达上限")
@@ -672,6 +810,7 @@ func (e *Engine) Exchange(ctx context.Context, raw string, q *dns.Msg) (*dns.Msg
 	return e.exchange(ctx, raw, q, b, &upstreamPeer{})
 }
 func (e *Engine) exchange(ctx context.Context, raw string, q *dns.Msg, boot *bootstrapResolver, peer *upstreamPeer) (*dns.Msg, error) {
+	q = UpstreamQuery(q)
 	u, err := url.Parse(raw)
 	if err != nil {
 		return nil, err
@@ -697,24 +836,45 @@ func (e *Engine) exchange(ctx context.Context, raw string, q *dns.Msg, boot *boo
 			client = boot.http
 		}
 		resp, err := doHRequest(client, req, peer)
+		e.pool.httpCalls.Add(1)
+		if peer.reused {
+			e.pool.httpHits.Add(1)
+		}
 		if err != nil {
 			return nil, err
 		}
 		defer resp.Body.Close()
+		if resp.StatusCode == 429 {
+			e.stats.rateLimit.Add(1)
+		}
+		if resp.StatusCode == 503 {
+			e.stats.unavailable.Add(1)
+		}
 		if resp.StatusCode != 200 {
 			return nil, protocolError(fmt.Sprintf("DoH 返回 HTTP %d", resp.StatusCode))
 		}
-		if strings.Split(resp.Header.Get("Content-Type"), ";")[0] != "application/dns-message" {
+		if media, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type")); err != nil || media != "application/dns-message" {
 			return nil, protocolError("DoH 响应类型不是 application/dns-message")
 		}
 		b, err = io.ReadAll(io.LimitReader(resp.Body, 65536))
 		if err != nil {
 			return nil, err
 		}
+		if len(b) > dns.MaxMsgSize || len(b) < 12 {
+			e.stats.large.Add(1)
+			return nil, protocolError("DoH 响应报文长度无效")
+		}
 		r = new(dns.Msg)
 		err = r.Unpack(b)
 		if err != nil {
 			return nil, protocolError("DoH 响应无法解码为 DNS 报文")
+		}
+		if age := strings.TrimSpace(resp.Header.Get("Age")); age != "" {
+			n, e := strconv.ParseUint(age, 10, 32)
+			if e != nil {
+				return nil, protocolError("DoH Age 无效")
+			}
+			Age(r, uint32(n), false)
 		}
 	} else {
 		network := u.Scheme
@@ -741,33 +901,54 @@ func (e *Engine) exchange(ctx context.Context, raw string, q *dns.Msg, boot *boo
 			if lookupErr != nil {
 				return nil, bootstrapError{lookupErr}
 			}
-			for _, ip := range ips {
+			for j, ip := range ips {
 				peer.IP = ip.String()
-				r, err = exchangeDNS(ctx, client, q, net.JoinHostPort(ip.String(), u.Port()), peer)
+				attempt, done := addressBudget(ctx, len(ips)-j)
+				r, err = e.exchangeDNS(attempt, client, q, net.JoinHostPort(ip.String(), u.Port()), peer)
+				done()
 				if err == nil || ctx.Err() != nil {
 					break
 				}
 			}
 		} else {
 			peer.IP = u.Hostname()
-			r, err = exchangeDNS(ctx, client, q, u.Host, peer)
+			r, err = e.exchangeDNS(ctx, client, q, u.Host, peer)
 		}
 		if err != nil {
 			return nil, err
 		}
 		if r.Truncated && network == "udp" {
 			peer.TCPRetry = true
+			e.stats.tc.Add(1)
 			client.Net = "tcp"
-			r, err = exchangeDNS(ctx, client, q, u.Host, peer)
+			r, err = e.exchangeDNS(ctx, client, q, u.Host, peer)
 			if err != nil {
 				return nil, err
 			}
 		}
 	}
-	return r, validateReply(r, q)
+	if r.Truncated {
+		return nil, protocolError("上游最终应答仍被截断")
+	}
+	if err := validateReply(r, q); err != nil {
+		return nil, err
+	}
+	UniformTTL(r)
+	return r, nil
 }
 func validateReply(r, q *dns.Msg) error {
-	if !r.Response || r.Id != q.Id || len(r.Question) != len(q.Question) {
+	if r != nil {
+		count := 0
+		for _, rr := range r.Extra {
+			if opt, ok := rr.(*dns.OPT); ok {
+				count++
+				if count > 1 || opt.Hdr.Name != "." || opt.Version() != 0 {
+					return protocolError("上游 EDNS 扩展无效")
+				}
+			}
+		}
+	}
+	if r == nil || !r.Response || r.Opcode != q.Opcode || r.Id != q.Id || len(r.Question) != len(q.Question) {
 		return protocolError("上游响应与请求不匹配")
 	}
 	for n := range q.Question {
@@ -778,71 +959,19 @@ func validateReply(r, q *dns.Msg) error {
 	return nil
 }
 
-func TTL(m *dns.Msg) uint32 {
-	if m.Truncated {
-		return 0
-	}
-	ttl := uint32(86400)
-	seen := false
-	if m.Rcode != dns.RcodeSuccess && m.Rcode != dns.RcodeNameError {
-		return 0
-	}
-	for _, rr := range append(append([]dns.RR{}, m.Answer...), m.Ns...) {
-		if rr.Header().Rrtype == dns.TypeOPT {
-			continue
-		}
-		t := rr.Header().Ttl
-		if s, ok := rr.(*dns.SOA); ok && s.Minttl < t {
-			t = s.Minttl
-		}
-		if t < ttl {
-			ttl = t
-		}
-		seen = true
-	}
-	for _, rr := range m.Extra {
-		if rr.Header().Rrtype != dns.TypeOPT && rr.Header().Ttl < ttl {
-			ttl = rr.Header().Ttl
-		}
-	}
-	if !seen {
-		return 0
-	}
-	return ttl
-}
-func Age(m *dns.Msg, seconds uint32, stale bool) {
-	if stale {
-		m.AuthenticatedData = false
-	}
-	for _, part := range [][]dns.RR{m.Answer, m.Ns, m.Extra} {
-		for _, rr := range part {
-			h := rr.Header()
-			if h.Rrtype == dns.TypeOPT {
-				continue
-			}
-			if stale {
-				h.Ttl = 30
-			} else if h.Ttl > seconds {
-				h.Ttl -= seconds
-			} else {
-				h.Ttl = 0
-			}
-		}
-	}
-}
-func Write(w dns.ResponseWriter, q, r *dns.Msg) {
-	if strings.HasPrefix(w.RemoteAddr().Network(), "udp") {
-		size := uint16(512)
-		if opt := q.IsEdns0(); opt != nil && opt.UDPSize() > size {
-			size = opt.UDPSize()
-			if size > 1232 {
-				size = 1232
-			}
-		}
-		r = r.Copy()
-		r.Truncate(int(size))
-	}
-	_ = w.WriteMsg(r)
-}
-
 func (e *Engine) NodeSnapshot() map[string]any { return e.index.Load().nodeSnapshot }
+
+func coversTarget(m *dns.Msg, name string, typ uint16) bool {
+	for _, rr := range m.Answer {
+		h := rr.Header()
+		if h.Class == dns.ClassINET && strings.EqualFold(h.Name, name) && (h.Rrtype == typ || h.Rrtype == dns.TypeCNAME) {
+			return true
+		}
+	}
+	for _, rr := range m.Ns {
+		if soa, ok := rr.(*dns.SOA); ok && model.Under(name, soa.Hdr.Name) {
+			return true
+		}
+	}
+	return false
+}

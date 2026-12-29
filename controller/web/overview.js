@@ -11,7 +11,7 @@ try {
   if (overviewRanges.includes(stored)) overviewWindow = stored;
 } catch {}
 
-const overviewMessages = {"controller_collect":["指标采集长时间未更新","指标采集恢复"],"controller_scheduler":["备份调度器未更新","备份调度器恢复"],"controller_events":["事件数据库读写异常","事件数据库恢复"],"controller_audit":["控制器审计异常","控制器审计恢复"],"controller_disk":["控制器磁盘空间不足或不可用","控制器磁盘恢复"],"controller_backends":["控制器无法采集任何后端","控制器后端连接恢复"],
+const overviewMessages = {"engine_certificate": ["上游证书即将到期或已到期", "上游证书到期提醒解除"], "engine_down": ["记录集存在异常地址", "记录集地址恢复正常"], "engine_checks": ["记录集检查目标未授权", "记录集检查授权正常"], "engine_index": ["解析索引加载失败", "解析索引已恢复"],"controller_collect":["指标采集长时间未更新","指标采集恢复"],"controller_scheduler":["备份调度器未更新","备份调度器恢复"],"controller_events":["事件数据库读写异常","事件数据库恢复"],"controller_audit":["控制器审计异常","控制器审计恢复"],"controller_disk":["控制器磁盘空间不足或不可用","控制器磁盘恢复"],"controller_backends":["控制器无法采集任何后端","控制器后端连接恢复"],
   collect_error: ["节点状态或指标采集失败", "采集恢复正常"],
   dns_error_rate: ["解析错误率超过阈值", "解析错误率恢复正常"],
   dns_latency_critical: ["P95 延迟严重超限", "严重延迟告警解除"],
@@ -74,6 +74,11 @@ function pathEvent({source, value}, kind, recovered) {
 }
 
 function overviewEvent(event) {
+  if(event.kind.startsWith("engine_")){
+    const k=event.kind.replace(/_recovered$/,""),done=k!==event.kind;
+    const hint=!done&&event.value?(k==="engine_certificate"?" · "+nodeTime(event.value):k==="engine_down"?" · "+event.value+" 个":""):"";
+    return {message:(overviewMessages[k]?.[done?1:0]||"解析引擎状态变化")+hint,level:done?["恢复","good"]:k==="engine_index"?["严重","bad"]:["提醒","warn"]};
+  }
   if(event.kind.startsWith("controller_")){
     const k=event.kind.replace(/_recovered$/,""),done=k!==event.kind;
     return {message:overviewMessages[k]?.[done?1:0]||"控制器状态变化",level:done?["恢复","good"]:["严重","bad"]};
@@ -355,7 +360,8 @@ function createOverview() {
   if(editable())$(".actions",events).prepend(backupInfo);
   const eventBody = el("div");
   events.append(eventBody);
-  $("#content").append(alerts, cards, grid, upstream, status, cache, events);
+  const engine=el("div",undefined,"engine-overview");
+  $("#content").append(alerts,cards,grid,engine,upstream,status,cache,events);
 
   let eventsKey, alertsKey;
   function update(data) {
@@ -364,6 +370,7 @@ function createOverview() {
     backupInfo.textContent=info.issues?"备份需核对 · "+info.issues:info.busy?"备份处理中":info.enabled?"定时备份 · "+info.enabled+" 个计划":"定时备份未启用";
     backupInfo.title=info.last?"最近自动成功 · "+nodeTime(info.last):"查看备份与恢复";
     const members = all.map(overviewMember);
+    engineUI.summary(engine);
     const current = summary.alerts || [];
     const key = JSON.stringify(current);
     if (alertsKey !== key) {

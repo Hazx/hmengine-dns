@@ -145,6 +145,16 @@ func (c *Controller) measure(name string, s *Sample, hist []Sample, h latencyHis
 	}
 	c.alert(name, "audit_transfer", issue != nil, issue)
 	c.alert(name, "storage_error", s.Status["storage_healthy"] == false, nil)
+	if s.Error == "" && c.isBackend(name) {
+		expiry, _ := s.Metrics["certificate_expiry"].(float64)
+		c.alert(name, "engine_certificate", expiry > 0 && int64(expiry) <= s.Time.Unix()+int64(c.Config.CertWarnDays)*86400, int64(expiry))
+		c.alert(name, "engine_index", s.Status["load_error"] != nil && s.Status["load_error"] != "", nil)
+		service, _ := s.Status["service_health"].(map[string]any)
+		down, _ := service["down"].(float64)
+		failures, _ := service["failed"].(float64)
+		c.alert(name, "engine_down", down > 0, down)
+		c.alert(name, "engine_checks", service["leader"] != "" && failures > 0 && down == 0 && service["unauthorized"] == true, nil)
+	}
 	planned := s.Status["maintenance"] != nil && s.Status["paused"] == true
 	c.alert(name, "maintenance", planned, nil)
 	c.alert(name, "maintenance_error", s.Status["maintenance_error"] != nil && s.Status["maintenance_error"] != "", s.Status["maintenance_error"])

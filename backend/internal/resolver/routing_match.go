@@ -47,10 +47,7 @@ func (i *Index) negativeSOA(z *model.Zone, view string, now int64) *dns.SOA {
 }
 
 func (i *Index) forwardGroup(name, view string) string {
-	if n := model.MatchForward(i.State.Forwards, name, view); n >= 0 {
-		return i.State.Forwards[n].Group
-	}
-	return "default"
+	return i.matchGroup(name, view)
 }
 
 type routeCandidate struct {

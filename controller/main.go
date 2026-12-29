@@ -37,6 +37,7 @@ type User struct {
 	PasswordEnv  string `yaml:"password_env" json:"-"`
 }
 type Config struct {
+	CertWarnDays               int           `yaml:"upstream_certificate_warning_days"`
 	MinBackupSpace             string        `yaml:"backup_min_free_space"`
 	BackupAlert                int           `yaml:"backup_storage_alert_percent"`
 	BackupCritical             int           `yaml:"backup_storage_critical_percent"`
@@ -150,6 +151,12 @@ type Controller struct {
 }
 
 func New(c Config) (*Controller, error) {
+	if c.CertWarnDays == 0 {
+		c.CertWarnDays = 14
+	}
+	if c.CertWarnDays < 1 || c.CertWarnDays > 365 {
+		return nil, errors.New("证书到期提醒须为 1 至 365 天")
+	}
 	if e := auditDefaults(&c); e != nil {
 		return nil, e
 	}

@@ -236,6 +236,7 @@ func (f RecordImport) Preview(existing State, operation string) (RecordImportPre
 				old := result.State.Records[index]
 				r.ID, r.Name, r.Value = old.ID, old.Name, old.Value
 				r.CommonRecordID = old.CommonRecordID
+				r.RRSet = old.RRSet
 				r.ReverseOf = old.ReverseOf
 				r.CreatedBy, r.CreatedAt, r.UpdatedAt = old.CreatedBy, old.CreatedAt, old.UpdatedAt
 				if legacy {

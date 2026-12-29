@@ -167,6 +167,10 @@ func (b *Backend) restoreBackup(w http.ResponseWriter, r *http.Request) {
 		fail(e)
 		return
 	}
+	if err := b.validateChecks(original, next); err != nil {
+		fail(err)
+		return
+	}
 	if len(diff.Changes) == 0 {
 		fail(errors.New("没有需要恢复的内容"))
 		return

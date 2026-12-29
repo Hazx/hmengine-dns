@@ -190,6 +190,8 @@ func (e *Engine) traceQuestion(ctx context.Context, i *Index, q *dns.Msg, ip net
 		out.Origin = "访问策略"
 		m = p.Reply(q, i.State.DNSRevision, now)
 	}
+	UniformTTL(m)
+	Finalize(q, m)
 	before := TTL(m)
 	i.access.CapTTL(m, now)
 	if TTL(m) < before {
@@ -207,7 +209,8 @@ func (e *Engine) traceUpstream(ctx context.Context, i *Index, q *dns.Msg, t *rou
 	}
 	report := &testReport{}
 	r, err := e.queryGroupLogged(ctx, g, q, &forwardingLog{probe: report})
-	t.detail.Attempts = report.Attempts
+	prior, _ := t.detail.Attempts.([]routingAttempt)
+	t.detail.Attempts = append(prior, report.Attempts...)
 	for _, a := range report.Attempts {
 		tier := "首选"
 		if a.Tier == "fallback" {

@@ -150,20 +150,31 @@ func (b *BlockIndex) Match(raw, view string) *BlockRule {
 // 一条精确例外只放行该名称。每一跳都需单独判断，有屏蔽时以首个被屏蔽目标为准。
 func (b *BlockIndex) DecideAliases(m *dns.Msg, view string, now int64) *BlockRule {
 	var permitted *BlockRule
-	if b != nil && m != nil {
+	if b == nil || m == nil || len(m.Question) != 1 {
+		return nil
+	}
+	name := Name(m.Question[0].Name)
+	for range 16 {
+		next := ""
 		for _, rr := range m.Answer {
-			if alias, ok := rr.(*dns.CNAME); ok {
-				if hit := b.Decide(alias.Target, view, now); hit != nil {
-					hit.Matched = Name(alias.Target)
-					if hit.Action != "allow" {
-						return hit
-					}
-					if permitted == nil {
-						permitted = hit
-					}
-				}
+			if alias, ok := rr.(*dns.CNAME); ok && Name(alias.Hdr.Name) == name {
+				next = Name(alias.Target)
+				break
 			}
 		}
+		if next == "" || next == name {
+			break
+		}
+		if hit := b.Decide(next, view, now); hit != nil {
+			hit.Matched = next
+			if hit.Action != "allow" {
+				return hit
+			}
+			if permitted == nil {
+				permitted = hit
+			}
+		}
+		name = next
 	}
 	return permitted
 }

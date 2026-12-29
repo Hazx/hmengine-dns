@@ -53,6 +53,8 @@ type ClusterConfig struct {
 	Peers              []Peer        `yaml:"peers"`
 }
 type Config struct {
+	Checks           serviceConfig       `yaml:"service_checks"`
+	Pool             resolver.PoolConfig `yaml:"upstream_pool"`
 	InternalPassword string              `yaml:"internal_password" json:"-"`
 	Name             string              `yaml:"name"`
 	ClusterID        string              `yaml:"cluster_id"`
@@ -67,6 +69,7 @@ type Config struct {
 	MaxUpstream      int                 `yaml:"max_upstream_queries"`
 }
 type Backend struct {
+	services                    serviceMonitor
 	workspace                   workCatalog
 	restores                    restoreStaging
 	auditBusy                   atomic.Int32
@@ -100,6 +103,9 @@ type Backend struct {
 }
 
 func Open(c Config) (b *Backend, err error) {
+	if err = c.Checks.validate(); err != nil {
+		return nil, err
+	}
 	if err = normalizeMode(&c); err != nil {
 		return nil, err
 	}
@@ -131,6 +137,10 @@ func Open(c Config) (b *Backend, err error) {
 	}
 	s.MaxEvents = c.AuditMaxEvents
 	b.Config = c
+	if err = b.Engine.Configure(c.Pool); err != nil {
+		s.Close()
+		return nil, err
+	}
 	b.Engine.Timeout = c.QueryTimeout
 	b.Engine.HTTP.Timeout = c.QueryTimeout
 	if c.MaxUpstream > 0 {
@@ -138,6 +148,10 @@ func Open(c Config) (b *Backend, err error) {
 	}
 	b.nodeStarted = time.Now().UnixNano()
 	b.publish()
+	if err := b.Engine.LoadError(); err != "" {
+		s.Close()
+		return nil, errors.New(err)
+	}
 	if e := b.readMaintenance(); e != nil {
 		s.Close()
 		return nil, e
@@ -159,7 +173,8 @@ func Open(c Config) (b *Backend, err error) {
 			go func() { _ = b.Raft.Shutdown().Error() }()
 		}
 	})
-	b.workers.Add(2)
+	b.workers.Add(3)
+	go b.monitorServices()
 	go func() { defer b.workers.Done(); s.AuditLoop(b.stop, c.AuditRetention) }()
 	go func() {
 		defer b.workers.Done()
@@ -172,7 +187,7 @@ func Open(c Config) (b *Backend, err error) {
 			case <-t.C:
 				b.checkMaintenance()
 				st := b.Store.State.Load()
-				if b.Engine.Version() != model.ExpiryVersion(*st, time.Now()) || b.Engine.State().Revision != st.Revision {
+				if b.Engine.Due(st.Revision, time.Now().Unix()) || time.Now().Unix()%300 == 0 && b.Engine.Version() != model.ExpiryVersion(*st, time.Now()) {
 					b.publish()
 				}
 			}
@@ -241,6 +256,9 @@ func (b *Backend) Close() {
 			close(b.stop)
 		}
 		b.workers.Wait()
+		if b.Engine != nil {
+			b.Engine.Close()
+		}
 		b.switchMu.Lock()
 		defer b.switchMu.Unlock()
 		b.writeMu.Lock()
@@ -294,6 +312,7 @@ func (b *Backend) Handler() http.Handler {
 	mux := http.NewServeMux()
 	wrap := platform.NewAuth(b.Config.InternalPassword, b.Config.HTTP.AllowedCIDRs).Wrap
 	b.pairRoutes(mux, wrap)
+	mux.HandleFunc("GET /api/engine/health", wrap(b.authorizeSheet))
 	mux.HandleFunc("POST /api/audit/query", wrap(b.auditQuery))
 	mux.HandleFunc("POST /api/audit/restore", wrap(b.auditRestore))
 	mux.HandleFunc("GET /api/control/receipt", wrap(b.controlReceipt))
@@ -306,7 +325,7 @@ func (b *Backend) Handler() http.Handler {
 		state, version, blockVersion, cacheVersion, policyVersion := b.Engine.AccessHeartbeat(r.URL.Query().Get("blocks") == "2")
 		platform.JSON(w, status, map[string]any{
 			"healthy": healthy, "paused": b.paused.Load(), "maintenance": b.maintenance.Load() != nil, "storage_healthy": b.Store.Healthy.Load(), "name": b.Config.Name, "cluster_id": b.Config.ClusterID,
-			"version": version, "program_version": Version, "block_version": blockVersion, "cache_version": cacheVersion, "policy_version": policyVersion, "policy_schema": 1,
+			"version": version, "program_version": Version, "block_version": blockVersion, "cache_version": cacheVersion, "changes": b.Engine.Changes(r.URL.Query().Get("since"), cacheVersion), "engine_schema": 1, "policy_version": policyVersion, "policy_schema": 1,
 			"query_acl": map[string]any{
 				"revision": state.DNSRevision, "allowed_cidrs": append([]string{}, state.AllowedCIDRs...),
 			},
@@ -334,6 +353,23 @@ func (b *Backend) Handler() http.Handler {
 		out["audit_schema"] = 1
 		out["backup_schema"] = 2
 		out["workspace_schema"] = 1
+		out["engine_schema"] = 1
+		sh := b.sheet()
+		down, failed := 0, 0
+		denied := false
+		for _, v := range sh.Rows {
+			if v.Down {
+				down++
+			}
+			if v.Error != "" {
+				if v.Error == "目标未授权" {
+					denied = true
+				}
+				failed++
+			}
+		}
+		out["service_health"] = map[string]any{"unauthorized": denied, "total": len(sh.Rows), "down": down, "failed": failed, "leader": sh.Leader, "at": sh.Time}
+		out["engine"] = b.Engine.Runtime()
 		out["policy_schema"] = 1
 		out["policy_version"] = policyVersion
 		out["data_hash"] = b.Store.Digest(state)
@@ -371,6 +407,7 @@ func (b *Backend) Handler() http.Handler {
 	}))
 	mux.HandleFunc("GET /api/metrics", wrap(func(w http.ResponseWriter, r *http.Request) {
 		out := b.Engine.MetricsSnapshot()
+		out["engine"] = b.Engine.Runtime()
 		out["resources"] = platform.Resources()
 		out["slots_used"] = len(b.Engine.UpstreamSlots)
 		out["slots_limit"] = cap(b.Engine.UpstreamSlots)
@@ -605,6 +642,9 @@ func (b *Backend) commitCommand(ctx context.Context, c store.Command) (int, any)
 	if e := model.Normalize(&c.State); e != nil {
 		return 400, e
 	}
+	if err := b.validateChecks(*b.Store.State.Load(), c.State); err != nil {
+		return 400, err
+	}
 	c.Time = time.Now().Unix()
 	c.Executor = b.Config.Name
 	if c.Origin == "" {
@@ -726,6 +766,10 @@ func (b *Backend) resolveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := new(dns.Msg)
+	if len(raw) > dns.MaxMsgSize {
+		platform.Error(w, 400, errors.New("DNS 请求长度无效"))
+		return
+	}
 	if e = q.Unpack(raw); e != nil {
 		platform.Error(w, 400, e)
 		return
@@ -751,7 +795,22 @@ func (b *Backend) resolveHTTP(w http.ResponseWriter, r *http.Request) {
 		defer b.diagnosticBusy.Add(-1)
 		m, view, version, hit, _ = b.Engine.DiagnoseDetailed(r.Context(), q, source)
 	} else {
-		m, view, version, hit, _ = b.Engine.ResolveAccess(r.Context(), q, source, &receipt)
+		ctx := r.Context()
+		if raw := r.URL.Query().Get("budget_ms"); raw != "" {
+			ms, err := strconv.ParseInt(raw, 10, 32)
+			if err != nil || ms <= 0 {
+				platform.Error(w, 400, errors.New("解析时间预算无效"))
+				return
+			}
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, min(time.Duration(ms)*time.Millisecond, b.Config.QueryTimeout))
+			defer cancel()
+		}
+		m, view, version, hit, _ = b.Engine.ResolveAccess(ctx, q, source, &receipt)
+	}
+	m.Compress = true
+	if m.Len() > dns.MaxMsgSize {
+		m = resolver.Failure(q, dns.RcodeServerFailure)
 	}
 	data, e := m.Pack()
 	if e != nil {

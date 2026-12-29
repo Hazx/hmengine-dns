@@ -284,6 +284,9 @@ const workspace=(()=>{
   for(const n of h.nodes){
    if(n.backend&&!activeGroup()?.members.includes(n.name))continue;
    if(!n.ok)issue("nodes",n.name,"采集异常或数据已过期，请核对节点状态","warn",n.name);
+   const engineSample=summary.latest?.[n.name]?.status;
+   if(engineSample?.load_error)issue("nodes",n.name,"解析索引加载失败","error",n.name);
+   if(engineSample?.service_health?.down)issue("nodes",n.name,"记录集存在异常地址","warn",n.name);
    if(n.backend&&n.ok&&n.schema!==1)issue("nodes",n.name,"不支持联合查询协议","warn",n.name);
    if(n.version)(versions[n.backend?"后端":"网关"]??=new Set()).add(n.version);
   }

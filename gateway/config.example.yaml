@@ -9,14 +9,20 @@ listen: 0.0.0.0:53
 heartbeat_interval: 10s
 # 单次心跳超时
 heartbeat_timeout: 2s
-# 单次解析超时时间
-query_timeout: 3s
+# 网关一次查询的总时限（含合并等待和失败重试）
+query_timeout: 4s
+# 单次后端请求上限，至少 1ms，实际受剩余总预算限制
+backend_timeout: 3200ms
+# 最多尝试多少个不同健康后端，1 至 64
+max_backend_attempts: 2
 # 缓存空间
 cache_memory: 128MB
 # 可选缓存条数上限，0 表示仅按缓存空间控制
 cache_entries: 0
 # 未命中及预刷新并发上限
 max_inflight: 4096
+# 后台预刷新上限，1 至 65536。实际不超过 max_inflight 的四分之一
+max_prefetch: 128
 # 剩余 TTL 达到此值时预刷新，0s 关闭
 prefetch_before: 5s
 # 是否统计通配规则实际命中的热门子域名。默认关闭。仅在内存保留最近 24 小时的有界统计，不记录客户端地址

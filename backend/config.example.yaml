@@ -13,6 +13,26 @@ dns_listen: 0.0.0.0:5353
 query_timeout: 3s
 # 上游查询并发数
 max_upstream_queries: 4096
+# 上游连接池。每个端点的套接字或连接数为 1 至 1024
+upstream_pool:
+  udp_sockets: 8
+  tcp_connections: 16
+  dot_connections: 16
+  doh_idle_connections: 32
+  # 空闲时间至少 1s，UDP/TCP/DoT 生命周期不短于空闲时间，最长 24h
+  idle_timeout: 60s
+  max_lifetime: 10m
+# 本节点允许由记录集发起检查的目标。默认不授权，所有后端应独立配置相同授权
+service_checks:
+  # 只接受 IP:端口，最多 4096 个，不支持域名、通配符或网段
+  allowed_targets: []
+  # allowed_targets:
+  #   - "192.0.2.20:443"
+  #   - "[2001:db8::20]:443"
+  # 检查并发数，1 至 64
+  max_concurrent: 8
+  # 其他后端向主节点获取检查结果的周期，1s 至 1m
+  sync_interval: 2s
 # 审计保留时间
 audit_retention: 720h
 # 审计事件最大保留数

@@ -93,6 +93,7 @@ const nodeTools=(()=>{
   function update(){
     if(!current||!box().open)return;
     const {backend,name,key,host}=current,v=nodeInfo(name,backend),s=v.status||{},ha=s.ha,m=v.sample?.metrics||{},a=s.resolution||{};
+    if(key==="engine"){engineUI.facts(host,m.engine||s.engine,backend);return}
     if(["metrics","history"].includes(key))return;
     if(key==="peers"||key==="rules"){
       const rows=v.peers.map(p=>key==="peers"?[p.name,p.program_version||"—",p.healthy?"正常":"失联",p.ready==null?"未知":p.ready?"是":"否",nodeTime(p.last_success,true),nodeTime(p.checked,true),p.reason||p.error||"—"]:
@@ -134,7 +135,7 @@ const nodeTools=(()=>{
   function open(name,backend){
     const d=box(),tabs=$("#node-tabs"),body=$("#node-details-body"),program=$("#node-program");
     $("#node-details-title").textContent=name+(backend?" · 后端详情":" · 网关详情");
-    const labels=[["basic","基本信息"],...(backend?[["ha","集群与同步"],["dns","解析状态"]]:[["peers","后端连接"],["rules","规则同步"],["cache","缓存状态"]]),["metrics","运行指标"],["history","操作历史"]];
+    const labels=[["basic","基本信息"],...(backend?[["ha","集群与同步"],["dns","解析状态"]]:[["peers","后端连接"],["rules","规则同步"],["cache","缓存状态"]]),["engine","解析引擎"],["metrics","运行指标"],["history","操作历史"]];
     function select(key){
       const host=el("div",undefined,"nm-data");body.replaceChildren(host);program.hidden=key!=="basic";
       current={key,host,name,backend};

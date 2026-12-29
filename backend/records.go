@@ -261,6 +261,9 @@ func (b *Backend) recordsAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now().Unix()
 	next, preview, err := recordPlan(*snapshot, req, now)
+	if err == nil {
+		err = b.validateChecks(*snapshot, next)
+	}
 	if err != nil {
 		platform.Error(w, 400, err)
 		return
@@ -393,6 +396,22 @@ func (b *Backend) recordQuery(w http.ResponseWriter, r *http.Request, s model.St
 				return errors.New("记录已不存在")
 			}
 			out["record"] = row
+			if q.Mode == "detail" && (row.Type == "A" || row.Type == "AAAA") {
+				sh := b.sheet()
+				addresses := []map[string]any{}
+				for _, v := range s.Records {
+					if v.SetKey() != row.SetKey() {
+						continue
+					}
+					x := map[string]any{"id": v.ID, "address": v.Value, "status": recordStatus(v, now), "allowed": b.Config.Checks.allows(v)}
+					if h, ok := sh.Rows[v.ID]; ok && h.Sign == probeSign(v) {
+						x["health"] = h
+					}
+					addresses = append(addresses, x)
+				}
+				out["members"] = addresses
+				out["health_source"] = sh.Leader
+			}
 			if q.Mode == "detail" && row.View != "" {
 				out["view_source"] = sampleSources(viewSegments(s, s))[row.View]
 			}

@@ -20,6 +20,7 @@ import (
 )
 
 type policySnapshot struct {
+	scope    string
 	revision uint64
 	version  string
 	applied  string
@@ -48,7 +49,7 @@ func (g *Gateway) loadAccess(ctx context.Context, base, cluster, version string,
 		if old.revision == rev && old.failure == "" {
 			return old
 		}
-		return &policySnapshot{revision: rev, version: version, applied: version, at: old.at, index: old.index}
+		return &policySnapshot{revision: rev, version: version, scope: old.scope, applied: version, at: old.at, index: old.index}
 	}
 	next := &policySnapshot{revision: rev, version: version}
 	value, err, _ := g.policyLoads.Do(cluster+"/"+version, func() (any, error) {
@@ -69,12 +70,18 @@ func (g *Gateway) loadAccess(ctx context.Context, base, cluster, version string,
 		if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&body) != nil || body.Cluster != cluster || body.Version != version || body.Data.Version() != version {
 			return nil, errors.New("策略快照内容或版本校验失败")
 		}
-		return body.Data.Compile()
+		idx, err := body.Data.Compile()
+		if err != nil {
+			return nil, err
+		}
+		body.Data.Views = nil
+		return &policySnapshot{scope: body.Data.Version(), index: idx}, nil
 	})
 	if err != nil {
 		next.failure = err.Error()
 	} else {
-		next.index = value.(*model.AccessIndex)
+		next.index = value.(*policySnapshot).index
+		next.scope = value.(*policySnapshot).scope
 		next.applied = version
 		next.at = time.Now().Unix()
 	}
@@ -94,6 +101,7 @@ func (g *Gateway) installAccess(cluster string, x *policySnapshot) *policySnapsh
 		if x.index == nil {
 			copy := *x
 			x = &copy
+			x.scope = old.scope
 			x.index = old.index
 			x.applied = old.applied
 			x.at = old.at
@@ -140,7 +148,11 @@ func (h health) accessKey() string {
 	if h.access == nil {
 		return h.namespace
 	}
-	return h.namespace + h.access.applied + "/" + strconv.Itoa(h.epoch()) + "/"
+	scope := h.access.scope
+	if scope == "" {
+		scope = h.access.applied
+	}
+	return h.namespace + scope + "/" + strconv.Itoa(h.epoch()) + "/"
 }
 func (h health) accepts(receipt model.AccessReceipt) bool {
 	if h.access == nil {
@@ -184,6 +196,7 @@ func extractPolicy(content string, receipt *model.AccessReceipt) (string, error)
 }
 
 type accessMeter struct {
+	receipt model.AccessReceipt
 	h       health
 	index   int
 	mark    model.AccessMark
