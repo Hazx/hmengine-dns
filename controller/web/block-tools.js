@@ -177,7 +177,8 @@ function blockDifference(host,items,preview={},update=false) {
   const labels={add:"新增",update:"更新",unchanged:"无变化",removed:"新版移除",duplicate:"重复",invalid:"无效",conflict:"冲突",excluded:"已排除",existing:"仍存在",enable:"重新启用",disable:"停用",remark:"备注变更",affected:"内网影响",coverage:"覆盖关系"};
   const impacts=new Set((preview.impact||[]).flatMap(x=>[x.rule_id,x.previous_id]));
   const covered=new Set((preview.coverage||[]).flatMap(x=>[x.id,x.related_id]));
-  const columns=blockColumns().map(c=>[c.key,c.label]).filter(([key])=>["action","category","owner","remark","source","source_id","expires_at","disabled"].includes(key)).concat([["other_sources","其他来源"]]);
+  const columns=[["disabled","状态"],["action","动作"],["expires_at","到期时间"],["category","分类"],
+    ["owner","负责人"],["remark","备注"],["source","来源"],["source_id","来源编号"],["other_sources","其他来源"]];
   const entries=items.map(item=>{
     const a=item.before,b=item.after,rule=b||a||{};
     const kind=item.excluded?"excluded":item.kind||(!a?"add":!b?"removed":"update");
@@ -190,6 +191,11 @@ function blockDifference(host,items,preview={},update=false) {
       for(const [k,label] of columns){
         const old=blockText(a,k),value=blockText(b,k);
         if(old!==value)changes.push(label+" "+old+" → "+value);
+      }
+    }else if(b && kind==="add"){
+      for(const [k,label] of columns){
+        const value=blockText(b,k);
+        if(value!=="—")changes.push(label+" "+value);
       }
     }
     if(impacts.has(rule.id))flags.push("affected");

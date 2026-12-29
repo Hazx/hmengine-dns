@@ -215,6 +215,8 @@
 
 `GET /api/trend?all=1&points=600&window=6h` 读取节点趋势。响应包含 `from`、`to`、`interval_ms`、`retention_ms`、`window_ms` 和 `charts`。其中 `qps`（次/秒）、`hit`（网关命中率，百分数）、`latency`（各采集间隔的 P95 毫秒上界）均以节点名为索引。
 
+- `overview=1` 的 `report.engine` 以每台后端名称为键，按所选时段累加相邻采样的有效增量。各项为 `local`、`authority`、`wildcard`、`cname`、`nxdomain`、`nodata` 和覆盖秒数 `seconds`。不同计数可以重叠，不能相加计算请求总量。跨进程重启、缺少必需字段及计数回退的区间不计入。
+- `report.nodes` 中每台网关的 `blocked` 为时段内屏蔽请求增量，`blocked_seconds` 为该指标有效覆盖秒数。缺失或为 0 表示无有效区间。`report.clients` 汇总网关数据，其覆盖秒数为各网关覆盖秒数之和。独立接口 `/api/summary` 的 `cache_window` 仍保留网关原有滚动 24 小时统计。
 - `overview=1` 的 `report.cache` 按网关名称提供缓存统计。字段 `samples`、`seconds` 表示有效采样段数及覆盖秒数，`partial` 表示时段内部分请求采样缺少扩展明细。旧网关或无有效基线时返回 `null`。
 - `eligible` 是实际参与缓存查找的客户端请求数。总命中 `hits` 包含 `fresh_hits` 和 `stale_hits`，其中负缓存命中另计入 `negative_hits`。`miss_absent`、`miss_ttl`、`miss_business`、`miss_changed` 分别表示没有缓存、TTL 到期、业务到期、版本或策略变化。`bypassed` 是绕过缓存的次数。
 - `merged` 表示请求合并数。`prefetch_started`、`prefetch_success`、`prefetch_failed`、`prefetch_skipped`、`prefetch_discarded` 分别统计预刷新启动、成功、失败、跳过和丢弃。`oversized`、`overload`、`stale_misses`、`evictions` 表示单条超预算、并发拒绝、故障未命中、容量淘汰次数。`delta`、`full` 和 `invalidated` 统计增量失效次数、整代失效次数、实际失效条数。

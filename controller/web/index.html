@@ -128,12 +128,12 @@
         <div class="sidebar-bottom">
           <div class="sidebar-account">
             <span class="dot"></span>
-            <button id="identity" type="button" class="plain" title="账号与界面偏好"></button>
-            <div id="account-menu" hidden aria-label="账号与界面偏好"></div>
+            <button id="identity" type="button" class="plain" title="账号菜单"></button>
+            <div id="account-menu" hidden aria-label="账号菜单"></div>
             <button id="logout" class="plain">退出</button>
           </div>
           <span id="platform-version"></span>
-          <div class="about-entry">© 2026 Hazx · <button type="button" aria-haspopup="dialog">开源许可</button></div>
+          <div class="about-entry">© 2026 Hazx · <button type="button" aria-haspopup="dialog">关于</button></div>
         </div>
       </aside>
       <main>
@@ -178,11 +178,13 @@
     <dialog id="common-window" aria-labelledby="common-title"></dialog>
     <dialog id="record-tools" aria-labelledby="record-tools-title"></dialog>
     <dialog id="record-review" aria-labelledby="record-review-title"></dialog>
-    <dialog id="record-columns" aria-labelledby="record-columns-title">
-      <h2 id="record-columns-title">选择列</h2>
+    <section id="record-columns" role="dialog" aria-labelledby="record-columns-title" popover="manual" hidden>
+      <div class="column-heading">
+        <h2 id="record-columns-title">选择列</h2>
+        <button id="record-columns-close" type="button" aria-label="关闭选择列">×</button>
+      </div>
       <div id="record-column-list"></div>
-      <div class="dialog-actions"><button id="record-columns-close" type="button">关闭</button></div>
-    </dialog>
+    </section>
     <dialog id="record-batch" aria-labelledby="record-batch-title">
       <h2 id="record-batch-title"></h2>
       <div id="record-batch-actions"></div>

@@ -86,8 +86,7 @@ const haUI=(()=>{
     }
     if(isCandidate)action("join","加入");
     else if(g.master!==target.id){
-      if(target.voter)action("transfer","设为主节点");
-      else {action("promote","升为投票成员");action("replace","替换");}
+      if(!target.voter){action("promote","升为投票成员");action("replace","替换");}
       action("remove","移除");
     }
     return bar.children.length?bar:"—";
@@ -103,7 +102,7 @@ const haUI=(()=>{
         const address=el("div",member.address||"—");address.append(el("small",member.api||"—"));
         return [member.id,address,role,v?nodeFlag(...v.state):candidate?"等待加入":"未纳管",raftActions(g,d,member,candidate)];
       }));
-      host.append(grid,el("p","新增节点需预先在各成员和控制器中登记。先以非投票身份加入，追平后再提升或替换。维护主节点前可将领导权转给其他投票成员。","help"));
+      host.append(grid,el("p","新增节点需预先在各成员和控制器中登记。先以非投票身份加入，追平后再提升或替换。转移领导权请进入「角色交接」。","help"));
       return;
     }
     const data=rows.map(v=>{
@@ -175,9 +174,45 @@ const haUI=(()=>{
     for(const v of d.rows)if(v.status?.ha_schema>=2)bar.append(button(v.name+" · 审计冲突 "+value(v.status.recovery_conflict_count),()=>conflicts(v)));
     if(bar.children.length)host.append(bar);
   }
+  function transferOptions(g,d,host,excluded=[],select=id=>raftPreview(g.key,"transfer",id)){
+    host.append(el("p","当前主节点 · "+(g.master||"未确认")+"。仅列出其他投票成员"+(excluded.length?"，已排除本次维护节点":"")+"。提交前由主节点复核成员身份和同步状态。","help"));
+    const voters=(d.ri.members||[]).filter(m=>m.voter&&m.id!==g.master&&!excluded.includes(m.id));
+    if(!voters.length){host.append(el("p","当前没有可选的投票成员，请核对集群成员及节点状态。","help"));return;}
+    const rows=voters.map(m=>{
+      const v=d.rows.find(r=>r.name===m.id),s=v?.status;
+      const reason=!d.write?"等待可写主节点":d.leader?.status?.ha_schema!==2?"主节点协议不支持":!v||v.unsafe?"节点状态待核对":
+        s.storage_healthy===false?"存储异常":s.dns_ready!==true||s.paused?"解析未就绪":
+        s.revision!==d.leader.status.revision||s.published_revision!==s.revision||s.data_hash!==d.leader.status.data_hash?"数据尚未追平":"";
+      const action=button(actions.transfer,()=>select(m.id));
+      action.disabled=!!reason||busy||!!nodeReport?.running;action.title=reason||"预览转移至 "+m.id;
+      return [m.id,reason||nodeFlag(...v.state),value(s?.revision),value(s?.published_revision),...(editable()?[action]:[])];
+    });
+    host.append(overviewTable(["目标节点","状态","业务版本","解析已用业务版本",...(editable()?["操作"]:[])],rows));
+  }
+  function maintenanceTransfer(g,names,review,parent){
+    const options=el("details",undefined,"ha-detail nm-data nm-transfer-options"),targets=el("div");
+    options.append(el("summary","先转移领导权 · "+g.cluster_id),targets);
+    options.ontoggle=()=>{
+      if(!options.open)return;
+      const current=find(g.key);
+      targets.replaceChildren();
+      if(!current||current.master!==g.master){targets.append(el("p","主节点已变化，请重新预览维护影响。","zone-warning"));return;}
+      transferOptions(current,describe(current),targets,names,id=>{
+        const form=parent?.querySelector("[name=reason]");
+        review.addEventListener("close",()=>{
+          if(form?.isConnected&&parent.open&&page==="nodes"){
+            if(!$(".nm-transfer-hint",parent))parent.append(el("p","已保留维护设置。请核对领导权转移结果，再重新预览维护影响。","help nm-transfer-hint"));
+            raftPreview(g.key,"transfer",id);
+          }
+        },{once:true});
+        review.close();
+      });
+    };
+    review.append(options);
+  }
   function transfer(g,d,host){
+    if(!d.pair)return transferOptions(g,d,host);
     members(g,d,host,true);
-    if(!d.pair)return;
     const v=d.rows.find(x=>x.status?.ha?.can_resume||x.status?.ha?.can_cancel)||d.rows.find(x=>x.status?.ha?.task);
     const h=v?.status?.ha;
     if(!h?.task)return;
@@ -411,5 +446,5 @@ const haUI=(()=>{
     signal.addEventListener("abort",()=>{requester?.abort();clearTimeout(delay)},{once:true});
     draw(initial);
   }
-  return {setup,update,open,transferTo,raftPreview,switchPreview};
+  return {setup,update,open,transferTo,maintenanceTransfer,raftPreview,switchPreview};
 })();

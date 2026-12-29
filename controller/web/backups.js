@@ -135,7 +135,16 @@ const backupCenter=(()=>{
       if(focus>=0)cards.children[focus]?.focus({preventScroll:true});
       warning.replaceChildren();
       for(const text of [data.problem,data.disk.error,j.warning,a.error&&"自动备份 · "+a.error,m.error&&"手动备份 · "+m.error])if(text)warning.append(el("p",text,"zone-warning"));
-      for(const r of data.pending||[])warning.append(el("span",(r.result==="partial"?"已恢复，解析发布待核对 · ":"恢复结果待核对 · ")+r.id),button("核对结果",()=>dialogs.receipt(r.id)));
+      for(const r of data.pending||[]){
+        const row=el("div",undefined,"bk-pending zone-warning");
+        const own=r.actor===account.name;
+        row.append(el("strong",r.result==="partial"?"已恢复，解析发布待核对":"恢复结果待核对"),
+          el("span",[r.target,r.actor,r.id].filter(Boolean).join(" · ")));
+        if(own)row.append(button("核对结果",()=>dialogs.receipt(r.id)));
+        else row.append(el("span","仅原操作人可核对回执"));
+        row.append(nodeLink("查看操作审计",()=>auditPage.go(r.target,r.id,false,group)));
+        warning.append(row);
+      }
     }
     async function load(){
       if(!active())return;
@@ -183,7 +192,7 @@ const backupCenter=(()=>{
           d.append(row);
         }
       };
-      tools.append(summary,search,filter,button("选择列",()=>chooseRecordColumns(()=>draw(),list)));
+      tools.append(summary,search,filter,columnButton(()=>draw(),list));
       p.append(tools,chips,bulk,area,pager.element);body.append(p);
       pager.element.prepend($(".record-select-all",pager.element)||(()=>{const l=el("label",undefined,"record-select-all");l.append(pager.selectAll,el("span","全选本页"));return l;})());
       function selected(){

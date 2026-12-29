@@ -65,21 +65,39 @@ const engineUI=(()=>{
    return [x.address,nodeFlag(t,t==="异常"?"bad":t==="正常"?"good":t==="观察中"||t==="未授权"?"warn":"neutral"),h?.checked?recordTime(h.checked):"—",h?.checked?(h.latency_us/1000).toFixed(2)+" ms":"—",h?.error||(h?.last_failure?h.last_failure+" · "+recordTime(h.failed_at):"—")]
   })));
  }
+ const counters=[["local","本地应答"],["authority","权威应答"],["wildcard","通配符命中"],["cname","别名查询"],["nxdomain","NXDOMAIN"],["nodata","NODATA"]];
  function renderSummary(host){
-  const members=nodes.backends.map(x=>summarySample(x.name)).filter(Boolean);
-  if(!members.length){host.hidden=true;return}
-  host.hidden=false;
-  const total=k=>number(members.reduce((n,v)=>n+(v[k]||0),0));
+  const byName=trend.report.engine||{};
+  const samples=nodes.backends.map(n=>byName[n.name]);
+  const covered=samples.filter(x=>x?.seconds>0);
   if(!host.children.length){
-   const box=panel("解析引擎", [nodeLink("节点详情",()=>navigate("nodes"))]);
-   box.append(el("div",undefined,"desk-metrics"),el("small",undefined,"help"));host.append(box)
+   const box=panel("解析引擎",[nodeLink("查看引擎详情",engineDetails)]);
+   box.append(el("div",undefined,"desk-metrics"),el("small",undefined,"help"));host.append(box);
   }
-  const values=[["本地应答",total("local")],["权威应答",total("authority")],["通配符命中",total("wildcard")],["别名查询",total("cname")],["NXDOMAIN",total("nxdomain")],["NODATA",total("nodata")]];
   const metrics=$(".desk-metrics",host);
-  metrics.replaceChildren(...values.map(([label,v])=>{const b=el("div");b.append(el("small",label),el("strong",v));return b}));
-  $("small.help",host).textContent="纳入 "+members.length+" / "+nodes.backends.length+" 台后端 · 各进程启动以来累计，部分指标可重叠，不含网关直接应答";
+  metrics.replaceChildren(...counters.map(([k,label])=>{
+   const b=el("div");
+   const total=covered.length?covered.reduce((n,v)=>n+v[k],0):null;
+   b.append(el("small",label),el("strong",number(total)));return b;
+  }));
+  $("small.help",host).textContent=overviewCoverage(samples,"seconds","后端")+" · 按后端增量统计，部分指标可重叠，不含网关直接应答";
  }
- function summarySample(name){const v=summary.latest?.[name];return !v?.error?v?.metrics?.engine:null}
+ function engineDetails(){
+  const {d,body}=workspace.dialog("解析引擎详情");ui.drawer(d);
+  const data=trend.report.engine||{};
+  body.append(el("p",overviewRangeLabel(trend.window_ms)+" · 截至 "+beijingTime(new Date(trend.to))+"（北京时间）","help"));
+  for(const n of nodes.backends){
+   const s=data[n.name],heading=el("div",undefined,"toolbar");
+   const link=nodeLink("查看节点引擎",()=>{d.close();openNodeDetails(n.name,true,"engine")});
+   heading.append(el("h3",n.name+" · "+(s?.seconds>0?"已采集 "+uptime(Math.floor(s.seconds)):"暂无有效采样")),link);
+   const grid=el("div",undefined,"desk-metrics");
+   for(const [k,label]of counters){
+    const b=el("div");b.append(el("small",label),el("strong",number(s?.seconds>0?s[k]:null)));grid.append(b);
+   }
+   body.append(heading,grid);
+  }
+  if(!nodes.backends.length)body.append(el("p","未纳管后端","ui-empty"));
+ }
  function facts(host,x,backend){
   if(!x){host.replaceChildren(el("p","暂无解析引擎采样","help"));return}
   const p=x.pool||{};

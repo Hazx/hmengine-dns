@@ -31,12 +31,14 @@ function linkedRecordValue(record, links) {
   return wrap;
 }
 
-function commonBinding(label, type, record, expected) {
+function commonBinding(label, type, record, {revision:expected,associations,original}) {
   const input = $("input", label);
   const binding = {id:record.common_record_id || ""};
   const field = el("div", undefined, "full common-value-field");
   const wrap = el("div", undefined, "common-input");
   const buttons = el("div", undefined, "common-input-actions");
+  const identity = el("div", undefined, "common-binding-info");
+  identity.setAttribute("role","status");
   const unlink = button("解除关联", () => {
     binding.id = "";
     update();
@@ -58,6 +60,7 @@ function commonBinding(label, type, record, expected) {
         requireBusinessWrite();
         if (!input.isConnected || item.type !== type.value || item.disabled) return;
         input.value = item.value;
+        associations.set(item.id,item);
         binding.id = item.id;
         update();
         input.dispatchEvent(new Event("bindingchange", {bubbles:true}));
@@ -65,21 +68,42 @@ function commonBinding(label, type, record, expected) {
       },
     });
   }, "common-pick");
+  function describe(id) {
+    const item=associations.get(id);
+    return [item?.name||"未命名",item?.project||"未填写项目","ID "+id.slice(0,8)].join(" · ");
+  }
+  function showBinding() {
+    const from=original?.common_record_id || "";
+    const same=original && original.type===type.value && original.value===input.value;
+    const notes=[];
+    if(binding.id)notes.push("关联常用记录 · "+describe(binding.id));
+    if(same && from!==binding.id) {
+      const action=!binding.id?"保存后解除关联，后续单独维护。":from?
+        "保存后从「"+describe(from)+"」改绑到上述常用记录，后续跟随新关联更新。":
+        "保存后建立关联，后续跟随常用记录更新。";
+      notes.push("记录值相同。"+action);
+    }
+    identity.hidden=!notes.length;
+    identity.textContent=notes.join("\n");
+    identity.title=binding.id;
+  }
   function update() {
+    input.dataset.draftIdentity=binding.id;
     type.disabled = input.readOnly = !!binding.id;
     type.title = binding.id ? "请先解除常用记录关联，再修改记录类型" : "";
     type.parentElement.title = type.title;
     unlink.hidden = !binding.id;
     wrap.classList.toggle("linked", !!binding.id);
+    showBinding();
   }
   input.id = "record-value";
   label.htmlFor = input.id;
   label.classList.remove("full");
   buttons.append(unlink, pick);
   wrap.append(input, buttons);
-  field.append(label, wrap);
+  field.append(label, wrap,identity);
   update();
-  return {field, get id() {return binding.id;}};
+  return {field,showBinding,get id() {return binding.id;}};
 }
 
 function libraryLifetime(dialog) {
@@ -439,14 +463,16 @@ function libraryReferences(host,dialog,item,stats,revision,signal,saved) {
     for (const id of outside) selected.delete(id);
     updateSelection();
   },"plain");
-  const all=button("选择全部匹配项",async()=>{
+  const matches=el("div",undefined,"library-match-actions");
+  async function selectMatches(append){
     const ticket=version;
     const result=await libraryQuery("link_ids",selectionQuery(),signal);
     if (!currentChoice(ticket)) return;
     if (result.ids.length!==matched) {browser.load();throw Error("匹配记录已发生变化，请重新筛选。");}
+    if(!append)selected.clear();
     for (const id of result.ids) selected.add(id);
     updateSelection();
-  },"plain");
+  }
   const move=button("变更关联",()=>{
     requireBusinessWrite();
     const ids=[...selected];
@@ -497,7 +523,7 @@ function libraryReferences(host,dialog,item,stats,revision,signal,saved) {
     } finally { if(currentChoice(ticket))download.disabled=!selected.size&&!matched; }
   });
   actions.append(count);
-  if (canWrite)actions.append(all,showPicked,trim,cancel,move,remove);
+  if (canWrite)actions.append(matches,showPicked,trim,cancel,move,remove);
   if (editable())actions.append(download);
   const columns=[["name","域名"],["view","视图"],["ttl","TTL"],["owner","负责人"],["project","项目"],
     ["status","状态"],["expires_at","到期时间"]].map(([key,label])=>({key,label}));
@@ -529,13 +555,13 @@ function libraryReferences(host,dialog,item,stats,revision,signal,saved) {
     toggle.checked=!!checked && checked===checks.length;
     toggle.indeterminate=checked>0 && checked!==checks.length;
     const inside=total-outside.size;
-    all.hidden=!toggle.checked || inside>=matched;
-    all.textContent="选择全部匹配的 "+matched+" 条";
+    matches.hidden=!total || inside>=matched;
+    if(canWrite&&!matches.hidden)matches.replaceChildren(...recordMatchActions(matched,outside.size,selectMatches));
     cancel.hidden=showPicked.hidden=!total;
     trim.hidden=!outside.size;
     move.disabled=remove.disabled=!total;
     download.disabled=!total&&!matched;
-    download.textContent="导出 "+(total||matched)+" 条";
+    download.textContent=recordDownloadLabel(total?"selected":browser.list.search.trim()||Object.keys(fields().filter).length?"filtered":"all",total||matched);
     download.title=total?"仅导出已选关联记录":"导出全部匹配的关联记录";
     count.textContent="匹配 "+matched+" 条"+(total?" · 已选 "+total+" 条 · 筛选内 "+inside+" 条 · 筛选外 "+outside.size+" 条":"");
     count.classList.toggle("outside-count",outside.size>0);
@@ -573,7 +599,7 @@ function libraryReferences(host,dialog,item,stats,revision,signal,saved) {
     render,toolbar:actions,onLoading(){
       version++;
       count.textContent="";checks=[];matched=0;
-      for (const action of [all,showPicked,trim,cancel])action.hidden=true;
+      for (const action of [matches,showPicked,trim,cancel])action.hidden=true;
       move.disabled=remove.disabled=download.disabled=true;
     }});
   browser.pager.selectAll.onchange=()=>{

@@ -53,13 +53,16 @@ function showCommonCandidates(host,dialog,item,revision,signal,source,origin) {
     return {search:query,filter,...base,expected:revision};
   }
   function reset(delay=0){list.page=1;load(typeof delay==="number"?delay:0);}
-  const all=button("选择全部匹配项",async()=>{
-    const ticket=serial;
+  const matches=el("div",undefined,"library-match-actions");
+  let choiceVersion=0;
+  async function selectMatches(append){
+    const ticket=serial,version=choiceVersion;
     const result=await libraryQuery("candidate_ids",filter(),signal);
-    if(signal.aborted||ticket!==serial||!data)return;
+    if(signal.aborted||ticket!==serial||version!==choiceVersion||!data)return;
     if (result.ids.length!==data.matched){load();return notice("候选范围已发生变化，请重新核对。");}
+    if(!append){selected.clear();if(source)selected.add(source.id);}
     result.ids.forEach(id=>selected.add(id));draw();
-  },"plain");
+  }
   const clear=button("清除选择",()=>{selected.clear();if(source)selected.add(source.id);draw();},"plain");
   const submit=button("预览关联",async()=>{
     if(!data||!selected.size)return;
@@ -77,7 +80,7 @@ function showCommonCandidates(host,dialog,item,revision,signal,source,origin) {
     await libraryChange(change,{parent:dialog,parents:origin?[origin]:[],revision,hold:true,targetItem:target,outsideIDs:outside});
   },"primary");
   const footer=el("div",undefined,"library-match-actions");
-  footer.append(summary,all,clear,submit);
+  footer.append(summary,matches,clear,submit);
   const pager=recordPager(()=>load(),list);
   host.append(top,fields,grid,pager.element,footer);
   function setup(result){
@@ -117,7 +120,6 @@ function showCommonCandidates(host,dialog,item,revision,signal,source,origin) {
     outside=(data.outside||[]).filter(id=>selected.has(id));
     const candidates=data.records.filter(r=>r.id!==source?.id);
     selectPage.disabled=!candidates.length;
-    all.disabled=!data.matched;
     const rows=data.records.map(r=>{
       const box=el("input",undefined,"record-selection");
       box.type="checkbox";box.disabled=r.id===source?.id;box.checked=selected.has(r.id);
@@ -126,12 +128,17 @@ function showCommonCandidates(host,dialog,item,revision,signal,source,origin) {
       return [box,r.name,r.view||"默认",r.type,r.value,r.owner||"—",r.project||"—",recordStatusCell(r)];
     });
     function updateChecks(){
+      choiceVersion++;
       const count=candidates.filter(r=>selected.has(r.id)).length;
       selectPage.checked=!!count && count===candidates.length;
       selectPage.indeterminate=count>0 && count<candidates.length;
       submit.disabled=!selected.size;
       clear.disabled=selected.size<=(source?1:0);
-      summary.textContent="匹配 "+data.matched+" 条 · 已选 "+selected.size+" 条"+(outside.length?" · 筛选外 "+outside.length+" 条":"");
+      const removable=outside.filter(id=>id!==source?.id).length;
+      matches.replaceChildren(...recordMatchActions(data.matched,removable,selectMatches));
+      matches.hidden=selected.size-outside.length>=data.matched;
+      summary.textContent="匹配 "+data.matched+" 条 · 已选 "+selected.size+" 条"+(outside.length?" · 筛选外 "+outside.length+" 条":"")+
+        (outside.includes(source?.id)?"（始终保留来源域名）":"");
     }
     updateChecks();
     selectPage.onchange=()=>{

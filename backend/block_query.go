@@ -168,6 +168,23 @@ func blockSearch(f map[string]string) (func(*blockRow) bool, error) {
 	}, nil
 }
 
+// 命中数仅代表已采集的网关。缺失样本时可以证明命中过，不能证明没有命中或已达到统计上限。
+func validateBlockHitFilter(f map[string]string, available int, partial bool) error {
+	if f["hits"] == "" && f["min_hits"] == "" && f["max_hits"] == "" && f["last_from"] == "" && f["last_to"] == "" {
+		return nil
+	}
+	if available == 0 {
+		return errors.New("网关命中统计不可用，请移除命中次数及最近命中时间条件后重试")
+	}
+	if f["hits"] != "" && f["hits"] != "yes" && f["hits"] != "no" {
+		return errors.New("命中筛选条件无效")
+	}
+	if partial && (f["hits"] == "no" || f["max_hits"] != "" || f["last_to"] != "") {
+		return errors.New("网关统计覆盖不完整，请移除无命中、最多命中及最近命中截止时间条件后重试")
+	}
+	return nil
+}
+
 func compareBlocks(k string, x, y *blockRow) int {
 	switch k {
 	case "created_at", "":
@@ -244,6 +261,9 @@ func (b *Backend) queryBlocks(ctx context.Context, s *model.State, q blockQuery,
 	}
 	match, err := blockSearch(q.Filter)
 	if err != nil {
+		return nil, err
+	}
+	if err := validateBlockHitFilter(q.Filter, sync["available"].(int), sync["partial"].(bool)); err != nil {
 		return nil, err
 	}
 	counts := map[string]int{"total": len(s.Blocks)}

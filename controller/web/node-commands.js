@@ -14,10 +14,10 @@ const nodeCommands=(()=>{
     }
     box.append(button("取消",()=>d.close(),"plain"));d.append(box);
   }
-  function maintenance(names){
+  function maintenance(names,settings={}){
     const d=recordModal("设置维护模式"),grid=el("div",undefined,"form-grid");
-    const reason=field("维护原因","reason","","text",true),until=field("预计恢复时间（北京时间）","until","","datetime-local");
-    const auto=recordSelect("到期处理","auto",[["manual","手动恢复"],["auto","自动恢复"]]);
+    const reason=field("维护原因","reason",settings.reason||"","text",true),until=field("预计恢复时间（北京时间）","until",expiryInput(settings.until),"datetime-local");
+    const auto=recordSelect("到期处理","auto",[["manual","手动恢复"],["auto","自动恢复"]],settings.auto?"auto":"manual");
     const go=button("预览影响",()=>{
       const text=$("input",reason).value.trim(),time=expirySeconds($("input",until).value),restore=$("select",auto).value==="auto";
       if(!text)return ui.invalid($("input",reason),"请填写维护原因");
@@ -29,7 +29,7 @@ const nodeCommands=(()=>{
   async function preview(action,names,extra={},parent=null){
     if(!control()||busy||nodeReport?.running)throw Error("请等待当前操作完成或核对权限");
     if(!names.length)throw Error("请选择目标节点");
-    if(action==="maintenance"&&!extra.reason)return maintenance(names);
+    if(action==="maintenance"&&!parent)return maintenance(names,extra);
     const owner=user,origin=page,source=parent?.firstElementChild;
     busy=true;
     try{
@@ -40,12 +40,15 @@ const nodeCommands=(()=>{
       d.append(el("p",notes[action],"help"));
       if(action==="clear")d.append(el("p",nodeCache.describe(extra.filter),"zone-warning"));
       const area=el("div",undefined,"nm-data");d.append(area);
-      zonePage.pageRows(area,["节点","当前状态",action==="clear"?"预计清理":"操作","检查结果"],rows,x=>[x.name,x.before,action==="clear"?nodeCache.previewLabel(x):x.details||label(action),x.message||"可以执行"],"node-preview");
+      const aliases=action==="clear"&&extra.filter?.include_aliases;
+      const headers=["节点","当前状态",action==="clear"?"预计清理":"操作",...(aliases?["其中关联别名"]:[]),"检查结果"];
+      zonePage.pageRows(area,headers,rows,x=>[x.name,x.before,action==="clear"?nodeCache.previewLabel(x):x.details||label(action),
+        ...(aliases?[x.result?"—":x.alias_count==null?"未报告":x.alias_count+" 条"]:[]),x.message||"可以执行"],"node-preview");
       const warnings=[...new Set(rows.flatMap(x=>x.impact||[]))];
       if(warnings.length){const list=el("div",undefined,"zone-warning");for(const msg of warnings)list.append(el("div",msg));d.append(list);}
       if(action==="maintenance"&&editable()){
         for(const g of managementGroups.filter(g=>g.mode==="raft"&&names.includes(g.master)&&!g.read_only)){
-          d.append(button("先转移领导权 · "+g.cluster_id,()=>{d.close();parent?.close();haUI.open(g.key,"transfer")}));
+          haUI.maintenanceTransfer(g,names,d,parent);
         }
       }
       const active=rows.filter(x=>!x.result);
@@ -116,13 +119,17 @@ const nodeCommands=(()=>{
       host.hidden=false;host.replaceChildren(box);return;
     }
     if(!rep.running){
-      if(failures.length)actions.append(button("重试失败节点",()=>preview(rep.action,failures.map(x=>x.name),rep.extra)));
+      if(failures.length)actions.append(button("重试失败节点",()=>recheck(failures.map(x=>x.name))));
       actions.append(button("收起结果",()=>{rep.collapsed=true;results()},"plain"));
     }
     const area=el("div",undefined,"nm-data");box.append(area);
     zonePage.pageRows(area,["节点","执行状态","耗时","说明","操作"],rep.rows,x=>[x.name,mark(x.result||"pending"),x.duration!=null?x.duration+" ms":"—",(x.message||"—")+(x.freed_bytes!=null?" · 释放 "+nodeCache.bytes(x.freed_bytes):""),
-      !rep.running&&["failed","skipped","partial"].includes(x.result)?nodeLink("重新预览",()=>preview(rep.action,[x.name],rep.extra)):checkButton(x,results)],"node-results");
+      !rep.running&&["failed","skipped","partial"].includes(x.result)?nodeLink("重新预览",()=>recheck([x.name])):checkButton(x,results)],"node-results");
     host.hidden=false;host.replaceChildren(box);
+    function recheck(names){
+      if(rep.action==="clear"&&rep.extra.filter?.include_aliases)return nodeCache.clear(names,rep.extra.filter);
+      return preview(rep.action,names,rep.extra);
+    }
   }
   function logDetails(x){
     if(x.action!=="clear")return x.details||"—";

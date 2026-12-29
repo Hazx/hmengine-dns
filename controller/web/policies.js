@@ -11,9 +11,7 @@ const policyPage=(()=>{
   const tabs={source:"来源访问控制",domain:"域名访问策略",match:"匹配推演",stats:"运行统计"};
   const read=(key,fallback)=>{try{return desk.prefs.getItem("hmengine-dns.policy."+key)||fallback;}catch{return fallback;}};
   const remember=(key,v)=>{try{desk.prefs.setItem("hmengine-dns.policy."+key,v);}catch{}};
-  let tab=read("tab","source"), minutes=Number(read("minutes","1440")), scope,account,lists={},report,focus,pending,timer,changedAt;
-  if(![15,30,60,180,360,720,1440].includes(minutes))minutes=1440;
-  if(!Object.hasOwn(tabs,tab))tab="source";
+  let tab="source",minutes=1440,scope,account,lists={},report,requestedTab,pending,timer,changedAt;
   const call=(op,body,signal=pageController.signal)=>nodeAPI("/api/policies/"+op,{method:"POST",body:JSON.stringify(body),signal});
   const query=(mode,fields={},signal)=>call("query",{mode,expected:state.revision,...fields},signal);
   const label=r=>r.cidr||(r.match==="default"?"默认动作":(r.match==="sub"?"*.":r.match==="exact"?"":"**.")+r.suffix);
@@ -35,9 +33,10 @@ const policyPage=(()=>{
     const rows=changes.filter(c=>["policy","source_rule","source_default"].includes(c.kind));if(!rows.length)return;
     const d=el("details",undefined,"zone-preview");d.append(el("summary","访问策略变更 · "+rows.length+" 项"));diff(d,rows);host.append(d);
   }
-  function review(p,hold,title,signal,change){
+  function review(p,hold,title,signal,change,outside){
     const dialog=recordModal(title||"确认策略变更",true),box=el("div",undefined,"zone-preview ap-review");
     box.append(el("p","变更 "+p.changes.length+" 项 · "+(p.dns_changed?"更新解析版本":"仅变更管理信息"),"help"));
+    zonePage.selectionWarning(box,outside);
     if(p.warnings?.length){const warn=el("div",undefined,"zone-warning");for(const msg of p.warnings)warn.append(el("div",msg));box.append(warn);}
     if(change.action==="expire"){
       const counts=p.expiry_impact;
@@ -68,7 +67,7 @@ const policyPage=(()=>{
       dialog.addEventListener("close",()=>{guard.abort();resolve(dialog.returnValue==="ok");},{once:true});
     });
   }
-  async function save(change,hold=false,title){
+  async function save(change,hold=false,title,outside=0){
     requireBusinessWrite();
     const signal=pageController.signal,login=user,group=managementKey,original=state;
     const parent=$("dialog[open]"),origin=parent?.querySelector("#edit-fields>*")||parent?.firstElementChild;
@@ -81,7 +80,7 @@ const policyPage=(()=>{
       if(!valid()||(parent?!parent.open||!origin?.isConnected:$("dialog[open]")))return;
       if(change.extend_seconds&&!p.expiry_impact)throw Error("当前后端无法确认延长结果，请先更新后端。");
       if(!p.changes?.length)return notice("策略配置没有变化");
-      if(!await review(p,hold,title,signal,change)||!valid())return;
+      if(!await review(p,hold,title,signal,change,outside)||!valid())return;
       requireBusinessWrite();
       const result=await submitRecordCommand({...cmd,token:p.token},p,signal,call,query);
       if(!valid())return;
@@ -91,12 +90,19 @@ const policyPage=(()=>{
       if(!signal.aborted)notice(err.status===409?err.message+"，请核对后重试。":err.message);
     }finally{if(pending===signal)pending=null;}
   }
-  function changeTab(key){tab=key;remember("tab",tab);focus=null;render();}
+  function selectTab(key){if(Object.hasOwn(tabs,key))requestedTab=key;}
+  function changeTab(key){tab=key;remember("tab",tab);render();}
   function setMinutes(value){minutes=value;remember("minutes",value);report=null;render();}
   function show(){
     clearTimeout(timer);
     if(state?.queryError){const box=panel("访问策略读取失败",[button("重新读取",()=>refresh())]);box.append(el("p",state.queryError,"zone-warning"));$("#content").append(box);return;}
-    if(scope!==managementKey||account!==user){scope=managementKey;account=user;lists={};report=null;if(!focus){tab=read("tab","source");minutes=Number(read("minutes","1440"))}}
+    if(scope!==managementKey||account!==user){
+      scope=managementKey;account=user;lists={};report=null;
+      tab=read("tab","source");minutes=Number(read("minutes","1440"));
+      if(!Object.hasOwn(tabs,tab))tab="source";
+      if(![15,30,60,180,360,720,1440].includes(minutes))minutes=1440;
+    }
+    if(requestedTab){tab=requestedTab;requestedTab=null;}
     if(!state.clientTime)state.clientTime=Date.now();
     changedAt=state.clientTime;
     state.sources??=[];state.rules??=[];state.views??=[];state.groups??=[];
@@ -133,7 +139,6 @@ const policyPage=(()=>{
       if(current())timer=setTimeout(poll,10000);
     }
     update();poll();
-    if(focus){const ref=focus;focus=null;const row=find(ref.target||ref.id)||state.rules.find(p=>p.suffix===ref.name&&(p.view||"")===(ref.view||""));if(row)details(row);}
   }
   function showList(host,kind){
     const src=kind==="source",rows=src?state.sources:state.rules.filter(v=>v.match!=="default"),can=businessEditable();
@@ -151,7 +156,7 @@ const policyPage=(()=>{
     const filter=button("筛选",()=>policyTools.filter(list,src,reset));
     tools.append(search,filter);
     if(can)tools.append(button(src?"添加来源":"添加策略",()=>policyEdit.editor(kind),"primary"));
-    tools.append(button("选择列",()=>chooseRecordColumns(draw,list)),button("检查冲突",()=>policyTools.check()));
+    tools.append(columnButton(draw,list),button("检查冲突",()=>policyTools.check()));
     const pager=recordPager(draw,list);
     const shared=zonePage.listControls({
       list,rows,pager,search,filter,draw,subject:src?"来源规则":"域名规则",
@@ -159,7 +164,7 @@ const policyPage=(()=>{
       criteria:()=>zonePage.filterItems(list.filters,{family:"地址族",match:"匹配方式",view:"视图",types:"查询类型",disabled:"状态",action:"动作"},(k,v)=>
         k==="action"?actions[v]:k==="match"?modes[v]:k==="view"&&v==="*"?"所有视图规则":v),
       clear:()=>{list.filters={};},
-      batchActions:ids=>can?[button("批量操作",()=>policyEdit.batch(kind,ids)),button("调整有效期",()=>policyEdit.validity(kind,ids))]:[],
+      batchActions:(ids,outside)=>can?[button("批量操作",()=>policyEdit.batch(kind,ids,outside)),button("调整有效期",()=>policyEdit.validity(kind,ids,outside))]:[],
       defaults:src?[]:state.rules.filter(r=>r.match==="default"),
       download:async items=>DNSForms.download("hmengine-dns-policies-"+kind+".json",await query("export",{kind,ids:items.map(v=>v.id)}))
     });
@@ -260,5 +265,5 @@ const policyPage=(()=>{
     return draw;
   }
   return {show,call,query,save,actions,modes,types,kind,label,target,parts,status,all,find,backup,now,link,pageRows,badgeFor,
-    report:()=>report,minutes:()=>minutes,focus(ref){focus=ref;tab=ref?"domain":"source";}};
+    report:()=>report,minutes:()=>minutes,selectTab};
 })();

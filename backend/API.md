@@ -49,6 +49,7 @@ POST | `/api/ha/switch` | 主备管理 | 提交预览参数、唯一 `id` 及 `a
 规则以 `id` 标识，`name` 保存规范化的域名模式，`view` 为空表示所有视图。相同视图和模式只能有一条规则。`action` 为 `block`（默认）或仅精确匹配可用的 `allow`，`disabled` 表示停用，`expires_at` 为 Unix 秒，0 表示永久。管理字段包括 `category`、`source`、`other_sources`、`source_id`、`owner`、`remark` 和 `batch`。后端维护创建者、时间、编辑版本和统计代次。
 
 - `POST /api/blocks/query` 默认返回当前版本、统计、筛选选项和分页结果。用 `filter`、`sort`、`desc`、`page`、`size` 指定范围，支持 25、50、100、200 条。筛选后全量排序，默认创建时间倒序。传入 `ids` 可核对已选规则在筛选范围内外的分布。
+- 网关统计不可用（`sync.available=0`）时，命中次数及最近命中时间未知，不能使用 `hits`、`min_hits`、`max_hits`、`last_from`、`last_to` 筛选。部分覆盖（`sync.partial=true`）时，仅支持已上报的命中条件 `hits=yes`、`min_hits` 和 `last_from`。不可靠的筛选返回 400，列表、匹配 ID、选择核对及导出使用同一规则。时间范围两端均包含指定的 Unix 秒。
 - 其他读取传入 `mode` 和查询所依据的 `expected` 版本。`detail`、`history` 按规则 `id` 读取详情或历史。`ids` 返回全部匹配标识，`export` 优先导出所选标识，否则导出全部筛选结果。`options`、`recycle`、`batches`、`batch` 和 `batch_export` 用于管理分类、来源、回收站和导入批次。
 - `POST /api/blocks/match` 接收完整 `name` 和可选的 `ip` 或 `view`。有 IP 时按解析视图顺序选择。只读本地记录和 CNAME 链，无上游查询或计数。
 - `POST /api/blocks/preview` 接收唯一操作 `id`、`actor`、`expected`、`action` 及操作数据。单条保存用 `save` 和 `rule`。批量指令包括 `enable`、`disable`、`expire`、`edit`、`delete`、`undelete`、`purge`，目标为 `ids`。历史恢复用 `restore` 和 `rule.id`、`event`、`before`。分类、来源和回收期限分别用 `category`、`source`、`retention`。

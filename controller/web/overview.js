@@ -202,7 +202,9 @@ function opsAlertLink(event) {
     return go(({storage:"查看备份存储",schedule:"查看备份计划","bad-files":"查看异常备份",history:"查看执行历史"})[tab],"backup",tab,null,group?.key);
   }
   if(kind.startsWith("controller_"))return local();
-  if(event.source?.path==="upstream"||kind.startsWith("upstream_")||kind==="engine_certificate")return go("查看上游状态","routing","status",null,group?.key);
+  if(event.source?.path==="upstream"||kind.startsWith("upstream_")||kind==="engine_certificate")return {label:"查看上游状态",run:()=>workspace.jump({
+    page:"routing",tab:"status",scope:group?.key,focus:{...event.source,node:event.node}
+  })};
   if(!backend&&!gateway){
     if(group||kind==="cluster_sync"||kind==="no_master")return {label:"核对同步状态",run:()=>workspace.sync()};
     return go("查看节点列表","nodes");
@@ -235,30 +237,43 @@ function overviewAlerts(container, alerts) {
   preserveIncidentExpansion(container, rows);
 }
 
+function overviewCoverage(stats, field="seconds", unit="节点") {
+  const active=stats.filter(x=>x?.[field]>0);
+  const duration=overviewRangeLabel(trend.window_ms);
+  if (!active.length) return duration+" · 暂无有效采样";
+  if (active.length<stats.length) return duration+" · "+active.length+"/"+stats.length+" "+unit+" 已上报";
+  const seconds=Math.min(...active.map(x=>x[field]));
+  return seconds*1000+trend.interval_ms<trend.window_ms ? "已采集 "+uptime(Math.floor(seconds)) : duration;
+}
 function overviewCards(members) {
   const healthy = members.filter(m => m.state[1] === "good").length;
   const known = members.some(m => m.state[1] !== "neutral");
   const tone = !known ? "neutral" : healthy === members.length ? "good" : healthy ? "warn" : "bad";
   const gateways = members.filter(m => !m.backend);
-  const rates = gateways.map(m => m.sample).filter(s => s && !s.error && !s.rate_missing && Number.isFinite(s.qps));
+  const rates = gateways.filter(m=>m.rateValid).map(m=>m.sample);
   const qps = rates.reduce((sum, s) => sum + s.qps, 0);
-  const win = summary.cache_window || {};
-  const display = cacheWindowPresentation(win);
   const t = trend.report.clients;
-  const requests = t.partial ? 0 : t.completed - t.refused - t.blocked;
-  const available = gateways.filter(g => trend.report.nodes[g.name]?.samples);
-  const covered = Math.min(...available.map(g => trend.report.nodes[g.name].seconds));
-  const period = !available.length ? "暂无有效采样" : available.length < gateways.length ? "部分网关缺失" :
-    covered * 1000 + trend.interval_ms < trend.window_ms ? "已采集 " + uptime(Math.floor(covered)) : overviewRangeLabel(trend.window_ms);
-  const details = [period, "网关请求 " + t.requests.toLocaleString(), "访问拒绝 " + t.refused.toLocaleString(),
-    "屏蔽 " + t.blocked.toLocaleString(), "过期缓存响应 " + t.stale.toLocaleString()].join("\n");
+  const reports = gateways.map(g => trend.report.nodes[g.name]);
+  const period = overviewCoverage(reports,"seconds","网关");
+  const blockPeriod = overviewCoverage(reports,"blocked_seconds","网关");
+  const observed = t.blocked_seconds > 0;
+  const blockCount = observed ? t.blocked.toLocaleString() : "—";
+  const incomplete = reports.some(v=>!v?.blocked_seconds||v.blocked_seconds<v.seconds);
+  const requests = t.partial || incomplete ? 0 : t.completed - t.refused - t.blocked;
+  const details = [period,"网关请求 "+(t.samples?t.requests.toLocaleString():"—"),
+    "访问拒绝 "+(t.samples?t.refused.toLocaleString():"—"),"屏蔽 "+blockCount,
+    "过期缓存响应 "+(t.samples?t.stale.toLocaleString():"—")].join("\n");
+  const blockDetails=gateways.map((g,i)=>{
+    const v=reports[i];
+    return g.name+" · "+(v?.blocked_seconds>0?v.blocked.toLocaleString()+" 次 · 覆盖 "+uptime(Math.floor(v.blocked_seconds)):"暂无有效采样");
+  }).join("\n");
   return [
     ["节点健康", known ? healthy + " / " + members.length : "—", healthy === members.length && known ? "全部正常" : "网关和后端", "", tone],
     ["请求速率（实时）", rates.length ? trendRate.format(qps) : "—", !gateways.length ? "未纳管网关" : rates.length < gateways.length ? "网关数据不全 · 次/秒" : "网关合计 · 次/秒"],
-    ["解析成功率", overviewPercent(requests - t.failures, requests), period + (t.samples ? " · 失败 " + t.failures.toLocaleString() + " 次" : ""), details],
+    ["解析成功率", overviewPercent(requests - t.failures, requests), incomplete&&t.samples?"屏蔽统计不全，无法计算":period + (t.samples ? " · 失败 " + t.failures.toLocaleString() + " 次" : ""), details],
     ["缓存命中率", overviewPercent(t.hits, t.requests), period + (t.samples ? " · 命中 " + t.hits.toLocaleString() + " 次" : ""), details],
     ["平均响应时间", overviewAverage(t), period+" · P95 " + overviewLatency(t), details],
-    ["屏蔽请求（24 小时）", display.blocked, win.blocked_reporting ? display.subtitle.replace("已覆盖不足1分钟", "不足1分钟") : "最近24小时 · 数据不可用", display.details],
+    ["屏蔽请求",blockCount,blockPeriod,blockDetails],
   ];
 }
 
@@ -356,23 +371,27 @@ function overviewMember({name, backend}) {
   else if (sample?.error && info.status) state = ["采集异常", "bad"];
   else if (backend && info.sync[1] === "bad" && state[1] !== "bad") state = info.sync;
   else if (state[1] === "good" && info.sync[1] === "warn") state = info.sync;
-  return {...info, state, sample};
+  const age=summary.now*1000-Date.parse(sample?.time);
+  const stale=!!sample && (!Number.isFinite(age)||age>Math.max(6000,3*(summary.interval_ms||10000)));
+  if(stale&&state[1]==="good")state=["采样已过期","warn"];
+  const rateValid=!stale && !!sample && !sample.error && !sample.rate_missing && Number.isFinite(sample.qps);
+  return {...info, state, sample, rateValid, stale};
 }
 
 function overviewRow(row, m) {
   const sample = m.sample;
-  const valid = sample && !sample.error && !sample.rate_missing;
+  const valid = m.rateValid;
   const t = trend.report.nodes[m.name];
   const values = [
     m.status?.version || "—", m.backend ? m.role[0] : "网关", m.state[0],
     valid ? trendRate.format(sample.qps) : "—", overviewAverage(t), overviewLatency(t),
-    overviewPercent(t.failures, t.requests), sample?.error ? "—" : uptime(sample?.metrics?.uptime_seconds),
+    overviewPercent(t.failures, t.requests), sample?.error || m.stale ? "—" : uptime(sample?.metrics?.uptime_seconds),
   ];
   values.forEach((value, i) => {
     const cell = row.cells[i + 1];
     if (i === 2) {
       cell.replaceChildren(el("span", value, "badge " + m.state[1]));
-      cell.title = m.error || m.reason || "";
+      cell.title = [m.error||m.reason,m.sample?.time?"采样时间 "+beijingTime(new Date(m.sample.time)):""].filter(Boolean).join(" · ");
     } else if (cell.textContent !== value) cell.textContent = value;
   });
 }
@@ -418,7 +437,7 @@ function createOverview() {
   const upstream = section("上游运行概况","查看上游状态",()=>routingFromOverview());
   const cache = section("缓存运行概况","查看网关列表",()=>workspace.jump({page:"nodes",tab:"gateway-list"}));
   const status = section("节点状态","管理节点",()=>navigate("nodes"));
-  const columns = ["节点", "版本", "角色", "运行状态", "请求速率（次/秒）", "平均延迟", "P95 延迟", "错误率", "运行时间"];
+  const columns = ["节点", "版本", "角色", "运行状态", "实时请求（次/秒）", "平均延迟", "P95 延迟", "错误率", "运行时间"];
   const list = table(columns, all.map(node => [
     button(node.name, () => openNodeDetails(node.name, node.backend), "plain overview-node"),
     ...Array(8).fill(""),
@@ -426,7 +445,8 @@ function createOverview() {
   const rows = list.querySelectorAll("tbody tr");
   rows.forEach(row => [...row.cells].forEach((cell, index) => cell.dataset.label = columns[index]));
   status.classList.add("overview-table");
-  status.append(list);
+  const timing=el("p",undefined,"help overview-period");
+  status.append(timing,list);
   const events = panel("最近事件", [button("更多事件", openEventHistory)]);
   events.classList.add("overview-events");
   const backupInfo=button("",()=>workspace.jump({page:"backup",tab:"schedule"}),"plain node-link");
@@ -448,6 +468,7 @@ function createOverview() {
     backupInfo.textContent=info.issues?"查看备份历史 · "+info.issues+" 项需核对":info.busy?"查看备份进度":info.enabled?"查看定时备份 · "+info.enabled+" 个计划":"配置定时备份";
     backupInfo.title=info.last?"最近自动成功 · "+nodeTime(info.last):"查看备份与恢复";
     const members = all.map(overviewMember);
+    timing.textContent=overviewRangeLabel(data.window_ms)+" · 平均延迟、P95 和错误率按所选时段统计，其余为当前状态";
     engineUI.summary(engine);
     const current = summary.alerts || [];
     const key = JSON.stringify(current);

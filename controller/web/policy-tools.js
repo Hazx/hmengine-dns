@@ -111,14 +111,6 @@ const policyTools=(()=>{
     }
     load().catch(error);
   }
-  function jump(r){
-    $("#record-tools").close();
-    if(r.kind==="域名记录"){recordList.filters={id:r.target};recordList.search="";recordList.page=1;recordList.selected.clear();navigate("records");}
-    if(r.kind==="解析区域")zonePage.open({id:r.target});
-    if(r.kind==="解析视图")navigate("views");
-    if(r.kind==="域名屏蔽"){blockList.filters={};blockList.search=r.name;blockList.selected.clear();blockList.page=1;navigate("blocks");}
-    if(["条件转发","上游组"].includes(r.kind)){routingView=r.kind==="条件转发"?"forwards":"groups";routingFocus={group:r.target};navigate("routing");}
-  }
   function details(r,initial=0){
     const d=ui.drawer(recordModal("策略详情")),tabs=el("div",undefined,"ui-segments zone-tabs"),panel=el("div",undefined,"ap-results");
     workspace.addLinks(d,r.cidr?"source_rules":"policies",r.id);
@@ -146,7 +138,8 @@ const policyTools=(()=>{
         body.append(el("p",r.cidr?"更长的来源前缀优先，未匹配时"+actions[state.source_default]+"。":"优先执行域名屏蔽。匹配时依次比较域名长度、匹配方式、视图和类型。","help"));
       }else if(i===2){
         const data=await query("detail",{target:r.id});if(!body.isConnected)return;
-        pageRows(body,["类型","名称","视图","关联内容"],data.links||[],x=>[x.kind,link(x.name,()=>jump(x)),x.view||"—",x.detail],"policy-related");
+        const from={page:"policies",id:r.id,title:label(r),detailTab:2,tab:kind(r)};
+        pageRows(body,["类型","名称","视图","关联内容"],data.links||[],x=>[x.kind,link(x.name,()=>zonePage.related(x,from)),x.view||"—",x.detail],"policy-related");
         if(data.links?.length===500)body.append(el("p","显示前 500 项关联。","help"));
       }else if(i===3)await policyStats.detail(body,r);
       else historyBody(body,r);

@@ -143,6 +143,20 @@ function recordFilters(host,filter,search,list,reload,clear){
 function recordDownloadLabel(scope,count){
   return "导出"+({all:"全部",selected:"已选",filtered:"筛选结果"})[scope]+" · "+count+" 条";
 }
+// 只有在当前查询和勾选都未变化、匹配数量确认无误后，才替换原选择。
+function recordMatchActions(count,outside,select) {
+  if(!count)return [];
+  const make=(label,append)=>{
+    const control=button(label+" · "+count+" 条",async()=>{
+      control.disabled=true;
+      try{await select(append);}finally{control.disabled=false;}
+    },"plain");
+    control.title=append?"保留筛选外的 "+outside+" 条并选中全部匹配项":
+      outside?"移除筛选外的 "+outside+" 条，仅选中全部匹配项":"选择所有页的匹配项";
+    return control;
+  };
+  return outside?[make("仅选择匹配项",false),make("追加匹配项",true)]:[make("选择全部匹配",false)];
+}
 function recordTableLayout(grid,list,fields,total,subject,add,reset,sort){
   const mobile=el("div",undefined,"record-mobile-sort");
   const by=recordSelect("排序方式","sort",list.columns.map(c=>[c.key,c.label]),list.sort.key);
@@ -264,7 +278,8 @@ function domainRecords() {
   const actions=[search,filter],chips=el("div");
   const add = button("添加记录",()=>editDomain(),"primary");
   if (businessEditable()) actions.push(add);
-  actions.push(button("选择列",()=>chooseRecordColumns(paint,list)));
+  const columnsButton=columnButton(paint,list);
+  actions.push(columnsButton);
   const selection=el("div");
   const batch = button("批量操作",()=>{if (ready) domainBatch();});
   const bin = button("回收站", showRecycleBin);
@@ -304,7 +319,7 @@ function domainRecords() {
         if(chosen.size>8*1024*1024)throw Error("文件超过 8 MB，请拆分后导入。");
         const data=JSON.parse(await chosen.text());
         if (!isCurrent(ticket) || !ready) return;
-        await planRecordChange({action:"import",import:data});
+        await planRecordChange({action:"import",import:data},{hold:true});
       } catch(e){notice(e instanceof SyntaxError ? "请选择正确的 JSON 文件" : e.message);}
     };
     actions.push(file);
@@ -343,10 +358,11 @@ function domainRecords() {
     updateFilters();
     rows.inert=counts.inert=pager.element.inert=true;
     selection.hidden=true;
-    pager.selectAll.disabled=batch.disabled=download.disabled=add.disabled=upload.disabled=bin.disabled=true;
+    filter.disabled=columnsButton.disabled=pager.selectAll.disabled=batch.disabled=download.disabled=add.disabled=upload.disabled=bin.disabled=true;
   }
   function failed(message) {
     loading();
+    $("#updated").textContent="";
     state.queryError=message;
     rows.inert=false;
     const retry=el("div",undefined,"empty");
@@ -421,6 +437,7 @@ function domainRecords() {
     download.disabled=!count;
     selection.replaceChildren();
     selection.hidden=!selected.size||!businessEditable();
+    download.hidden=!selection.hidden;
     if(selection.hidden)return;
     state.outside=(state.outside||[]).filter(id=>selected.has(id));
     const outside=state.outside.length, inside=selected.size-outside;
@@ -439,14 +456,15 @@ function domainRecords() {
       selectState();
     };
     if(inside<state.matched){
-      commands.push(button("选择全部匹配 · "+state.matched+" 条",async()=>{
+      commands.push(...recordMatchActions(state.matched,outside,async append=>{
         const ticket=serial;
         const result=await recordQuery("ids",{search:list.search,filter:list.filters});
         if (!isCurrent(ticket,picked) || !ready) return;
         if(result.ids.length!==state.matched){load();throw Error("匹配结果已变化，请重新选择");}
+        if(!append)selected.clear();
         for (const id of result.ids) selected.add(id);
         selectState();
-      },"plain"));
+      }));
     }
     selection.append(ui.batch({count:selected.size,offPage:selected.size-checked,outside,actions:commands,view,removeOutside,clear:()=>{selected.clear();selectState();}}));
   }
@@ -485,6 +503,7 @@ function domainRecords() {
     const left=$(".table-wrap",rows)?.scrollLeft||0;
     rows.replaceChildren(grid);grid.scrollLeft=left;
     rows.inert=counts.inert=pager.element.inert=false;
+    filter.disabled=columnsButton.disabled=false;
     batch.disabled=add.disabled=upload.disabled=bin.disabled=!businessEditable();
     pager.element.hidden=false;
     $(".record-select-all",pager.element).hidden=!businessEditable();
@@ -705,35 +724,19 @@ function domainBatch(){
   requireBusinessWrite();
   const count=recordList.selected.size;
   if(!count)return notice("请先选择记录。");
-  const outsideCount=(state.outside||[]).filter(id=>recordList.selected.has(id)).length;
   const dialog=$("#record-batch"),actions=$("#record-batch-actions");
   $("#record-batch-title").textContent="批量操作 "+count+" 条记录";
-  const events=new AbortController();
-  dialog.onclose=()=>{events.abort();actions.replaceChildren();};
+  dialog.onclose=()=>{if(!dialog.open)actions.replaceChildren();};
   dialog.oncancel=null;
-  let busy=false;
   const items=["enable","disable","ttl","owner","project","expiry","delete"].map(action=>{
-    const label=recordActions[action];
-    if(!["enable","disable","delete"].includes(action)){
-      const item=button(label,()=>{dialog.close();batchFields(action);});
-      item.disabled=!count;
-      return item;
-    }
-    if (action==="delete" || outsideCount) {
-      const item=button(label,()=>planRecordChange({action,ids:[...recordList.selected]},{parent:dialog,hold:true}),action==="delete"?"danger":"");
-      item.disabled=!count;
-      return item;
-    }
-    const item=recordHoldButton("长按 3 秒"+label+" "+count+" 条",async()=>{
-      if(busy)return;
-      busy=true;
-      try{
-        await planRecordChange({action,ids:[...recordList.selected]},{parent:dialog,direct:true,hold:true});
-      }catch(e){notice(e.message);}finally{busy=false;}
-    },events.signal,"需要长按3秒执行批量命令");
-    item.disabled=!count;
-    if(action==="delete")item.classList.add("danger");
-    return item;
+    return button(recordActions[action],async()=>{
+      if(!["enable","disable","delete"].includes(action)){
+        dialog.close();batchFields(action);return;
+      }
+      actions.inert=true;
+      try{await planRecordChange({action,ids:[...recordList.selected]},{parent:dialog,hold:true});}
+      finally{actions.inert=false;}
+    },action==="delete"?"danger":"");
   });
   actions.replaceChildren(...items,button("取消",()=>dialog.close(),"batch-cancel"));
   dialog.showModal();syncMessageSurface();
@@ -821,7 +824,7 @@ async function planRecordChange(change,{revision=state.revision,parent,direct=fa
   };
   const outside=new Set(state.outside||[]);
   const hidden=(change.ids||[]).filter(id=>outside.has(id)).length;
-  if(direct&&!preview.warnings?.length&&!hidden)return commit();
+  if(direct&&!hold&&!preview.warnings?.length&&!hidden)return commit();
   const dialog=recordModal(recordActions[change.action]+"预览",true);
   const summary=change.action==="import"?
     "新增 "+preview.added+" 条 · 覆盖 "+preview.overwritten+" 条 · 停用冲突记录 "+preview.disabled+" 条":

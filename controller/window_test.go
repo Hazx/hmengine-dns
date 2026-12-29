@@ -74,3 +74,46 @@ func TestWindowRejectsResetsAndSkipsBootstrap(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
+func TestOverviewSelectedWindowCoverage(t *testing.T) {
+	cfg := Config{Interval: 10 * time.Second, Retention: 6 * time.Hour, Gateways: []platform.Node{{Name: "gw"}}, Backends: []platform.Node{{Name: "be"}}}
+	c := &Controller{Config: cfg, history: map[string][]Sample{}}
+	end := time.Now().Truncate(time.Minute).Add(42 * time.Second)
+	sample := func(n string, off int, v float64, boot int, missing bool) {
+		hist := c.history[n]
+		metrics := map[string]any{"requests": v * 3, "started_at": boot}
+		if !missing {
+			metrics["blocked"] = v
+			metrics["engine"] = map[string]any{"local": v, "authority": v * 2, "wildcard": v, "cname": v, "nxdomain": v, "nodata": float64(0)}
+		}
+		s := Sample{Time: end.Add(time.Duration(off) * time.Second), Metrics: metrics}
+		c.measure(n, &s, hist, latencyHistogram{}, nil)
+		c.recordMinute(n, s, hist, latencyHistogram{}, latencyHistogram{})
+		c.history[n] = append(hist, s)
+	}
+	for _, n := range []string{"be", "gw"} {
+		sample(n, -1810, 100, 1, false)
+		sample(n, -1800, 110, 1, false)
+		sample(n, -40, 120, 1, false)
+		sample(n, -30, 125, 1, false)
+		sample(n, -20, 140, 2, false)
+		sample(n, -10, 140, 2, false)
+		sample(n, 0, 143, 2, true)
+	}
+	for _, q := range []struct {
+		span           time.Duration
+		count, seconds float64
+	}{{15 * time.Minute, 5, 20}, {time.Hour, 15, 30}, {24 * time.Hour, 15, 30}} {
+		r, _, _ := c.windowStats(end.Add(-q.span), end, 600)
+		e := r.Engine["be"]
+		if len(r.Engine) != 1 || e.Seconds != q.seconds || e.Local != q.count || e.Authority != 2*q.count || e.NoData != 0 || r.Clients.Blocked != q.count || r.Clients.BlockedSeconds != q.seconds {
+			t.Fatalf("%v %+v %+v", q, e, r.Clients)
+		}
+	}
+	r, _, _ := c.windowStats(end.Add(-time.Hour), end, 600)
+	sample("be", 3, 150, 2, false)
+	sample("be", 5, 152, 2, false)
+	if r.Engine["be"].Local != 15 {
+		t.Fatal("历史快照被修改")
+	}
+}

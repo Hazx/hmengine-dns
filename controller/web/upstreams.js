@@ -221,7 +221,7 @@ function upstreamEndpointList(box, focus, open, test) {
   }
   const actions = el("div", undefined, "us-filter-actions");
   const tags=el("div");
-  actions.append(button("选择列", () => chooseRecordColumns(draw, list)));
+  actions.append(columnButton(draw,list));
   filters.append(search, group, protocol, tier, status, actions);
   const hint = el("p","延迟按全部尝试统计，分位数显示区间上界。超时计入失败，延迟告警仅统计成功尝试。","help us-caption");
   box.append(filters, tags, sortBar, body, pager.element, hint);
@@ -274,11 +274,11 @@ function upstreamEndpointList(box, focus, open, test) {
   }
   function rowActions(id) {
     const buttons = el("div", undefined, "record-row-actions");
-    if (editable()) buttons.append(button("实测", () => {
+    if (editable()) buttons.append(button("测试上游", () => {
       const current = all.find(row => row.id === id);
       if (current) return test(current);
     }));
-    buttons.append(button("详情", () => open(id)));
+    buttons.append(button("查看运行状态", () => open(id)));
     return buttons;
   }
   function draw() {
@@ -649,7 +649,7 @@ async function routingOpenTest(group, tier, address, preferred) {
   dialog.id = "routing-test";
   dialog.setAttribute("aria-labelledby", "routing-test-title");
   const heading = el("div",undefined,"dialog-heading");
-  const title = el("h2",tier === "group" ? "实测上游组" : boot ? "实测引导 DNS" : "实测上游");
+  const title = el("h2",tier === "group" ? "测试上游组" : boot ? "测试引导 DNS" : "测试上游");
   title.id = "routing-test-title";
   heading.append(title,button("关闭",() => dialog.close(),"plain"));
   const destination = el("div",undefined,"us-attempt");
@@ -675,7 +675,7 @@ async function routingOpenTest(group, tier, address, preferred) {
   form.append(submit);
   const output = el("div");
   output.setAttribute("aria-live","polite");
-  dialog.append(heading,destination,el("p","从所选后端按其正在使用的配置发出实际 DNS 查询。实测不计入业务统计，不改变正常轮询顺序。","help us-caption"),form,output);
+  dialog.append(heading,destination,el("p","从所选后端按其正在使用的配置发出实际 DNS 查询。测试不计入业务统计，不改变正常轮询顺序。","help us-caption"),form,output);
   document.body.append(dialog);
   const parent = pageController.signal;
   const key = managementKey;
@@ -786,7 +786,7 @@ function upstreamGroupTable(box, data, test) {
   }
   const rows=names.map(name=>{
     const g=results.get(name),config=configured.get(name);
-    const group=config?button(name,()=>routingTab("groups",{group:name}),"plain rc-link"):name;
+    const group=config?button(name,()=>routingTab("groups",{diagnosis:{groupID:config.id,label:name}}),"plain rc-link"):name;
     const tier=(key,label)=>{
       const cell=el("div",undefined,"us-tier"),items=config?.[key]||[];
       const count=items.filter(a=>!config["disabled_"+key]?.includes(a)).length;
@@ -801,7 +801,7 @@ function upstreamGroupTable(box, data, test) {
     const row=[group,tier("servers","primary"),tier("fallback_servers","fallback"),
       ...["requests","retries","fallback_uses","recovered","failures"].map(k=>upstreamNumber(g?.[k])),
       upstreamPercent(g),upstreamMS(g?.duration_us/g?.requests)];
-    if(editable())row.push(config&&!config.disabled?button("实测整组",()=>test({group:name,tier:"group",address:""})):"—");
+    if(editable())row.push(config&&!config.disabled?button("测试上游组",()=>test({group:name,tier:"group",address:""})):"—");
     return row;
   });
   updateUpstreamTable(box,headers,rows,"未取得可用的组统计",names);
@@ -840,7 +840,10 @@ function routingStatus(tab, container, signal, focus) {
     const saved = Number(desk.prefs.getItem(storage));
     if (overviewRanges.includes(saved*60000)) minutes = saved;
   } catch {}
+  // 总览跳转只继承当前显示的时间范围，切换统计后端不改写时段偏好。
+  if (isStats && overviewRanges.includes(focus?.window_ms)) minutes=focus.window_ms/60000;
   const selector = upstreamSelect("统计后端",[["","全部后端"],...members.map(name => [name,name])]);
+  if(members.includes(focus?.node))selector.value=focus.node;
   const period = upstreamSelect("统计时间",overviewRanges.map(ms => [ms/60000,overviewRangeLabel(ms)]),minutes);
   controls.append(statsNote,selector);
   if (isStats) controls.append(period);
@@ -946,13 +949,17 @@ function routingStatus(tab, container, signal, focus) {
       if (token === version && active() && !document.hidden) timer = setTimeout(refreshStats,10000);
     }
   }
-  period.onchange = selector.onchange = () => {
+  period.onchange = () => {
     minutes = Number(period.value);
     try { desk.prefs.setItem(storage,minutes); } catch {}
+    reloadStats();
+  };
+  selector.onchange=reloadStats;
+  function reloadStats(){
     root.classList.add("us-pending");
     box.append(loading);
     refreshStats(true);
-  };
+  }
   signal.addEventListener("abort",() => {
     clearTimeout(timer);
     pending?.abort();

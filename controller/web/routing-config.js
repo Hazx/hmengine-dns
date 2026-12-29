@@ -21,7 +21,7 @@ const routingConfig = (() => {
     {key:"updated_at", label:"修改时间"},
   ];
   const exportFormat = "hmengine-dns-forwards/1";
-  let list, owner, scope, version;
+  let list, owner, scope;
 
   function draft() {
     return structuredClone({
@@ -63,7 +63,7 @@ const routingConfig = (() => {
     }
     return wrap;
   }
-  function editor(title, grid, read, {match=false}={}) {
+  function editor(title, grid, read, {match=false,identity="bootstrap"}={}) {
     requireBusinessWrite();
     const dialog = $("#editor"), form = $("#edit-form");
     const submit = $("button[type=submit]", form);
@@ -97,7 +97,7 @@ const routingConfig = (() => {
         if (active()) submit.disabled = !businessEditable();
       }
     };
-    openEditor(true,title+"|"+(grid.querySelector("input")?.value||""),"预览变更");
+    openEditor(true,identity,"预览变更");
   }
 
   // 只计算匹配路径，不发起 DNS 请求。
@@ -224,15 +224,17 @@ const routingConfig = (() => {
     }
     for (const [index,g] of groups.entries()) {
       const name = el("div",undefined,"rc-name");
-      name.append(link(g.name,() => groupDetails(index)));
+      const configLink=link(g.name,() => groupDetails(index));
+      configLink.title="查看上游组配置";
+      name.append(configLink);
       if (g.remark) name.append(el("small",g.remark));
       const count = counts.get(g.name) || 0;
       const end = tiers.map(tier => {
         const info = protocolSummary(g,tier);
         return info === "—" ? info : link(info,() => groupDetails(index,tier));
       });
-      const ops = rowActions(button("详情",() => groupDetails(index)));
-      if (editable() && !g.disabled) ops.prepend(button("实测",() => routingOpenTest(g.name,"group","")));
+      const ops = rowActions(button("查看运行状态",() => routingTab("status",{group:g.name})));
+      if (editable() && !g.disabled) ops.prepend(button("测试上游组",() => routingOpenTest(g.name,"group","")));
       if (businessEditable()) {
         ops.prepend(button("编辑",() => editGroup(index)),button("复制为新组",() => editGroup(index,true)));
         if (g.name!=="default") {
@@ -252,9 +254,9 @@ const routingConfig = (() => {
     const grid = displayTable(["组名称","首选上游","备用上游","转发规则","状态","操作"], rows);
     if(!groups.length)ui.empty(grid,"尚未配置上游组");
     grid.classList.add("rc-table");
-    box.append(el("p","首选和备用分别轮询。首选耗尽或阶段超时后启用备用，下一次查询仍从首选开始。","help"),grid);
+    box.append(el("p","点击组名称查看配置。首选耗尽或阶段超时后启用备用，下一次查询仍从首选开始。","help"),grid);
     container.append(box);
-    const index = groups.findIndex(g => g.name === focus?.group);
+    const index = groups.findIndex(g => g.name === focus?.diagnosis?.label);
     if (index >= 0) {
       const row = $("tbody",grid).rows[index];
       row.classList.add("rc-target");
@@ -265,7 +267,7 @@ const routingConfig = (() => {
   }
   function groupDetails(index,tier) {
     const g = state.groups[index];
-    const dialog = ui.drawer(recordModal("上游组详情"));
+    const dialog = ui.drawer(recordModal("上游组配置"));
     workspace.addLinks(dialog,"groups",g.id);
     const body = el("div",undefined,"rc-group-detail");
     const hasBackup = (g.fallback_servers || []).some(raw => !g.disabled_fallback_servers?.includes(raw));
@@ -290,7 +292,7 @@ const routingConfig = (() => {
       const rows = (g[t.key] || []).map(address => {
         const disabled = g[t.disabled]?.includes(address);
         const action = !g.disabled && !disabled && editable()
-          ? button("实测",() => { dialog.close(); return routingOpenTest(g.name,t.tier,address); }) : "—";
+          ? button("测试上游",() => { dialog.close(); return routingOpenTest(g.name,t.tier,address); }) : "—";
         return [address,g.disabled && !disabled ? el("span","组已停用","badge neutral") : status(disabled),action];
       });
       section.append(rows.length ? table(["上游地址","状态","操作"],rows) : el("p","未配置备用上游","help"));
@@ -627,7 +629,8 @@ const routingConfig = (() => {
       } else next.groups.push(item);
       return next;
     }
-    editor(copy ? "复制为新上游组" : index<0 ? "添加上游组" : "编辑上游组",grid,read,{match:true});
+    const identity=JSON.stringify(["group",copy?"copy":index<0?"new":"edit",before.id||before.name]);
+    editor(copy ? "复制为新上游组" : index<0 ? "添加上游组" : "编辑上游组",grid,read,{match:true,identity});
     if (copy) name.select();
   }
 
@@ -711,7 +714,9 @@ const routingConfig = (() => {
       else next.forwards.push(item);
       return next;
     }
-    editor(copy?"复制为新条件转发规则":index<0?"添加条件转发":"编辑条件转发",grid,read,{match:true});
+    // 相同后缀可以有多个视图，草稿只允许回到同一条规则和同一种操作。
+    const identity=JSON.stringify(["forward",copy?"copy":index<0?"new":"edit",before.id||[before.suffix,before.view||""]]);
+    editor(copy?"复制为新条件转发规则":index<0?"添加条件转发":"编辑条件转发",grid,read,{match:true,identity});
     if (copy) input.select();
   }
 
@@ -719,7 +724,8 @@ const routingConfig = (() => {
     const dialog = ui.drawer(recordModal("条件转发详情"));
     workspace.addLinks(dialog,"forwards",f.id);
     const body = el("div",undefined,"rc-forward-detail");
-    const group = link(f.group,()=>{dialog.close();routingTab("groups",{group:f.group});});
+    const group = link(f.group,()=>workspace.jump({page:"routing",kind:"groups",id:state.groups.find(g=>g.name===f.group)?.id||f.group,title:f.group,
+      from:{page:"routing",kind:"forwards",id:f.id,title:f.suffix}}));
     const order = !f.view ? "适用所有视图" : f.view_first ? "同后缀本视图优先" : "沿用原有顺序";
     body.append(detailFacts([["域名后缀",f.suffix,true],["解析视图",f.view || "所有视图"],["优先级",order],
       ["上游组",group],["状态",status(f.disabled)],["备注",f.remark,true]],
@@ -825,12 +831,12 @@ const routingConfig = (() => {
     if (owner!==user || scope!==managementKey || !list) {
       owner = user;
       scope = managementKey;
-      list = createList("forwards",columns);
-      list.filters = {};
+      list = desk.scopedList("forwards",()=>createList("forwards",columns));
+      list.filters ??= {};
     }
-    if (version!==state.revision) {
+    if (list.revision!==state.revision) {
       list.selected.clear();
-      version = state.revision;
+      list.revision = state.revision;
     }
     if (focus?.group) {
       list.filters = {group:focus.group};
@@ -863,11 +869,11 @@ const routingConfig = (() => {
     });
     const actions = [search,filter];
     if (canEdit) actions.push(button("添加规则",()=>editForward(),"primary"));
-    actions.push(button("选择列",()=>chooseRecordColumns(draw,list)),button("推演匹配",()=>showMatch()));
-    const menu=[];
+    actions.push(columnButton(draw,list),button("推演匹配",()=>showMatch()));
+    const menu=[button("来源访问控制",()=>workspace.jump({page:"policies",tab:"source"}))];
     if(canEdit)menu.push(button("导入规则",()=>importForwards(signal)));
     if(shared.exportButton)menu.push(shared.exportButton);
-    if(menu.length)actions.push(ui.more(menu));
+    actions.push(ui.more(menu));
     const box = panel("条件转发",actions);
     box.classList.add("rc-forwards");
     $("h2",box).append(title);
@@ -909,7 +915,7 @@ const routingConfig = (() => {
     function cell(f,index,key) {
       switch (key) {
         case "suffix": return link(f.suffix,()=>forwardDetails(f,index));
-        case "group": return link(f.group,()=>routingTab("groups",{group:f.group}));
+        case "group": return link(f.group,()=>routingTab("groups",{diagnosis:{label:f.group}}));
         case "created_at": case "updated_at": return recordTime(f[key]);
         case "disabled": return status(f.disabled);
         default: return textOf(f,key) || "—";
@@ -964,9 +970,15 @@ const routingConfig = (() => {
     if (tab==="forwards") showForwards(container,signal,focus);
     if(focus?.diagnosis){
       const f=focus.diagnosis;
-      const idx=f.id?state.forwards?.findIndex(v=>v.id===f.id):state.groups?.findIndex(v=>v.name===f.label);
+      let idx;
+      if(f.suffix){
+        const matches=(state.forwards||[]).filter(v=>v.suffix===f.suffix&&(v.view||"")===(f.view||"")&&v.group===f.group);
+        if(matches.length>1)return notice("同一后缀、视图和上游组有多条规则，请核对后选择");
+        if(matches.length)idx=state.forwards.indexOf(matches[0]);
+      }else if(f.id)idx=state.forwards?.findIndex(v=>v.id===f.id);
+      else idx=state.groups?.findIndex(v=>f.groupID&&f.groupID!==f.label?v.id===f.groupID:v.name===f.label);
       if(!(idx>=0))notice("配置已变化，未找到关联项");
-      else if(f.id)forwardDetails(state.forwards[idx],idx);
+      else if(f.id||f.suffix)forwardDetails(state.forwards[idx],idx);
       else groupDetails(idx);
     }
     if (tab==="bootstrap") showBootstrap(container);

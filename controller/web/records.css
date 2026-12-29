@@ -12,6 +12,7 @@
 .domain-heading { gap:5px 16px; }
 /* 标题与统计独占一行，搜索与列表操作放在下方。 */
 .records-panel { container: records / inline-size; }
+#app .domain-panel .ui-menu button[hidden] { display:none; }
 .records-panel .toolbar { gap:12px 18px; }
 .records-panel .toolbar .actions {
   flex:1 1 auto;

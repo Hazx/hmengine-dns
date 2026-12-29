@@ -8,7 +8,6 @@ const viewTools=(()=>{
   const {call,query,save,nameOf,status}=viewPage;
   const names=()=>[viewPage.defaultRow(),...state.views];
   const label=v=>nameOf(v.name)+(v.disabled?"（已停用）":"");
-  const pageMap={"域名记录":"records","解析区域":"zones","域名屏蔽":"blocks","条件转发":"routing","访问策略":"policies"};
   const typeOptions=()=>recordTypes.map(t=>[t,t]);
   const base=()=>({expected:state.revision});
   function flag(text,checked=false){
@@ -18,23 +17,14 @@ const viewTools=(()=>{
   function close(){
     for(const dialog of [$("#record-review"),$("#record-tools")])if(dialog.open)dialog.close();
   }
-  function jump(r){
-    close();
-    const target=pageMap[r.kind];
-    if(target==="records"){
-      recordList.filters=r.target?{id:r.target}:{view:r.view};
-      recordList.page=1;recordList.search="";recordList.selected.clear();
-    }
-    if(target==="zones")return zonePage.open({id:r.target});
-    if(target==="routing"){routingView="forwards";routingFocus={group:r.target};}
-    if(target==="blocks"){blockList.filters={view:r.view||"@default"};blockList.search=r.name;blockList.page=1;blockList.selected.clear();}
-    if(target==="policies")policyPage.focus(r);
-    navigate(target);
+  function originOf(v,detailTab){
+    return {page:"views",id:v.id,title:nameOf(v.name),detailTab};
   }
   function traceBox(trace){
     const panel=el("div",undefined,"vp-trace"),steps=el("ol");
     for(const s of trace.steps||[])steps.append(el("li",s));
     panel.append(steps,el("strong",trace.result));
+    if(trace.ttl!=null)panel.append(el("small","TTL "+trace.ttl+" 秒"));
     for(const answer of trace.answers||[])panel.append(el("code",answer));
     if(trace.group)panel.append(el("small","只显示预计使用的上游组，未向上游发包。"));
     return panel;
@@ -104,7 +94,12 @@ const viewTools=(()=>{
     const body=el("div",undefined,"view-details"),out=el("div"),trace=el("div");body.append(out,trace);
     d.append(el("p","第一项为基准，默认比较所有启用视图。仅模拟配置，不执行客户端来源校验或上游查询。","help"),form,body);
     let data,ticket=0;
-    const key=t=>JSON.stringify([t.result,t.origin,t.zone,t.force,t.policy,t.group,t.blocked,(t.answers||[]).slice().sort()]);
+    const key=t=>JSON.stringify([t.result,t.origin,t.zone,t.force,t.policy,t.group,t.blocked,t.ttl??null,(t.answers||[]).slice().sort()]);
+    function response(t){
+      const cell=el("div",t.answers?.join("、")||t.result);
+      if(t.ttl!=null)cell.append(el("div","TTL "+t.ttl+" 秒","help"));
+      return cell;
+    }
     function draw(){
       if(!data)return;
       const first=data.results[data.types[0]];
@@ -123,7 +118,7 @@ const viewTools=(()=>{
         for(const t of v.info)trace.append(el("h3",t.type),traceBox(t));
       }
       pageRows(results,["视图",...data.types.map(k=>k+" 记录"),"记录来源","操作"],rows,v=>[
-        label(views.find(x=>(x.name||"")===v.name)),...v.info.map(t=>t.answers?.join("、")||t.result),
+        label(views.find(x=>(x.name||"")===v.name)),...v.info.map(response),
         [...new Set(v.info.map(t=>t.blocked?"已屏蔽":t.group?"转发至 "+t.group:t.policy||[t.origin,t.force?"强制解析":"",t.zone?"权威 "+t.zone:""].filter(Boolean).join(" · ")||"本地响应"))].join(" / "),
         button("查看匹配过程",()=>inspect(v))],"compare");
     }
@@ -225,7 +220,10 @@ const viewTools=(()=>{
     let timer,ticket=0;
     function changed(){pages.page=1;clearTimeout(timer);timer=setTimeout(load,180);}
     origin.onchange=type.onchange=changed;
-    bar.append(search,origin,type,button("域名与记录",()=>jump({kind:"域名记录",view:v.name})));
+    bar.append(search,origin,type,button("域名与记录",()=>{
+      recordList.filters={view:v.name};recordList.page=1;recordList.search="";recordList.selected.clear();
+      workspace.jump({page:"records",from:originOf(v,2)});
+    }));
     body.append(el("p","按名称选择有效记录集合。存在同名专属记录时，不再按类型补入默认记录。通配及别名的最终结果请用匹配诊断核对。","help"),bar,stats,area,pager.element);
     async function load(){
       if(!body.isConnected)return;
@@ -236,7 +234,7 @@ const viewTools=(()=>{
         if(n!==ticket||!body.isConnected)return;
         stats.replaceChildren(...options.map(k=>link(k+" "+(data.counts[k]||0),()=>{$("select",origin).value=k;changed();})));
         area.replaceChildren(table(["域名","类型","记录","来源","状态","操作"],data.items.map(r=>[
-          link(r.name,()=>jump({kind:"域名记录",target:r.id})),r.type,r.value,r.origin+(r.force_resolve?" · 强制解析":""),recordStatusCell(r),
+          link(r.name,()=>workspace.jump({page:"records",id:r.id,from:originOf(v,2)})),r.type,r.value,r.origin+(r.force_resolve?" · 强制解析":""),recordStatusCell(r),
           button("对比",()=>compare(r.name)),
         ])));
         pager.update(Math.max(1,Math.ceil(data.total/pages.size)));
@@ -254,7 +252,7 @@ const viewTools=(()=>{
       const subset=rows.filter(r=>key==="全部"||r.kind===key);
       const b=button(key+" "+subset.length,()=>{
         for(const c of tabs.children)c.classList.toggle("primary",b===c);
-        pageRows(area,["类型","名称","范围","说明"],subset,r=>[r.kind,link(r.name,()=>jump(r)),r.view||"所有视图",r.detail],"view-links");
+        pageRows(area,["类型","名称","范围","说明"],subset,r=>[r.kind,link(r.name,()=>zonePage.related(r,originOf(v,3))),r.view||"所有视图",r.detail],"view-links");
       });
       tabs.append(b);
     }

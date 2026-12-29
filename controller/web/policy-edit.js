@@ -124,7 +124,7 @@ const policyEdit=(()=>{
     };
     openEditor(true,existing?v.id:"","预览变更");if(!isDefault)input.focus();if(copy)input.select();
   }
-  function validity(kind,ids){
+  function validity(kind,ids,outside=0){
     requireBusinessWrite();
     const d=recordModal("调整有效期 · "+ids.length+" 条规则");
     const grid=el("div",undefined,"form-grid ap-edit"),actions=el("div",undefined,"dialog-actions");
@@ -135,23 +135,19 @@ const policyEdit=(()=>{
     actions.append(button("取消",()=>d.close()),button("预览变更",()=>{
       const options=read();
       if(options.extend_seconds&&permanent===ids.length)return notice("已选规则均为永久规则，无需延长。");
-      return save({action:"expire",kind,ids,...options},true,"预览有效期变更");
+      return save({action:"expire",kind,ids,...options},true,"预览有效期变更",outside);
     },"primary"));
   }
-  function batch(kind,ids){
+  function batch(kind,ids,outside){
     const d=recordModal("批量操作 "+ids.length+" 条策略"),bar=el("div",undefined,"zone-buttons"),grid=el("div",undefined,"form-grid ap-edit");
-    for(const [key,name] of [["enable","启用"],["disable","停用"],["expire","调整有效期"],["modify","修改管理信息"],["delete","删除"]])
+    for(const [key,name] of [["enable","启用"],["disable","停用"],["modify","修改管理信息"],["delete","删除"]])
       bar.append(button(name,()=>{
         grid.replaceChildren();
         const cmd={kind,ids,action:key};
-        if(key==="enable"||key==="disable"||key==="delete")return save(cmd,true);
-        if(key==="expire"){
-          d.close();validity(kind,ids);
-        }else{
-          const select=recordSelect("字段","key",[["owner","负责人"],["project","项目"],["remark","备注"]]);
-          const text=field("内容（留空清除）","content");
-          grid.append(select,text,button("预览变更",()=>save({...cmd,[$("select",select).value]:$("input",text).value},true),"primary"));
-        }
+        if(key!=="modify")return save(cmd,true,"",outside);
+        const select=recordSelect("字段","key",[["owner","负责人"],["project","项目"],["remark","备注"]]);
+        const text=field("内容（留空清除）","content");
+        grid.append(select,text,button("预览变更",()=>save({...cmd,[$("select",select).value]:$("input",text).value},true,"",outside),"primary"));
       },key==="delete"?"danger":""));
     d.append(bar,grid);
   }

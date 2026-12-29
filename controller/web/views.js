@@ -29,7 +29,7 @@ const viewPage=(()=>{
     pageRows(area,["恢复前","恢复后"],rows,c=>[parts(c.before),parts(c.after)],"viewrestore");
     host.append(item);
   }
-  function review(p,hold,title,signal,change){
+  function review(p,hold,title,signal,change,outside){
     const dialog=recordModal(title||"确认视图变更",true);
     const box=el("div",undefined,"zone-preview view-summary");
     const changes=p.changes.filter(c=>c.kind==="view"),other=[];
@@ -45,6 +45,7 @@ const viewPage=(()=>{
       if(entry.after)row.after=entry.after;
     }
     box.append(el("p","视图变更 "+changes.length+" 项 · 关联变更 "+other.length+" 项 · "+(p.dns_changed?"更新解析版本":"不影响解析版本"),"help"));
+    zonePage.selectionWarning(box,outside);
     if (p.warnings?.length){
       const warn=el("div",undefined,"zone-warning");for(const s of p.warnings)warn.append(el("div",s));box.append(warn);
     }
@@ -100,7 +101,7 @@ const viewPage=(()=>{
       dialog.addEventListener("close",()=>{guard.abort();resolve(dialog.returnValue==="ok");},{once:true});
     });
   }
-  async function save(change,hold=false,title){
+  async function save(change,hold=false,title,outside=0){
     requireBusinessWrite();
     const signal=pageController.signal,login=user,group=managementKey,original=state;
     const parent=$("dialog[open]"),origin=parent?.querySelector("#edit-fields>*")||parent?.firstElementChild;
@@ -112,7 +113,7 @@ const viewPage=(()=>{
       const p=await collaboration.preview(call,cmd,signal,state);
       if(!valid()||(parent?!parent.open||!origin?.isConnected:$("dialog[open]")))return;
       if(!p.changes?.length)return notice("视图配置没有变化");
-      if(!await review(p,hold,title,signal,change)||!valid())return;
+      if(!await review(p,hold,title,signal,change,outside)||!valid())return;
       requireBusinessWrite();
       const result=await submitRecordCommand({...cmd,token:p.token},p,signal,call,query);
       if(!valid())return;
@@ -292,12 +293,12 @@ const viewPage=(()=>{
       return save({action:"migrate",target:row.id,destination,remove:check.checked},true,"确认迁移关联");
     },"primary"));d.append(bar);
   }
-  function batch(ids){
+  function batch(ids,outside){
     const d=recordModal("批量操作 "+ids.length+" 个视图"),bar=el("div",undefined,"zone-buttons");
     d.append(bar);
     for(const [action,text] of [["enable","启用"],["disable","停用"],["modify","修改信息"],["delete","删除"]]){
       bar.append(button(text,()=>{
-        if(action!=="modify")return save({action,ids},true);
+        if(action!=="modify")return save({action,ids},true,"",outside);
         const form=el("form",undefined,"form-grid");
         for(const [k,label] of [["owner","负责人"],["project","项目"],["remark","备注"]]){
           const box=el("div",undefined,"full zone-patch"),f=field(label,k,"","textarea"),input=$("textarea",f);
@@ -307,7 +308,7 @@ const viewPage=(()=>{
         form.append(el("p","只修改勾选的项目，留空会清除内容。","full help"),button("预览修改",()=>{
           const values=Object.fromEntries(new FormData(form));
           if(!Object.keys(values).length)throw Error("请勾选要修改的字段");
-          return save({action,ids,...values},true);
+          return save({action,ids,...values},true,"",outside);
         },"primary"));bar.replaceWith(form);
       },action==="delete"?"danger":""));
     }
@@ -364,7 +365,7 @@ const viewPage=(()=>{
     });
     tools.append(search,filter);
     if(can)tools.append(button("添加视图",()=>editor(),"primary"));
-    tools.append(button("选择列",()=>chooseRecordColumns(draw,list)),button("视图检查",()=>viewTools.check()));
+    tools.append(columnButton(draw,list),button("视图检查",()=>viewTools.check()));
     const pager=recordPager(draw,list);
     const shared=zonePage.listControls({
       list,rows,pager,search,filter,draw,subject:"视图",
@@ -374,7 +375,7 @@ const viewPage=(()=>{
         {value:list.family,label:"网段 · IPv"+list.family,remove:()=>{list.family="";}}
       ],
       clear:()=>{list.status=list.family="";},
-      batchActions:ids=>can?[button("批量操作",()=>batch(ids))]:[],
+      batchActions:(ids,outside)=>can?[button("批量操作",()=>batch(ids,outside))]:[],
       download:async items=>DNSForms.download("hmengine-dns-views.json",await query("export",{ids:items.map(v=>v.id)}))
     });
     const menu=[];

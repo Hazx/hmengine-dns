@@ -203,7 +203,7 @@ function libraryPage() {
   const actions=[search,filter],chips=el("div");
   const add=button("添加常用记录",()=>editLibrary(),"primary");
   if (businessEditable()) actions.push(add);
-  const columns=button("选择列",()=>chooseRecordColumns(paint,list));
+  const columns=columnButton(paint,list);
   actions.push(columns);
   const selection=el("div");
   selection.setAttribute("aria-live","polite");
@@ -246,7 +246,7 @@ function libraryPage() {
         const data=JSON.parse(await chosen.text());
         if (!currentPage(ticket)) return;
         if ($("dialog[open]")) throw Error("请关闭当前窗口后重新导入。");
-        await libraryChange({action:"import",import:data},{revision});
+        await libraryChange({action:"import",import:data},{revision,hold:true});
       } catch(err) {
         if (!signal.aborted) notice(err instanceof SyntaxError?"请选择有效的常用记录 JSON 文件。":err.message);
       }
@@ -293,6 +293,7 @@ function libraryPage() {
   }
   function failed(message) {
     loading();
+    $("#updated").textContent="";
     counts.replaceChildren();
     rows.inert=false;
     const error=el("div",undefined,"empty");
@@ -351,6 +352,7 @@ function libraryPage() {
     selection.replaceChildren();
     state.outside=(state.outside||[]).filter(id=>selected.has(id));
     selection.hidden=!selected.size || !businessEditable();
+    download.hidden=!selection.hidden;
     if(selection.hidden)return;
     const extra=state.outside.length, inside=selected.size-extra;
     const commands=[batch,button(download.textContent,()=>download.click())];
@@ -365,17 +367,14 @@ function libraryPage() {
       updateSelection();
     };
     if(inside<state.matched) {
-      const all=button("选择全部匹配 · "+state.matched+" 条",async()=>{
-        all.disabled=true;
-        try {
-          const result=await libraryQuery("ids",{search:list.search,filter:list.filters});
-          if(!valid())return;
-          if(result.ids.length!==state.matched){load();throw Error("匹配结果已变化，请重新选择。");}
-          for(const id of result.ids)selected.add(id);
-          updateSelection();
-        } finally {all.disabled=false;}
-      },"plain");
-      commands.push(all);
+      commands.push(...recordMatchActions(state.matched,extra,async append=>{
+        const result=await libraryQuery("ids",{search:list.search,filter:list.filters});
+        if(!valid())return;
+        if(result.ids.length!==state.matched){load();throw Error("匹配结果已变化，请重新选择。");}
+        if(!append)selected.clear();
+        for(const id of result.ids)selected.add(id);
+        updateSelection();
+      }));
     }
     selection.append(ui.batch({count:selected.size,offPage:selected.size-checked,outside:extra,actions:commands,view,removeOutside,clear:()=>{selected.clear();updateSelection();}}));
   }

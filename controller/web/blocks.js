@@ -24,9 +24,20 @@ function blockScope() {
     sort:blockList.sort.key,desc:blockList.sort.direction==="desc",ids:[...blockList.selected],
   };
 }
+function blockHitNotice(sync) {
+  if (!sync?.available) return "网关统计不可用，无法判断命中次数和最近命中时间。";
+  if (sync.partial) return "网关统计覆盖不完整，仅显示已上报的命中。无法判断无命中、最多命中和最近命中截止时间。";
+  return "";
+}
 async function requestBlockPage(signal) {
   const result = await blockCall("query",{...blockScope(),page:blockList.page,size:blockList.size},signal);
   if (!result.counts || !Number.isInteger(result.total)) throw Error("屏蔽规则列表响应不完整，请刷新重试。");
+  // 兼容尚未校验统计覆盖范围的旧后端。
+  const f=blockList.filters;
+  if ((!result.sync?.available && (f.hits || f.min_hits || f.last_from)) ||
+      (blockHitNotice(result.sync) && (f.hits==="no" || f.max_hits || f.last_to))) {
+    throw Error(blockHitNotice(result.sync)+"请移除相关筛选条件后重试。");
+  }
   result.receivedAt = performance.now();
   return result;
 }
@@ -75,10 +86,12 @@ function blockCell(key, rule) {
   }
   if (key==="hits") {
     const valid=!!state.sync?.available;
-    const label=valid?(rule.hits || 0).toLocaleString():"—";
+    const partial=!!state.sync?.partial;
+    const label=!valid || partial && !rule.hits?"—":(partial?"≥ ":"")+(rule.hits || 0).toLocaleString();
     const link=button(label,()=>blockDetails(rule.id,"stats"),"common-count");
     link.classList.toggle("zero",!rule.hits || !valid);
-    link.title=valid ? "最近 24 小时"+(state.sync.partial?" · 部分统计":"")+" · 查看各网关命中情况" : "网关统计不可用";
+    link.title=blockHitNotice(state.sync)||"最近 24 小时 · 查看各网关命中情况";
+    link.setAttribute("aria-label",label+" · "+link.title);
     return link;
   }
   if (key==="coverage" && rule.coverage)
@@ -113,7 +126,7 @@ function blockPage() {
   const download=button("导出规则",()=>getSelected(true));
   const actions=[search,filter],extra=[];
   if (businessEditable()) actions.push(button("添加屏蔽",()=>blockEditor(),"primary"));
-  actions.push(button("选择列",()=>chooseRecordColumns(paint,list)),button("模拟匹配",()=>blockCheck()));
+  actions.push(columnButton(paint,list),button("模拟匹配",()=>blockCheck()));
   if (businessEditable()) extra.push(button("导入规则",()=>blockTools("import")));
   if (editable()) extra.push(download);
   for (const [key,label] of [["categories","分类管理"],["sources","来源管理"],["batches","导入批次"],["update","更新来源名单"]]) {
@@ -132,10 +145,12 @@ function blockPage() {
   toolbar.prepend(heading);
   box.classList.toggle("block-admin",businessEditable());
   const selection=el("div");
+  const coverage=el("p",undefined,"help block-hit-coverage");
+  coverage.hidden=true;
   selection.setAttribute("aria-live","polite");
   const rows=el("div",undefined,"record-table");
   const pager=recordPager(()=>load(),list);
-  box.append(chips,selection,rows,pager.element);
+  box.append(chips,coverage,selection,rows,pager.element);
   $("#content").append(box);
   let timer, nextUpdate, pending, serial=0, stamp=0, ready=false, deferred=false;
   let inside=new Set();
@@ -169,7 +184,7 @@ function blockPage() {
     error.append(el("p",message),button("重新查询",()=>refresh()));
     rows.inert=false;
     counts.replaceChildren();
-    sync.hidden=pager.element.hidden=true;
+    coverage.hidden=sync.hidden=pager.element.hidden=true;
     rows.replaceChildren(error);
   }
   function load(delay=0) {
@@ -269,18 +284,21 @@ function blockPage() {
     const ticket=serial, choice=++stamp;
     selection.replaceChildren();
     selection.hidden=!selected.size || !businessEditable();
+    download.hidden=!selection.hidden;
     if (selection.hidden) return;
     const outside=[...selected].filter(id=>!inside.has(id));
     state.outside=outside;
     const n=selected.size-outside.length;
     const commands=[batch,button(download.textContent,()=>download.click())];
-    if (n<state.total)commands.push(button("选择全部匹配 · "+state.total+" 条",async()=>{
+    if (n<state.total)commands.push(...recordMatchActions(state.total,outside.length,async append=>{
       const {ids}=await blockQuery("ids",blockScope());
       if (!active(ticket,choice)) return;
       if (ids?.length!==state.total) {load();throw Error("匹配结果已变化，请重新选择。");}
-      for (const id of ids) {selected.add(id);inside.add(id);}
+      if(!append)selected.clear();
+      inside=new Set(ids);
+      for (const id of ids) selected.add(id);
       updateSelection();
-    },"plain"));
+    }));
     selection.append(ui.batch({count:selected.size,offPage:selected.size-checked,outside:outside.length,
       actions:commands,view:()=>getSelected(false),
       removeOutside:()=>{outside.forEach(id=>selected.delete(id));updateSelection();},
@@ -309,6 +327,9 @@ function blockPage() {
       counts.append(button(label+" "+(state.counts[key]||0),()=>applyFilter(key==="allow"?{action:key}:{status:key}),"plain"));
     }
     const {total=0,ready:synced=0,partial,available=0}=state.sync || {};
+    coverage.textContent=blockHitNotice(state.sync);
+    coverage.hidden=!coverage.textContent || !["hits","last_hit"].some(k=>list.visible.has(k)) &&
+      !["hits","min_hits","max_hits","last_from","last_to"].some(k=>list.filters[k]);
     const status=synced===total?"已同步至全部网关":available<total?"网关同步待核对":"网关同步中";
     sync.textContent=total?status+"（"+synced+"/"+total+"）":"未纳管网关";
     sync.classList.toggle("pending",!!total && synced!==total);
@@ -372,6 +393,7 @@ function blockFilters(apply) {
   const dialog=ui.drawer(recordModal("筛选屏蔽规则"));
   const form=el("form",undefined,"form-grid block-filter");
   const filters=blockList.filters;
+  const missing=!state.sync?.available,partial=missing||state.sync.partial;
   const terms=(data=[])=>data.map(v=>[v.name || v,v.name || v]);
   const choices=[
     ["匹配方式","match",Object.entries(blockModes)],["动作","action",Object.entries(blockActions)],
@@ -384,14 +406,23 @@ function blockFilters(apply) {
   ];
   for (const [title,key,options] of choices) {
     if (filters[key] && !options.some(([k])=>k===filters[key])) options.push([filters[key],filters[key]]);
-    form.append(recordSelect(title,key,[["","不限"],...options],filters[key]));
+    const control=recordSelect(title,key,[["","不限"],...options],filters[key]);
+    if (key==="hits"){
+      $("select",control).disabled=missing;
+      $('option[value="no"]',control).disabled=partial;
+    }
+    form.append(control);
   }
   for (const [title,key] of [["来源编号","source_id"],["导入批次","batch"],["最少命中","min_hits"],["最多命中","max_hits"]]) {
     const number=key.endsWith("_hits");
     const label=field(title,key,filters[key],number?"number":"text");
-    if (number) $("input",label).min="0";
+    if (number) {
+      $("input",label).min="0";
+      $("input",label).disabled=missing || key==="max_hits" && partial;
+    }
     form.append(label);
   }
+  if(partial)form.append(el("p",blockHitNotice(state.sync),"full help block-hit-coverage"));
   const time=el("details",undefined,"full block-times");
   time.append(el("summary","限定时间范围（北京时间）"));
   const fields=el("div",undefined,"form-grid");
@@ -399,6 +430,7 @@ function blockFilters(apply) {
     for (const [suffix,title] of [["_from","从"],["_to","至"]]) {
       const k=key+suffix;
       const label=field(name+"时间 · "+title,k,expiryInput(Number(filters[k])),"datetime-local");
+      if(key==="last")$("input",label).disabled=missing || suffix==="_to" && partial;
       if (filters[k]) time.open=true;
       fields.append(label);
     }
@@ -412,7 +444,7 @@ function blockFilters(apply) {
     const next={};
     for (const [key,input] of new FormData(form)) {
       const value=input.trim();
-      if (value) next[key]=/_(from|to)$/.test(key)?String(expirySeconds(value)):value;
+      if (value) next[key]=/_(from|to)$/.test(key)?String(expirySeconds(value)+(key.endsWith("_to")?59:0)):value;
     }
     for (const [a,b] of [["min_hits","max_hits"],...["created","updated","expires","last"].map(k=>[k+"_from",k+"_to"])]) {
       if (Number(next[a])>Number(next[b])) return notice("筛选范围的起始值不能大于结束值。");
@@ -750,6 +782,7 @@ async function blockChange(change,{
   const chosen=new Set(change.ids || []);
   const outside=new Set(outsideIDs.filter(id=>chosen.has(id)));
   if (outside.size) content.append(el("p","已选范围中含 "+outside.size+" 条筛选外规则，请核对本次操作范围。","domain-warnings"));
+  if (chosen.size && hold && blockHitNotice(state.sync)) content.append(el("p",blockHitNotice(state.sync)+"请核对所选规则的实际用途。","domain-warnings"));
   expirySummary(content,preview.expiry_impact);
   if (preview.high_risk && !preview.blocked) {
     content.append(el("p","本次操作影响解析范围或不可撤销，请核对变更明细后长按确认。","domain-warnings"));

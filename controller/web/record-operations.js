@@ -9,13 +9,6 @@ function recordServerNow() {
     : Math.floor(Date.now() / 1000);
 }
 
-function domainQueryFailure(error) {
-  state=null;
-  showPageLoading(error.message);
-  const field = searchBox("搜索域名、记录、负责人、项目或备注", recordList.search, v => recordList.search = v);
-  $("#content").append(field, button("重新查询", () => { recordList.page=1; return refresh(); }));
-}
-
 function chosenRecords(rows, outside, redraw) {
   const dialog = recordModal("已选记录");
   const prefix = "hmengine-dns.selected.";

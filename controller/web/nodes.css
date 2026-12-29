@@ -359,6 +359,7 @@
 .nm-cache .badge:last-child {margin:0}
 .nm-cache .nm-data[aria-busy=true]{opacity:.65}
 .nm-cache-form .nm-cache-alias {display:flex;gap:8px;align-items:center;flex-direction:row;min-height:40px;align-self:end}
+.nm-clear-panel .form-grid[hidden]{display:none}
 .nm-cache-alias:has(:disabled){color:var(--muted)}
 .cache-cell small {display:block;color:var(--muted);margin-top:4px}
 #record-tools:has(.nm-clear-panel) {width:min(790px,94vw)}
@@ -427,6 +428,9 @@
 .ha-detail details[open]{min-width:0}
 .ha-detail code{display:block;margin-block:6px}
 .ha-detail .dialog-actions{align-items:center}
+.nm-transfer-options {margin-block:12px}
+.nm-transfer-options>summary {width:fit-content;padding-block:5px}
+.nm-transfer-options>div>.help {margin-bottom:12px}
 .ha-detail .common-facts{margin-block:14px}
 @media(max-width:1320px){
  .ha-row{grid-template-columns:minmax(136px,1.3fr) repeat(3,minmax(80px,1fr)) auto;gap:9px 16px}

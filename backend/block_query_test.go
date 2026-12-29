@@ -56,6 +56,45 @@ func TestBlockQueryScopeAndIdentity(t *testing.T) {
 		t.Fatal(out, err)
 	}
 }
+func TestBlockQueryMissingHitCoverage(t *testing.T) {
+	const now int64 = 200000
+	b := &Backend{}
+	s := model.Default()
+	s.Blocks = []model.Block{{ID: "a", Name: "a.test."}, {ID: "b", Name: "b.test."}}
+	g := model.BlockGateway{Gateway: "g", Started: now - 86500, Healthy: true, Version: model.NewBlockPolicy(s).Version(),
+		Rules: []model.RuleHits{{ID: "a", Name: "a.test.", Hits: 3, LastHit: now}}}
+	offline := model.BlockGateway{Gateway: "other", Unavailable: true}
+	restarted := g
+	restarted.Started = now - 3600
+	query := func(mode string, gateways []model.BlockGateway, filter map[string]string) (map[string]any, error) {
+		return b.queryBlocks(context.Background(), &s, blockQuery{Mode: mode, Gateways: gateways, Filter: filter}, now)
+	}
+	for _, mode := range []string{"", "ids", "selection", "export"} {
+		for _, gateways := range [][]model.BlockGateway{nil, {offline}, {g, offline}, {restarted}} {
+			for _, filter := range []map[string]string{{"hits": "no"}, {"max_hits": "0"}, {"max_hits": "5"}, {"last_to": "200000"}} {
+				if _, err := query(mode, gateways, filter); err == nil {
+					t.Fatalf("统计缺失时不能基于上限或零命中选择规则 mode=%q filter=%v gateways=%v", mode, filter, gateways)
+				}
+			}
+		}
+		for _, filter := range []map[string]string{{"hits": "yes"}, {"min_hits": "1"}, {"last_from": "180000"}} {
+			if _, err := query(mode, nil, filter); err == nil {
+				t.Fatalf("统计不可用时接受了筛选 mode=%q filter=%v", mode, filter)
+			}
+		}
+	}
+	if out, err := query("", nil, map[string]string{"search": "a.test"}); err != nil || out["total"] != 1 {
+		t.Fatal("普通筛选应当继续工作", out, err)
+	}
+	if out, err := query("", []model.BlockGateway{g, offline}, map[string]string{"hits": "yes", "min_hits": "3", "last_from": "180000"}); err != nil || out["total"] != 1 {
+		t.Fatal("部分覆盖时应保留已经观察到的命中", out, err)
+	}
+	out, err := query("ids", []model.BlockGateway{g}, map[string]string{"hits": "no", "max_hits": "0"})
+	if err != nil || len(out["ids"].([]string)) != 1 || out["ids"].([]string)[0] != "b" {
+		t.Fatal("完整覆盖时应能筛选零命中规则", out, err)
+	}
+}
+
 func TestBlockMatchImpactAndRelease(t *testing.T) {
 	s := model.Default()
 	s.Views = []model.View{{Name: "office", CIDRs: []string{"192.0.2.0/24"}}}

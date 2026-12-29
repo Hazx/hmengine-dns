@@ -116,12 +116,12 @@ const ui = (() => {
       control.setAttribute("aria-expanded","true");
       if(list.showPopover)list.showPopover();
       positionMenu(activeMenu);
-      list.querySelector("button:not(:disabled)")?.focus({preventScroll:true});
+      list.querySelector("button:not(:disabled):not([hidden])")?.focus({preventScroll:true});
     };
     list.addEventListener("click",e=>{if(e.target.closest("button:not(:disabled)"))closeMenu(true)},true);
     list.addEventListener("keydown",e=>{
       if(!["ArrowDown","ArrowUp","Home","End"].includes(e.key))return;
-      const rows=[...list.querySelectorAll("button:not(:disabled)")];
+      const rows=[...list.querySelectorAll("button:not(:disabled):not([hidden])")];
       e.preventDefault();const i=rows.indexOf(document.activeElement);
       rows[e.key==="Home"?0:e.key==="End"?rows.length-1:(i+(e.key==="ArrowUp"?-1:1)+rows.length)%rows.length]?.focus();
     });

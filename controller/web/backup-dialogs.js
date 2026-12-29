@@ -39,9 +39,10 @@ function backupDialogs(optionsAPI){
     body.append(detailFacts([["管理对象",g?.label],["当前主节点",g?.master]]),note,protect,bar(button("取消",()=>d.close()),ok));
   }
   async function operate(op,names,extra={},d){
-    const res=await call(op,{names,token:get().job.catalog,...extra});
+    const content=d?.firstElementChild;
+    const res=await call(op,{names,token:extra.token??get().job.catalog,...extra});
     if(!active())return;
-    d?.close();
+    if(content?.isConnected)d.close();
     const result=op==="verify"?"校验完成 · "+res.count+" 份，异常 "+res.invalid+" 份":"已处理 "+res.count+" 份备份";
     notice(result,!res.invalid);await load();
   }
@@ -50,19 +51,50 @@ function backupDialogs(optionsAPI){
     body.append(titleLine(f.name),note,bar(button("取消",()=>d.close()),button("保存",()=>operate("note",[f.name],{note:$("textarea",note).value.trim()},d),"primary")));
   }
   async function remove(names){
-    const token=get().job.catalog;
-    const preview=await call("delete_plan",{names,token});
-    if(!active())return;
-    const {d,body,signal}=modal("删除备份");
-    let consumed=false;
-    d.addEventListener("close",()=>{if(!consumed)call("discard",{id:preview.id}).catch(()=>{});},{once:true});
-    const list=el("ul",undefined,"bk-removed");
-    for(const f of preview.files)list.append(el("li",f.name+" · "+bytes(f.size)));
-    const b=recordHoldButton("长按 3 秒删除",async()=>{
-      b.disabled=true;
-      try{consumed=true;await operate("delete",names,{token,id:preview.id},d);}catch(e){notice(e.message);b.disabled=false;}
-    },signal,names.length>1?"需要长按3秒执行批量命令":"");b.classList.add("danger");
-    body.append(el("p","将永久删除 "+names.length+" 份备份，预计释放 "+bytes(preview.size)+"。","zone-warning"),list,bar(button("取消",()=>d.close()),b));
+    const {d,body,signal,alive}=modal("删除备份");
+    let timer,id="",submitting=false;
+    function discard(){
+      clearTimeout(timer);
+      if(id)call("discard",{id}).catch(()=>{});
+      id="";
+    }
+    d.addEventListener("close",discard,{once:true});
+    d.addEventListener("cancel",e=>{if(submitting)e.preventDefault();},{signal});
+    function invalid(message,unknown=false){
+      if(!alive())return;
+      discard();
+      const actions=bar(button("返回文件列表",()=>{d.close();return load();}));
+      if(!unknown)actions.append(button("刷新清单并重新预览",()=>plan(true),"primary"));
+      body.replaceChildren(el("p",message+(unknown?"。请先核对文件列表和操作审计，避免重复删除。":""),"zone-warning"),actions);
+    }
+    async function plan(refresh){
+      body.replaceChildren(el("div",undefined,"dx-shimmer"));
+      try{
+        if(refresh)await load();
+        if(!alive())return;
+        const token=get()?.job.catalog;
+        if(!token)throw Error("无法读取文件清单");
+        const preview=await call("delete_plan",{names,token});
+        id=preview.id;
+        if(!alive()){discard();return;}
+        const list=el("ul",undefined,"bk-removed");
+        for(const f of preview.files)list.append(el("li",f.name+" · "+bytes(f.size)+(f.note?" · "+f.note:"")));
+        const b=recordHoldButton("长按 3 秒删除",async()=>{
+          if(!alive()||!id)return;
+          // 服务端每次尝试删除后都会作废预览。后续只能重新核对清单。
+          submitting=true;b.disabled=true;clearTimeout(timer);id="";
+          const close=$(".dialog-heading button",d);
+          close.disabled=true;
+          body.replaceChildren(el("p","正在删除 "+names.length+" 份备份，请稍候。","help"));
+          try{await operate("delete",names,{token,id:preview.id},d);}
+          catch(e){invalid(e.message,!e.status||e.status>=500);}
+          finally{submitting=false;close.disabled=false;}
+        },signal,names.length>1?"需要长按3秒执行批量命令":"");b.classList.add("danger");
+        body.replaceChildren(el("p","将永久删除 "+names.length+" 份备份，预计释放 "+bytes(preview.size)+"。预览有效期为 2 分钟。","zone-warning"),list,bar(button("取消",()=>d.close()),b));
+        timer=setTimeout(()=>invalid("删除预览已过期，请重新核对文件清单。"),120000);
+      }catch(e){invalid(e.message);}
+    }
+    await plan(false);
   }
   function menu(title,names,f){
     const {d,body}=modal(title);

@@ -6,6 +6,7 @@
 .block-panel { overflow:visible; }
 .block-panel .toolbar .domain-heading { flex:1 1 auto; }
 .block-panel .domain-counts { gap:6px 11px; }
+.block-hit-coverage.help { color:#8f5611; margin:0 0 10px; }
 .block-panel .toolbar .actions { position:relative; }
 .block-panel .domain-heading .block-sync {
   color:#24775e;

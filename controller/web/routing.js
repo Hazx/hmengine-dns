@@ -15,17 +15,15 @@ function routingMembers() {
 }
 
 function routingFromOverview(item) {
+  let scope;
   if (item) {
     const members = Object.keys(item.states);
     const group = managementGroups.find(g => g.key === managementKey && g.members.some(n => members.includes(n)))
       || managementGroups.find(g => g.members.some(n => members.includes(n)));
-    if (group && group.key !== managementKey) {
-      desk.select(group);
-    }
+    if (!group) return notice("未找到该上游所属的管理对象，请刷新总览");
+    scope = group.key;
   }
-  routingView = "status";
-  routingFocus = item;
-  navigate("routing");
+  workspace.jump({page:"routing",tab:"status",scope,focus:item,window_ms:trend?.window_ms});
 }
 
 function routingTab(tab, focus) {

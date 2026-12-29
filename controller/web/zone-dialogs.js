@@ -186,26 +186,11 @@ const zoneDialogs=(()=>{
       else if(id)await domainDetails(id);
     })().catch(e=>{if(!signal.aborted)notice(e.message);});
   }
-  function showLink(ref){
-    const destination=ref.page;
-    if(destination==="records")return jumpRecords(null,ref.id);
-    if(destination==="zones"){
-      const z=state.zones.find(z=>z.id===ref.id);
-      if(z)details(z);
-      return;
-    }
-    $("#record-tools").close();
-    if(destination==="blocks"){
-      blockList.search=ref.name;blockList.page=1;blockList.filters={};blockList.selected.clear();
-    }
-    if(destination==="routing"){routingView="forwards";routingFocus={group:ref.id};}
-    if(destination==="policies")policyPage.focus(ref);
-    navigate(destination);
-  }
-    async function relations(body,z){
+  async function relations(body,z){
     const result=await query("relations",{target:z.id});
     if(!body.isConnected)return;
     const rows=result.items||[],tree=el("div",undefined,"zone-tree");
+    const showLink=ref=>zonePage.related(ref,{page:"zones",id:z.id,title:z.name,detailTab:2});
     const nodes=rows.filter(v=>["父区域","同名区域","子区域"].includes(v.kind));
     const unique=new Set([z.name,...nodes.map(r=>r.name)]);
     function depth(name){
@@ -294,7 +279,7 @@ const zoneDialogs=(()=>{
       if(!filtered.length){area.replaceChildren(el("p",groups.length?"该级别没有检查项":"未发现区域配置问题","help"));return;}
       pageRows(area,["级别","项目","名称","视图","检查结果"],filtered,r=>[
         el("span",levels[r.level],"badge "+(["error","high"].includes(r.level)?"bad":r.level==="warn"?"warn":"neutral")),r.kind,
-        link(r.target,()=>showLink({page:r.record?"records":"zones",id:r.record||r.zone})),r.view||"所有视图",r.text,
+        link(r.target,()=>zonePage.related({page:r.record?"records":"zones",id:r.record||r.zone})),r.view||"所有视图",r.text,
       ],"checks");
     }
     for(const [k,title] of Object.entries({"":"全部",...levels})){

@@ -10,7 +10,7 @@ const dnsDiagnostic=(()=>{
     gateway:"只读检查网关当前规则和缓存。推演不会转发请求，不能证明过去某次请求的命中情况。",
     preview:"使用目标后端已加载的数据，推演到上游组选择为止。多个域名和 IP 每行一个，最多 100 个组合。"};
   const sessionKey="hm.diagnostics.history", modeKey="hm.diagnostics.mode";
-  let history=[], owner, model, last, vs, status={}, from, jump, dispose, scope;
+  let history=[], owner, model, last, status={}, from, jump, dispose, scope;
   // 每个模式只保留本会话的一份条件和对应结果；切换不会自动发起查询。
   const modesState=new Map();
   function remember(){
@@ -23,7 +23,7 @@ const dnsDiagnostic=(()=>{
   const lines=s=>[...new Set(s.split(/\r?\n/).map(x=>x.trim()).filter(Boolean))];
   function clear(){
     dispose?.();dispose=null;
-    history=[];modesState.clear();scope=undefined;owner=undefined;model=last=from=jump=undefined;status={};vs=null;
+    history=[];modesState.clear();scope=undefined;owner=undefined;model=last=from=jump=undefined;status={};
     diagnosisDraft=undefined;
     try{sessionStorage.removeItem(sessionKey);}catch{}
   }
@@ -86,7 +86,12 @@ const dnsDiagnostic=(()=>{
     for(const item of history){
       const f=item.form,b=el("div"),info=el("div"),actions=el("div",undefined,"dx-actions");
       info.append(el("strong",f.input+" · "+f.type),el("small",nodeTime(item.time)+" · "+modes[f.mode]+" · "+f.nodes.join("、")));
-      const restore=(run=false)=>{use(structuredClone(f));d.close();render();if(run)$("#dx-form").requestSubmit();};
+      const restore=(run=false)=>{
+        const saved=structuredClone(f);
+        if(saved.sourceMode==="sample")saved.sampleIP??=item.rows?.find(x=>x.source)?.source;
+        use(saved);d.close();render();
+        if(run)$("#dx-form").requestSubmit();
+      };
       actions.append(button("填入条件",()=>restore()),button("重新执行",()=>restore(true)));
       if(item.rows?.length){
         actions.append(button("查看结果",()=>{use(structuredClone(f),item);d.close();render();}));
@@ -135,7 +140,7 @@ const dnsDiagnostic=(()=>{
     form.id="dx-form";
     const submit=el("button",preview?"开始推演":gateway?"检查网关":"执行真实查询","primary");
     submit.type="submit";
-    let request, seq=0, viewTicket=0;
+    let request,seq=0,viewTicket=0,viewLookup,vs;
     function abort(){
       seq++;request?.abort();request=null;submit.disabled=false;stop.hidden=true;out.removeAttribute("aria-busy");
     }
@@ -186,9 +191,10 @@ const dnsDiagnostic=(()=>{
     options.push(["sample","使用视图示例 IP"]);
     if(preview)options.push(["view","指定视图推演"]);
     const source=recordSelect("客户端来源","sourceMode",options,m.sourceMode);
-    $("select",source).onchange=e=>{m.sourceMode=e.target.value;m.views=[];invalidate();sources();};
+    $("select",source).onchange=e=>{m.sourceMode=e.target.value;m.views=[];delete m.sampleIP;invalidate();sources();};
     sourceArea.append(source,sourceBox);
-    async function sources(){
+    function sources(){viewLookup=loadSources();}
+    async function loadSources(){
       const ticket=++viewTicket;
       vs=null;sourceBox.replaceChildren();
       if(m.sourceMode==="remote"){sourceBox.append(el("small","采用目标节点看到的控制器连接 IP"));return;}
@@ -221,8 +227,9 @@ const dnsDiagnostic=(()=>{
             opt.disabled=!v.sample;drop.add(opt);
           }
           drop.value=m.views[0]||"";
-          drop.onchange=()=>{m.views=[drop.value];invalidate();};sourceBox.append(drop);
-          if(m.views.length&&!vs.find(v=>v.name===m.views[0])?.sample)sourceBox.append(el("small","该视图无可用示例 IP，请核对来源限制及视图优先级。"));
+          const unavailable=el("small","该视图无可用示例 IP，请核对来源限制及视图优先级。");
+          drop.onchange=()=>{unavailable.remove();m.views=drop.value?[drop.value]:[];delete m.sampleIP;invalidate();};sourceBox.append(drop);
+          if(m.views.length&&!vs.find(v=>v.name===m.views[0])?.sample)sourceBox.append(unavailable);
         }else{
           const group=el("div",undefined,"dx-views");
           for(const v of vs){
@@ -233,7 +240,7 @@ const dnsDiagnostic=(()=>{
           sourceBox.append(group);
         }
         if(m.nodes.length>1||gateway)sourceBox.append(el("small","视图列表取自 "+target));
-      }catch(e){if(ticket===viewTicket&&active())sourceBox.replaceChildren(el("small",e.message));}
+      }catch(e){if(ticket===viewTicket&&active())sourceBox.replaceChildren(el("small",e.message),button("重新读取视图",sources));}
     }
     nodeList();sources();
     api("/api/node-status?fresh=1",{signal}).then(v=>{if(active()){status=v.live||{};nodeList();}}).catch(()=>{});
@@ -260,18 +267,38 @@ const dnsDiagnostic=(()=>{
     if(last)diagnosticReport.show(out,last,history.find(x=>x!==last&&x.form.mode===mode));
     form.onsubmit=async e=>{
       e.preventDefault();
-      if(request)return;
+      if(request||submit.disabled)return;
       picker.open=false;
       const names=lines(m.input);
       if(!names.length||names.some(n=>n.includes("*")))return ui.invalid(input,"请输入具体的查询域名，不能留空或使用通配符");
       if(!m.nodes.length){picker.open=true;summary.focus();return notice("请至少选择一个目标节点");}
+      if(m.sourceMode==="sample"||m.sourceMode==="view"){
+        // 历史重查也要等到当前节点的视图可用。修改条件、取消或离页会作废本次提交。
+        const waiting=++seq;
+        submit.disabled=true;stop.hidden=false;
+        await viewLookup;
+        if(!active()||waiting!==seq)return;
+        submit.disabled=false;stop.hidden=true;
+        if(!vs)return notice("无法核对视图，请重新读取后再执行");
+      }
       const sources=m.sourceMode==="ip"?lines(m.source):[],views=m.sourceMode==="view"?m.views:[];
       if(m.sourceMode==="sample"){
         const v=vs?.find(x=>x.name===m.views[0]);
-        if(!v?.sample)return notice("请选择有可用来源的视图");sources.push(v.sample);
+        if(!v?.sample)return notice("请选择有可用来源的视图");
+        if(m.sampleIP&&m.sampleIP!==v.sample){
+          const old=m.sampleIP;
+          delete m.sampleIP;m.views=[];invalidate();
+          const drop=$("select",sourceBox);drop.value="";drop.focus();
+          return notice("示例 IP 已从 "+old+" 变为 "+v.sample+"，请重新选择视图后再执行");
+        }
+        m.sampleIP=v.sample;sources.push(v.sample);
       }
       if(m.sourceMode==="ip"&&!sources.length)return ui.invalid($("[name=source]",sourceBox),"请填写客户端 IP");
       if(m.sourceMode==="view"&&!views.length)return notice("请选择推演视图");
+      if(views.some(name=>!vs.some(v=>v.name===name))){
+        m.views=views.filter(name=>vs.some(v=>v.name===name));invalidate();
+        return notice("部分推演视图已不可用，请核对所选视图后再执行");
+      }
       const payload={mode,nodes:m.nodes,names,types:m.type==="both"?["A","AAAA"]:[m.type],sources,views,rd:m.rd,edns:m.edns,do:m.edns&&m.do,size:m.size};
       const ticket=++seq;
       request=new AbortController();

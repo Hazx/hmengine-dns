@@ -22,7 +22,7 @@ const nodeCache=(()=>{
   function previewLabel(x){
     if(x.result==="skipped")return "—";
     const label=el("div",fmt(x.count)+" 条"+(x.bytes==null?"":" · "+bytes(x.bytes)));
-    if(x.usable!=null)label.append(el("small","故障时可用 "+fmt(x.usable)+" 条"+(x.alias_count?" · 关联别名 "+fmt(x.alias_count)+" 条":"")));
+    if(x.usable!=null)label.append(el("small","故障时可用 "+fmt(x.usable)+" 条"));
     return label;
   }
   function filters(grid,initial,backendNames,modern,clean){
@@ -42,8 +42,9 @@ const nodeCache=(()=>{
       add("origin",recordSelect("缓存来源","origin",[["","全部"],...Object.entries(origins)]));
       add("usable",recordSelect("故障时可用性","usable",[["","全部"],...Object.entries(usable)]));
       const aliases=el("label",undefined,"nm-cache-alias"),check=el("input",undefined,"record-selection");
-      check.type="checkbox";check.name="include_aliases";check.checked=!!initial.include_aliases;
+      check.type="checkbox";check.name="include_aliases";check.checked=!clean&&!!initial.include_aliases;
       aliases.append(check,el("span",clean?"同时清理关联别名":"包含关联别名"));grid.append(aliases);
+      if(clean&&initial.include_aliases)grid.append(el("small","清理范围默认不包含查询时勾选的关联别名。","help full"));
       fields.include_aliases=check;
       function sync(){
         check.disabled=!fields.name.value.trim()&&!fields.zone.value.trim();
@@ -60,7 +61,10 @@ const nodeCache=(()=>{
     const mode=recordSelect("清理范围","scope",[["filter","按条件清理"],["expired","所有 TTL 过期缓存"],["all","全部缓存"]]);
     const advanced=el("div",undefined,"form-grid full");
     const read=filters(advanced,initial,names.flatMap(x=>nodeInfo(x,false).peers.map(p=>p.name)),modern,true);
-    mode.onchange=()=>{advanced.hidden=$("select",mode).value!=="filter";};
+    mode.onchange=()=>{
+      advanced.hidden=$("select",mode).value!=="filter";
+      if(modern)$("[name=include_aliases]",advanced).checked=false;
+    };
     box.append(mode,advanced);
     const footer=el("div",undefined,"dialog-actions");
     footer.append(button("取消",()=>finishPreview(d)),button("预览清理范围",()=>{

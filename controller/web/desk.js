@@ -49,12 +49,12 @@ const desk=(()=>{
   if(user===owner&&!matches(info))showLogin("登录身份已改变，请重新登录");
  }
  function matches(info){return user&&user.name===info.name&&user.role===info.role&&user.diagnostic_session===info.diagnostic_session}
- function nameKey(k){return "hm-ui.2."+JSON.stringify([user?.name||"",managementKey||"",k])}
+ function nameKey(k,group=managementKey||""){return "hm-ui.2."+JSON.stringify([user?.name||"",group,k])}
  const prefs={
   getItem(k){
    const key=nameKey(k);
    let v=localStorage.getItem(key);
-   if(v==null&&user&&managementKey&&!localStorage.getItem(nameKey("reset"))&&/(?:\.columns|\.pageSize|\.sort|\.window)$/.test(k)){
+   if(v==null&&user&&managementKey&&!localStorage.getItem(nameKey("reset"))&&!localStorage.getItem(nameKey("reset",null))&&/(?:\.columns|\.pageSize|\.sort|\.window)$/.test(k)){
     const old=localStorage.getItem(k);if(old!=null){localStorage.setItem(key,old);v=old}
    }
    return v;
@@ -62,13 +62,22 @@ const desk=(()=>{
   setItem(k,v){localStorage.setItem(nameKey(k),v)},
   removeItem(k){localStorage.removeItem(nameKey(k))}
  };
- function clearPrefs(){
-  if(!confirmPrefs())return;
-  for(const k of Object.keys(localStorage)){
-   if(!k.startsWith("hm-ui.2."))continue;
-   try{const [account]=JSON.parse(k.slice(8));if(account===user.name)localStorage.removeItem(k)}catch{}
-  }
-  prefs.setItem("reset","1");location.reload();
+ function clearPrefs(all=false){
+  if(!confirmPrefs()||!user)return;
+  try{
+   const scope=managementKey||"";
+   for(const k of Object.keys(localStorage)){
+    if(!k.startsWith("hm-ui.2."))continue;
+    let row;
+    try{row=JSON.parse(k.slice(8))}catch{continue}
+    if(!Array.isArray(row))continue;
+    const [account,group]=row;
+    if(account===user.name&&(all||group===scope))localStorage.removeItem(k);
+   }
+   // 标记已重置的范围，阻止旧版未分组的偏好再次迁入。
+   localStorage.setItem(nameKey("reset",all?null:scope),"1");
+   location.reload();
+  }catch{notice("无法重置，请检查浏览器的本地存储权限")}
  }
  function confirmPrefs(){return !dirty()&&!pending}
  let formIdentity="",recovery;
@@ -109,7 +118,7 @@ const desk=(()=>{
     if(page==="backup")dirtyPlan.fill(data.values);
     else{
      const all=inputs();
-     const ok=data.values.every(v=>all[v.i]?.name===v.name&&all[v.i].type===v.type&&!all[v.i].readOnly&&!all[v.i].disabled);
+     const ok=data.values.every(v=>all[v.i]?.name===v.name&&all[v.i].type===v.type&&all[v.i].dataset.draftIdentity===v.binding&&!all[v.i].readOnly&&!all[v.i].disabled);
      if(!ok)throw Error("表单字段已变化，请手动核对");
      for(const f of data.values){
       const x=all[f.i];if(["radio","checkbox"].includes(x.type))x.checked=f.value;else x.value=f.value;
@@ -128,7 +137,7 @@ const desk=(()=>{
  }
  function fields(){
   return inputs().map((x,i)=>({
-   i,name:x.name||"",type:x.type,text:x.labels?.[0]?.firstChild?.textContent.trim()||x.name||"字段 "+(i+1),
+   i,binding:x.dataset.draftIdentity,name:x.name||"",type:x.type,text:x.labels?.[0]?.firstChild?.textContent.trim()||x.name||"字段 "+(i+1),
    value:["checkbox","radio"].includes(x.type)?x.checked:x.value
   }));
  }
@@ -136,16 +145,16 @@ const desk=(()=>{
  function begin(id){formIdentity=id||"";formBase=fields();editing=editKey();queueMicrotask(offer)}
  function changed(){
   if(!editing||!$("#editor").open)return [];
-  return fields().filter((v,i)=>v.value!==formBase[i]?.value);
+  return fields().filter((v,i)=>v.value!==formBase[i]?.value||v.binding!==formBase[i]?.binding);
  }
  function dirty(){return !!changed().length||!!dirtyPlan?.root.isConnected&&dirtyPlan.changed()}
  function draft(){
   if(!dirty())return;
   const edits=changed();
   const plan=!!dirtyPlan?.root.isConnected&&dirtyPlan.changed();
-  const ordinary=edits.filter(x=>x.name&&/^(?:name|owner|project|remark|ttl|view|expires|expires_at|status|cidr|priority|network|category|source|source_id|suffix|group|every|value)$/.test(x.name)&&!/(?:password|secret|凭据|密钥|口令|密码|token|private.key|:\/\/[^/]*@)/i.test(x.value)&&(x.name!=="value"||["A","AAAA"].includes($("#editor [name=type]")?.value)));
+  const ordinary=edits.filter(x=>x.binding===formBase[x.i]?.binding&&x.name&&/^(?:name|owner|project|remark|ttl|view|expires|expires_at|status|cidr|priority|network|category|source|source_id|suffix|group|every|value)$/.test(x.name)&&!/(?:password|secret|凭据|密钥|口令|密码|token|private.key|:\/\/[^/]*@)/i.test(x.value)&&(x.name!=="value"||["A","AAAA"].includes($("#editor [name=type]")?.value)));
   return {account:user?.name,key:managementKey,title:plan?"定时备份":$("#edit-title").textContent,page,revision:plan?dirtyPlan.version():state?.revision,values:plan?backupFields():ordinary,identity:formIdentity,
-    text:edits.map(x=>x.text+" · "+x.value).join("\n")+(dirtyPlan?.root.isConnected&&dirtyPlan.changed()?dirtyPlan.text():"")};
+    text:edits.map(x=>x.text+" · "+x.value+(x.binding!==formBase[x.i]?.binding?(x.binding?"（常用记录关联已更改，请重新选择）":"（已解除关联，请重新核对）"):"")).join("\n")+(dirtyPlan?.root.isConnected&&dirtyPlan.changed()?dirtyPlan.text():"")};
  }
  function guard(fn){
   if(pending){notice("正在提交，请稍候。结果可在操作进度中核对。");return false}
@@ -213,13 +222,22 @@ const desk=(()=>{
  }
  let highlighted="",refreshDue;
  function clearChange(){highlighted="";clearTimeout(refreshDue);$("#desk-info").hidden=true;$("#desk-info").replaceChildren()}
+ function busyReading(){
+  if(pending||dirty()||document.hidden||$("dialog[open]")||activeColumns||document.activeElement?.matches("input,select,textarea")||$(".record-selection:checked"))return true;
+  if(lists().some(v=>v.key===page&&v.selected.size))return true;
+  for(const [id,v] of listMemory){
+   if(!v.selected?.size||JSON.parse(id)[0]!==managementKey)continue;
+   if(v.key===page||page==="routing"&&v.key==="forwards"||page==="policies"&&v.key.startsWith("policy-"))return true;
+  }
+  return false;
+ }
  function revisions(data){
   if(!user||!managementPages.has(page)||page==="backup"||!state?.revision)return;
   const g=managementGroups.find(x=>x.key===managementKey);
   const rev=data.nodes.find(x=>x.name===g?.read_node&&!x.error)?.status?.revision;
   if(!rev||rev<=state.revision)return clearChange();
   const key=[page,managementKey,rev].join();
-  const unsafe=()=>pending||document.querySelector(".record-selection:checked")||dirty()||document.hidden||$("dialog[open]")||document.activeElement?.matches("input,select,textarea")||lists().some(v=>v.key===page&&v.selected.size);
+  const unsafe=busyReading;
   if(unsafe()){
    highlighted="";
    const host=$("#desk-info");host.hidden=false;
@@ -268,6 +286,6 @@ const desk=(()=>{
  });
  window.addEventListener("beforeunload",e=>{if(unlocked&&(pending||dirty())){e.preventDefault();e.returnValue=""}});
  document.addEventListener("visibilitychange",()=>{if(unlocked&&!document.hidden){validate().catch(()=>{});updateSynchronization();workspace.pulse().catch(()=>{})}});
- return {load,scopedList,guard,offer,rememberDraft,forget,dirty,draft,begin,select,signal,prefs,clearPrefs,restored,route,start,logout,revisions,clearChange,matches,schedule,stop,
+ return {load,scopedList,busyReading,guard,offer,rememberDraft,forget,dirty,draft,begin,select,signal,prefs,clearPrefs,restored,route,start,logout,revisions,clearChange,matches,schedule,stop,
   plan:v=>{dirtyPlan=v;queueMicrotask(offer)},pending:()=>pending,delta:n=>pending=Math.max(0,pending+n),saved:()=>{editing=dirtyPlan=null}};
 })();

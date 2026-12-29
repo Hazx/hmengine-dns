@@ -120,6 +120,8 @@
 .library-picker .library-result td:nth-child(4) { max-width:180px; }
 .library-picker .library-cell { white-space:pre-wrap; overflow-wrap:anywhere; }
 .library-pane .record-pager { margin:0; }
+.common-binding-info { font-size:12px; line-height:1.65; color:#3b58a7; white-space:pre-line; overflow-wrap:anywhere; }
+.library-ref-actions .library-match-actions:not([hidden]) { display:contents; }
 .library-picker .record-pager,.library-references:not(.can-select) .record-pager { justify-content:flex-end; }
 .library-picker .record-page-controls { gap:8px 12px; }
 .library-references.can-select > .library-result :is(th,td):first-child {

@@ -84,6 +84,8 @@
 .bk-times:empty {display:none}
 .bk-facts {margin-top:18px;border-top:1px solid var(--border);padding-top:14px}
 .bk-warning p{overflow-wrap:anywhere}
+.bk-pending{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;overflow-wrap:anywhere}
+.bk-pending span:first-of-type{margin-right:auto}
 .bk .bk-files table {min-width:100%}
 .bk-files th.record-sort-header {padding:0}
 .bk-files .record-sort-button {font:inherit}

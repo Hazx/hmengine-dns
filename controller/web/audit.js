@@ -52,10 +52,10 @@ const auditPage=(()=>{
     delete f.start;delete f.end;
     return f;
   }
-  function filters(reset){
+  function filters(reset,custom=period==="custom"){
     const d=recordModal("筛选操作记录"),form=el("form"),grid=el("div",undefined,"form-grid"),tools=el("div",undefined,"dialog-actions");
     for(const [key,text] of Object.entries(labels)){
-      if(key==="ip"&&!editable()||["start","end"].includes(key)&&period!=="custom")continue;
+      if(key==="ip"&&!editable()||["start","end"].includes(key)&&!custom)continue;
       const dict=dictionaries[key];
       if(dict)grid.append(recordSelect(text,key,[["","全部"],...Object.entries(dict)],filter[key]||""));
       else{
@@ -66,15 +66,16 @@ const auditPage=(()=>{
       }
     }
     const apply=el("button","应用筛选","primary");apply.type="submit";
-    tools.append(button("重置",()=>{filter={};d.close();reset();}),button("取消",()=>d.close()),apply);
+    tools.append(button("重置",()=>{filter={};if(period==="custom")period="86400";d.close();render();}),button("取消",()=>d.close()),apply);
     form.append(grid,tools);d.append(form);
     form.onsubmit=e=>{
       e.preventDefault();const next={};
       for(const [k,v] of new FormData(form))if(v.trim())next[k]=["min","max","low","high"].includes(k)?Number(v):v.trim();
-      if(period==="custom"&&!next.start&&!next.end)return notice("请指定开始或结束时间");
+      if(custom&&!next.start&&!next.end)return notice("请指定开始或结束时间");
+      if(custom&&next.start&&next.end&&next.start>next.end)return notice("开始时间不能晚于结束时间");
+      if(custom)period="custom";
       filter=next;d.close();reset();
     };
-    if(period==="custom"&&!filter.start&&!filter.end)d.addEventListener("close",()=>{if(!filter.start&&!filter.end){period="86400";render();}},{once:true});
   }
   function select(title,entries,value,change){
     const x=el("select");x.setAttribute("aria-label",title);
@@ -121,7 +122,9 @@ const auditPage=(()=>{
       }finally{start.disabled=false;}
     },"primary");
     bar.append(button("取消",()=>d.close()),start);
-    d.append(grid,el("p","CSV 和 HTML 导出摘要。完整 JSON 包含历史变更，脱敏后省略明细和内部标识。","help"),bar);
+    const windowText=period==="custom"?(filter.start?.replace("T"," ")||"不限起点")+" 至 "+(filter.end?.replace("T"," ")||"不限终点")+"（北京时间）":windows[period];
+    const target=managementGroups.find(g=>g.key===scope)?.label||"仅本控制器";
+    d.append(el("p",[target,node==="controller"?"当前控制器":node||"全部节点",tabs[tab],windowText].join(" · "),"zone-subtitle"),grid,el("p","CSV 和 HTML 导出摘要。完整 JSON 包含历史变更，脱敏后省略明细和内部标识。","help"),bar);
   }
   const at=ms=>ms?beijingTime(new Date(ms)):"—";
   const time=r=>at(r.at);
@@ -156,8 +159,12 @@ const auditPage=(()=>{
       const b=button(label,()=>changeTab(k),"plain");if(k===tab)b.setAttribute("aria-current","page");nav.append(b);
     }
     const windowPick=select("时间范围",Object.entries(windows),period,v=>{
-      period=v;delete filter.start;delete filter.end;
-      if(v==="custom")filters(reset);else reset();
+      if(v==="custom"){
+        windowPick.value=period;
+        filters(()=>{windowPick.value=period;reset();},true);
+        return;
+      }
+      period=v;delete filter.start;delete filter.end;reset();
     });
     const nodeHost=el("div");nodeHost.append(nodeMenu(reset));
     const group=select("管理对象",[...managementGroups.map(g=>[g.key,g.label]),["","仅本控制器"]],scope,v=>{
@@ -170,7 +177,7 @@ const auditPage=(()=>{
     const download=button("导出审计",()=>exportLogs(total));
     const filterBtn=button("筛选",()=>filters(reset));
     const clearAll=()=>{filter={};list.search=node="";period="86400";list.page=1;render()};
-    tools.append(countText,search,filterBtn,button("选择列",()=>chooseRecordColumns(draw,list)));
+    tools.append(countText,search,filterBtn,columnButton(draw,list));
     if(editable())tools.append(download);
     const pager=recordPager(()=>load(false),list);pager.element.setAttribute("aria-label","操作审计分页");
     if(!editable())$(".record-select-all",pager.element)?.remove();
@@ -180,9 +187,14 @@ const auditPage=(()=>{
       cards.replaceChildren();
       ["操作总数","业务变更","失败操作","高风险操作"].forEach((label,i)=>{
         const b=button("",()=>{
-          filter={};list.search="";node="";tab=i===1?"business":"all";list.page=1;
-          if(i===2)filter.result="errors";if(i===3)filter.risk="high";rememberTab();render();
+          // 统计值已包含当前页签及所有筛选条件。点击卡片时只在原范围内筛选。
+          if(i===1&&tab==="all"){tab="business";rememberTab();list.page=1;render();return;}
+          if(i===2&&!filter.result)filter.result="errors";
+          if(i===3)filter.risk="high";
+          reset();
         },"au-stat");
+        b.disabled=!counts[i];
+        b.title=i===0?"查看当前筛选范围内的全部记录":"在当前筛选范围内查看"+label;
         b.append(el("span",label),el("strong",counts[i].toLocaleString()));cards.append(b);
       });
     }
@@ -233,8 +245,12 @@ const auditPage=(()=>{
         if(list.page>1&&!rows.length){list.page=Math.max(1,Math.ceil(total/list.size));return load();}
         pager.element.hidden=false;
         const chips=Object.entries(filter).map(([key,v])=>({
-          label:labels[key]+" · "+(dictionaries[key]?.[v]??v),
-          remove:()=>{delete filter[key];if(key==="start"||key==="end"){period="86400";delete filter.start;delete filter.end;windowPick.value=period;}reset();}
+          label:labels[key]+" · "+(key==="start"||key==="end"?v.replace("T"," "):dictionaries[key]?.[v]??v),
+          remove:()=>{
+            delete filter[key];
+            if(period==="custom"&&!filter.start&&!filter.end){period="86400";windowPick.value=period;}
+            reset();
+          }
         }));
         meta.append(ui.chips(filterBtn,chips,clearAll));
         if(!chips.length&&(list.search||node||period!=="86400"))meta.append(button("清空筛选",clearAll,"plain node-link"));
@@ -251,5 +267,5 @@ const auditPage=(()=>{
     signal.addEventListener("abort",()=>{clearTimeout(timer);request?.abort();},{once:true});
     loadNow=load;load(true);
   }
-  return {show,go,clear};
+  return {show,go,clear,title};
 })();

@@ -62,7 +62,7 @@ const recordEditor = (() => {
     const input = $("input", raw);
     input.required = true;
     const binding = options.has_common || record.common_record_id
-      ? commonBinding(raw, type, record, options.revision) : null;
+      ? commonBinding(raw, type, record, options) : null;
     const columns = el("div", undefined, "record-value-parts");
     const heading = el("div", undefined, "record-value-heading");
     const switcher = button("", () => {
@@ -135,6 +135,7 @@ const recordEditor = (() => {
     }
     heading.append(el("span"), switcher);
     box.append(heading, columns, binding?.field || raw);
+    if(binding)box.addEventListener("input",binding.showBinding);
     let previousType = type.value;
     const drafts = new Map();
     type.addEventListener("change", () => {
@@ -142,6 +143,7 @@ const recordEditor = (() => {
       previousType = type.value;
       input.value = drafts.get(previousType) || "";
       configure();
+      binding?.showBinding();
     });
     input.addEventListener("bindingchange", () => configure());
     configure();
@@ -283,6 +285,7 @@ const recordEditor = (() => {
     const target = managementKey;
     const create = copy || !initial.record;
     const id = create ? newID() : initial.record.id;
+    const associations = new Map();
     const scope = new AbortController();
     const {signal} = scope;
     let stop = () => {};
@@ -299,7 +302,8 @@ const recordEditor = (() => {
       const original = options.record;
       const typeBox = recordSelect("记录类型","type",recordTypes.map(type=>[type,type+"记录"]),draft.type);
       const type = $("select",typeBox);
-      const value = valueControl(type,draft,options);
+      if(options.common)associations.set(options.common.id,options.common);
+      const value = valueControl(type,draft,{...options,associations,original:create?null:original});
       const ttl = field("TTL / 秒","ttl",draft.ttl,"number");
       Object.assign($("input",ttl), {required:true, min:"0", max:String(long), step:"1"});
       const view = recordViewField(options.views,draft.view);

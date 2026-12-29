@@ -17,6 +17,7 @@ type totals struct {
 	Hits            float64  `json:"hits"`
 	Refused         float64  `json:"refused"`
 	Blocked         float64  `json:"blocked"`
+	BlockedSeconds  float64  `json:"blocked_seconds,omitempty"`
 	Stale           float64  `json:"stale"`
 	Evictions       float64  `json:"evictions"`
 	Completed       float64  `json:"completed"`
@@ -36,6 +37,7 @@ func (t *totals) add(v *totals) {
 	t.Hits += v.Hits
 	t.Refused += v.Refused
 	t.Blocked += v.Blocked
+	t.BlockedSeconds += v.BlockedSeconds
 	t.Stale += v.Stale
 	t.Evictions += v.Evictions
 	t.Completed += v.Completed
@@ -105,9 +107,51 @@ func upstreamDelta(cur, prev pathSample, success, failed float64) *totals {
 	return v
 }
 
+// 解析引擎只保留同一进程内相邻采样的有效差值，和趋势使用相同的分钟边界。
+type engineWindow struct {
+	Local     float64 `json:"local"`
+	Authority float64 `json:"authority"`
+	Wildcard  float64 `json:"wildcard"`
+	CNAME     float64 `json:"cname"`
+	NXDomain  float64 `json:"nxdomain"`
+	NoData    float64 `json:"nodata"`
+	Seconds   float64 `json:"seconds"`
+}
+
+func (m *engineWindow) add(v engineWindow) {
+	m.Local += v.Local
+	m.Authority += v.Authority
+	m.Wildcard += v.Wildcard
+	m.CNAME += v.CNAME
+	m.NXDomain += v.NXDomain
+	m.NoData += v.NoData
+	m.Seconds += v.Seconds
+}
+
+func (m *engineWindow) observe(s, prev Sample) {
+	cur, old := haObject(s.Metrics["engine"]), haObject(prev.Metrics["engine"])
+	v := engineWindow{Seconds: s.elapsed}
+	for _, field := range []struct {
+		name string
+		dst  *float64
+	}{
+		{"local", &v.Local}, {"authority", &v.Authority}, {"wildcard", &v.Wildcard},
+		{"cname", &v.CNAME}, {"nxdomain", &v.NXDomain}, {"nodata", &v.NoData},
+	} {
+		a, ok := cur[field.name].(float64)
+		b, prior := old[field.name].(float64)
+		if !ok || !prior || a < b || b < 0 {
+			return
+		}
+		*field.dst = a - b
+	}
+	m.add(v)
+}
+
 type minuteStats struct {
-	cache *cachePeriod
-	at    time.Time
+	engine engineWindow
+	cache  *cachePeriod
+	at     time.Time
 	totals
 	upstream map[pathSource]*totals
 }
@@ -138,7 +182,13 @@ func (c *Controller) recordMinute(node string, s Sample, hist []Sample, h, last 
 	m.Samples++
 	m.Seconds += s.elapsed
 	m.Requests += s.requests
-	for key, p := range map[string]*float64{"errors": &m.Failures, "cache_hits": &m.Hits, "stale": &m.Stale, "cache_evictions": &m.Evictions, "refused": &m.Refused, "blocked": &m.Blocked} {
+	if c.isBackend(node) {
+		m.engine.observe(s, prev)
+	} else if v, ok := delta(s, prev, "blocked"); ok {
+		m.Blocked += v
+		m.BlockedSeconds += s.elapsed
+	}
+	for key, p := range map[string]*float64{"errors": &m.Failures, "cache_hits": &m.Hits, "stale": &m.Stale, "cache_evictions": &m.Evictions, "refused": &m.Refused} {
 		if v, ok := delta(s, prev, key); ok {
 			*p += v
 		}
@@ -176,7 +226,7 @@ func (c *Controller) minuteSnapshot(node string, from, to time.Time) ([]*minuteS
 	rows := slices.Clone(all[i:])
 	if n := len(rows); n > 0 {
 		last := rows[n-1]
-		copy := &minuteStats{at: last.at, upstream: make(map[pathSource]*totals)}
+		copy := &minuteStats{at: last.at, engine: last.engine, upstream: make(map[pathSource]*totals)}
 		copy.add(&last.totals)
 		if last.cache != nil {
 			copy.cache = &cachePeriod{}
@@ -231,6 +281,7 @@ type upstreamView struct {
 	States map[string]string `json:"states"`
 }
 type windowReport struct {
+	Engine    map[string]engineWindow   `json:"engine"`
 	Cache     map[string]map[string]any `json:"cache"`
 	Nodes     map[string]*totals        `json:"nodes"`
 	Clients   totals                    `json:"clients"`
@@ -242,7 +293,7 @@ type qualityMinute struct {
 }
 
 func (c *Controller) windowStats(from, to time.Time, limit int) (windowReport, map[string]chartSeries, map[string][]Sample) {
-	report := windowReport{Cache: map[string]map[string]any{}, Nodes: map[string]*totals{}, Upstreams: []*upstreamView{}}
+	report := windowReport{Engine: map[string]engineWindow{}, Cache: map[string]map[string]any{}, Nodes: map[string]*totals{}, Upstreams: []*upstreamView{}}
 	type scopedSource struct {
 		scope string
 		pathSource
@@ -270,11 +321,13 @@ func (c *Controller) windowStats(from, to time.Time, limit int) (windowReport, m
 			sources[scopedSource{scope, src}].States[name] = state
 		}
 		t := &totals{}
+		var engine engineWindow
 		for _, m := range series {
 			if m.at.After(to) {
 				continue
 			}
 			t.add(&m.totals)
+			engine.add(m.engine)
 			id := m.at.Unix() / 60
 			q := quality[id]
 			if q == nil {
@@ -310,7 +363,9 @@ func (c *Controller) windowStats(from, to time.Time, limit int) (windowReport, m
 		}
 		t.finish()
 		report.Nodes[name] = t
-		if !backend {
+		if backend {
+			report.Engine[name] = engine
+		} else {
 			report.Clients.add(t)
 		}
 	}

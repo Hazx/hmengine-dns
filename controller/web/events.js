@@ -35,7 +35,7 @@ function eventSummary(item) {
 function openEventHistory() {
   const dialog = $("#event-history");
   const header = el("div", undefined, "dialog-heading");
-  const title = el("h2", "全部事件");
+  const title = el("h2", "运行事件");
   title.id = "event-title";
   header.append(title, button("关闭", () => dialog.close(), "plain"));
   const filters = el("div", undefined, "event-filters");
@@ -67,6 +67,23 @@ function openEventHistory() {
     return field;
   }
   const from = date("开始时间"), to = date("结束时间");
+  const scope = el("select");
+  scope.setAttribute("aria-label","事件时间范围");
+  const windowMs=trend?.window_ms || overviewWindow;
+  scope.add(new Option(overviewRangeLabel(windowMs),"overview"));
+  scope.add(new Option("全部保留期","all"));
+  scope.add(new Option("自定义时间","custom"));
+  const sep = el("span","至");
+  function datesVisible() {
+    from.hidden=to.hidden=sep.hidden=scope.value!=="custom";
+    if(!from.hidden&&!from.value&&!to.value){
+      const end=Date.parse(trend?.to)||Date.now();
+      from.value=expiryInput((end-windowMs)/1000);
+      to.value=expiryInput(end/1000);
+    }
+  }
+  scope.onchange=()=>{datesVisible();change()};
+  datesVisible();
   const only = el("label");
   const active = el("input");
   active.type = "checkbox";
@@ -75,12 +92,13 @@ function openEventHistory() {
   const reset = button("重置筛选", () => {
     keyword = $("input", search).value = level.value = category.value = node.value = from.value = to.value = "";
     $("input",search).dispatchEvent(new Event("input"));
+    scope.value="overview";datesVisible();
     active.checked = false;
     sort = "time";
     dir = "desc";
     change();
   });
-  dates.append(el("span", "北京时间"), from, el("span", "至"), to, only, reset);
+  dates.append(el("span", "北京时间"), scope, from, sep, to, only, reset);
   const body = el("div", undefined, "event-results");
   const total = el("span", "", "help");
   const pager = recordPager(() => load(true), list);
@@ -109,7 +127,7 @@ function openEventHistory() {
     request?.abort();
     const controller = request = new AbortController();
     if (!dialog.open) return;
-    if (from.value && to.value && from.value > to.value) {
+    if (scope.value==="custom" && from.value && to.value && from.value > to.value) {
       total.textContent = "开始时间不能晚于结束时间";
       body.replaceChildren();
       last = "";
@@ -118,8 +136,13 @@ function openEventHistory() {
     const params = new URLSearchParams({page:list.page, size:list.size, q:keyword, level:level.value,
       category:category.value, node:node.value, sort, dir});
     if (active.checked) params.set("active", "1");
-    if (from.value) params.set("from", from.value.slice(0, 16) + ":00+08:00");
-    if (to.value) params.set("to", to.value.slice(0, 16) + ":59.999+08:00");
+    if(scope.value==="overview"){
+      const end=Date.parse(trend?.to)||Date.now();
+      params.set("from",new Date(end-windowMs).toISOString());
+      params.set("to",new Date(end).toISOString());
+    }
+    if (scope.value==="custom" && from.value) params.set("from", from.value.slice(0, 16) + ":00+08:00");
+    if (scope.value==="custom" && to.value) params.set("to", to.value.slice(0, 16) + ":59.999+08:00");
     try {
       if (!manual&&(document.hidden||ui.reading(body))) return;
       const data = await api("/api/events?" + params, {signal:controller.signal});

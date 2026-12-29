@@ -426,6 +426,7 @@ function badge(text, good) {
   );
 }
 function showLogin(message = "") {
+  activeColumns?.close();
   if(typeof dnsDiagnostic!=="undefined")dnsDiagnostic.clear();
   if(typeof auditPage!=="undefined")auditPage.clear();auditNode="";
   ++refreshSerial;
@@ -551,6 +552,7 @@ async function refresh({background = false, force = false} = {}) {
   refreshPending = true;
   const serial = ++refreshSerial, activePage = page, target = current, account = user,groupID=managementKey;
   const valid = () => !controller.signal.aborted && serial === refreshSerial && activePage === page && target === current && groupID===managementKey && account === user;
+  if (!background) activeColumns?.close();
   if (!background && !$("dialog[open]")) showPageLoading();
   try {
     await desk.load(activePage);
@@ -564,29 +566,17 @@ async function refresh({background = false, force = false} = {}) {
           : activePage === "common_records" ? await requestLibraryPage(controller.signal)
           : await nodeAPI("/api/state", {signal: controller.signal}, target);
         if (!valid()) return;
-        if(background&&($("dialog[open]")||desk.dirty()||$(".record-selection:checked")||document.activeElement?.matches("input,select,textarea")))return;
+        if (background && desk.busyReading()) return;
         state = next;desk.clearChange();
       } catch (err) {
         if (!valid()) return;
-        if (activePage === "blocks" || activePage === "routing" || activePage === "zones" || activePage==="views"|| activePage==="policies") {
+        if (["records","common_records","blocks","routing","zones","views","policies"].includes(activePage)) {
           $("#updated").textContent = "";
           state = {queryError:err.message};
           return render();
         }
-        if (activePage === "common_records" && commonList.search && err.status === 400) {
-          state = {queryError:err.message};
-          return render();
-        }
-        managementReadOnly = true; managementReason = err.message;
-        if (activePage === "records" && recordList.search) {
-          domainQueryFailure(err);
-          return;
-        }
-        if (activePage === "records" || activePage === "common_records") {
-          (activePage === "records" ? recordList : commonList).search = "";
-          state = null;
-          throw err;
-        }
+        managementReadOnly = true;
+        managementReason = err.message;
         state = {records: []};
       }
     } else if (["overview", "nodes"].includes(activePage)) {
@@ -621,9 +611,9 @@ function disposeTrend() {
   trendChart = undefined;
 }
 function markUpdated() {
-  const time=page==="nodes"&&summary.now?new Date(summary.live_at||summary.now*1000):page==="overview"&&summary.now?new Date(summary.now*1000):new Date();
-  $("#updated").textContent="更新于 "+beijingClock.format(time);
-  $("#updated").title=page==="nodes"?"节点摘要获取时间，最近成功采样见节点详情":"";
+  const stamp = $("#updated");
+  stamp.textContent = "更新于 " + beijingClock.format(new Date());
+  stamp.title = "当前页面最近一次成功获取数据的时间（北京时间）";
 }
 function navigate(id) {
   return desk.guard(()=>{
@@ -773,22 +763,6 @@ function render() {
   }
   dnsDiagnostic.after();
   revealPageContent(skeleton);
-}
-function cacheWindowPresentation(window = summary.cache_window) {
-  const coverage = seconds => {
-    const minutes = Math.floor(seconds / 60);
-    if (minutes < 1) return "不足1分钟";
-    if (minutes < 60) return `${minutes}分钟`;
-    const hours = Math.floor(minutes / 60), rest = minutes % 60;
-    return `${hours}小时${rest ? `${rest}分钟` : ""}`;
-  };
-  const value = key => window?.available && /^\d+$/.test(window[key] || "") ? BigInt(window[key]).toLocaleString() : "—";
-  let subtitle = "最近24小时";
-  if (!window || !window.available) subtitle += window?.expected === 0 ? " · 未纳管网关" : " · 数据不可用";
-  else if (window.reporting < window.expected) subtitle += " · 部分网关缺失";
-  else if (!window.complete) subtitle += ` · ${window.expected > 1 ? "最短覆盖" : "已覆盖"}${coverage(window.covered_seconds)}`;
-  const details = (window?.nodes || []).map(node => `${node.name}：${!node.available ? node.reason : node.complete ? "最近24小时（10秒粒度）" : `已覆盖${coverage(node.covered_seconds)}`}`).join("\n");
-  return {blocked: value("blocked"), hits: value("cache_hits"), stale: value("stale"), subtitle, details};
 }
 function overview() {
   if (!trendChart) trendChart = createOverview();
@@ -962,36 +936,95 @@ function readRecordColumns(prefix, columns) {
     .filter((column) => column.required || column.initial)
     .map((column) => column.key));
 }
-function chooseRecordColumns(draw, list) {
-  const dialog = $("#record-columns");
+// 各栏目共享同一个非模态浮层。重绘表格时保持锚点、键盘焦点与滚动位置。
+let activeColumns;
+function columnButton(draw, list) {
+  const trigger = button("选择列", () => chooseRecordColumns(trigger, draw, list));
+  trigger.setAttribute("aria-haspopup", "dialog");
+  trigger.setAttribute("aria-controls", "record-columns");
+  trigger.setAttribute("aria-expanded", "false");
+  return trigger;
+}
+function chooseRecordColumns(trigger, draw, list) {
+  const same = activeColumns?.trigger === trigger;
+  activeColumns?.close();
+  if (same || !trigger.isConnected) return;
+  ui.closeMenu();
+  const popup = $("#record-columns");
   const choices = $("#record-column-list");
-  choices.replaceChildren(...list.columns.map((column) => {
+  const ctrl = new AbortController();
+  const {signal} = ctrl;
+  const observer = new ResizeObserver(place);
+  function close(focus = false) {
+    if (signal.aborted) return;
+    ctrl.abort();
+    observer.disconnect();
+    trigger.setAttribute("aria-expanded", "false");
+    if (popup.hidePopover && popup.matches(":popover-open")) popup.hidePopover();
+    popup.hidden = true;
+    choices.replaceChildren();
+    activeColumns = null;
+    if (focus && trigger.isConnected) trigger.focus({preventScroll:true});
+  }
+  function place() {
+    if (signal.aborted) return;
+    const r = trigger.getBoundingClientRect();
+    const edge = 10, gap = 6, above = r.top-gap-edge, below = innerHeight-r.bottom-gap-edge;
+    if (!trigger.isConnected || !r.width || r.bottom < 0 || r.top > innerHeight) return close();
+    const ideal = choices.scrollHeight + popup.firstElementChild.offsetHeight + 2;
+    const flip = ideal > below && above > below;
+    const height = Math.min(innerHeight - 2*edge, Math.max(110, flip ? above : below));
+    popup.style.maxHeight = height + "px";
+    const left = Math.max(edge, Math.min(r.right - popup.offsetWidth, innerWidth-popup.offsetWidth-edge));
+    const top = flip ? r.top-gap-popup.offsetHeight : r.bottom+gap;
+    popup.style.left = Math.round(left)+"px";
+    popup.style.top = Math.round(Math.max(edge, Math.min(top,innerHeight-popup.offsetHeight-edge)))+"px";
+  }
+  choices.replaceChildren(...list.columns.map(column => {
     const label = el("label", undefined, "record-column-choice");
-    const checkbox = el("input", undefined, "record-selection");
+    const checkbox = el("input");
     checkbox.type = "checkbox";
     checkbox.value = column.key;
-    checkbox.checked = list.visible.has(column.key);
+    checkbox.checked = !!column.required || list.visible.has(column.key);
     checkbox.disabled = !!column.required;
+    if (checkbox.disabled) label.title = "此列始终显示";
     checkbox.onchange = () => {
       if (checkbox.checked) list.visible.add(column.key);
       else list.visible.delete(column.key);
-      try {
-        desk.prefs.setItem(list.prefix + "columns", JSON.stringify([...list.visible]));
-      } catch {
-        // 浏览器禁用存储时仍可调整当前显示。
-      }
+      try { desk.prefs.setItem(list.prefix + "columns", JSON.stringify([...list.visible])); }
+      catch { notice("浏览器未能保存列设置，本次显示已更新"); }
       draw();
+      place();
     };
     label.append(checkbox, el("span", column.label));
     return label;
   }));
-  choices.append(button("恢复默认列",()=>{
-    try{desk.prefs.removeItem(list.prefix+"columns")}catch{}
-    list.visible=readRecordColumns(list.prefix,list.columns);draw();dialog.close();
-  },"plain"));
-  $("#record-columns-close").onclick = () => dialog.close();
-  dialog.showModal();
-  syncMessageSurface();
+  activeColumns = {trigger, close};
+  trigger.setAttribute("aria-expanded", "true");
+  popup.hidden = false;
+  popup.showPopover?.();
+  choices.scrollTop = 0;
+  place();
+  if (signal.aborted) return;
+  observer.observe(trigger);
+  observer.observe(popup);
+  const exit = $("#record-columns-close");
+  exit.addEventListener("click", () => close(true), {signal});
+  for (const type of ["pointerdown", "focusin"]) {
+    document.addEventListener(type, e => {
+      if (!popup.contains(e.target) && !trigger.contains(e.target)) close();
+    }, {capture:true,signal});
+  }
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      close(true);
+    }
+    if (e.key === "Tab" && !e.shiftKey && e.target === [...choices.querySelectorAll("input:enabled")].at(-1)) close(true);
+  }, {signal});
+  document.addEventListener("scroll", e => { if (!popup.contains(e.target)) place(); }, {capture:true,signal});
+  window.addEventListener("resize", place, {signal});
+  (choices.querySelector("input:enabled") || exit).focus({preventScroll:true});
 }
 function recordStatusCell(record) {
   const cell = el("span", undefined, "record-status");

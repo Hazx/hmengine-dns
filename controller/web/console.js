@@ -32,19 +32,33 @@ const workspace=(()=>{
   const b=button(caption,async()=>{if(navigator.clipboard)await navigator.clipboard.writeText(text);else{const t=el("textarea");t.value=text;b.after(t);t.select();try{if(!document.execCommand("copy"))throw Error("请手动复制")}finally{t.remove()}}notice("已复制",true)},"plain");b.title="复制 "+text;return b
  }
  function jump(item){
-  const go=()=>{
+  const go=async()=>{
+   const fromGroup=managementKey;
    if(item.scope&&item.scope!==managementKey){
     const g=managementGroups.find(g=>g.key===item.scope);if(!g)throw Error("原管理对象不可用");
     desk.select(g)
    }
    closeAll();
-   if(item.page==="routing"&&item.tab==="status")routingView="status";
-   if(item.from||page!==item.page)origin={id:page,key:managementKey,detail:item.from};
-   if(item.page==="routing"&&item.id){routingView=item.kind==="groups"?"groups":"forwards";routingFocus={diagnosis:item.kind==="groups"?{label:item.title}:{id:item.id}}}
+   if(!item.returning&&(item.from||page!==item.page))origin={id:page,key:managementKey,scope:fromGroup,detail:item.from};
+   if(item.page==="routing"){
+    if(item.tab==="status"){
+     routingView="status";
+     routingFocus={...item.focus,window_ms:item.window_ms??(page==="overview"?trend?.window_ms:undefined)};
+    }else if(item.tab==="forwards"||item.tab==="groups"||item.id){
+     routingView=item.tab==="groups"||item.kind==="groups"?"groups":"forwards";
+     routingFocus={diagnosis:routingView==="groups"?{groupID:item.id,label:item.title}:item.forward||{id:item.id}};
+    }
+   }
+   if(item.page==="policies"&&item.kind==="source_rules")item.tab="source";
+   if(item.page==="policies"&&item.kind==="policies")item.tab="domain";
+   if(item.page==="policies"&&["source","domain"].includes(item.tab)){
+    await desk.load("policies");
+    policyPage.selectTab(item.tab);
+   }
    enter=item;
    navigate(item.page);
   };
-  desk.guard(go);
+  desk.guard(()=>go().catch(e=>notice(e.message)));
  }
  function entered(id,background){
   if(!background){desk.restored(id);rememberPage(id)}
@@ -52,7 +66,7 @@ const workspace=(()=>{
   const b=$("#desk-back");b.hidden=true;
   if(origin&&(origin.detail||origin.id!==id)&&origin.key===managementKey&&enter){
    const previous=origin;
-   b.replaceChildren(button("← 返回"+(previous.detail?.title||label(previous.id)),()=>{origin=null;if(previous.detail)jump(previous.detail);else navigate(previous.id)},"plain"));b.hidden=false;
+   b.replaceChildren(button("← 返回"+(previous.detail?.title||label(previous.id)),()=>{origin=null;if(previous.detail)jump({...previous.detail,scope:previous.scope,returning:true});else if(previous.scope!==managementKey)jump({page:previous.id,scope:previous.scope,returning:true});else navigate(previous.id)},"plain"));b.hidden=false;
   }
   if(!enter||enter.page!==id){enter=null;return}
   const item=enter;enter=null;
@@ -72,8 +86,8 @@ const workspace=(()=>{
    if(id==="blocks")return blockDetails(item.id);
    if(id==="common_records")return libraryDetails(item.id);
    if(["views","zones","policies"].includes(id)){
-    const x=id==="views"?state.views?.find(v=>v.id===item.id):id==="zones"?state.zones?.find(v=>v.id===item.id):policyPage.find(item.id);
-    if(x)return (id==="views"?viewTools:id==="zones"?zoneDialogs:policyTools).details(x);
+    const x=id==="views"?(item.id==="@default"?viewPage.defaultRow():state.views?.find(v=>v.id===item.id)):id==="zones"?state.zones?.find(v=>v.id===item.id):policyPage.find(item.id);
+    if(x)return (id==="views"?viewTools:id==="zones"?zoneDialogs:policyTools).details(x,item.detailTab??0);
     notice("对应条目已变化，请重新核对");
    }
   }).catch(e=>notice(e.message))
@@ -89,7 +103,7 @@ const workspace=(()=>{
   if(!user)return;
   if($(".desk-search[open] input"))return $(".desk-search[open] input").focus();
   if($("dialog[open]"))return notice("请先完成或关闭当前窗口");
-  ui.showNav(false);
+  activeColumns?.close();ui.closeMenu();ui.showNav(false);
   const {d,body,signal,valid}=dialog("全局搜索","desk-search");
   const hint=el("small","当前范围 · "+(activeGroup()?.label||"未选择管理对象")+"　↑ ↓ 选择，Enter 进入","help"),result=el("div",undefined,"desk-results");
   let timeout,ctrl,seq=0,index=0;
@@ -136,8 +150,9 @@ const workspace=(()=>{
      ["查看上游状态",()=>jump({page:"routing",tab:"status"}),"转发 上游"],
      ...(control()?[["操作进度",tasks,"任务 回执 待核对"]]:[]),
      ...(editable()?[["检查配置",inspect,"配置检查 依赖"],["导出运维报告",report,"报告 ZIP"]]:[]),
-     ["界面偏好",preferences,"重置 默认设置"],["关于 HMengine-DNS",about,"开源 协议 版本"]
-    ].filter(([title,,more])=>(title+" "+more).toLowerCase().includes(term));
+     ["重置界面偏好",reset,"重置 默认设置"],["关于 HMengine-DNS",about,"开源 协议 版本"]
+    ].filter(([title,,more])=>term?(title+" "+more).toLowerCase().includes(term):
+     ["查看网关缓存","查看上游状态","操作进度","查看同步状态"].includes(title));
     if(!term&&visited.length){
      result.append(el("h3","最近访问"));for(const p of visited)add(label(p),"栏目",()=>jump({page:p}));
     }
@@ -145,7 +160,7 @@ const workspace=(()=>{
      result.append(el("h3","常用功能 · "+shortcuts.length));
      for(const [title,fn] of shortcuts)add(title,fn===inspect||fn===report?activeGroup()?.label:"快捷操作",()=>{d.close();return fn()});
     }
-    const matches=pages.filter(([p,,title])=>(p!=="backup"||editable())&&(!term?!visited.includes(p):title.includes(term)));
+    const matches=pages.filter(([p,,title])=>(p!=="backup"||editable())&&term&&title.includes(term));
     if(matches.length){
      result.append(el("h3","栏目 · "+matches.length));
      for(const [p,,title] of matches)add(title,label(p)===label(page)?"当前栏目":"前往栏目",()=>jump({page:p}));
@@ -224,15 +239,18 @@ const workspace=(()=>{
   }
  }
  function about(){document.querySelector(".sidebar-bottom .about-entry button").click()}
- function preferences(){
-  const {body,d}=dialog("界面偏好","desk-guard");
-  body.append(el("p","列显示、每页条数、排序、筛选及图表偏好按账号和管理对象保存在本浏览器。可在对应列表或图表直接调整。","help"),
-    actions(button("重置界面偏好",()=>{d.close();reset()},"danger")));
- }
  function reset(){
+  const group=activeGroup();
   const {body,d}=dialog("重置界面偏好","desk-guard");
-  body.append(el("p","将恢复当前账号在本站所有管理对象的默认列、分页、排序、筛选及图表设置，并重新载入页面。DNS 业务配置和登录记忆不受影响。","help"),
-    actions(button("取消",()=>d.close()),button("确认重置",()=>{d.close();desk.guard(desk.clearPrefs)},"danger")));
+  const scope=recordSelect("重置范围","scope",[
+   ["current","当前管理对象"+(group?" · "+group.label:"")],["all","当前账号的全部管理对象"]
+  ],"current");
+  body.append(scope,el("p","在本浏览器恢复默认列、分页、排序、图表和最近访问等设置，并重新载入页面。登录记忆和 DNS 配置不受影响。","help"));
+  body.append(actions(button("取消",()=>d.close()),button("确认重置",()=>{
+   const all=$("select",scope).value==="all";
+   if(!all&&group?.key!==activeGroup()?.key)throw Error("管理对象已改变，请重新选择范围");
+   d.close();desk.guard(()=>desk.clearPrefs(all));
+  },"danger")));
  }
  function controllerPanel(){
   const box=panel("控制器状态"),host=el("div",undefined,"desk-metrics");
@@ -417,11 +435,28 @@ const workspace=(()=>{
  }
  let syncSince=0;
  const scopeNames={business:"全局配置",task:"操作进度",ha:"主备交接",raft:"Raft",record:"域名记录",common:"常用记录",block:"域名屏蔽",zone:"解析区域",routing:"上游与转发",view:"解析视图",policy:"访问策略",backup:"备份",node:"节点",audit:"审计",console:"控制器",session:"会话",alert:"告警"};
- const taskNames={join:"加入非投票成员",promote:"升为投票成员",transfer:"转移领导权",replace:"替换投票成员",remove:"移除成员",cancel:"取消",update:"更新",edit:"编辑",save:"保存",add:"添加",create:"创建",delete:"删除",clear:"清理缓存",control:"运行控制",refresh:"刷新",resume:"恢复",pause:"暂停",maintenance:"维护",restore:"恢复",verify:"校验",manual:"手动备份",auto:"定时备份",switch:"主备切换",apply:"提交",execute:"执行",export:"导出",download:"下载",settings:"修改计划",pre:"恢复前备份",import:"导入",batch:"批量变更",scan:"扫描",report:"导出报告",check:"配置检查",zip:"打包下载",enable:"启用",disable:"停用",note:"备注",protect:"保护",confirm:"核对",ack:"确认",mute:"静默",revoke:"注销"};
+ const taskNames={
+  "alert.ack":"确认告警","alert.resume":"恢复提醒","alert.mute":"静默告警",
+  "console.export":"导出运维报告","console.report":"导出运维报告","console.check":"检查配置",
+  "task.confirm":"核对提交结果","session.revoke":"注销会话","node.resume":"恢复解析","node.pause":"暂停解析",
+  "common.enable":"允许新增关联","common.disable":"停止新增关联","raft.transfer":"转移领导权",
+  "ha.switch":"主备切换","backup.verify_all":"校验全部备份","backup.apply":"恢复全局备份",
+  "backup.settings":"修改备份计划","backup.file":"下载备份","backup.run":"立即备份",
+  "business.update":"更新业务配置","backup.auto":"定时备份","backup.manual":"立即备份",
+  "node.execute":"执行节点指令","audit.restore":"恢复历史配置","audit.export":"导出审计记录",
+  "pause":"暂停解析","resume":"恢复解析","refresh":"重载解析数据","execute":"执行节点指令",
+  "report":"导出运维报告","check":"检查配置","apply":"提交变更","confirm":"核对结果",
+  "batch_export":"导出批次","link_export":"导出关联域名","verify_all":"校验全部备份",
+  "raft.promote":"升为投票成员","raft.replace":"替换投票成员","raft.remove":"移除成员","raft.join":"加入非投票成员"
+ };
  function taskName(raw="update"){
+  if(Object.hasOwn(taskNames,raw))return taskNames[raw];
   if(raw.startsWith("storage.")&&typeof storageUI!=="undefined")return storageUI.names[raw]||"存储维护";
-  const pair=raw.split(".");
-  return (pair.length>1?(scopeNames[pair[0]]||pair[0])+" · ":"")+(taskNames[pair.at(-1)]||pair.at(-1));
+  const pair=raw.split("."),verb=pair.at(-1);
+  const label=typeof auditPage!=="undefined"?auditPage.title({action:raw}):"配置变更";
+  const noun=pair.length>1&&Object.hasOwn(scopeNames,pair[0])?scopeNames[pair[0]]:"";
+  const action=Object.hasOwn(taskNames,verb)?taskNames[verb]:label;
+  return noun&&!action.includes(noun)?noun+" · "+action:action;
  }
  const pendingResult=t=>t.pending_publication?"publish":["unknown","timeout"].includes(t.result)?"verify":["running","waiting"].includes(t.result)?"running":"done";
  const buckets={verify:"待核对",publish:"待发布",running:"执行中",done:"最近完成"};
@@ -488,8 +523,8 @@ const workspace=(()=>{
   if(track&&owner){
    const action=route.split("/")[2]||"";
    const scope=new URLSearchParams(path.split("?")[1]).get("group")||data.group||managementKey;
-   const section={records:"record",common_records:"common",blocks:"block",policies:"policy",routing:"routing",views:"view",zones:"zone"}[action];
-   const verb=data.action||data.op||data.mode||(action==="backups"?"backup.manual":file?"export":"update");
+   const section={backups:"backup",console:"console","node-ops":"node",audit:"audit",ha:"ha",records:"record",common_records:"common",blocks:"block",policies:"policy",routing:"routing",views:"view",zones:"zone"}[action];
+   const verb=data.action||(data.recovery?"restore":"")||data.op||data.mode||(action==="backups"||action==="ha"?route.split("/")[3]:file?"export":"update");
    task={id:id||newID(),generated:!id,group:scope,at:Date.now(),actor:user.name,target:activeGroup()?.label||"控制器",result:"running",action:section?section+"."+verb:verb};
    if(route==="/api/node-ops"||action==="storage"){task.group="";task.target=data.node||""}
    if(action==="storage"){
@@ -611,6 +646,10 @@ const workspace=(()=>{
     const tag=nodeFlag(state,t.result==="success"?"good":t.result==="failed"?"bad":"warn");
     const item=row(title,time,tag);
     const buttons=item.lastElementChild;
+    const next=t.pending_publication?"核对解析发布状态，无需再次提交":
+     t.result==="failed"||t.result==="denied"?"请查看操作详情，核实原因后再处理":
+     pendingResult(t)==="verify"?t.check?"使用原操作回执核对，请勿重复提交":t.source?"请核对审计记录和目标状态":"请先核对目标状态，避免重复执行":null;
+    if(next)item.firstChild.append(el("small",next,"help"));
     if(t.check&&(t.check==="node"||editable())){
      const b=button("核对结果",()=>check(t,b));buttons.append(b);
     }
@@ -627,6 +666,7 @@ const workspace=(()=>{
     const sub=el("div",undefined,"desk-actions");
     if(t.id&&!t.generated)sub.append(el("span","操作 ID "+t.id),copy(t.id,"复制操作 ID"));
     if(t.revision)sub.append(el("span","业务版本 "+t.revision));
+    if(t.action&&taskName(t.action).endsWith("配置变更"))sub.append(el("small","操作标识 "+t.action));
     if(Number.isFinite(t.duration)&&tab!=="running")sub.append(el("span","耗时 "+t.duration+" ms"));
     if(isLocal)sub.append(el("small","仅当前标签页"));
     more.append(sub);
@@ -703,7 +743,7 @@ const workspace=(()=>{
   hook("#quick",search);hook("#jobs",tasks);hook("#sync-status",()=>sync($("#sync-status").dataset.group));hook("#attention",alarms);
   const menu=$("#account-menu");
   if(!menu.children.length){
-   for(const [name,fn] of [["账号与会话",account],["界面偏好",preferences],["重置界面偏好",reset],["关于 HMengine-DNS",about]])
+   for(const [name,fn] of [["账号与会话",account],["重置界面偏好",reset]])
     menu.append(button(name,()=>{ui.showNav(false);return fn()}));
    ui.menu($("#identity"),menu);
   }
