@@ -161,6 +161,7 @@ const ui = (() => {
     const aside=document.querySelector("#sidebar");
     const enabled=matchMedia("(max-width:740px)").matches;
     const open=!!show&&enabled;
+    if (open) motion.prepareScrollLock();
     document.body.classList.toggle("nav-open",open);
     aside.inert=enabled&&!open;
     $("#mobile-menu").setAttribute("aria-expanded",String(open));

@@ -27,6 +27,18 @@ const motion = (() => {
     if (typeof syncMessageSurface==="function") syncMessageSurface();
   }
 
+  // 仅在上锁前测量，子窗口不能用已隐藏的滚动条覆盖首层记录。
+  function prepareScrollLock() {
+    const root = document.documentElement;
+    if (getComputedStyle(root).overflowY === "hidden") return;
+    const width = Math.max(0, window.innerWidth - root.clientWidth);
+    if (CSS.supports("scrollbar-gutter", "stable")) {
+      root.style.setProperty("--locked-gutter", width ? "stable" : "auto");
+    } else {
+      root.style.setProperty("--locked-inset", width + "px");
+    }
+  }
+
   function open(d) {
     if (d.open) return;
     const resuming = d.hasAttribute("data-layer");
@@ -36,6 +48,7 @@ const motion = (() => {
       cleanups.delete(d);
     }
     stack();
+    prepareScrollLock();
     d.dataset.layer = String(Math.min(4,layers.length+1));
     d.inert=false;
     if (enabled() && !resuming) d.dataset.entering="";
@@ -263,5 +276,5 @@ const motion = (() => {
   }
   reduced.addEventListener("change",settle);
   document.addEventListener("visibilitychange",settle);
-  return {open,top,afterExit,clear,enabled,floatIn,floatOut,visible,hide,field};
+  return {open,top,afterExit,clear,enabled,floatIn,floatOut,visible,hide,field,prepareScrollLock};
 })();
