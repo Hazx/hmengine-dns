@@ -1749,7 +1749,6 @@ canvas {
   .header-refresh { flex-wrap: wrap; }
 }
 
-.engine-overview .panel{margin:0}
 .engine-overview .desk-metrics{margin:2px 0 6px}
 .engine-overview .help,.engine-pools .help{font-size:11px;color:var(--muted)}
 .engine-pools h3{font-size:15px;margin:22px 0 4px}
