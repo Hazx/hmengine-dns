@@ -23,8 +23,9 @@ const policyEdit=(()=>{
   }
   function sourceDefault(){
     const d=recordModal("来源默认动作"),select=recordSelect("未匹配来源","default",[["allow","允许"],["refuse","拒绝"]],state.source_default);
-    d.append(select,el("p","拒绝后，只有匹配允许规则的来源可以查询 DNS。管理 API 的允许网段不受影响。","zone-warning"),
-      button("预览变更",()=>save({action:"source_default",kind:"source",default:$("select",select).value}),"primary"));
+    const actions=el("div",undefined,"dialog-actions");
+    d.append(select,el("p","拒绝后，只有匹配允许规则的来源可以查询 DNS。管理 API 的允许网段不受影响。","zone-warning"),actions);
+    actions.append(button("取消",()=>d.close()),button("预览变更",()=>save({action:"source_default",kind:"source",default:$("select",select).value}),"primary"));
   }
   function defaults(){
     const d=recordModal("域名默认策略"),rows=state.rules.filter(r=>r.match==="default"),can=businessEditable();
@@ -32,11 +33,14 @@ const policyEdit=(()=>{
     d.append(info,el("p","选择拒绝或域名不存在后，未明确放行的内部记录和外部名称均会受限。","zone-warning"));
     if(!rows.some(r=>!r.view))d.append(el("p","全局 · 允许（内置）","help"));
     if(rows.length)d.append(table(["范围","动作","操作"],rows.map(r=>{
-      const bar=el("div",undefined,"zone-buttons");bar.append(link("详情",()=>{d.close();policyTools.details(r);}));
-      if(can)bar.append(button("编辑",()=>{d.close();editor("domain",r);}),button("删除",()=>save({action:"delete",kind:"domain",ids:[r.id]}),"danger"));
+      const bar=el("div",undefined,"zone-buttons");bar.append(link("详情",()=>policyTools.details(r)));
+      if(can)bar.append(button("编辑",()=>editor("domain",r)),button("删除",()=>save({action:"delete",kind:"domain",ids:[r.id]}),"danger"));
       return [r.view||"所有视图",policyPage.badgeFor(r),bar];
     })));
-    if(can)d.append(button("添加默认策略",()=>{d.close();editor("domain",null,false,false,true);},"primary"));
+    if(can){
+      const bar=el("div",undefined,"dialog-actions");
+      bar.append(button("添加默认策略",()=>editor("domain",null,false,false,true),"primary"));d.append(bar);
+    }
   }
   function editor(kind,row,copy=false,batch=false,defaultRule=false){
     requireBusinessWrite();
@@ -139,7 +143,7 @@ const policyEdit=(()=>{
     },"primary"));
   }
   function batch(kind,ids,outside){
-    const d=recordModal("批量操作 "+ids.length+" 条策略"),bar=el("div",undefined,"zone-buttons"),grid=el("div",undefined,"form-grid ap-edit");
+    const d=recordModal("批量操作 "+ids.length+" 条策略",false,"center"),bar=el("div",undefined,"zone-buttons"),grid=el("div",undefined,"form-grid ap-edit");
     for(const [key,name] of [["enable","启用"],["disable","停用"],["modify","修改管理信息"],["delete","删除"]])
       bar.append(button(name,()=>{
         grid.replaceChildren();
@@ -154,7 +158,9 @@ const policyEdit=(()=>{
   function importFile(kind){
     const d=recordModal("导入"+(kind==="source"?"来源":"域名")+"规则"),input=el("input");input.type="file";input.accept=".json";
     const hint=el("p","按规范化范围合并，域名规则同时核对视图、匹配方式和类型。未包含的规则保留。来源默认动作单独设置。","help");
-    d.append(hint,input,button("校验并预览",async()=>{
+    const actions=el("div",undefined,"dialog-actions");
+    d.append(hint,input,actions);
+    actions.append(button("取消",()=>d.close()),button("校验并预览",async()=>{
       const file=input.files[0];if(!file||file.size>7*1024*1024)throw Error("请选择不超过 7 MB 的 JSON 规则文件");
       const data=JSON.parse(await file.text());if(!input.isConnected||!d.open)return;
       if(data.kind!==kind||data.format!=="hmengine-dns-policies/1"||!Array.isArray(data.rules))throw Error("规则文件格式或类别不符");

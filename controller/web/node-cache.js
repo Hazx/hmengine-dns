@@ -56,7 +56,7 @@ const nodeCache=(()=>{
     return ()=>Object.fromEntries(Object.entries(fields).map(([k,x])=>[k,x.type==="checkbox"?x.checked:x.value.trim()]).filter(([,v])=>v));
   }
   function clear(names,initial={},source=null){
-    const d=source?.dialog||recordModal("清理网关缓存"),box=el("div",undefined,"form-grid nm-cache-form");
+    const d=recordModal("清理网关缓存"),box=el("div",undefined,"form-grid nm-cache-form");
     const modern=names.every(v2),panel=el("div",undefined,"nm-clear-panel");
     const mode=recordSelect("清理范围","scope",[["filter","按条件清理"],["expired","所有 TTL 过期缓存"],["all","全部缓存"]]);
     const advanced=el("div",undefined,"form-grid full");
@@ -72,19 +72,15 @@ const nodeCache=(()=>{
       if(!Object.keys(f).length)throw Error("请指定清理条件，或明确选择全部缓存");
       return nodeCommands.preview("clear",names,{filter:f},d);
     },"primary"));
-    if(source){
-      source.host.hidden=true;
-      panel.append(el("h3","清理网关缓存"));
-      if(source.search.value.trim())panel.append(el("p","列表中的搜索词不参与清理，请确认下方条件。","zone-warning"));
-    }
-    panel.append(el("p","目标网关 · "+names.join("、"),"help"),box,el("p","多项条件同时生效。普通过期缓存可用于故障响应，清理后无法恢复。","zone-warning"),footer);
+    if(source?.search.value.trim())panel.append(el("p","列表中的搜索词不参与清理，请确认下方条件。","zone-warning"));
+    panel.append(el("p","目标网关 · "+names.join("、"),"help"),box,el("p","多项条件同时生效。普通过期缓存可用于故障响应，清理后无法恢复。","zone-warning"));
     if(!modern)panel.append(el("p","部分目标不支持扩展条件，仅提供通用清理选项。","help"));
+    panel.append(footer);
     d.append(panel);
   }
   function finishPreview(d){
-    const pane=$(".nm-clear-panel",d),host=$(".nm-cache",d);
-    if(!host){d.close();return}
-    pane?.remove();host.hidden=false;
+    // 单条清理直接从列表进入预览，按条件清理另开表单。只关闭后者，保留列表现场。
+    if($(".nm-clear-panel",d))d.close();
   }
   function afterClear(report){
     const view=current;
@@ -120,7 +116,7 @@ const nodeCache=(()=>{
     }catch(e){if(!request.signal.aborted&&body.isConnected)body.append(el("p",e.message,"zone-warning"))}
   }
   function open(name,initial={}){
-    const dialog=recordModal(name+" · 缓存管理"),host=el("div",undefined,"nm-cache");
+    const dialog=recordModal(name+" · 缓存管理",false,"wide"),host=el("div",undefined,"nm-cache");
     const prefix="hmengine-dns.node-cache.";
     const list={key:"node-cache",prefix,page:1,size:readRecordPageSize(prefix)},pager=recordPager(()=>load(),list);
     const cards=el("div",undefined,"nm-cache-cards"),bar=el("div",undefined,"nm-toolbar"),advanced=el("details"),grid=el("div",undefined,"form-grid nm-cache-form"),area=el("div",undefined,"nm-data");

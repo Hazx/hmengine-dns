@@ -268,7 +268,7 @@ const routingConfig = (() => {
   }
   function groupDetails(index,tier) {
     const g = state.groups[index];
-    const dialog = ui.drawer(recordModal("上游组配置"));
+    const dialog = recordModal("上游组配置",false,"wide");
     workspace.addLinks(dialog,"groups",g.id);
     const body = el("div",undefined,"rc-group-detail");
     const hasBackup = (g.fallback_servers || []).some(raw => !g.disabled_fallback_servers?.includes(raw));
@@ -278,22 +278,22 @@ const routingConfig = (() => {
     body.append(detailFacts(facts,timing));
     const actions = el("div",undefined,"dialog-actions");
     actions.append(dnsDiagnostic.buttonTo(dialog,{group:g.name}),button("查看运行状态",()=>{
-      dialog.close();routingTab("status",{group:g.name});
+      ui.closeDrawers();routingTab("status",{group:g.name});
     }));
     const refs = references(g);
     if (refs.length) actions.append(button("转发规则 "+refs.length,() => {
-      dialog.close();
+      ui.closeDrawers();
       routingTab("forwards",{group:g.name});
     }));
-    actions.append(button("变更历史",() => { dialog.close(); return routingHistory("group",index); }));
-    if (businessEditable()) actions.append(button("编辑",() => { dialog.close(); editGroup(index); },"primary"));
+    actions.append(button("变更历史",() => routingHistory("group",index)));
+    if (businessEditable()) actions.append(button("编辑",() => editGroup(index),"primary"));
     for (const t of tiers) {
       const section = el("div");
       section.append(el("h3",t.label+"上游"));
       const rows = (g[t.key] || []).map(address => {
         const disabled = g[t.disabled]?.includes(address);
         const action = !g.disabled && !disabled && editable()
-          ? button("测试上游",() => { dialog.close(); return routingOpenTest(g.name,t.tier,address); }) : "—";
+          ? button("测试上游",() => routingOpenTest(g.name,t.tier,address)) : "—";
         const label = status(g.disabled || disabled);
         if (g.disabled && !disabled) label.title = "所属上游组已停用，地址本身仍启用";
         return [address,label,action];
@@ -724,7 +724,7 @@ const routingConfig = (() => {
   }
 
   function forwardDetails(f,index) {
-    const dialog = ui.drawer(recordModal("条件转发详情"));
+    const dialog = recordModal("条件转发详情");
     workspace.addLinks(dialog,"forwards",f.id);
     const body = el("div",undefined,"rc-forward-detail");
     const group = link(f.group,()=>workspace.jump({page:"routing",kind:"groups",id:state.groups.find(g=>g.name===f.group)?.id||f.group,title:f.group,
@@ -734,9 +734,9 @@ const routingConfig = (() => {
       ["上游组",group],["状态",status(f.disabled)],["备注",f.remark,true]],
       [["操作员",f.created_by,true],["创建时间",recordTime(f.created_at)],["修改时间",recordTime(f.updated_at)]]));
     const actions = el("div",undefined,"dialog-actions");
-    actions.append(dnsDiagnostic.buttonTo(dialog,{name:f.suffix,view:f.view||undefined,group:f.group}),button("推演匹配",()=>{dialog.close();showMatch(null,f.suffix==="."?"":f.suffix);}),
-      button("变更历史",()=>{dialog.close();return routingHistory("forward",index);}));
-    if (businessEditable()) actions.append(button("编辑",()=>{dialog.close();editForward(index);},"primary"));
+    actions.append(dnsDiagnostic.buttonTo(dialog,{name:f.suffix,view:f.view||undefined,group:f.group}),button("推演匹配",()=>showMatch(null,f.suffix==="."?"":f.suffix)),
+      button("变更历史",()=>routingHistory("forward",index)));
+    if (businessEditable()) actions.append(button("编辑",()=>editForward(index),"primary"));
     dialog.append(body,actions);
   }
   function filterDialogForwards(apply) {
@@ -757,7 +757,7 @@ const routingConfig = (() => {
       dialog.close();
       apply(values);
     };
-    dialog.append(grid);
+    dialog.append(ui.drawerForm(grid));
   }
   function exportForwards(items) {
     if (!editable()) throw Error("仅管理员可导出规则。");

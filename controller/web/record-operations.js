@@ -10,7 +10,7 @@ function recordServerNow() {
 }
 
 function chosenRecords(rows, outside, redraw) {
-  const dialog = recordModal("已选记录");
+  const dialog = recordModal("已选记录",false,"wide");
   const prefix = "hmengine-dns.selected.";
   const list = {key:"selected", prefix, size:readRecordPageSize(prefix), page:1};
   const body = el("div",undefined,"record-check-list");
@@ -46,7 +46,7 @@ function chosenRecords(rows, outside, redraw) {
 }
 
 function showRecycleBin() {
-  const dialog = recordModal("回收站");
+  const dialog = recordModal("回收站",false,"wide");
   const prefix = "hmengine-dns.recycle.";
   const list = {key:"recycle",prefix,size:readRecordPageSize(prefix),page:1};
   const pane=el("div",undefined,"record-bin");
@@ -143,7 +143,7 @@ function showRecycleBin() {
       catch(err){notice(err.message);}finally{preview.disabled=false;}
     };
     pane.hidden=true;
-    dialog.append(form);
+    dialog.append(ui.drawerForm(form));
   }
   load();
 }

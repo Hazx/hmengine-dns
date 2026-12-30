@@ -224,7 +224,7 @@ function libraryReplace(ids,revision,outsideIDs=[]){
   const submit=el("button","预览替换","primary");submit.type="submit";
   actions.append(button("取消",()=>dialog.close()),submit);
   form.append(mode,scope,type,el("div"),from,to,note,actions);
-  dialog.append(form);
+  dialog.append(ui.drawerForm(form));
   update();
   form.onsubmit=async e=>{
     e.preventDefault();

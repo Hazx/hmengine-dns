@@ -18,9 +18,18 @@ async function requestRecordPage(signal) {
   result.receivedAt = performance.now();
   return result;
 }
-function recordModal(title, review = false) {
-  const dialog = $(review ? "#record-review" : "#record-tools");
-  dialog.classList.remove("ui-drawer");
+function recordModal(title, review = false, layout = "drawer") {
+  const kind = review ? "record-review" : "record-tools";
+  const base = document.getElementById(kind);
+  // 同类窗口嵌套时保留父级表单、事件处理和滚动位置。
+  const dialog = base.open ? el("dialog") : base;
+  if (dialog !== base) {
+    dialog.id = kind + "-" + newID();
+    dialog.setAttribute("aria-labelledby", dialog.id + "-title");
+    document.body.append(dialog);
+  }
+  dialog.classList.add(kind);
+  ui.drawer(dialog,layout);
   const heading = el("div", undefined, "dialog-heading");
   const label = el("h2", title);
   label.id = dialog.id + "-title";
@@ -28,7 +37,10 @@ function recordModal(title, review = false) {
   dialog.replaceChildren(heading);
   dialog.oncancel = null;
   dialog.onclose = () => {
-    if (!dialog.open) { syncMessageSurface(); motion.afterExit(dialog,()=>dialog.replaceChildren()); }
+    if (!dialog.open) {
+      syncMessageSurface();
+      motion.afterExit(dialog,()=>dialog === base ? dialog.replaceChildren() : dialog.remove());
+    }
   };
   motion.open(dialog);
   syncMessageSurface();
@@ -46,13 +58,13 @@ function recordSelect(title, name, options, value) {
 function recordViewField(views, current) {
   return recordSelect("解析视图", "view", [["","默认"], ...(views || []).map(v => [v.name,v.name+(v.disabled?"（停用）":"")])], current || "");
 }
-async function editDomain(id = "", copy = false) {
+async function editDomain(id = "", copy = false, detail) {
   requireBusinessWrite();
   const group = managementKey;
   const options = await recordQuery("editor", {id, latest: true});
-  if (page !== "records" || managementKey !== group || $("#editor").open) return;
+  if (page !== "records" || managementKey !== group || $("#editor").open || motion.top() !== detail?.closest("dialog")) return;
   requireBusinessWrite();
-  recordEditor(options, copy);
+  recordEditor(options, copy, detail);
 }
 
 function copyable(content, text, label) {
@@ -513,7 +525,7 @@ function domainRecords() {
 }
 
 function filterDialog(data, apply) {
-  const dialog=ui.drawer(recordModal("筛选域名记录"));
+  const dialog=recordModal("筛选域名记录");
   const form=el("form",undefined,"form-grid");
   const current=recordList.filters;
   const types=el("div",undefined,"record-types full");
@@ -569,7 +581,7 @@ function filterDialog(data, apply) {
     }
     dialog.close();apply(filter);
   };
-  dialog.append(form);
+  dialog.append(ui.drawerForm(form));
 }
 
 const domainFields=[["rrset","记录集设置"],
@@ -642,7 +654,7 @@ async function domainDetails(id){
   const data=await recordQuery("detail",{id});
   if(page!=="records"||state.revision!==data.revision)return;
   const r=data.record;
-  const dialog=ui.drawer(recordModal("记录详情"));
+  const dialog=recordModal("记录详情");
     workspace.addLinks(dialog,"records",id);
   const tabs=el("div",undefined,"record-tabs ui-segments");
   const body=el("div",undefined,"domain-details");
@@ -698,7 +710,7 @@ async function domainDetails(id){
      if(!dialog.open||!tabs.isConnected||request!==serial)return;
      for(const child of tabs.children)child.classList.toggle("primary",child===config);
      engineUI.members(body,latest);
-     if(businessEditable())body.append(button("编辑记录集",()=>{dialog.close();engineUI.edit(latest)},"primary"));
+     if(businessEditable())body.append(button("编辑记录集",()=>engineUI.edit(latest,body),"primary"));
    });
    tabs.append(config);
    for(const b of [info,history,relations])b.addEventListener("click",()=>config.classList.remove("primary"));
@@ -711,7 +723,7 @@ async function domainDetails(id){
     diagnosisDraft={...r,node:managementGroups.find(g=>g.key===managementKey)?.read_node||current,source:data.view_source||""};
     dialog.close();navigate("diagnose");
   }));
-  if(businessEditable())actions.append(button("编辑",()=>{dialog.close();return editDomain(id);},"primary"));
+  if(businessEditable())actions.append(button("编辑",()=>editDomain(id,false,actions),"primary"));
   dialog.append(tabs,body,actions);showInfo();
 }
 
@@ -739,7 +751,8 @@ function domainBatch(){
   motion.open(dialog);syncMessageSurface();
 }
 function batchFields(action){
-  const dialog=recordModal(action==="replace"?"查找与替换 · 域名记录":recordActions[action]);
+  const dialog=recordModal(action==="replace"?"查找与替换 · 域名记录":recordActions[action],false,
+    ["replace","expiry"].includes(action)?"drawer":"center");
   const form=el("form",undefined,"form-grid");
   const ids=[...recordList.selected],revision=state.revision;
   let readExpiry;
@@ -788,10 +801,10 @@ function batchFields(action){
     }
     catch(err){notice(err.message);}finally{submit.disabled=false;}
   };
-  dialog.append(form);
+  dialog.append(dialog.classList.contains("ui-drawer") ? ui.drawerForm(form) : form);
 }
 
-async function planRecordChange(change,{revision=state.revision,parent,direct=false,hold=false,onConflict,onExpired}={}){
+async function planRecordChange(change,{revision=state.revision,parent,detail,direct=false,hold=false,onConflict,onExpired}={}){
   requireBusinessWrite();
   const signal=pageController.signal;
   const command={...change,id:newID(),expected:revision};
@@ -814,6 +827,7 @@ async function planRecordChange(change,{revision=state.revision,parent,direct=fa
         rememberLibraryUse(change.record.type,change.record.common_record_id);
       }
       dialog?.close();parent?.close();
+      detail?.closest("dialog")?.close();
       recordList.selected.clear();
       notice(recordActions[change.action]+"成功，共变更 "+preview.changed+" 条记录。",true);
       await listMotion.commit(preview.rows,{imported:preview.import_diff}).catch(e=>notice("已提交，刷新失败："+e.message));
@@ -822,7 +836,9 @@ async function planRecordChange(change,{revision=state.revision,parent,direct=fa
   const outside=new Set(state.outside||[]);
   const hidden=(change.ids||[]).filter(id=>outside.has(id)).length;
   if(direct&&!hold&&!preview.warnings?.length&&!hidden)return commit();
-  const dialog=recordModal(recordActions[change.action]+"预览",true);
+  const brief = ["enable","disable","delete","retention"].includes(change.action) &&
+    preview.changed<=1 && !preview.warnings?.length && !preview.linked_ptr?.length && !preview.ptr_follow && !hidden;
+  const dialog=recordModal(recordActions[change.action]+"预览",true,brief?"center":"wide");
   const summary=change.action==="import"?
     "新增 "+preview.added+" 条 · 覆盖 "+preview.overwritten+" 条 · 停用冲突记录 "+preview.disabled+" 条":
     "将变更 "+preview.changed+" 条记录";
@@ -836,14 +852,14 @@ async function planRecordChange(change,{revision=state.revision,parent,direct=fa
     const linked=change.ptr_mode==="follow";
     dialog.append(button((linked?"保留原 PTR":"同时更新关联 PTR")+"（"+preview.ptr_follow+" 条）",()=>{
       dialog.close();
-      return planRecordChange({...change,ptr_mode:linked?"":"follow"},{revision,parent,hold,onConflict,onExpired});
+      return planRecordChange({...change,ptr_mode:linked?"":"follow"},{revision,parent,detail,hold,onConflict,onExpired});
     }));
   }
   if(change.action==="delete"&&preview.linked_ptr?.length){
     const checked=change.ptr_mode==="delete";
     dialog.append(button((checked?"改为保留":"同时删除")+"关联 PTR（"+preview.linked_ptr.length+" 条）",()=>{
       dialog.close();
-      void planRecordChange({...change,ptr_mode:checked?"":"delete"},{revision,parent,hold,onConflict,onExpired}).catch(e=>notice(e.message));
+      void planRecordChange({...change,ptr_mode:checked?"":"delete"},{revision,parent,detail,hold,onConflict,onExpired}).catch(e=>notice(e.message));
     }));
   }
   if(preview.disabled_expired?.length)dialog.append(table(["将停用的记录","视图","类型","原值","到期时间"],preview.disabled_expired.map(v=>[v.name,v.view||"默认",v.type,v.value,recordTime(v.expires_at)])));

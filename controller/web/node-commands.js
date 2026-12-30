@@ -8,7 +8,7 @@ const nodeCommands=(()=>{
   const label=action=>nodeActionNames[action]||action;
   const mark=result=>nodeFlag(nodeResults[result]||result,({success:"good",partial:"warn",failed:"bad",timeout:"warn",unknown:"warn",running:"primary"})[result]||"neutral");
   function batch(names,backend){
-    const d=recordModal("批量操作 "+names.length+" 个节点"),box=el("div",undefined,"nm-options");
+    const d=recordModal("批量操作 "+names.length+" 个节点",false,"center"),box=el("div",undefined,"nm-options");
     for(const action of backend?["refresh","pause","resume","maintenance"]:["clear"]){
       box.append(button(label(action),()=>{d.close();return backend?preview(action,names):nodeCache.clear(names);}));
     }
@@ -24,7 +24,9 @@ const nodeCommands=(()=>{
       if(restore&&!time||time&&time<=Date.now()/1000)return ui.invalid($("input",until),"请选择未来的预计恢复时间");
       return preview("maintenance",names,{reason:text,until:time,auto:restore},d);
     },"primary");
-    grid.append(reason,until,auto);d.append(el("p",names.join("、"),"help"),grid,el("p","维护时暂停解析，保留管理与同步。自动恢复由目标节点执行，控制器离线也会生效。","help"),go);
+    const footer=el("div",undefined,"dialog-actions");
+    footer.append(button("取消",()=>d.close()),go);
+    grid.append(reason,until,auto);d.append(el("p",names.join("、"),"help"),grid,el("p","维护时暂停解析，保留管理与同步。自动恢复由目标节点执行，控制器离线也会生效。","help"),footer);
   }
   async function preview(action,names,extra={},parent=null){
     if(!control()||busy||nodeReport?.running)throw Error("请等待当前操作完成或核对权限");
@@ -35,7 +37,8 @@ const nodeCommands=(()=>{
     try{
       const rows=await nodeOp("preview",{action,nodes:names,...extra});
       if(page!==origin||owner!==user||parent&&(!parent.open||!source.isConnected))return;
-      const d=recordModal("确认"+label(action)+" · "+names.length+" 个节点",true);
+      const layout=names.length>1?"wide":action==="clear"||action==="maintenance"?"drawer":"center";
+      const d=recordModal("确认"+label(action)+" · "+names.length+" 个节点",true,layout);
       const notes={refresh:"从各节点的本地业务库重新加载解析数据，不清理网关缓存。",pause:"暂停 DNS 后网关将依据心跳分流。主备角色、管理接口和同步保持不变。",resume:"恢复 DNS，网关在后续心跳成功后重新纳入。",maintenance:"进入维护模式并暂停解析，保留管理与集群协作。",clear:"清理范围以预览时的条目为准，后续新增和替换的缓存保留。"};
       d.append(el("p",notes[action],"help"));
       if(action==="clear")d.append(el("p",nodeCache.describe(extra.filter),"zone-warning"));
@@ -148,7 +151,7 @@ const nodeCommands=(()=>{
   }
   function history(name="",host){
     const body=el("div",undefined,"nm-data");
-    (host||recordModal("节点操作历史")).append(body);let page=1;
+    (host||recordModal("节点操作历史",false,"wide")).append(body);let page=1;
     async function load(){
       const seq=page,r=await nodeOp("history",{node:name,page});if(!body.isConnected||seq!==page)return;
       const nav=el("div",undefined,"dialog-actions"),prev=button("上一页",()=>{page--;return load();}),next=button("下一页",()=>{page++;return load();});

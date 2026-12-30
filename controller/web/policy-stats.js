@@ -34,7 +34,7 @@ const policyStats=(()=>{
     const result=x=>x.failure||!x.online?"不可用":x.schema!==1?"需升级":x.version!==version||x.pending?"同步中":"正常";
     const ok=rows.filter(x=>result(x)==="正常").length;
     const view=()=>{
-      const d=ui.drawer(recordModal("策略同步详情"));
+      const d=recordModal("策略同步详情",false,"wide");
       d.append(el("p","当前策略版本 "+version.slice(0,12)+" · 网关按心跳获取快照。后端全部失联时保留最后一次有效配置。","help"));
       d.append(table(["节点","类型","策略版本","应用 / 检查时间","状态","说明"],rows.map(x=>[x.name||x.gateway,x.gateway?"网关":"后端",x.version?.slice(0,12)||"—",
         recordTime(x.updated||x.checked),result(x),x.failure||(!x.online&&x.version?"保留最近版本":"—")])));

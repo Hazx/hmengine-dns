@@ -245,7 +245,7 @@ const pageHelp = (() => {
     expand.disabled = collapse.disabled = true;
     body.replaceChildren();
     body.setAttribute("aria-busy","true");
-    motion.open(dialog);
+    motion.open(ui.drawer(dialog));
     if (matchMedia("(pointer:fine)").matches) input.focus({preventScroll:true});
     try {
       if (!cache.has(id)) {

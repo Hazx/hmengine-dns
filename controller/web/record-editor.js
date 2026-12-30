@@ -256,7 +256,7 @@ const recordEditor = (() => {
   }
 
   function mergeDialog(plan, original, latest, draft, apply, describeField = domainText) {
-    const dialog = recordModal("记录已被其他管理员修改", true);
+    const dialog = recordModal("记录已被其他管理员修改", true, "wide");
     dialog.append(el("p","请核对发生变化的字段。双方修改了同一项时，请明确选择保留的内容。应用后仍需检查并保存。","help"));
     const merged = {...latest};
     const rows = plan.map(row => {
@@ -328,7 +328,7 @@ const recordEditor = (() => {
     return draft;
   }
 
-  function openDomainEditor(initial,copy = false) {
+  function openDomainEditor(initial,copy = false,detail) {
     const editor = $("#editor"), form = $("#edit-form");
     const submit = $('button[type="submit"]',form);
     const target = managementKey;
@@ -459,7 +459,7 @@ const recordEditor = (() => {
           // 等旧窗口的 close 清理完成，再打开续期表单。
           editor.addEventListener("close",()=>{
             if (page!=="records" || managementKey!==target || !businessEditable() || editor.open) return;
-            openDomainEditor(data);
+            openDomainEditor(data,false,detail);
             $('input[name="expires"]',editor).focus();
           },{once:true});
         },"primary"));
@@ -599,7 +599,7 @@ const recordEditor = (() => {
           }
           try {
             await planRecordChange(command(item),{
-              revision:options.revision,parent:editor,direct:direct && !expiredIDs.length,
+              revision:options.revision,parent:editor,detail,direct:direct && !expiredIDs.length,
               onExpired:conflicts,onConflict:()=>lock(()=>rebase(item,false)),
             });
           } catch (err) {

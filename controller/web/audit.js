@@ -104,7 +104,7 @@ const auditPage=(()=>{
     }
   }
   function exportLogs(total,keys=[...list.selected],single=false){
-    const d=recordModal("导出审计记录"),bar=el("div",undefined,"dialog-actions"),grid=el("div",undefined,"form-grid");
+    const d=recordModal("导出审计记录",single,"center"),bar=el("div",undefined,"dialog-actions"),grid=el("div",undefined,"form-grid");
     const format=recordSelect("文件格式","format",[["csv","CSV 表格"],["json","JSON 完整记录"],["html","HTML 报告"]]);
     const range=recordSelect("导出范围","scope",[...(keys.length?[["checked","选中 "+keys.length+" 条"]]:[]),...(single?[]:[["all","全部筛选结果 "+total+" 条"]])]);
     const l=el("label",undefined,"au-check"),check=el("input");check.type="checkbox";check.checked=true;l.append(check,el("span","脱敏导出"));

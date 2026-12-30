@@ -144,7 +144,7 @@ function blockFileForm(update) {
   form.append(help,file,input,el("p","可粘贴或载入 UTF-8 文件。纯域名和 Hosts 按原名匹配，dnsmasq address 条目包含根域与子域名。CSV 首行须包含域名列。","help full"),actions);
   form.onchange=explain;
   explain();
-  dialog.append(form);
+  dialog.append(ui.drawerForm(form));
   form.onsubmit=async e=>{
     e.preventDefault();
     if(submit.disabled)return;
@@ -234,7 +234,7 @@ function blockDifference(host,items,preview={},update=false) {
 
 async function blockOptionsModal(category) {
   const title=category?"分类":"来源",key=category?"category":"source";
-  const dialog=recordModal(title+"管理"),host=el("div",undefined,"block-options");
+  const dialog=recordModal(title+"管理",false,category?"drawer":"wide"),host=el("div",undefined,"block-options");
   dialog.append(host);
   let data;
   try { data=await blockQuery("options"); }
@@ -283,7 +283,7 @@ async function blockOptionsModal(category) {
 }
 function blockArchive(mode) {
   const recycle=mode==="recycle",writable=businessEditable();
-  const dialog=recordModal(recycle?"屏蔽规则回收站":"导入批次");
+  const dialog=recordModal(recycle?"屏蔽规则回收站":"导入批次",false,"wide");
   const pane=el("div",undefined,"block-archive"),bar=el("div",undefined,"block-tool-bar");
   const prefix="hmengine-dns.blocks."+mode+".";
   const list={key:mode,prefix,page:1,size:readRecordPageSize(prefix)};
@@ -356,25 +356,26 @@ function blockArchive(mode) {
   }
   async function details(bt){
     const result=await blockQuery("batch_export",{id:bt.id});
-    if(!valid())return;
+    if(!valid()||motion.top()!==dialog)return;
+    const detail=recordModal("导入批次详情",false,"wide");
     const tools=el("section",undefined,"block-archive");
-    const head=el("div",undefined,"block-tool-buttons");
+    const actions=el("div",undefined,"dialog-actions block-tool-buttons");
     const items=result.rows||[];
-    head.append(button("返回",()=>{if(valid()||tools.isConnected)tools.replaceWith(pane);}));
+    actions.append(button("返回",()=>detail.close()));
     const archive=button("导出批次",()=>DNSForms.download("hmengine-dns-batch-"+bt.id+".json",{format:"hmengine-dns-batch/1",batch:bt,items}));
     const active=items.flatMap(v=>v.after?[v.after]:[]);
     if(editable()){
-      head.append(archive);
-      if(active.length)head.append(button("导出规则",()=>blockDownload(active)));
+      actions.append(archive);
+      if(active.length)actions.append(button("导出规则",()=>blockDownload(active)));
     }
     if(writable) {
       for (const [action,label] of [["batch_enable","启用"],["batch_disable","停用"],["batch_undo","撤销导入"],["batch_purge","删除批次档案"]]){
         if(bt.undone_at&&action!=="batch_purge")continue;
-        head.append(button(label,()=>review(action),action==="batch_purge"?"danger":""));
+        actions.append(button(label,()=>review(action),action==="batch_purge"?"danger":""));
       }
     }
     function review(action,mode=""){
-      return blockChange({action,target:bt.id,mode},{parent:dialog,revision:result.revision,hold:true,
+      return blockChange({action,target:bt.id,mode},{parent:detail,parents:[dialog],revision:result.revision,hold:true,
         render(host,p){
           host.append(el("p",action==="batch_purge"?"仅删除批次档案，保留现有规则。此后无法按该批次撤销。":"只处理本批次产生的变更，后续被修改的规则受冲突保护。","help"));
           if(p.items?.length){
@@ -384,8 +385,8 @@ function blockArchive(mode) {
           if(p.changes?.length)blockDifference(host,p.changes,p);
         }});
     }
-    tools.append(head,el("p",[bt.source||"文件导入",bt.actor,recordTime(bt.time),bt.id].join(" · "),"help"));
+    tools.append(el("p",[bt.source||"文件导入",bt.actor,recordTime(bt.time),bt.id].join(" · "),"help"));
     blockDifference(tools,items);
-    pane.replaceWith(tools);
+    detail.append(tools,actions);
   }
 }

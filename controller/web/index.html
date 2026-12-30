@@ -268,7 +268,10 @@
       <div id="about-content" role="tabpanel" tabindex="0"></div>
     </dialog>
     <dialog id="ha-switch" aria-labelledby="ha-switch-title">
-      <h2 id="ha-switch-title">确认主备切换</h2>
+      <div class="dialog-heading">
+        <h2 id="ha-switch-title">确认主备切换</h2>
+        <button type="button" id="ha-switch-close" class="plain dialog-close" aria-label="关闭">×</button>
+      </div>
       <div id="ha-switch-preview"></div>
       <div class="dialog-actions">
         <button id="ha-switch-cancel" type="button">取消</button>

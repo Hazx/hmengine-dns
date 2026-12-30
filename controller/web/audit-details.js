@@ -29,7 +29,7 @@ const auditDetails=(()=>{
     const box=table(["字段",...names],rows);box.classList.add("au-diff");return box;
   }
   function open(row,api){
-    const d=ui.drawer(recordModal("操作审计详情")),tabs=el("div",undefined,"record-tabs zone-tabs ui-segments"),body=el("div",undefined,"au-body");
+    const d=recordModal("操作审计详情",false,"wide"),tabs=el("div",undefined,"record-tabs zone-tabs ui-segments"),body=el("div",undefined,"au-body");
     const lifetime=new AbortController(),selected=new Map();
     d.addEventListener("close",()=>lifetime.abort(),{once:true});
     d.append(el("p",api.title(row)+" · "+(row.object||row.node||row.id),"zone-subtitle"),tabs,body);
@@ -57,7 +57,7 @@ const auditDetails=(()=>{
         return;
       }
       if(row.legacy){body.append(el("p","旧版节点仅提供摘要。","help"));return;}
-      const bar=el("div",undefined,"au-tools"),area=el("div",undefined,"au-changes"),foot=el("div",undefined,"au-tools");
+      const bar=el("div",undefined,"au-tools"),area=el("div",undefined,"au-changes"),foot=el("div");
       const pager=recordPager(load,list);
       pager.element.setAttribute("aria-label","变更明细分页");
       const refresh=()=>{list.page=1;load();};
@@ -77,7 +77,9 @@ const auditDetails=(()=>{
       body.append(bar,area,pager.element,foot);
       const update=()=>{
         foot.replaceChildren();
-        if(!editable()||i===3||!selected.size)return;
+        foot.hidden=!editable()||i===3||!selected.size;
+        foot.className=foot.hidden?"":"au-tools drawer-footer";
+        if(foot.hidden)return;
         foot.append(el("span","已选 "+selected.size+" 项","help"));
         for(const before of [true,false]){
           const b=button(before?"恢复到操作前":"恢复到操作后",()=>restore([...selected.values()],before));
@@ -106,7 +108,7 @@ const auditDetails=(()=>{
             const pre=el("pre",JSON.stringify({event:row,detail},null,2));
             const actions=el("div",undefined,"au-tools");
             actions.append(button("复制本页",()=>copyNodeField(pre)));
-            if(editable())actions.append(button("导出本条审计",()=>{d.close();api.exportOne();}));
+            if(editable())actions.append(button("导出本条审计",()=>api.exportOne()));
             area.append(actions,pre);
           }else if(!items.length&&!detail.note)area.append(el("div","没有符合条件的字段变更","empty"));
           else for(const x of items){
@@ -152,7 +154,7 @@ const auditDetails=(()=>{
       const invoke=mode=>call("restore",{recovery:{...req,mode}},lifetime.signal);
       try{
         const p=await invoke("preview");if(!act())return;
-        const check=recordModal("确认恢复历史配置",true),summary=el("div",undefined,"au-body");
+        const check=recordModal("确认恢复历史配置",true,"wide"),summary=el("div",undefined,"au-body");
         Object.assign(req,{token:p.token,at:p.at});
         summary.append(el("p",(before?"恢复到操作前":"恢复到操作后")+" · 当前业务版本 "+req.expected+" · 共 "+p.changes.length+" 项变更"+(p.dns_changed?" · 将更新解析数据":""),"zone-warning"));
         for(const w of p.warnings||[])summary.append(el("p",w,"help"));

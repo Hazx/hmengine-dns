@@ -47,9 +47,6 @@ function commonBinding(label, type, record, {revision:expected,associations,orig
   });
   const pick = button("常用", () => {
     const dialog = commonWindow("选择常用记录", "picker");
-    const rect = $("#edit-form").getBoundingClientRect();
-    dialog.style.width = rect.width + "px";
-    dialog.style.height = rect.height + "px";
     $("#common-title", dialog).append(badge(type.value + " 记录"));
     const host = el("div", undefined, "library-pane");
     dialog.append(host);
@@ -244,9 +241,22 @@ function libraryPicker(host, {type, bound, exclude, use, signal, expected}) {
       const action = item.id === bound ? el("span", "当前使用", "badge") :
         button(exclude ? "选择" : "使用", () => {if(browser.ready)return use(item);}, "common-use");
       action.title = libraryIdentity(item);
-      return [libraryTextCell(item.name || item.value), libraryTextCell(item.value), libraryTextCell(item.project), libraryTextCell(item.owner), libraryTextCell(item.remark), action];
+      const actions = el("div", undefined, "record-row-actions");
+      actions.append(button("详情", async () => {
+        const parent = host.closest("dialog");
+        const data = await libraryQuery("detail", {id:item.id}, signal);
+        if (signal.aborted || !host.isConnected || motion.top() !== parent) return;
+        const detail = recordModal("常用记录详情");
+        detail.append(libraryInfo(data.record));
+      }), action);
+      return [libraryTextCell(item.name || item.value), libraryTextCell(item.value), libraryTextCell(item.project), libraryTextCell(item.owner), libraryTextCell(item.remark), actions];
     });
     const grid = table([...header, "操作"], rows);
+    for (const row of $("tbody",grid).rows) {
+      for (const [i,column] of columns.entries()) {
+        if (row.cells[i]) row.cells[i].dataset.label = column.label;
+      }
+    }
     if (!rows.length && !browser.list.search && !owner.value && !project.value) {
       $(".empty",grid).textContent = exclude ? "没有其他同类型的启用记录" : "当前类型没有已启用的常用记录";
     }
@@ -274,13 +284,21 @@ function libraryFact(record, key) {
   return record[key] || "—";
 }
 
+function libraryInfo(item, links = item.references.toLocaleString() + " 条") {
+  return detailFacts([
+    ["名称", item.name], ["记录类型", badge(item.type)],
+    ["记录值", copyable(el("span", item.value), item.value, "记录值"), true],
+    ["状态", libraryCell({key:"status"}, item)], ["关联数量", links],
+  ], ownershipFields(item), auditFields(item));
+}
+
 async function libraryDetails(id, initial = "info", saved) {
   const revision = state.revision;
   const data = await libraryQuery("detail", {id});
   if (state?.revision !== revision || data.revision !== revision || $("dialog[open]")) return;
   const item = data.record;
-  const dialog = ui.drawer(commonWindow("常用记录详情", "library"));
-    workspace.addLinks(dialog,"common_records",id);
+  const dialog = commonWindow("常用记录详情", "library");
+  workspace.addLinks(dialog,"common_records",id);
   dialog.dataset.libraryId = item.id;
   const lifetime = libraryLifetime(dialog);
   const tabs = el("div", undefined, "record-tabs ui-segments");
@@ -319,14 +337,10 @@ async function libraryDetails(id, initial = "info", saved) {
     if (key === "history") return libraryHistory(body, dialog, item, revision, section.signal);
     const links = button(item.references.toLocaleString() + " 条", () => switchTab("links"), "plain fact-links");
     links.setAttribute("aria-label", "查看关联域名 " + item.references + " 条");
-    body.append(detailFacts([
-      ["名称", item.name], ["记录类型", badge(item.type)],
-      ["记录值", copyable(el("span", item.value), item.value, "记录值"), true],
-      ["状态", libraryCell({key:"status"}, item)], ["关联数量", links],
-    ], ownershipFields(item), auditFields(item)));
+    body.append(libraryInfo(item,links));
     if (item.disabled) body.append(el("p",libraryDisabledHint,"help library-disabled"));
   }
-  footer.append(button("编辑", () => { dialog.close(); return editLibrary(id); }, "primary"));
+  footer.append(button("编辑", () => editLibrary(id,false,footer), "primary"));
   for (const [key, label] of [["info","基本信息"],["links","关联域名 " + item.references],...(businessEditable()?[["candidates","可关联域名"]]:[]),["relations","解析关系"],["history","变更历史"]]) {
     const tab = button(label, () => switchTab(key));
     tab.dataset.key = key;
@@ -394,8 +408,7 @@ function departLibrary(record,dialog,destination) {
     recordList.search="domain:"+record.name;
     recordList.page=1;
   }
-  $("#record-tools").close();
-  dialog.close();
+  ui.closeDrawers();
   navigate(destination);
 }
 

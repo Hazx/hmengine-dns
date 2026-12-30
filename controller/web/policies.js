@@ -34,7 +34,7 @@ const policyPage=(()=>{
     const d=el("details",undefined,"zone-preview");d.append(el("summary","访问策略变更 · "+rows.length+" 项"));diff(d,rows);host.append(d);
   }
   function review(p,hold,title,signal,change,outside){
-    const dialog=recordModal(title||"确认策略变更",true),box=el("div",undefined,"zone-preview ap-review");
+    const dialog=recordModal(title||"确认策略变更",true,"wide"),box=el("div",undefined,"zone-preview ap-review");
     box.append(el("p","变更 "+p.changes.length+" 项 · "+(p.dns_changed?"更新解析版本":"仅变更管理信息"),"help"));
     zonePage.selectionWarning(box,outside);
     if(p.warnings?.length){const warn=el("div",undefined,"zone-warning");for(const msg of p.warnings)warn.append(el("div",msg));box.append(warn);}
@@ -70,21 +70,24 @@ const policyPage=(()=>{
   async function save(change,hold=false,title,outside=0){
     requireBusinessWrite();
     const signal=pageController.signal,login=user,group=managementKey,original=state;
-    const parent=$("dialog[open]"),origin=parent?.querySelector("#edit-fields>*")||parent?.firstElementChild;
+    const parent=motion.top(),origin=parent?.querySelector("#edit-fields>*")||parent?.firstElementChild;
     if(pending&&!pending.aborted)throw Error("请等待当前策略操作完成");
     const valid=()=>!signal.aborted&&user===login&&group===managementKey&&state===original&&page==="policies";
     const cmd={...structuredClone(change),id:newID(),expected:state.revision};
     pending=signal;
     try{
       const p=await collaboration.preview(call,cmd,signal,state);
-      if(!valid()||(parent?!parent.open||!origin?.isConnected:$("dialog[open]")))return;
+      if(!valid()||motion.top()!==parent||(parent&&!origin?.isConnected))return;
       if(change.extend_seconds&&!p.expiry_impact)throw Error("当前后端无法确认延长结果，请先更新后端。");
       if(!p.changes?.length)return notice("策略配置没有变化");
       if(!await review(p,hold,title,signal,change,outside)||!valid())return;
       requireBusinessWrite();
       const result=await submitRecordCommand({...cmd,token:p.token},p,signal,call,query);
       if(!valid())return;
-      parent?.close();notice("策略配置已保存 · 业务版本 "+result.revision,true);
+      if(parent && motion.top()===parent && origin?.isConnected){
+        parent.close();ui.closeDrawers();
+      }
+      notice("策略配置已保存 · 业务版本 "+result.revision,true);
       await listMotion.commit(p.changes,{kind:change.kind==="source"?"source_rule":"policy"});
     }catch(err){
       if(!signal.aborted)notice(err.status===409?err.message+"，请核对后重试。":err.message);

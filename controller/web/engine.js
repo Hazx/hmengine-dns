@@ -15,7 +15,7 @@ const engineUI=(()=>{
   else a.push("不检查");
   return a.join(" · ")
  }
- function edit(data){
+ function edit(data,detail){
   const r=data.record,v=r.rrset||{},editor=$("#editor"),form=$("#edit-form");
   $("#edit-title").textContent="记录集设置";
   const grid=el("div",undefined,"form-grid"),tip=el("p",r.name+" · "+r.type+" · "+(r.view||"默认视图")+" · "+data.members.length+" 个地址","full help");
@@ -49,7 +49,7 @@ const engineUI=(()=>{
    const opts=Object.fromEntries(new FormData(form));
    for(const k of ["port","interval","timeout","failures","successes"])if(Object.hasOwn(opts,k))opts[k]=Number(opts[k]);
    submit.disabled=true;
-   try{await planRecordChange({action:"rrset",record:{id:r.id,rrset:opts}},{parent:editor,revision:data.revision,hold:true})}
+   try{await planRecordChange({action:"rrset",record:{id:r.id,rrset:opts}},{parent:editor,detail,revision:data.revision,hold:true})}
    catch(err){notice(err.message)}
    finally{submit.disabled=!businessEditable()}
   };
@@ -83,7 +83,7 @@ const engineUI=(()=>{
   $("small.help",host).textContent=overviewCoverage(samples,"seconds","后端")+" · 按后端增量统计，部分指标可重叠，不含网关直接应答";
  }
  function engineDetails(){
-  const {d,body}=workspace.dialog("解析引擎详情");ui.drawer(d);
+  const {d,body}=workspace.dialog("解析引擎详情");
   const data=trend.report.engine||{};
   body.append(el("p",overviewRangeLabel(trend.window_ms)+" · 截至 "+beijingTime(new Date(trend.to))+"（北京时间）","help"));
   for(const n of nodes.backends){

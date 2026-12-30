@@ -14,7 +14,7 @@ dialog[data-layer] {
   pointer-events: auto;
 }
 dialog[data-layer].desk-search { --surface-start:translateY(-6px); --surface-end:translateY(-4px) }
-dialog[data-layer]:is(.desk-guard,#record-review,#record-batch,#ha-switch,#web-update) { --surface-start:scale(.98); --surface-end:none }
+dialog[data-layer]:is(.desk-guard,.record-review,#record-batch,#web-update):not(.ui-drawer) { --surface-start:scale(.98); --surface-end:none }
 dialog[data-layer].ui-drawer {
   --surface-start:translateX(26px);
   --surface-end:translateX(22px);

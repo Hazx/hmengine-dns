@@ -33,8 +33,6 @@
 .common-value > span { overflow: hidden; text-overflow: ellipsis; }
 .common-value .common-tag { flex: none; margin: 0; padding: 1px 7px; }
 .common-count { color: var(--accent); border: none; margin: 0 0 0 -6px; padding: 2px 6px; font: inherit; }
-#common-window { color: #253044; max-height: 94dvh; max-width: 94vw; }
-#common-window[data-layer] { display: flex; flex-direction: column; }
 
 #common-window .dialog-heading { align-items: center; flex: none; }
 #common-window h2 .badge { margin-left: 10px; vertical-align: middle; }

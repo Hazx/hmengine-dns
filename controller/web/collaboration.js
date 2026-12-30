@@ -15,7 +15,7 @@ const collaboration=(()=>{
  }
  function choose(before,latest,draft,keys,signal){
   return new Promise((resolve,reject)=>{
-   const {d,body}=workspace.dialog("核对其他管理员的修改");
+   const {d,body}=workspace.dialog("核对其他管理员的修改","","wide");
    const controls=new Map(),rows=[];
    const show=x=>typeof x==="boolean"?x?"是":"否":typeof x==="object"?JSON.stringify(x):String(x??"—");
    for(const k of keys){

@@ -9,12 +9,12 @@ function backupDialogs(optionsAPI){
   const fields={...modules,common_records:"常用记录",block_batches:"导入批次",block_categories:"屏蔽分类",block_sources:"屏蔽来源",groups:"上游服务器组",forwards:"条件转发",bootstrap_dns:"引导 DNS",source_rules:"来源规则",source_default:"默认访问动作",sources:"来源规则",recycle_bin:"域名回收站",block_recycle_bin:"屏蔽回收站",common_recycle_bin:"常用记录回收站",domains:"域名资料",tag_types:"分类",record_retention_days:"记录保留天数",common_retention_days:"常用记录保留天数",block_retention_days:"屏蔽保留天数"};
   const ops={create:"新增",edit:"修改",delete:"删除"};
   const description=x=>fields[x.label]||x.label||fields[x.field]||x.field;
-  const modal=(title,wide=false)=>{
-    const d=recordModal(title);
+  const modal=(title,layout="drawer",review=false)=>{
+    const d=recordModal(title,review,layout);
     const ctrl=new AbortController(),body=el("div",undefined,"bk-content");
-    d.classList.add("bk-dialog");if(wide)d.classList.add("bk-wide");
+    d.classList.add("bk-dialog");
     d.append(body);
-    d.addEventListener("close",()=>{ctrl.abort();d.classList.remove("bk-dialog","bk-wide");},{once:true});
+    d.addEventListener("close",()=>{ctrl.abort();d.classList.remove("bk-dialog");},{once:true});
     return {d,body,signal:ctrl.signal,alive:()=>d.open&&body.isConnected&&active()};
   };
   function tick(text,checked=false){
@@ -24,7 +24,7 @@ function backupDialogs(optionsAPI){
   function bar(...actions){const b=el("div",undefined,"dialog-actions");b.append(...actions);return b;}
   function titleLine(msg){return el("p",msg,"zone-subtitle");}
   function manual(){
-    const {d,body}=modal("立即备份");
+    const {d,body}=modal("立即备份","center");
     const note=field("备注（可选）","note","","textarea"),protect=tick("保护此备份");
     $("textarea",note).rows=2;
     const g=managementGroups.find(v=>v.key===optionsAPI.group);
@@ -47,11 +47,11 @@ function backupDialogs(optionsAPI){
     notice(result,!res.invalid);await load();
   }
   function editNote(f){
-    const {body,d}=modal("修改备注"),note=field("备份备注","note",f.note||"","textarea");
+    const {body,d}=modal("修改备注","center"),note=field("备份备注","note",f.note||"","textarea");
     body.append(titleLine(f.name),note,bar(button("取消",()=>d.close()),button("保存",()=>operate("note",[f.name],{note:$("textarea",note).value.trim()},d),"primary")));
   }
   async function remove(names){
-    const {d,body,signal,alive}=modal("删除备份");
+    const {d,body,signal,alive}=modal("删除备份",names.length>1?"drawer":"center");
     let timer,id="",submitting=false;
     function discard(){
       clearTimeout(timer);
@@ -97,7 +97,7 @@ function backupDialogs(optionsAPI){
     await plan(false);
   }
   function menu(title,names,f){
-    const {d,body}=modal(title);
+    const {d,body}=modal(title,"center");
     body.classList.add("bk-menu");
     body.append(titleLine(f?.name||"已选择 "+names.length+" 份备份"));
     const next=fn=>{d.close();return new Promise((resolve,reject)=>d.addEventListener("close",()=>Promise.resolve().then(fn).then(resolve,reject),{once:true}));};
@@ -115,10 +115,10 @@ function backupDialogs(optionsAPI){
     body.append(del);
   }
   function chooseOther(f){
-    const {body,d}=modal("选择目标备份",true);
+    const {body}=modal("选择目标备份","wide");
     body.append(titleLine("基准备份 · "+f.name));
     browse(body,"list",{},null,async(items,area,result)=>{
-      area.append(table(["目标文件","备份时间","操作"],(result.files||[]).filter(x=>x.name!==f.name).map(x=>[x.name,recordTime(x.created),button("对比",()=>{d.addEventListener("close",()=>compare(f.name,x.name),{once:true});d.close();})])));
+      area.append(table(["目标文件","备份时间","操作"],(result.files||[]).filter(x=>x.name!==f.name).map(x=>[x.name,recordTime(x.created),button("对比",()=>compare(f.name,x.name,true))])));
     });
   }
   function browse(host,op,args,module,paint){
@@ -160,7 +160,7 @@ function backupDialogs(optionsAPI){
     }
   }
   async function inspect(f){
-    const {d,body,alive}=modal("备份详情",true);ui.drawer(d);
+    const {body,alive}=modal("备份详情","wide");
     body.append(titleLine(f.name));
     const nav=el("div",undefined,"record-tabs zone-tabs ui-segments"),area=el("div");body.append(nav,area);
     const load=async(i,module="")=>{
@@ -193,8 +193,8 @@ function backupDialogs(optionsAPI){
       }
     });
   }
-  async function compare(name,other){
-    const {d,body,alive}=modal("对比备份",true);
+  async function compare(name,other,nested=false){
+    const {d,body,alive}=modal("对比备份","wide",nested);
     body.append(titleLine("基准 · "+name),titleLine("目标 · "+(other||"当前主节点配置")));
     const wait=el("div",undefined,"dx-shimmer");body.append(wait);
     try{
@@ -207,8 +207,9 @@ function backupDialogs(optionsAPI){
         try{const blob=await call("report",{id:info.id},true);saveBackupJSON(blob,"dns-backup-comparison.json");}
         finally{out.disabled=false;}
       });
-      body.append(bar(out),el("p",info.summary.dns_changed?"包含解析数据变更":"仅管理信息或回收站变更","help"));
+      body.append(el("p",info.summary.dns_changed?"包含解析数据变更":"仅管理信息或回收站变更","help"));
       diffView(body,info.id,info);
+      body.append(bar(out));
     }catch(e){wait.replaceWith(el("p",e.message,"zone-warning"));}
   }
 
@@ -254,7 +255,7 @@ function backupDialogs(optionsAPI){
     const {body}=modal("恢复回执");resultView(body,r);
   }
   async function restore(name,label){
-    const view=modal("选择恢复范围",true),{body,alive,d,signal}=view;
+    const view=modal("选择恢复范围","wide"),{body,alive,d,signal}=view;
     const chosen=new Set(),picked=new Set();
     let id="",busy=false,mode="",selectItems=false,previewTimer;
     d.addEventListener("close",()=>{
@@ -306,7 +307,7 @@ function backupDialogs(optionsAPI){
         const args={mode,modules:mode==="full"?[]:[...chosen],keys:mode==="full"?[]:[...picked]};
         const fields=[...body.querySelectorAll("input:not(:disabled),select:not(:disabled),button:not(:disabled)")];
         for(const f of fields)f.disabled=true;
-        const feedback=el("div",undefined,"dx-shimmer");body.append(feedback);
+        const feedback=el("div",undefined,"dx-shimmer");error.before(feedback);
         try{
           const info=await call("preview",{name,scope:args});
           if(!alive()){if(info.id)call("discard",{id:info.id}).catch(()=>{});return;}
@@ -375,7 +376,7 @@ function backupDialogs(optionsAPI){
     notice("校验 "+result.count+" 份，异常 "+result.invalid+" 份",!result.invalid);await load();
   }
   async function scan(){
-    const {d,body,alive,signal}=modal("目录扫描",true);
+    const {d,body,alive,signal}=modal("目录扫描","wide");
     body.append(el("div",undefined,"dx-shimmer dx-wait"));
     try{
       const result=await call("scan");if(!alive())return;

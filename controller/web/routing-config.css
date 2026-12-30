@@ -151,7 +151,6 @@
 
 /* 组和规则表单 */
 .rc-form [hidden],.rc-filter-note[hidden],.rc-selection[hidden] { display: none; }
-#editor:has(.rc-group-form) > form { width: min(840px,100%); }
 .rc-form .help { margin: 0; font-size: 12px; overflow-wrap: anywhere; }
 .rc-form label,.rc-form :is(.rc-tier,.rc-timeout) { min-width: 0; }
 .rc-form :is(h3,p) { margin-bottom: 0; }
@@ -252,7 +251,6 @@
 .rc-group-detail :is(td,th):last-child { width: 1%; text-align: right; white-space: nowrap; }
 .rc-group-detail .badge { white-space: nowrap; }
 @media (max-width:740px) {
-  #editor:has(.rc-form) > form { padding: 18px; }
   .rc-form { gap: 12px; }
   .rc-tier { padding: 10px; }
   .rc-line { grid-template-columns: 14px 74px minmax(0,1fr) 34px; gap: 7px; }

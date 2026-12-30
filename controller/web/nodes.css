@@ -352,9 +352,9 @@
 .nm-cache .nm-data :is(td,th):nth-child(1){width:20%}
 .nm-cache .nm-data :is(td,th):nth-child(2){width:21%}
 .nm-cache .nm-data :is(td,th):nth-child(3){width:16%}
-.nm-cache .nm-data :is(td,th):nth-child(7){width:118px;text-align:right}
+.nm-cache .nm-data :is(td,th):nth-child(7){width:174px;text-align:right}
 .nm-cache .nm-actions {flex-wrap:nowrap;justify-content:flex-end;gap:5px}
-.nm-cache .nm-actions button{white-space:nowrap}
+.nm-cache .nm-actions button{white-space:nowrap;padding-inline:7px}
 .nm-cache-answer span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .nm-cache .badge:last-child {margin:0}
 .nm-cache .nm-data[aria-busy=true]{opacity:.65}

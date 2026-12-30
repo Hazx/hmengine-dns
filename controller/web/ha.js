@@ -154,7 +154,7 @@ const haUI=(()=>{
     }
   }
   async function conflicts(v){
-    const d=recordModal(v.name+" · 恢复审计冲突",true),host=el("div",undefined,"ha-detail nm-data");
+    const d=recordModal(v.name+" · 恢复审计冲突",true,"wide"),host=el("div",undefined,"ha-detail nm-data");
     d.append(host);
     const data=await nodeAPI("/api/ha/audit-conflicts",{method:"POST",body:JSON.stringify({limit:20}),signal:controller(d).signal},v.name);
     if(!host.isConnected)return;
@@ -201,7 +201,7 @@ const haUI=(()=>{
         const form=parent?.querySelector("[name=reason]");
         review.addEventListener("close",()=>{
           if(form?.isConnected&&parent.open&&page==="nodes"){
-            if(!$(".nm-transfer-hint",parent))parent.append(el("p","已保留维护设置。请核对领导权转移结果，再重新预览维护影响。","help nm-transfer-hint"));
+            if(!$(".nm-transfer-hint",parent))$(".dialog-actions",parent).before(el("p","已保留维护设置。请核对领导权转移结果，再重新预览维护影响。","help nm-transfer-hint"));
             raftPreview(g.key,"transfer",id);
           }
         },{once:true});
@@ -226,7 +226,7 @@ const haUI=(()=>{
   }
   function open(key,initial="overview"){
     const g=find(key);if(!g)return;
-    const dialog=ui.drawer(recordModal(g.cluster_id+" · 集群详情")),nav=el("div",undefined,"record-tabs ha-tabs ui-segments"),host=el("div",undefined,"nm-data ha-detail");
+    const dialog=recordModal(g.cluster_id+" · 集群详情",false,"wide"),nav=el("div",undefined,"record-tabs ha-tabs ui-segments"),host=el("div",undefined,"nm-data ha-detail");
     let tab=initial,stamp="";
     function refresh(force=false){
       if(!dialog.open||!host.isConnected||tab==="history"&&!force||!force&&host.contains(document.activeElement))return;
@@ -307,7 +307,7 @@ const haUI=(()=>{
   }
   function resume(g,v,cancel){
     const h=v.status.ha;
-    const d=recordModal(cancel?"取消交接":"续接交接",true),status=el("p",undefined,"help");
+    const d=recordModal(cancel?"取消交接":"续接交接",true,"center"),status=el("p",undefined,"help");
     const body={id:h.task.id,task_fingerprint:h.task_fingerprint};
     const controls=el("div",undefined,"dialog-actions");
     controls.append(button("关闭",()=>d.close()),hold(d,cancel?"长按 3 秒取消交接":"长按 3 秒续接",()=>submit(g,v.name,cancel?"ha/cancel":"ha/resume",body,d,status)));
@@ -393,10 +393,13 @@ const haUI=(()=>{
     apply.disabled=!permitted||!!initial.force;
     text.oninput=()=>{apply.disabled=!permitted||text.value!==node};
     if(!permitted&&!status.textContent)status.textContent="暂不具备交接资格，请先核对同步状态。";
-    cancel.disabled=false;cancel.onclick=()=>d.close();d.oncancel=null;
+    const close=$("#ha-switch-close");
+    cancel.disabled=close.disabled=false;
+    cancel.onclick=close.onclick=()=>{if(!busy)d.close()};
+    d.oncancel=null;
     const heading=$("#ha-switch-title");
     heading.tabIndex=-1;
-    motion.open(d);heading.focus({preventScroll:true});d.scrollTop=0;syncMessageSurface();
+    ui.drawer(d,"wide");motion.open(d);heading.focus({preventScroll:true});d.scrollTop=0;syncMessageSurface();
   }
   function diffBox(g,target,initial,box,signal){
     const types={record:"域名记录",common_record:"常用记录",block:"域名屏蔽",policy:"域名策略",source_rule:"来源规则",source_default:"来源默认动作",zone:"解析区域",view:"解析视图",group:"上游组",forward:"条件转发",bootstrap_dns:"引导 DNS"};

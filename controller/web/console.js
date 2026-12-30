@@ -12,13 +12,13 @@ const workspace=(()=>{
  const age=ms=>ms>3600000?Math.floor(ms/3600000)+" 小时 "+Math.floor(ms/60000)%60+" 分钟":ms>60000?Math.floor(ms/60000)+" 分钟":Math.max(0,Math.floor(ms/1000))+" 秒";
  const call=(op,args={},signal,file=false)=>api("/api/console",{method:"POST",body:JSON.stringify({op,node:current,group:managementKey,...args}),signal},file);
  const statuses={cancelled:"已取消",running:"执行中",unknown:"待核对",timeout:"超时",denied:"拒绝",success:"成功",failed:"失败",partial:"部分成功",skipped:"未执行",canceled:"已取消",waiting:"等待中"};
- function dialog(title,kind=""){
+ function dialog(title,kind="",layout="drawer"){
   const d=el("dialog",undefined,"desk-dialog "+kind),heading=el("div",undefined,"dialog-heading"),body=el("div",undefined,"desk-body");
   const ctrl=new AbortController(),owner=user,previous=document.activeElement,group=managementKey;
   d.setAttribute("aria-label",title);heading.append(el("h2",title),dialogCloseButton(d));
   d.append(heading,body);document.body.append(d);
   d.addEventListener("close",()=>{ctrl.abort();motion.afterExit(d,()=>d.remove());syncMessageSurface();if(previous?.isConnected&&!$("dialog[open]"))previous.focus({preventScroll:true})},{once:true});
-  motion.open(d);syncMessageSurface();
+  motion.open(ui.drawer(d,layout));syncMessageSurface();
   return {d,body,signal:ctrl.signal,valid:()=>owner===user&&d.open&&group===managementKey};
  }
  function actions(...buttons){const a=el("div",undefined,"desk-actions");a.append(...buttons);return a}
@@ -104,7 +104,7 @@ const workspace=(()=>{
   if($(".desk-search[open] input"))return $(".desk-search[open] input").focus();
   if($("dialog[open]"))return notice("请先完成或关闭当前窗口");
   activeColumns?.close();ui.closeMenu();ui.showNav(false);
-  const {d,body,signal,valid}=dialog("全局搜索","desk-search");
+  const {d,body,signal,valid}=dialog("全局搜索","desk-search","center");
   const hint=el("small","当前范围 · "+(activeGroup()?.label||"未选择管理对象")+"　↑ ↓ 选择，Enter 进入","help"),result=el("div",undefined,"desk-results");
   let timeout,ctrl,seq=0,index=0;
   const box=searchBox("搜索域名、IP、项目、节点、操作 ID 或功能","",text=>{
@@ -242,7 +242,7 @@ const workspace=(()=>{
  function about(){document.querySelector(".sidebar-bottom .about-entry button").click()}
  function reset(){
   const group=activeGroup();
-  const {body,d}=dialog("重置界面偏好","desk-guard");
+  const {body,d}=dialog("重置界面偏好","desk-guard","center");
   const scope=recordSelect("重置范围","scope",[
    ["current","当前管理对象"+(group?" · "+group.label:"")],["all","当前账号的全部管理对象"]
   ],"current");
@@ -295,7 +295,7 @@ const workspace=(()=>{
   return box;
  }
  async function health(){
-  const {d,body,valid,signal}=dialog("控制器状态");ui.drawer(d);
+  const {d,body,valid,signal}=dialog("控制器状态");
   const draw=async()=>{
    const h=await call("health",{},signal);if(!valid()||ui.reading(body))return;
    body.replaceChildren(facts(metrics(h)),el("h3","纳管节点"));
@@ -318,7 +318,7 @@ const workspace=(()=>{
    body.append(el("h3","有效会话 · "+p.sessions.length));
    for(const item of p.sessions){
     const revoke=(all=false)=>{
-     const child=dialog(all?"注销此用户的其他会话":"注销指定会话","desk-guard");
+     const child=dialog(all?"注销此用户的其他会话":"注销指定会话","desk-guard","center");
      child.body.append(row(item.name,all?"保留当前登录的会话":item.ip+" · "+fmt(item.signed)),actions(button("取消",()=>child.d.close()),button("确认注销",async()=>{
       const res=await call("revoke",{target:all?"":item.id,user:item.name,action:all?"others":"one"},child.signal);
       child.d.close();notice("已注销 "+res.removed+" 个会话",true);await draw();
@@ -334,7 +334,7 @@ const workspace=(()=>{
   await draw();
  }
  async function sync(preferred=""){
-  const {body,signal,valid,d}=dialog("同步状态");ui.drawer(d);
+  const {body,signal,valid,d}=dialog("同步状态");
   const render=()=>{
    if(!valid()||ui.reading(body))return;
    body.replaceChildren();
@@ -358,13 +358,13 @@ const workspace=(()=>{
  async function inspect(group){
   if(!editable())return;
   if(managementGroups.length>1&&!group){
-   const pick=dialog("选择检查对象","desk-guard");
+   const pick=dialog("选择检查对象","desk-guard","center");
    for(const item of managementGroups)pick.body.append(row(item.label,item.master||"未确认主节点",button("检查配置",()=>{pick.d.close();return inspect(item)})));
    return;
   }
   if(group&&group.key!==managementKey){return desk.guard(()=>{desk.select(group);refresh().then(()=>inspect(group)).catch(e=>notice(e.message))})}
   if(!activeGroup())return notice("暂时无法确认管理对象，请检查后端连接");
-  const {d,body,signal,valid}=dialog("配置一致性检查");
+  const {d,body,signal,valid}=dialog("配置一致性检查","","wide");
   const caption=el("p",(activeGroup()?.label||"—")+" · 只读检查，不修改配置或发起解析。","help");
   body.append(caption,el("div",undefined,"desk-shimmer"));
   const [data,h]=await Promise.all([call("check",{},signal),call("health",{},signal)]);
@@ -413,7 +413,7 @@ const workspace=(()=>{
   render();
  }
  async function report(){
-  const {body,d,signal}=dialog("导出运维报告","desk-guard");
+  const {body,d,signal}=dialog("导出运维报告","desk-guard","center");
   body.append(el("p","选择报告内容","ui-caption"));
   const target=recordSelect("配置检查范围","report-group",managementGroups.map(g=>[g.key,g.label]),managementKey);
   if(managementGroups.length>1)body.append(target);
@@ -573,7 +573,7 @@ const workspace=(()=>{
  }
  async function tasks(){
   if(!control())return;
-  const {d,body,signal,valid}=dialog("操作进度","progress-window");ui.drawer(d);
+  const {d,body,signal,valid}=dialog("操作进度","progress-window");
   const tabs=el("div",undefined,"ui-segments job-tabs"),nav=el("div",undefined,"desk-actions job-search");
   const list=el("div",undefined,"job-list"),status=el("p","","help");
   const limit=20;

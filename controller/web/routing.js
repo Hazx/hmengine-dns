@@ -116,7 +116,7 @@ function routingValue(kind, value) {
 
 function routingConfirm(preview,options,ctx) {
   return new Promise(resolve => {
-    const dialog = recordModal(options.title||"确认上游配置变更",true);
+    const dialog = recordModal(options.title||"确认上游配置变更",true,"wide");
     const guard = new AbortController();
     const {changes,warnings} = preview;
     const body = el("div",undefined,"routing-diff");
@@ -163,12 +163,12 @@ async function routingSave(config, options={}) {
   const ctx = routingContext();
   if (routingPending && !routingPending.aborted) throw Error("请等待当前配置操作完成");
   routingPending = ctx.signal;
-  const parent = $("dialog[open]");
+  const parent = motion.top();
   const initiator = parent?.querySelector("#edit-fields > *") || parent?.firstElementChild;
   const command = {id:newID(),expected:ctx.expected,config:structuredClone(config)};
   try {
     const preview = await collaboration.preview(ctx.call,command,ctx.signal,state);
-    if (parent ? !parent.open || !initiator?.isConnected : $("dialog[open]")) return false;
+    if (motion.top() !== parent || (parent && !initiator?.isConnected)) return false;
     if (!preview.changes?.length) { notice("配置没有变化");return false; }
     if (!await routingConfirm(preview,options,ctx)) return false;
     ctx.check();
@@ -176,6 +176,10 @@ async function routingSave(config, options={}) {
     const result = await submitRecordCommand({...command,token:preview.token},preview,ctx.signal,
       ctx.call, (mode,fields)=>ctx.call("query",{mode,...fields}));
     ctx.check();
+    if (parent && motion.top() === parent && initiator?.isConnected) {
+      parent.close();
+      ui.closeDrawers();
+    }
     notice("上游配置已保存 · 业务版本 "+result.revision,true);
     await listMotion.commit(preview.changes,{kind:routingView==="groups"?"group":"forward"});
     return true;
@@ -191,7 +195,7 @@ async function routingHistory(kind,index) {
   const ctx = routingContext();
   const key = {group:"groups",forward:"forwards",bootstrap:"bootstrap_dns"}[kind];
   const target = kind==="bootstrap" ? key : state[key][index].id;
-  const dialog = ui.drawer(recordModal("变更历史"));
+  const dialog = recordModal("变更历史");
   const body = el("div",undefined,"routing-history");
   dialog.append(body);
   let serial=0;

@@ -27,7 +27,7 @@ const policyTools=(()=>{
     },"primary"));d.append(grid,bar);
   }
   function match(host,draft){
-    const box=host?panel("匹配推演"):recordModal("推演策略草稿");
+    const box=host?panel("匹配推演"):recordModal("推演策略草稿",false,"wide");
     const sample=draft?.rules?.[0],area=el("div",undefined,"form-grid ap-edit"),control=el("div",undefined,"vp-tools ap-tools"),body=el("div",undefined,"ap-results");
     const ips=field("客户端 IP · 每行一个","ips",sample?.cidr?.split("/")[0]||"","textarea");
     const names=field("查询域名 · 每行一个","names",sample?.suffix&&sample.suffix!=="."?(sample.match==="sub"&&!sample.suffix.startsWith("*")?"test.":"")+sample.suffix.replace(/^\*{1,2}\./,"test."):"","textarea");
@@ -65,7 +65,7 @@ const policyTools=(()=>{
     box.append(area,control,body);if(host)host.append(box);
   }
   async function check(draft){
-    const d=ui.drawer(recordModal(draft?"检查策略草稿":"检查策略冲突")),bar=el("div",undefined,"vp-tools"),body=el("div",undefined,"ap-results");d.append(bar,body);
+    const d=recordModal(draft?"检查策略草稿":"检查策略冲突",false,"wide"),bar=el("div",undefined,"vp-tools"),body=el("div",undefined,"ap-results");d.append(bar,body);
     bar.before(el("p",draft?"按当前草稿检查规则范围及冲突，不提交变更。":"按已保存配置检查范围及冲突。仅统计覆盖完整时提示未命中规则。","help"));
     const result=await call("check",{expected:state.revision,draft});if(!body.isConnected)return;
     const rows=result.issues||[],report=policyPage.report();
@@ -84,12 +84,12 @@ const policyTools=(()=>{
       items=rows.filter(r=>(!l||r.level===l)&&(!k||r.kind===k)&&(r.name+" "+r.detail).toLowerCase().includes(q));
       if(!items.length){body.replaceChildren(el("p",rows.length?"无匹配检查项":"未发现配置问题","help"));return;}
       pageRows(body,["级别","分类","名称","说明"],items,r=>[el("span",({info:"提示",warning:"提醒",error:"错误"})[r.level],"badge "+({info:"neutral",warning:"warn",error:"bad"})[r.level]),r.kind,
-        !draft&&r.id==="source-default"?link(r.name,()=>{d.close();history({id:r.id});}):!draft&&find(r.id)?link(r.name,()=>{d.close();details(find(r.id));}):r.name,r.detail],"policy-check");
+        !draft&&r.id==="source-default"?link(r.name,()=>history({id:r.id})):!draft&&find(r.id)?link(r.name,()=>details(find(r.id))):r.name,r.detail],"policy-check");
     }
     draw();
   }
   function history(row){
-    const d=ui.drawer(recordModal(row?"默认动作历史":"已删除规则")),body=el("div");d.append(body);historyBody(body,row);
+    const d=recordModal(row?"默认动作历史":"已删除规则",false,"wide"),body=el("div");d.append(body);historyBody(body,row);
   }
   function historyBody(host,row){
     let page=1;
@@ -112,7 +112,7 @@ const policyTools=(()=>{
     load().catch(error);
   }
   function details(r,initial=0){
-    const d=ui.drawer(recordModal("策略详情")),tabs=el("div",undefined,"ui-segments zone-tabs"),panel=el("div",undefined,"ap-results");
+    const d=recordModal("策略详情"),tabs=el("div",undefined,"ui-segments zone-tabs"),panel=el("div",undefined,"ap-results");
     workspace.addLinks(d,r.cidr?"source_rules":"policies",r.id);
     d.append(el("p",label(r),"zone-subtitle"),tabs,panel);
     async function show(i){
@@ -128,8 +128,8 @@ const policyTools=(()=>{
         body.append(dnsDiagnostic.buttonTo(d,{source:r.cidr?.split("/")[0],name:r.match==="sub"?"test."+r.suffix:r.suffix,view:r.view||undefined,type:r.types?.[0]}));
         if(businessEditable()){
           const bar=el("div",undefined,"dialog-actions");
-          if(r.match!=="default")bar.append(button("调整有效期",()=>{d.close();policyEdit.validity(kind(r),[r.id]);}));
-          bar.append(button("编辑",()=>{d.close();policyEdit.editor(kind(r),r);},"primary"));body.append(bar);
+          if(r.match!=="default")bar.append(button("调整有效期",()=>policyEdit.validity(kind(r),[r.id])));
+          bar.append(button("编辑",()=>policyEdit.editor(kind(r),r),"primary"));body.append(bar);
         }
       }else if(i===1){
         const range=state.ranges[r.id];

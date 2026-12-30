@@ -90,7 +90,7 @@
 .domain-counts .plain:hover,.domain-selection .plain,.quick-value .domain-link,.quick-value .quick-copy:hover { color:var(--accent); background:none; }
 .domain-counts .plain:hover,.domain-link:hover { text-decoration:underline; }
 .domain-selection { background:#f4f7ff; padding:9px 13px; border-radius:6px; margin:-4px 0 12px; }
-.domain-selection[hidden],.domain-panel [hidden],#record-tools [hidden],.change-preview [hidden] { display:none; }
+.domain-selection[hidden],.domain-panel [hidden],.record-tools [hidden],.change-preview [hidden] { display:none; }
 .quick-value {
   display:inline-flex;
   align-items:center;
@@ -102,24 +102,15 @@
 .quick-value .quick-copy { opacity:0; font-size:16px; color:#8996b4; width:18px; flex:none; line-height:1.2; }
 .quick-value:hover .quick-copy,.quick-copy:focus-visible,.domain-details .quick-copy { opacity:1; }
 @media (hover:none) { .quick-value .quick-copy {opacity:1;} }
-#record-tools,#record-review { width:min(800px,94vw); max-width:calc(100% - 24px); color:#253044; }
-#record-tools .form-grid label { min-width:0; }
-#record-tools .record-types label { display:flex; gap:5px; align-items:center; }
+.record-tools,.record-review { width:min(800px,94vw); max-width:calc(100% - 24px); color:#253044; }
+.record-tools .form-grid label { min-width:0; }
+.record-tools .record-types label { display:flex; gap:5px; align-items:center; }
 .record-types input { width:14px; height:14px; margin:0; accent-color:var(--accent); }
 .record-types { color:var(--muted); font-size:12px; }
 .expiry-presets { gap:6px; margin-top:-6px; }
 .expiry-presets button,.record-history-actions button,.record-tabs button { font-size:12px; padding:4px 10px; }
 .record-tabs { align-items:center; margin-bottom:16px; gap:6px; }
-#record-tools:has(.domain-details, > .common-facts) {
-  width: min(760px, 94vw);
-}
-#record-tools:has(.domain-details > .table-wrap) { width: min(1000px, 94vw); }
-#record-tools[data-layer]:has(.domain-details, > .common-facts) {
-  display: flex;
-  flex-direction: column;
-}
-#record-tools > :is(.domain-details, .common-facts) { min-width: 0; overflow: auto; }
-#record-tools > :is(.dialog-heading, .record-tabs, .dialog-actions) { flex: none; }
+.record-tools.ui-drawer > .domain-details { min-height:0; flex:1 1 auto; overflow:auto; }
 .record-tabs button { white-space: nowrap; }
 @media(max-width: 400px) {
   .record-tabs { gap: 4px; }
@@ -128,7 +119,7 @@
 
 .domain-details summary { color:var(--accent); cursor:pointer; }
 .domain-details .table-wrap .table-wrap { margin-top:8px; }
-.domain-details .table-wrap table td,#record-review td { white-space:pre-wrap; word-break:break-word; }
+.domain-details .table-wrap table td,.record-review td { white-space:pre-wrap; word-break:break-word; }
 .domain-details .table-wrap > table > tbody > tr > td:first-child { white-space:nowrap; }
 .domain-details .table-wrap > table > tbody > tr > td:nth-child(3) { overflow:visible; }
 .domain-details .dialog-actions {align-items:center;}
@@ -139,23 +130,22 @@
 .change-preview { max-height:46vh; overflow:auto; }
 .change-preview .table-wrap { overflow:visible; }
 .change-preview th { position:sticky; top:0; }
-#record-review .record-pager { justify-content:flex-end; }
-#record-review .record-hold { padding-right:36px; }
+.record-review .record-pager { justify-content:flex-end; }
+.record-review .record-hold { padding-right:36px; }
 @media(max-width:740px) {
-  #record-tools,#record-review {padding:16px;}
+  .record-tools,.record-review {padding:16px;}
   .domain-details table,.change-preview table {min-width:560px;}
   .domain-counts {gap:4px 10px;}
   .domain-counts .plain,.domain-selection .plain {padding:4px 0;}
 }
 @media(max-height: 640px) {
-  #record-review .domain-warnings,
-  #record-review .change-preview { max-height: none; }
+  .record-review .domain-warnings,
+  .record-review .change-preview { max-height: none; }
 }
 
 /* 域名记录在工具栏放不下时整组换行，选择信息与列表分开。 */
 .domain-panel .domain-selection .outside-count { color:#b45e12; }
 .domain-panel .record-table > button { display:block; margin:0 auto 20px; }
-#record-tools:has(.record-bin,.record-check-list) { width:min(1080px,94vw); }
 .record-check-toolbar {
   display:flex;
   align-items:center;
@@ -177,8 +167,8 @@
 }
 .record-check-list :is(th,td):last-child {width:1%;text-align:right;}
 .record-restore input[type="checkbox"] { width:15px; height:15px; margin:0; accent-color:var(--accent); }
-#record-tools:has(.record-check-list) .record-pager { justify-content:flex-end; }
-#record-tools:has(.record-check-list) .record-page-controls { flex-wrap:wrap; }
+.record-tools:has(.record-check-list) .record-pager { justify-content:flex-end; }
+.record-tools:has(.record-check-list) .record-page-controls { flex-wrap:wrap; }
 @container records (min-width:736px) and (max-width:920px) {
   .domain-panel .toolbar .actions:has(.primary) { flex-basis:100%; gap:6px; }
   .domain-panel .toolbar .actions:has(.primary) > button { padding-inline:7px; font-size:13px; }
@@ -194,7 +184,7 @@
 @media (max-width:740px) {
   .record-check-list table { min-width:630px; }
   .record-check-toolbar label { margin-left:0; }
-  #record-tools:has(.record-check-list) .record-page-controls { gap:8px; }
+  .record-tools:has(.record-check-list) .record-page-controls { gap:8px; }
 }
 
 

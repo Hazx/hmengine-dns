@@ -110,11 +110,112 @@ body :is(#app,dialog) .ui-segments button{padding:6px 11px;border:1px solid tran
 body :is(#app,dialog) .ui-segments button:is([aria-current=page],[aria-pressed=true],[aria-selected=true],.primary,.active,.selected){
  background:#fff;border-color:#dfe5f0;box-shadow:0 1px 3px #273c6210;color:#354fc0;font-weight:600
 }
-body dialog.ui-drawer[data-layer]{position:fixed!important;inset:0 0 0 auto!important;margin:0!important;width:min(820px,96vw)!important;max-width:100vw!important;min-width:0!important;height:100dvh!important;max-height:100dvh!important;border:0;border-left:1px solid var(--border);border-radius:0!important;padding:0 26px 28px!important;overflow:auto;overflow-wrap:anywhere;box-shadow:-12px 0 48px #19264421}
-body dialog#node-details.ui-drawer[data-layer]{width:min(1060px,96vw)!important}
+/* 抽屉按内容类型选宽度。标题与最后的提交栏常驻，列表内的工具栏和翻页随正文滚动。 */
+body dialog.ui-drawer[data-layer] {
+  --drawer-width: 820px;
+  --drawer-pad: 26px;
+  position: fixed;
+  inset: 0 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  width: min(var(--drawer-width), 96vw) !important;
+  max-width: 100vw !important;
+  min-width: 0;
+  height: 100dvh !important;
+  max-height: 100dvh !important;
+  padding: 0 var(--drawer-pad) !important;
+  border: 0;
+  border-left: 1px solid var(--border);
+  border-radius: 0;
+  background: #fff;
+  color: var(--ui-ink);
+  box-shadow: -12px 0 48px #19264421;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  scroll-padding-block: 85px 94px;
+}
+body dialog.ui-drawer-wide[data-layer] { --drawer-width:1060px; }
+.ui-drawer > :not(:where(#message)) { flex:none; min-width:0; }
+body dialog.ui-drawer :is(.dialog-heading,.drawer-footer) { flex:none; }
+body dialog.ui-drawer > .dialog-heading,
+#editor.ui-drawer .dialog-heading {
+  position: sticky;
+  top: 0;
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 69px;
+  padding-block: 15px;
+  margin: 0 0 18px;
+  background: #fff;
+  border-bottom: 1px solid var(--border);
+}
+body dialog.ui-drawer .dialog-heading h2 { min-width:0; font-size:18px; }
+.ui-drawer .dialog-heading .dialog-close { margin-left:auto; }
+.ui-drawer .dialog-heading .desk-link + .dialog-close { margin-left:0; }
+body dialog.ui-drawer :is(.drawer-footer,.dialog-actions) [hidden] { display:none; }
+body dialog.ui-drawer > .dialog-actions:not([hidden]):not(:has(~ :not(#message,[hidden]))),
+body dialog.ui-drawer > :is(form,.bk-content,.nm-clear-panel,.desk-body):not(:has(~ :not(#message,[hidden]))) > .dialog-actions:last-child:not([hidden]),
+body dialog.ui-drawer .drawer-footer:not([hidden]):not(:empty) {
+  position: sticky;
+  bottom: 0;
+  z-index: 6;
+  flex: none;
+  align-items: center;
+  margin: auto 0 0;
+  padding: 15px 0 max(16px,env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border);
+  background: #fff;
+  box-shadow: 0 -12px 12px -13px #24335936;
+}
+.ui-drawer > :not(:where([hidden],#message,.dialog-heading,.dialog-actions,.drawer-footer)):not(:has(~ :not(:where(#message,[hidden])))) {
+  margin-bottom: 22px;
+}
+.ui-drawer > :is(form,.bk-content,.nm-clear-panel,.desk-body):has(> .dialog-actions:last-child):not(:has(~ :not(#message,[hidden]))) {
+  flex: 1 0 auto;
+  margin-bottom: 0;
+}
+.ui-drawer > :is(form:not(.form-grid),.bk-content,.nm-clear-panel,.desk-body):has(> .dialog-actions:last-child):not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.ui-drawer > .drawer-form > .form-grid { min-width:0; }
+.ui-drawer > :is(form,.bk-content,.nm-clear-panel,.desk-body) > .dialog-actions:last-child { grid-column:1/-1; }
+.ui-drawer > .dialog-actions:empty { display:none; }
+.ui-drawer :is(.dialog-actions,.drawer-footer) button { max-width:100%; white-space:normal; }
+.ui-drawer .table-wrap { max-width:100%; }
+.ui-drawer :is(.domain-warnings,.change-preview,.record-check-list .table-wrap,.bk-removed) { max-height:none; }
+.ui-drawer .dialog-heading > h2 { overflow-wrap:anywhere; }
+.ui-drawer .dialog-actions[hidden],.ui-drawer .drawer-footer[hidden] { display:none; }
 
-body dialog.ui-drawer>.dialog-heading{position:sticky;top:0;z-index:9;background:#fff;min-height:69px;padding-block:15px;margin-bottom:17px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px}
-body dialog.ui-drawer>.dialog-heading h2{min-width:0;font-size:18px}
+/* 编辑表单只有正文可滚动。底部命令留在原生表单内，保留 Enter 提交和字段校验。 */
+body dialog#editor.ui-drawer[data-layer] { overflow:hidden; padding:0 !important; }
+#editor.ui-drawer > #edit-form {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  gap: 0;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  padding: 0 var(--drawer-pad);
+}
+#editor.ui-drawer .dialog-heading { margin-bottom:0; }
+#editor.ui-drawer #edit-fields {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 18px;
+  margin-inline: calc(-1 * var(--drawer-pad));
+  padding: 20px var(--drawer-pad) 24px;
+}
+#editor.ui-drawer #edit-form > .dialog-actions { position:static; }
 .ui-drawer .desk-body{gap:16px}
 .ui-drawer .task-detail{margin-top:5px;font-size:12px;color:var(--ui-subtle);overflow-wrap:anywhere}
 .task-detail summary{cursor:pointer;color:var(--ui-link);width:fit-content}
@@ -149,9 +250,9 @@ body dialog.ui-drawer>.dialog-heading h2{min-width:0;font-size:18px}
  #app:not([hidden]) ~ #sync-status{max-width:calc(100vw - 180px);top:74px}
  body.has-sync-status #message{top:110px}
  #message{max-width:calc(100vw - 24px);right:12px;top:12px}
- body dialog.ui-drawer[data-layer],body dialog#node-details.ui-drawer[data-layer]{width:100vw!important;padding:0 16px 24px!important}
- body dialog.ui-drawer>.dialog-heading{min-height:60px}
- body dialog.ui-drawer>.dialog-heading h2{font-size:16px}
+ body dialog.ui-drawer[data-layer]{--drawer-pad:16px;width:100vw!important;border-left:0;scroll-padding-block:72px 110px}
+ body dialog.ui-drawer>.dialog-heading,#editor.ui-drawer .dialog-heading{min-height:60px;padding-block:12px}
+ body dialog.ui-drawer .dialog-heading h2{font-size:16px}
  #app .ui-tabs{gap:4px 16px;min-width:0;max-width:100%}
  #app .ui-tabs button{font-size:13px;padding-block:7px 9px}
  .ui-batch{padding:11px}

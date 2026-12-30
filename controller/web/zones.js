@@ -191,15 +191,15 @@ const zonePage = (() => {
     requireBusinessWrite();
     const signal=pageController.signal, owner=user, group=managementKey, old=state;
     if (pending&&!pending.aborted) return notice("请等待当前区域操作完成");
-    const parent=$("dialog[open]"),origin=parent?.querySelector("#edit-fields>*")||parent?.firstElementChild;
+    const parent=motion.top(),origin=parent?.querySelector("#edit-fields>*")||parent?.firstElementChild;
     const valid=()=>!signal.aborted && group===managementKey && owner===user && old===state && page==="zones";
     pending=signal;
     try{
       const cmd={...change,id:newID(),expected:old.revision};
       const p=await collaboration.preview(call,cmd,signal,state);
-      if(!valid()||(parent?!parent.open||!origin?.isConnected:$("dialog[open]")))return;
+      if(!valid()||motion.top()!==parent||(parent&&!origin?.isConnected))return;
       if(!p.changes?.length)return notice("区域配置没有变化");
-      const dialog=recordModal("区域变更预览",true);
+      const dialog=recordModal("区域变更预览",true,"wide");
       const content=el("div",undefined,"zone-preview"),actions=el("div",undefined,"dialog-actions");
       const added=p.changes.some(c=>c.after&&!c.after.disabled&&(!c.before||c.before.disabled||c.before.name!==c.after.name||c.before.view!==c.after.view));
       const removed=p.changes.some(c=>c.before&&!c.before.disabled&&(!c.after||c.after.disabled||c.before.name!==c.after.name||c.before.view!==c.after.view));
@@ -240,7 +240,9 @@ const zonePage = (() => {
         signal.addEventListener("abort",()=>dialog.close(),{signal:guard.signal,once:true});
       });
       if(!accepted||!valid())return;
-      parent?.close();
+      if(parent && motion.top()===parent && origin?.isConnected){
+        parent.close();ui.closeDrawers();
+      }
       await listMotion.commit(p.changes);
     } finally { if(pending===signal)pending=undefined; }
   }
@@ -254,15 +256,15 @@ const zonePage = (() => {
     const actions=el("div",undefined,"dialog-actions full");
     const submit=el("button","应用筛选","primary");submit.type="submit";
     actions.append(button("清除筛选",()=>{list.filters={};dialog.close();draw();}),submit);
-    form.append(actions);dialog.append(form);
+    form.append(actions);dialog.append(ui.drawerForm(form));
     form.onsubmit=e=>{e.preventDefault();list.filters=Object.fromEntries([...new FormData(form)].filter(([,v])=>v));dialog.close();draw();};
   }
   function bulk(ids,outside){
-    const dialog=recordModal("批量操作 "+ids.length+" 个区域"),body=el("div",undefined,"zone-buttons");
+    const dialog=recordModal("批量操作 "+ids.length+" 个区域",false,"center"),body=el("div",undefined,"zone-buttons");
     for (const [key,label] of [["enable","启用"],["disable","停用"],["modify","修改信息"],["delete","删除"]]){
       body.append(button(label,()=>{
         if(key!=="modify")return save({action:key,ids},true,outside);
-        const form=el("form",undefined,"form-grid");
+        const edit=recordModal("批量修改区域信息"),form=el("form",undefined,"form-grid");
         for(const [k,text] of [["owner","负责人"],["project","项目"],["remark","备注"]]){
           const l=field(text,k,"","textarea",true),box=el("input",undefined,"record-selection");
           box.type="checkbox";box.name=k+"_set";
@@ -271,12 +273,14 @@ const zonePage = (() => {
           const line=el("div",undefined,"full zone-patch");
           line.append(box,l);form.append(line);
         }
-        form.append(el("p","只修改勾选的字段，勾选后留空表示清除。","full help"),button("预览修改",()=>{
+        form.append(el("p","只修改勾选的字段，勾选后留空表示清除。","full help"));
+        const actions=el("div",undefined,"dialog-actions");
+        actions.append(button("取消",()=>edit.close()),button("预览修改",()=>{
           const data=Object.fromEntries([...new FormData(form)].filter(([k])=>!k.endsWith("_set")));
           if(!Object.keys(data).length)throw Error("请选择要修改的字段");
           return save({action:key,ids,...data},true,outside);
         },"primary"));
-        body.replaceWith(form);
+        edit.append(form,actions);
       },key==="delete"?"danger":""));
     }
     dialog.append(body);

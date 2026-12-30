@@ -137,7 +137,7 @@ const zoneDialogs=(()=>{
     };
   }
   function history(z){
-    const dialog=ui.drawer(recordModal(z?"区域变更历史":"已删除区域"));
+    const dialog=recordModal(z?"区域变更历史":"已删除区域");
     const body=el("div",undefined,"zone-history");
     dialog.append(body);historyBody(body,z);
   }
@@ -172,7 +172,7 @@ const zoneDialogs=(()=>{
     load(1);
   }
   function jumpRecords(z,id="",add=false){
-    $("#record-tools").close();
+    ui.closeDrawers();
     recordList.filters=id?{id}:{zone:z.id};recordList.page=1;recordList.search="";recordList.selected.clear();
     const group=managementKey;
     navigate("records");
@@ -237,7 +237,7 @@ const zoneDialogs=(()=>{
     load();
   }
   function details(z,initial=0){
-    const d=ui.drawer(recordModal("区域详情")),tabs=el("div",undefined,"ui-segments zone-tabs"),area=el("div",undefined,"zone-details");
+    const d=recordModal("区域详情"),tabs=el("div",undefined,"ui-segments zone-tabs"),area=el("div",undefined,"zone-details");
     workspace.addLinks(d,"zones",z.id);
     d.append(el("p",z.name+" · "+(z.view||"所有视图"),"zone-subtitle"),tabs,area);
     function show(index){
@@ -257,7 +257,7 @@ const zoneDialogs=(()=>{
         }).catch(e=>{if(authority.isConnected)notice(e.message);});
         const actions=el("div",undefined,"dialog-actions");
         actions.append(dnsDiagnostic.buttonTo(d,{name:z.name,view:z.view||undefined,type:"SOA"}),button("查看域名记录",()=>jumpRecords(z)));
-        if(businessEditable())actions.append(button("编辑",()=>{d.close();editor(z);},"primary"));
+        if(businessEditable())actions.append(button("编辑",()=>editor(z),"primary"));
         body.append(actions);
       }else if(index===1)records(body,z);
       else if(index===2)relations(body,z).catch(e=>notice(e.message));
@@ -270,7 +270,7 @@ const zoneDialogs=(()=>{
   async function check(){
     const s=state,report=await call("check",{expected:s.revision});
     if(s!==state||page!=="zones")return;
-    const d=ui.drawer(recordModal("区域检查")),area=el("div",undefined,"zone-details"),bar=el("div",undefined,"zone-buttons");
+    const d=recordModal("区域检查",false,"wide"),area=el("div",undefined,"zone-details"),bar=el("div",undefined,"zone-buttons");
     const groups=report.issues||[];
     const levels={error:"错误",high:"高风险",warn:"提醒",info:"信息"};
     function draw(level){

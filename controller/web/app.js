@@ -1108,9 +1108,10 @@ function openEditor(recordLayout = false, identity="", submitLabel="保存变更
   webUpdate.beginEdit();desk.begin(identity);
   editor.querySelector("[type=submit]").disabled = !businessEditable();
   editor.classList.toggle("record-dialog", recordLayout);
+  ui.drawer(editor,recordLayout ? "drawer" : "center");
   motion.open(editor);
   syncMessageSurface();
-  if (recordLayout) editor.scrollTop = 0;
+  if (recordLayout) $("#edit-fields").scrollTop = 0;
 }
 function fieldHelp(grid, input, id, label, text) {
   const hint = el("span", text, "record-force-hint");

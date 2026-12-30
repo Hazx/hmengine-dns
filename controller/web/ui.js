@@ -145,14 +145,30 @@ const ui = (() => {
   },true);
   addEventListener("resize",()=>closeMenu());
   document.addEventListener("scroll",e=>{if(activeMenu&&!activeMenu.list.contains(e.target))closeMenu()},true);
-  function drawer(d) {
-    if(d.classList.contains("ui-drawer"))return d;
-    d.classList.add("ui-drawer");
+  // 每次打开时显式指定布局，复用同一个 dialog 也不会沿用上一次的宽度。
+  function drawer(d, layout = "drawer") {
+    d.classList.toggle("ui-drawer",layout !== "center");
+    d.classList.toggle("ui-drawer-wide",layout === "wide");
     if(!d.hasAttribute("aria-labelledby")&&!d.hasAttribute("aria-label")){
       const h=d.querySelector("h2");if(h){h.id||="drawer-"+newID();d.setAttribute("aria-labelledby",h.id)}
     }
-    d.addEventListener("close",()=>motion.afterExit(d,()=>d.classList.remove("ui-drawer")),{once:true});
     return d;
+  }
+  function closeDrawers() {
+    // 仅用于显式跳转。编辑器仍由自己的草稿保护和提交流程关闭。
+    for (let d = motion.top(); d && d.id !== "editor"; d = motion.top()) {
+      if (!d.matches(".ui-drawer,.record-tools,.record-review")) break;
+      d.close();
+    }
+  }
+  // 将字段网格和提交栏分开，保留同一原生 form 的校验、回车及 FormData 行为。
+  function drawerForm(form) {
+    const actions = form.lastElementChild;
+    const fields = el("div",undefined,form.className);
+    form.className = "drawer-form";
+    fields.append(...form.childNodes);
+    form.append(fields,actions);
+    return form;
   }
   function reading(root) {
     const range=getSelection();
@@ -187,6 +203,6 @@ const ui = (() => {
     if(activeMenu){e.preventDefault();e.stopImmediatePropagation();closeMenu(true)}
     else if(document.body.classList.contains("nav-open")&&!document.querySelector("dialog[open]")){e.preventDefault();showNav(false,true)}
   },true);
-  return {icon,group,invalid,valid,empty,chips,batch,more,menu,closeMenu,drawer,reading,showNav,init};
+  return {icon,group,invalid,valid,empty,chips,batch,more,menu,closeMenu,drawer,drawerForm,closeDrawers,reading,showNav,init};
 })();
 document.addEventListener("DOMContentLoaded",ui.init);

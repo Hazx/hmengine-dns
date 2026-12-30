@@ -155,7 +155,7 @@
 #routing-test .us-caption { margin: 10px 0 16px; }
 .us-test-form {
   display: grid;
-  grid-template-columns: minmax(0,1fr) minmax(0,1.5fr) minmax(0,.8fr) auto;
+  grid-template-columns: minmax(0,1fr) minmax(0,1.5fr) minmax(0,.8fr);
   align-items: end;
   gap: 12px;
 }

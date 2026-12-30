@@ -7,12 +7,11 @@ function commonIndex(snapshot) {
   return new Map((snapshot.common_records || []).map(item => [item.id, {item}]));
 }
 
-function commonWindow(title, kind) {
+function commonWindow(title, kind, layout = "drawer") {
   const dialog = $("#common-window");
   dialog.className = "common-" + kind;
   delete dialog.dataset.tab;
-  dialog.style.removeProperty("width");
-  dialog.style.removeProperty("height");
+  ui.drawer(dialog,layout);
   const heading = el("div", undefined, "dialog-heading");
   const label = el("h2", title);
   label.id = "common-title";

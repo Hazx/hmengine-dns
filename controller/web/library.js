@@ -97,7 +97,7 @@ function libraryStatsTrigger(count, item) {
 
 // 关联域名和常用记录的选择清单共用同一套移除规则，不触碰实际数据。
 function librarySelection(items, selected, outside, redraw, domains = false) {
-  const dialog = recordModal(domains ? "已选关联域名" : "已选常用记录");
+  const dialog = recordModal(domains ? "已选关联域名" : "已选常用记录",false,"wide");
   const summary=el("p",undefined,"help");
   const tableHost=el("div");
   const remove=button("移除筛选外记录",()=>{
@@ -133,7 +133,7 @@ function libraryShortID(item) {
 }
 
 function compareLibrary(item) {
-  const dialog=commonWindow("同值常用记录","library");
+  const dialog=commonWindow("同值常用记录","library","wide");
   dialog.dataset.tab="same";
   const signal=libraryLifetime(dialog);
   const host=el("div",undefined,"library-pane library-same");
@@ -447,7 +447,7 @@ function libraryPage() {
 }
 
 function libraryFilters(data, apply) {
-  const dialog = ui.drawer(recordModal("筛选常用记录"));
+  const dialog = recordModal("筛选常用记录");
   const form = el("form", undefined, "form-grid");
   const current = commonList.filters;
   const types = el("div", undefined, "record-types full");
@@ -540,14 +540,14 @@ function libraryFilters(data, apply) {
     dialog.close();
     apply(filters);
   };
-  dialog.append(form);
+  dialog.append(ui.drawerForm(form));
 }
 
-async function editLibrary(id = "", copy = false) {
+async function editLibrary(id = "", copy = false, detail) {
   requireBusinessWrite();
   const target = current, group = managementKey, life = pageController.signal;
   const initial = id ? await libraryQuery("detail",{id,latest:true}) : {revision:state.revision};
-  if (life.aborted || target !== current || group !== managementKey || $("dialog[open]")) return;
+  if (life.aborted || target !== current || group !== managementKey || motion.top() !== detail?.closest("dialog")) return;
   if (id && !initial.record) throw Error("常用记录已不存在，请刷新后重试。");
   const existing = !!id && !copy;
   const key = existing ? id : newID();
@@ -686,7 +686,7 @@ async function editLibrary(id = "", copy = false) {
         if (!record.value.trim()) return show("error","请填写有效的记录值。");
         try {
           await libraryChange(command(record),{
-            revision,parent:editor,direct,
+            revision,parent:editor,parents:detail ? [detail.closest("dialog")] : [],direct,
             onConflict:()=>lock(()=>rebase(record,false)),
           });
         } catch(err) {
@@ -748,7 +748,7 @@ function libraryBatch() {
 
 function libraryAttribute(action, ids) {
   const revision = state.revision;
-  const dialog = recordModal(libraryLabels[action]);
+  const dialog = recordModal(libraryLabels[action],false,"center");
   const input = field(action === "owner" ? "负责人" : "项目", "text", "", "textarea", true);
   const content = $("textarea", input);
   content.rows = 1;
@@ -794,7 +794,7 @@ async function libraryMerge(ids,outsideIDs=[]) {
   const eligible = items.filter(item=>!item.disabled);
   if (!eligible.length) throw Error("至少需要一条启用的常用记录作为合并目标。");
   let target = eligible.length===1 ? eligible[0] : null;
-  const dialog = recordModal("合并常用记录");
+  const dialog = recordModal("合并常用记录",false,"wide");
   const result = el("p", undefined, "help");
   const references = items.reduce((n, item) => n + item.references, 0);
   function showTarget() {
@@ -956,7 +956,9 @@ async function libraryChange(change, {
   const duplicates = preview.duplicates || [];
   if (direct && !preview.blocked && !longPress && !preview.warnings?.length && !duplicates.length) return commit();
   const conflict = preview.conflicts?.length || preview.expired_conflicts?.length;
-  const dialog = recordModal(preview.blocked ? (conflict ? "关联域名冲突" : "无法提交常用记录") : title + "预览", true);
+  const brief = ["enable","disable","delete","recycle_retention"].includes(change.action) &&
+    preview.changed <= 1 && !preview.blocked && !preview.affected && !preview.warnings?.length && !preview.outside_ids.length;
+  const dialog = recordModal(preview.blocked ? (conflict ? "关联域名冲突" : "无法提交常用记录") : title + "预览", true, brief ? "center" : "wide");
   const content = el("div", undefined, "library-review");
   if(change.action==="replace")content.append(el("p",change.all?"查找范围 · 全部常用记录（忽略搜索和筛选）":"查找范围 · "+change.ids.length+" 条指定记录",change.all?"domain-warnings":"help"));
   if (preview.ptr_follow && !preview.blocked) {

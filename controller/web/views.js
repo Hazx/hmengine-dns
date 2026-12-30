@@ -30,7 +30,7 @@ const viewPage=(()=>{
     host.append(item);
   }
   function review(p,hold,title,signal,change,outside){
-    const dialog=recordModal(title||"确认视图变更",true);
+    const dialog=recordModal(title||"确认视图变更",true,"wide");
     const box=el("div",undefined,"zone-preview view-summary");
     const changes=p.changes.filter(c=>c.kind==="view"),other=[];
     const pairs=new Map();
@@ -107,20 +107,23 @@ const viewPage=(()=>{
   async function save(change,hold=false,title,outside=0){
     requireBusinessWrite();
     const signal=pageController.signal,login=user,group=managementKey,original=state;
-    const parent=$("dialog[open]"),origin=parent?.querySelector("#edit-fields>*")||parent?.firstElementChild;
+    const parent=motion.top(),origin=parent?.querySelector("#edit-fields>*")||parent?.firstElementChild;
     if(pending&&!pending.aborted)throw Error("请等待当前视图操作完成");
     const valid=()=>!signal.aborted&&user===login&&group===managementKey&&state===original&&page==="views";
     const cmd={...structuredClone(change),id:newID(),expected:state.revision};
     pending=signal;
     try{
       const p=await collaboration.preview(call,cmd,signal,state);
-      if(!valid()||(parent?!parent.open||!origin?.isConnected:$("dialog[open]")))return;
+      if(!valid()||motion.top()!==parent||(parent&&!origin?.isConnected))return;
       if(!p.changes?.length)return notice("视图配置没有变化");
       if(!await review(p,hold,title,signal,change,outside)||!valid())return;
       requireBusinessWrite();
       const result=await submitRecordCommand({...cmd,token:p.token},p,signal,call,query);
       if(!valid())return;
-      parent?.close();notice("视图配置已保存 · 业务版本 "+result.revision,true);
+      if(parent && motion.top()===parent && origin?.isConnected){
+        parent.close();ui.closeDrawers();
+      }
+      notice("视图配置已保存 · 业务版本 "+result.revision,true);
       await listMotion.commit(p.changes,{kind:"view"});
     }catch(err){
       if(!signal.aborted)notice(err.status===409?"配置或影响范围已变化，草稿已保留，请核对最新配置。":err.message);
@@ -238,7 +241,7 @@ const viewPage=(()=>{
   }
 
   function order(){
-    const d=recordModal("调整匹配优先级");
+    const d=recordModal("调整匹配优先级",false,"wide");
     const rows=el("div",undefined,"vp-order"),original=state.views.map(v=>v.id);
     let ids=[...original],drag="";
     const draft=()=>({action:"reorder",ids:[...ids]});
@@ -297,22 +300,24 @@ const viewPage=(()=>{
     },"primary"));d.append(bar);
   }
   function batch(ids,outside){
-    const d=recordModal("批量操作 "+ids.length+" 个视图"),bar=el("div",undefined,"zone-buttons");
+    const d=recordModal("批量操作 "+ids.length+" 个视图",false,"center"),bar=el("div",undefined,"zone-buttons");
     d.append(bar);
     for(const [action,text] of [["enable","启用"],["disable","停用"],["modify","修改信息"],["delete","删除"]]){
       bar.append(button(text,()=>{
         if(action!=="modify")return save({action,ids},true,"",outside);
-        const form=el("form",undefined,"form-grid");
+        const edit=recordModal("批量修改视图信息"),form=el("form",undefined,"form-grid");
         for(const [k,label] of [["owner","负责人"],["project","项目"],["remark","备注"]]){
           const box=el("div",undefined,"full zone-patch"),f=field(label,k,"","textarea"),input=$("textarea",f);
           const c=el("input",undefined,"record-selection");c.type="checkbox";input.rows=1;input.disabled=true;
           c.onchange=()=>input.disabled=!c.checked;box.append(c,f);form.append(box);
         }
-        form.append(el("p","只修改勾选的项目，留空会清除内容。","full help"),button("预览修改",()=>{
+        form.append(el("p","只修改勾选的项目，留空会清除内容。","full help"));
+        const actions=el("div",undefined,"dialog-actions");
+        actions.append(button("取消",()=>edit.close()),button("预览修改",()=>{
           const values=Object.fromEntries(new FormData(form));
           if(!Object.keys(values).length)throw Error("请勾选要修改的字段");
           return save({action,ids,...values},true,"",outside);
-        },"primary"));bar.replaceWith(form);
+        },"primary"));edit.append(form,actions);
       },action==="delete"?"danger":""));
     }
   }
@@ -362,9 +367,11 @@ const viewPage=(()=>{
       const fields=el("div",undefined,"form-grid");
       const flags=recordSelect("状态","status",[["","全部"],["on","启用"],["off","停用"],["issue","需核对"]],list.status||"");
       const family=recordSelect("网段类型","family",[["","全部"],["4","IPv4"],["6","IPv6"]],list.family||"");
-      fields.append(flags,family,button("重置",()=>{list.status=list.family="";d.close();reset();}),button("应用筛选",()=>{
+      const actions=el("div",undefined,"dialog-actions");
+      fields.append(flags,family);
+      actions.append(button("重置",()=>{list.status=list.family="";d.close();reset();}),button("应用筛选",()=>{
         list.status=$("select",flags).value;list.family=$("select",family).value;d.close();reset();
-      },"primary"));d.append(fields);
+      },"primary"));d.append(fields,actions);
     });
     tools.append(search,filter);
     if(can)tools.append(button("添加视图",()=>editor(),"primary"));

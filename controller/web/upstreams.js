@@ -586,7 +586,7 @@ function upstreamDetails(signal, members, query) {
       body.replaceChildren(tabs, metric, info, content);
       info.textContent = "";
       dialog.addEventListener("close", destroy, {once:true});
-      ui.drawer(dialog);motion.open(dialog);
+      ui.drawer(dialog,"wide");motion.open(dialog);
       syncMessageSurface();
       renderDetails();
       refreshDetails();
@@ -661,6 +661,7 @@ async function routingOpenTest(group, tier, address, preferred) {
     el("strong",address || group));
   if (address && group) destination.append(el("small",group));
   const form = el("form",undefined,"us-test-form");
+  form.id = "routing-test-form";
   const backend = upstreamSelect("测试后端",members.map(name => [name,name]),preferred || members[0]);
   const type = upstreamSelect("记录类型",(boot ? ["A","AAAA"] : recordTypes).map(name => [name,name]));
   const input = boot ? upstreamSelect("加密上游域名",hosts.map(host => [host,host])) : el("input");
@@ -671,15 +672,17 @@ async function routingOpenTest(group, tier, address, preferred) {
   }
   const submit = el("button","发送实际查询","primary");
   submit.type = "submit";
+  submit.setAttribute("form",form.id);
   for (const [text,control] of [["后端节点", backend],[boot ? "加密上游域名" : "测试域名", input], ["记录类型", type]]) {
     const label = el("label",text);
     label.append(control);
     form.append(label);
   }
-  form.append(submit);
   const output = el("div");
   output.setAttribute("aria-live","polite");
-  dialog.append(heading,destination,el("p","从所选后端按其正在使用的配置发出实际 DNS 查询。测试不计入业务统计，不改变正常轮询顺序。","help us-caption"),form,output);
+  const footer = el("div",undefined,"dialog-actions");
+  footer.append(button("取消",()=>dialog.close()),submit);
+  dialog.append(heading,destination,el("p","从所选后端按其正在使用的配置发出实际 DNS 查询。测试不计入业务统计，不改变正常轮询顺序。","help us-caption"),form,output,footer);
   document.body.append(dialog);
   const parent = pageController.signal;
   const key = managementKey;
@@ -715,7 +718,7 @@ async function routingOpenTest(group, tier, address, preferred) {
       submit.textContent = "发送实际查询";
     }
   };
-  motion.open(dialog);
+  ui.drawer(dialog);motion.open(dialog);
   syncMessageSurface();
   input.focus();
 }

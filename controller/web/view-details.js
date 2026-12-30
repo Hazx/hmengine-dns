@@ -14,9 +14,6 @@ const viewTools=(()=>{
     const wrap=el("label",undefined,"vp-flag"),input=el("input",undefined,"record-selection");
     input.type="checkbox";input.checked=checked;wrap.append(input,text);return [wrap,input];
   }
-  function close(){
-    for(const dialog of [$("#record-review"),$("#record-tools")])if(dialog.open)dialog.close();
-  }
   function originOf(v,detailTab){
     return {page:"views",id:v.id,title:nameOf(v.name),detailTab};
   }
@@ -30,7 +27,7 @@ const viewTools=(()=>{
     return panel;
   }
   function match(draft,review=false){
-    const d=recordModal(draft?"推演视图草稿":"推演视图匹配",review),body=el("div",undefined,"view-details");
+    const d=recordModal(draft?"推演视图草稿":"推演视图匹配",review,"wide"),body=el("div",undefined,"view-details");
     d.append(body);matchBody(body,draft);
   }
   function matchBody(body,draft,v){
@@ -74,7 +71,7 @@ const viewTools=(()=>{
   }
 
   function compare(preset=""){
-    const d=ui.drawer(recordModal("视图对比")),form=el("form",undefined,"form-grid vp-match");
+    const d=recordModal("视图对比",false,"wide"),form=el("form",undefined,"form-grid vp-match");
     const name=field("域名","name",preset);$("input",name).required=true;
     const type=recordSelect("记录类型","type",[["addresses","A 和 AAAA"],...typeOptions()],"addresses");
     const pick=el("details",undefined,"full zone-advanced");
@@ -113,7 +110,7 @@ const viewTools=(()=>{
         trace.replaceChildren(el("h3",nameOf(v.name)+" · 匹配过程"));
         const actions=el("div",undefined,"zone-buttons");
         actions.append(button("查看关联配置",()=>details(views.find(x=>(x.name||"")===v.name),3)),
-          button("查看域名记录",()=>{close();recordList.search="domain:"+$("input",name).value.trim();recordList.filters={};recordList.selected.clear();recordList.page=1;navigate("records");}));
+          button("查看域名记录",()=>{ui.closeDrawers();recordList.search="domain:"+$("input",name).value.trim();recordList.filters={};recordList.selected.clear();recordList.page=1;navigate("records");}));
         trace.append(actions);
         for(const t of v.info)trace.append(el("h3",t.type),traceBox(t));
       }
@@ -139,7 +136,7 @@ const viewTools=(()=>{
   async function check(){
     const source=state,report=await call("check",base());
     if(source!==state||page!=="views"||$("dialog[open]"))return;
-    const d=ui.drawer(recordModal("视图检查")),body=el("div",undefined,"view-details");
+    const d=recordModal("视图检查",false,"wide"),body=el("div",undefined,"view-details");
     const items=report.issues||[],bar=el("div",undefined,"zone-buttons");
     const levels={error:"错误",high:"高风险",warn:"提醒",info:"信息"};
     let term="",level="",current=[];
@@ -164,7 +161,7 @@ const viewTools=(()=>{
   }
 
   function history(v) {
-    const d=ui.drawer(recordModal(v?"视图变更历史":"已删除视图")),body=el("div",undefined,"view-details");
+    const d=recordModal(v?"视图变更历史":"已删除视图"),body=el("div",undefined,"view-details");
     d.append(body);historyBody(body,v);
   }
   function historyBody(body,v){
@@ -260,7 +257,7 @@ const viewTools=(()=>{
   }
   function details(v,initial=0){
     const system=v.id==="@default";
-    const d=ui.drawer(recordModal("视图详情")),tabs=el("div",undefined,"ui-segments zone-tabs"),panel=el("div",undefined,"view-details");
+    const d=recordModal("视图详情"),tabs=el("div",undefined,"ui-segments zone-tabs"),panel=el("div",undefined,"view-details");
     workspace.addLinks(d,"views",system?"":v.id);
     d.append(el("p",label(v)+(system?" · 系统内置":" · 优先级 "+v.priority),"zone-subtitle"),tabs,panel);
     function show(i){
@@ -275,7 +272,7 @@ const viewTools=(()=>{
         ],[["操作员",v.created_by],["创建时间",recordTime(v.created_at)],["修改时间",recordTime(v.updated_at)]]));
         const actions=el("div",undefined,"dialog-actions");
         actions.append(dnsDiagnostic.buttonTo(d,{view:v.name,mode:"preview"}),button("视图对比",()=>compare()));
-        if(businessEditable()&&!system)actions.append(button("迁移关联",()=>viewPage.migrate(v)),button("编辑",()=>{d.close();viewPage.editor(v);},"primary"));
+        if(businessEditable()&&!system)actions.append(button("迁移关联",()=>viewPage.migrate(v)),button("编辑",()=>viewPage.editor(v),"primary"));
         body.append(actions);
       }else if(i===1)networks(body,v).catch(error);
       else if(i===2)records(body,v);

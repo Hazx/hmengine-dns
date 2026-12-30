@@ -18,7 +18,7 @@ async function showCommonRelations(host,dialog,item,revision,signal) {
 }
 
 function commonFromDomain(record,parent,revision) {
-  const dialog=commonWindow("从域名记录创建常用记录","library");
+  const dialog=commonWindow("从域名记录创建常用记录","library","wide");
   const host=el("div",undefined,"library-pane");
   dialog.append(host);
   showCommon(dialog);
@@ -79,7 +79,7 @@ function showCommonCandidates(host,dialog,item,revision,signal,source,origin) {
     }
     await libraryChange(change,{parent:dialog,parents:origin?[origin]:[],revision,hold:true,targetItem:target,outsideIDs:outside});
   },"primary");
-  const footer=el("div",undefined,"library-match-actions");
+  const footer=el("div",undefined,"library-match-actions drawer-footer");
   footer.append(summary,matches,clear,submit);
   const pager=recordPager(()=>load(),list);
   host.append(top,fields,grid,pager.element,footer);
@@ -177,7 +177,7 @@ function showCommonCandidates(host,dialog,item,revision,signal,source,origin) {
 }
 
 function openCommonRecycle() {
-  const dialog=recordModal("常用记录回收站");
+  const dialog=recordModal("常用记录回收站",false,"wide");
   const source=state.revision;
   const lifetime=new AbortController();
   const {signal}=lifetime;
@@ -200,7 +200,7 @@ function openCommonRecycle() {
   dialog.append(toolbar,total,results,pager.element);
   dialog.addEventListener("close",()=>{clearTimeout(timer);lifetime.abort();},{once:true});
   function history(row) {
-    const pane=commonWindow("常用记录历史 · "+(row.name||row.value),"library");
+    const pane=commonWindow("常用记录历史 · "+(row.name||row.value),"library","wide");
     pane.dataset.tab="history";
     const body=el("div",undefined,"library-pane");
     pane.append(body);
@@ -252,7 +252,7 @@ function openCommonRecycle() {
 }
 
 function showHistoryComparison(host,detail,history=false,id="") {
-  const target=history?recordModal("当次关联变化",true):host;
+  const target=history?recordModal("当次关联变化",true,"wide"):host;
   const body=el("div",undefined,"library-audit-compare insight-list");
   if (detail.target) body.append(el("p","操作目标 ID · "+detail.target,"help"));
   if (detail.values_omitted) body.append(el("p","此操作影响范围较大，详情仅展示关联关系。","help"));

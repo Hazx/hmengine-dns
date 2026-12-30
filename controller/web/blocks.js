@@ -363,14 +363,15 @@ function blockPage() {
 }
 
 function blockSelection(rows,inside,redraw) {
-  const dialog=recordModal("已选规则");
+  const dialog=recordModal("已选规则",false,"wide");
   const body=el("div");
   const selected=blockList.selected;
   const remove=button("移除筛选外规则",()=>{
     for (const id of selected) if (!inside.has(id)) selected.delete(id);
     draw();
   });
-  dialog.append(body,remove);
+  const actions=el("div",undefined,"dialog-actions");
+  actions.append(remove);dialog.append(body);
   function draw() {
     redraw();
     if (!selected.size) return dialog.close();
@@ -381,13 +382,14 @@ function blockSelection(rows,inside,redraw) {
         r.name,blockText(r,"view"),blockActionBadge(r),inside.has(r.id)?"筛选内":el("span","筛选外","badge warn"),
         button("移除",()=>{selected.delete(r.id);draw();}),
       ]));
-    remove.hidden=!outside;
+    if(outside && !actions.isConnected)dialog.append(actions);
+    if(!outside)actions.remove();
   }
   draw();
 }
 
 function blockFilters(apply) {
-  const dialog=ui.drawer(recordModal("筛选屏蔽规则"));
+  const dialog=recordModal("筛选屏蔽规则");
   const form=el("form",undefined,"form-grid block-filter");
   const filters=blockList.filters;
   const missing=!state.sync?.available,partial=missing||state.sync.partial;
@@ -449,7 +451,7 @@ function blockFilters(apply) {
     dialog.close();
     apply(next);
   };
-  dialog.append(el("p","搜索框支持 domain: 精确查规则，match: 查可匹配域名，还可使用 source:、category:、owner:、batch:。","help"),form);
+  dialog.append(el("p","搜索框支持 domain: 精确查规则，match: 查可匹配域名，还可使用 source:、category:、owner:、batch:。","help"),ui.drawerForm(form));
 }
 
 function blockOption(key, current="") {
@@ -475,7 +477,7 @@ function blockBatch() {
     dialog.close();
     if (["enable","disable","delete"].includes(key)) return blockChange({action:key,ids},options);
     const titles={expire:"修改到期时间",source:"修改来源",owner:"修改负责人",category:"修改分类",remark:"修改备注"};
-    const parent=recordModal(titles[key]);
+    const parent=recordModal(titles[key],false,key==="expire"?"drawer":"center");
     const form=el("form",undefined,"form-grid");
     parent.append(el("p","将修改 "+ids.length+" 条规则。"+(outsideIDs.length?"其中 "+outsideIDs.length+" 条在当前筛选之外。":""),"help"),form);
     let readExpiry;
@@ -745,7 +747,7 @@ async function blockChange(change,{
   const command={...change,id:newID(),expected:revision};
   async function conflict(error) {
     if (!valid()) return;
-    const dialog=recordModal("规则版本已变化",true);
+    const dialog=recordModal("规则版本已变化",true,"center");
     const section=el("div",undefined,"block-review");
     section.append(el("p",error.message,"domain-warnings"),
       el("p","原操作没有提交。保留草稿并与最新规则重新比较，核对变化后再确认。","help"));
@@ -773,7 +775,9 @@ async function blockChange(change,{
   }
   if (!valid() || (!parent && $("dialog[open]"))) return;
   const title=change.action==="save"?(change.rule.action==="allow"?"保存例外放行":"保存屏蔽规则"):blockLabels[change.action] || "修改屏蔽规则";
-  const dialog=recordModal(title+"预览",true);
+  const detailed=!!render||preview.changes?.length>1||preview.impact?.length||preview.coverage?.length;
+  const simple=["category","source","retention"].includes(change.action);
+  const dialog=recordModal(title+"预览",true,detailed?"wide":simple?"center":"drawer");
   const content=el("div",undefined,"block-review");
   dialog.append(content);
   const chosen=new Set(change.ids || []);
@@ -822,6 +826,7 @@ async function blockChange(change,{
       dialog.close();
       parent?.close();
       for (const item of parents) item?.close();
+      ui.closeDrawers();
       blockList.selected.clear();
       notice(title+"成功。",true);
       await listMotion.commit(preview.changes).catch(e=>notice("变更已保存，刷新失败。"+e.message));
@@ -847,7 +852,7 @@ async function blockChange(change,{
 }
 
 function blockSync(sync) {
-  const dialog=recordModal("网关同步状态");
+  const dialog=recordModal("网关同步状态",false,"wide");
   const panel=el("div",undefined,"block-sync-detail");
   dialog.append(panel);
   const signal=libraryLifetime(dialog);
@@ -882,7 +887,7 @@ function blockSync(sync) {
   draw(sync);
 }
 function blockCheck() {
-  const dialog=recordModal("模拟屏蔽匹配");
+  const dialog=recordModal("模拟屏蔽匹配",false,"wide");
   const form=el("form",undefined,"form-grid block-check");
   const domain=field("完整域名","name"), ip=field("客户端 IP（选填）","ip");
   $("input",domain).required=true;
@@ -928,7 +933,7 @@ function blockCheck() {
 }
 
 function blockDetails(id,tab="facts") {
-  const dialog=ui.drawer(recordModal("屏蔽规则详情"));
+  const dialog=recordModal("屏蔽规则详情",false,"wide");
     workspace.addLinks(dialog,"blocks",id);
   const signal=libraryLifetime(dialog), tabs=el("div",undefined,"record-tabs ui-segments");
   const body=el("div",undefined,"block-detail");
@@ -968,7 +973,7 @@ function blockDetails(id,tab="facts") {
         body.append(blockFacts(data.rule),dnsDiagnostic.buttonTo(dialog,{name:data.rule.name,view:data.rule.view||undefined}));
         if (businessEditable()) {
           const actions=el("div",undefined,"dialog-actions");
-          actions.append(button("编辑",()=>{dialog.close();blockEditor(data.rule);},"primary"));
+          actions.append(button("编辑",()=>blockEditor(data.rule),"primary"));
           body.append(actions);
         }
       }

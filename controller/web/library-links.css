@@ -3,15 +3,6 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-/* 仅选择窗口跟随编辑表单尺寸。详情随当前标签内容收缩，超高时只滚动内容。 */
-#common-window.common-library {
-  width: min(1100px, 94vw);
-  max-width: calc(100% - 24px);
-  height: fit-content;
-  max-height: 90dvh;
-}
-#common-window.common-library[data-tab="info"] { width: min(680px, 94vw); }
-#common-window.common-library[data-tab="history"] { width: min(1000px, 94vw); }
 #common-window.common-library > .dialog-actions[hidden] { display: none; }
 #common-window .library-pane,
 #common-window .library-result {
@@ -175,9 +166,40 @@
 #common-window.common-library .record-tabs button { max-width: 100%; }
 #common-window.common-library .library-references { overflow: auto; }
 @media(max-width:850px) {
-  .library-picker .library-result table { min-width: 650px; }
   .library-same .library-result table { min-width: 680px; }
   .library-references .library-result table { min-width: 890px; }
+}
+/* 窄屏保留可排序表头，记录和使用按钮一起显示，避免左右来回找操作列。 */
+@media(max-width:740px) {
+  .library-picker .library-result :is(table,thead,tbody) { display:block; min-width:0; }
+  .library-picker .library-result thead tr { display:flex; flex-wrap:wrap; background:#f5f7fc; }
+  .library-picker .library-result thead th { flex:auto; }
+  .library-picker .library-result thead th:last-child { display:none; }
+  .library-picker .record-sort-button { gap:2px; justify-content:center; padding:10px 5px; }
+  .library-picker .library-result tbody tr {
+    display:grid;
+    grid-template-columns:minmax(0,1fr) auto;
+    gap:5px 8px;
+    padding:12px 2px;
+    border-bottom:1px solid var(--border);
+  }
+  .library-picker .library-result tbody tr td {
+    grid-column:1/-1;
+    max-width:none;
+    border:0;
+    padding:0;
+    width:auto;
+    text-align:left;
+  }
+  .library-picker .library-result tbody td[data-label] {
+    display:grid;
+    grid-template-columns:48px minmax(0,1fr);
+    line-height:1.55;
+  }
+  .library-picker .library-result tbody td[data-label]::before { content:attr(data-label); color:var(--muted); }
+  .library-picker .library-result tbody td[data-label]:first-child { grid-column:1; align-self:center; font-weight:600; }
+  .library-picker .library-result tbody tr td:last-child:not(:first-child) { grid-area:1/2; align-self:center; }
+  .library-picker .library-result .record-row-actions button { padding:5px 8px; }
 }
 @media(max-width:640px) {
   #common-window.common-library .record-tabs { gap:5px; }

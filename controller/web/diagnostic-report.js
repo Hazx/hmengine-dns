@@ -106,8 +106,8 @@ const diagnosticReport=(()=>{
     for(const tr of grid.querySelectorAll("tbody tr"))[...tr.cells].forEach((cell,index)=>cell.dataset.label=headings[index]);
     body.append(grid);return body;
   }
-  function compare(item,old){
-    const dialog=recordModal("诊断结果对比");
+  function compare(item,old,nested=false){
+    const dialog=recordModal("诊断结果对比",nested,"wide");
     const rows=[...item.rows,...old.rows];
     dialog.append(el("p","按相同域名和类型比较应答，忽略应答顺序，TTL 单独比较。","help"),
       matrix(rows,null,rows.map((_,i)=>i<item.rows.length?item.time:old.time)));
@@ -191,7 +191,7 @@ const diagnosticReport=(()=>{
     const {form,rows}=item;
     const tools=[button("复制摘要",()=>copyNodeField(el("span",rows.map(summary).join("\n")))),
       button("导出报告",()=>{
-        const d=recordModal("导出诊断报告"),bar=el("div",undefined,"dialog-actions");
+        const d=recordModal("导出诊断报告",false,"center"),bar=el("div",undefined,"dialog-actions");
         const exportAs=masked=>{reportFile(item,masked);d.close();};
         bar.append(button("导出完整报告",()=>exportAs(false)),button("脱敏导出",()=>exportAs(true),"primary"));
         d.append(el("p","完整报告包含查询名称、地址、应答报文及处理路径。脱敏报告使用代号，省略原始报文、规则、连接详情和自由文本。","help"),bar);

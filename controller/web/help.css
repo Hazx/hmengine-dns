@@ -20,13 +20,13 @@
   color:white;background:#253044;border-radius:6px;
   white-space:nowrap;pointer-events:none;font:12px/1.4 "Microsoft YaHei",sans-serif;
 }
-#help-dialog {
-  width:min(860px,calc(100% - 32px));max-width:none;
-  height:min(760px,85dvh);max-height:85dvh;
-  padding:0;overflow:hidden;color:var(--ui-ink);
+body dialog#help-dialog.ui-drawer[data-layer] { padding:0 !important; overflow:hidden; }
+body #help-dialog.ui-drawer > .dialog-heading {
+  padding-inline:var(--drawer-pad);
+  margin:0;
+  border-bottom:0;
 }
-#help-dialog[data-layer]{display:flex;flex-direction:column}
-#help-dialog .dialog-heading{margin:0;padding:21px 24px 14px 26px;flex:none}
+body #help-dialog.ui-drawer #help-body { margin-bottom:0; }
 #help-title{font-size:18px}
 .help-tools,.help-controls{display:flex;align-items:center;gap:10px}
 .help-tools{padding:0 26px 17px;border-bottom:1px solid var(--border);flex:none}

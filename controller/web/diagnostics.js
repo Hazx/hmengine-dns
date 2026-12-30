@@ -95,12 +95,16 @@ const dnsDiagnostic=(()=>{
       actions.append(button("填入条件",()=>restore()),button("重新执行",()=>restore(true)));
       if(item.rows?.length){
         actions.append(button("查看结果",()=>{use(structuredClone(f),item);d.close();render();}));
-        if(now&&now!==item)actions.append(button("对比",()=>{d.close();diagnosticReport.compare(now,item);}));
+        if(now&&now!==item)actions.append(button("对比",()=>diagnosticReport.compare(now,item,true)));
       }
       b.append(info,actions);box.append(b);
     }
     if(!history.length)box.append(el("p","当前会话没有诊断记录","help"));
-    else d.append(button("清空历史",()=>{history=[];last=null;for(const state of modesState.values())state.last=null;save();d.close();render();},"plain danger"));
+    else{
+      const footer=el("div",undefined,"dialog-actions");
+      footer.append(button("清空历史",()=>{history=[];last=null;for(const state of modesState.values())state.last=null;save();d.close();render();},"plain danger"));
+      d.append(footer);
+    }
   }
   function show(){
     dispose?.();init();

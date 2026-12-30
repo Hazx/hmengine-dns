@@ -62,7 +62,7 @@ const backupCenter=(()=>{
       if(!members.length)return notice("无法确认本组后端，请先核对节点状态");
       const jump=name=>workspace.jump({page:"nodes",id:name,tab:"db-backups"});
       if(members.length===1)return jump(members[0]);
-      const d=recordModal("选择备份所在节点");
+      const d=recordModal("选择备份所在节点",false,"center");
       d.append(el("p","节点数据库备份保存在各后端本机。整节点恢复须离线执行。","help"));
       for(const name of members)d.append(button(name,()=>jump(name)));
     },"plain node-link");

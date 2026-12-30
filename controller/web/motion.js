@@ -32,11 +32,8 @@ const motion = (() => {
     const root = document.documentElement;
     if (getComputedStyle(root).overflowY === "hidden") return;
     const width = Math.max(0, window.innerWidth - root.clientWidth);
-    if (CSS.supports("scrollbar-gutter", "stable")) {
-      root.style.setProperty("--locked-gutter", width ? "stable" : "auto");
-    } else {
-      root.style.setProperty("--locked-inset", width + "px");
-    }
+    // 只给背景内容预留宽度。根元素的 stable gutter 会让固定抽屉也离开右边缘。
+    root.style.setProperty("--locked-inset", width + "px");
   }
 
   function open(d) {
@@ -54,6 +51,7 @@ const motion = (() => {
     if (enabled() && !resuming) d.dataset.entering="";
     else delete d.dataset.entering;
     d.showModal();
+    if (d.classList.contains("ui-drawer")) d.scrollTop = 0;
     layers.push(d);
     stack();
     // 标题、表单和抽屉样式可能由调用方在 showModal 之后同步填入。

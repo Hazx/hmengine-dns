@@ -12,7 +12,7 @@ const nodeTools=(()=>{
   const box=()=>$("#node-details");
   let current;
   function versions(){
-    const d=recordModal("节点版本一致性"),all=refs();
+    const d=recordModal("节点版本一致性",false,"wide"),all=refs();
     for(const backend of [true,false]){
       const list=all.filter(x=>x.backend===backend);if(!list.length)continue;
       const mixed=new Set(list.map(x=>x.status?.version).filter(Boolean)).size>1;
@@ -178,7 +178,7 @@ const nodeTools=(()=>{
         nav.append(nodeLink("运行总览",()=>jump("overview")),nodeLink("访问策略",()=>jump("policies")));
       }else if(key==="ha"){
         const group=managementGroups.find(g=>g.members.includes(name)&&["pair","raft"].includes(g.mode));
-        if(group)nav.append(nodeLink("集群详情",()=>{d.close();haUI.open(group.key)}));
+        if(group)nav.append(nodeLink("集群详情",()=>haUI.open(group.key)));
       }else if(key==="cache"){
         const period=el("select");period.setAttribute("aria-label","缓存统计范围");
         for(const ms of overviewRanges)period.add(new Option(overviewRangeLabel(ms),ms/60000));
@@ -194,7 +194,7 @@ const nodeTools=(()=>{
     }
     tabs.classList.add("ui-segments");
     tabs.replaceChildren(...labels.map(([k,title])=>button(title,()=>{if(current?.key!==k)select(k)})));
-    ui.drawer(d);d.dataset.name=name;motion.open(d);syncMessageSurface();
+    ui.drawer(d,"wide");d.dataset.name=name;motion.open(d);syncMessageSurface();
     const requested=["queue","db-backups"].includes(initial)?"storage":initial;
     select(labels.some(([key])=>key===requested)?requested:"basic");programInfo.showNode(name,backend);
     d.addEventListener("close",()=>{if(!d.open){current=null;motion.afterExit(d,()=>body.replaceChildren());}},{once:true});
