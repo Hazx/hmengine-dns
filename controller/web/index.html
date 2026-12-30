@@ -76,6 +76,8 @@
     <meta data-asset="view-details.js" data-src="/view-details.js?v={{.BuildID}}" />
     <link rel="stylesheet" href="/console.css?v={{.BuildID}}" />
     <link rel="stylesheet" href="/interface.css?v={{.BuildID}}" />
+    <link rel="stylesheet" href="/help.css?v={{.BuildID}}" />
+    <meta name="page-help" data-page="records" content="/help-records.json?v={{.BuildID}}" />
     <link rel="stylesheet" href="/motion.css?v={{.BuildID}}" />
     <link rel="stylesheet" href="/interactions.css?v={{.BuildID}}" />
     <link rel="stylesheet" href="/list-motion.css?v={{.BuildID}}" />
@@ -85,6 +87,7 @@
     <script defer src="/desk.js?v={{.BuildID}}"></script>
     <script defer src="/collaboration.js?v={{.BuildID}}"></script>
     <script defer src="/console.js?v={{.BuildID}}"></script>
+    <script defer src="/help.js?v={{.BuildID}}"></script>
     <script defer src="/app.js?v={{.BuildID}}"></script>
     <script defer src="/about.js?v={{.BuildID}}"></script>
   </head>
@@ -144,7 +147,10 @@
       </aside>
       <main>
         <header>
-          <h1 id="page-title" tabindex="-1">运行总览</h1>
+          <div class="page-heading">
+            <h1 id="page-title" tabindex="-1">运行总览</h1>
+            <button id="page-help" type="button" aria-label="查看帮助" aria-controls="help-dialog" aria-haspopup="dialog" hidden>?</button>
+          </div>
           <div class="header-actions">
             <div class="desk-tools">
               <button id="attention" class="plain" hidden></button>
@@ -168,6 +174,21 @@
         <section id="content"></section>
       </main>
     </div>
+    <dialog id="help-dialog" aria-labelledby="help-title">
+      <div class="dialog-heading">
+        <h2 id="help-title">使用帮助</h2>
+        <form method="dialog"><button class="plain dialog-close" aria-label="关闭">×</button></form>
+      </div>
+      <div class="help-tools">
+        <div id="help-search"></div>
+        <div class="help-controls">
+          <span id="help-count" role="status"></span>
+          <button type="button" id="help-expand">全部展开</button>
+          <button type="button" id="help-collapse">全部收起</button>
+        </div>
+      </div>
+      <div id="help-body" role="region" aria-labelledby="help-title" tabindex="0"></div>
+    </dialog>
     <dialog id="editor" aria-labelledby="edit-title">
       <form id="edit-form">
         <div class="dialog-heading">

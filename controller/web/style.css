@@ -1280,7 +1280,7 @@ dialog :is(h2,h3,p) { overflow-wrap: anywhere; }
   dialog:not(.record-dialog) { padding: 16px; }
 }
 /* 仅在锁定期间占用原来的滚动条宽度，末层退出后由浏览器恢复滚动。 */
-:root:has(dialog.record-dialog[data-layer], dialog.ui-drawer[data-layer], body.nav-open) {
+:root:has(dialog.record-dialog[data-layer], dialog.ui-drawer[data-layer], #help-dialog[data-layer], body.nav-open) {
   overflow: hidden;
   scrollbar-gutter: var(--locked-gutter, auto);
   padding-inline-end: var(--locked-inset, 0px);

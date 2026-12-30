@@ -640,6 +640,7 @@ function renderHeader() {
   updateManagementHeader();
   const item = pages.find((p) => p[0] === page);
   $("#page-title").textContent = item[2];
+  pageHelp.update(page, item[2]);
   document
     .querySelectorAll("#nav [data-page]")
     .forEach(n=>{

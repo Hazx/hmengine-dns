@@ -63,6 +63,7 @@
 !ha_commands.go
 !ha_status.go
 !ha_test.go
+!help_test.go
 !history.go
 !history_test.go
 !internal/audit/audit.go
@@ -196,6 +197,9 @@
 !web/events.js
 !web/forms.js
 !web/ha.js
+!web/help-records.json
+!web/help.css
+!web/help.js
 !web/index.html
 !web/interactions.css
 !web/interactions.js
