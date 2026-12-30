@@ -4,16 +4,17 @@
  */
 
 .common-value-field { display: grid; gap: 5px; min-width: 0; }
-.common-input { position: relative; }
-.common-input input { padding-right: 62px; font-size: 12px; }
+/* 按钮与输入框共用首行，校验提示在下方独立换行。 */
+.common-input { display: grid; grid-template-columns: minmax(0, 1fr); }
+.common-input input { grid-area: 1 / 1; padding-right: 62px; font-size: 12px; }
 .common-input.linked input { padding-right: 132px; background: #f8f9fc; }
 .common-input-actions {
   display: flex;
   gap: 5px;
-  position: absolute;
-  right: 7px;
-  top: 50%;
-  transform: translateY(-50%);
+  grid-area: 1 / 1;
+  place-self: center end;
+  margin-right: 7px;
+  z-index: 1;
 }
 .common-input-actions button, .common-use {
   font-size: 12px;

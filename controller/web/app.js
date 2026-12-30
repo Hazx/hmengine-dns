@@ -73,7 +73,7 @@ function libraryColumns() {
   return [
     ["name", "名称"], ["type", "类型"], ["value", "记录"], ["owner", "负责人"],
     ["project", "项目"], ["remark", "备注"], ["references", "关联数量"],
-    ["created_by", "操作员"], ["status", "关联状态"], ["created_at", "创建时间"], ["updated_at", "修改时间"],
+    ["created_by", "操作员"], ["status", "状态"], ["created_at", "创建时间"], ["updated_at", "修改时间"],
   ].map(([key, label]) => ({
     key, label,
     required: ["type", "value", "references", "status"].includes(key),
@@ -1070,12 +1070,20 @@ function chooseRecordColumns(trigger, draw, list) {
   window.addEventListener("resize", place, {signal});
   (choices.querySelector("input:enabled") || exit).focus({preventScroll:true});
 }
+// 关联说明由后端拼接。仅替换系统提供的状态，保留名称和记录值原文。
+function relatedConfigDetail({kind, detail, id}) {
+  if (kind === "域名屏蔽" && (detail === "屏蔽 · 已停用" || detail === "例外 · 已停用")) {
+    return detail.replace("已停用", "停用");
+  }
+  if (kind === "条件转发" && id && detail === id + " · 已停用") return id + " · 停用";
+  return detail;
+}
 function recordStatusCell(record) {
   const cell = el("span", undefined, "record-status");
   const now = page === "records" ? recordServerNow() : page === "blocks" ? blockNow() : Date.now()/1000;
   const status = recordStatusOrder(record, now);
   const soon = !status && record.expires_at && record.expires_at <= now + 7*86400;
-  const label = soon ? ["即将到期","warn"] : [["启用","good"],["已停用","neutral"],["已到期","bad"]][status];
+  const label = soon ? ["即将到期","warn"] : [["启用","good"],["停用","neutral"],["已到期","bad"]][status];
   cell.append(el("span",label[0],"badge "+label[1]));
   if (record.expires_at) cell.title = "到期时间 " + recordTime(record.expires_at);
   if (record.force_resolve) cell.append(badge("强制解析"));

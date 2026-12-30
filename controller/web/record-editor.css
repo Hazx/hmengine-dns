@@ -47,7 +47,8 @@
 .record-copy label { display: flex; align-items: center; flex: none; cursor: pointer; }
 .record-copy input { accent-color: var(--accent); margin: 0; }
 .record-copy p, .record-feedback p { margin: 3px 0 0; }
-.record-feedback { padding-block: 8px; }
+.record-notices { display: grid; grid-template-columns: minmax(0, 1fr); }
+.record-feedback { padding-block: 8px; margin-bottom: 16px; }
 .record-feedback.error { background: #fff1f0; color: #ab4048; }
 .record-feedback.warning { background: #fff7e9; color: #915210; }
 .record-edit-grid .record-feedback button { padding: 4px 8px; font-size: 12px; }

@@ -3,7 +3,7 @@
 
 "use strict";
 
-const libraryDisabledHint = "仅停止新增关联。已有域名继续解析，并随此处记录值的修改而更新。";
+const libraryDisabledHint = "停用后不能建立新关联。已关联的域名仍正常解析，并随记录值的修改而更新。";
 
 
 function requestLibraryPage(signal) {
@@ -36,7 +36,7 @@ function libraryCell(column, item) {
     return count;
   }
   if (key === "status") {
-    const label = el("span", item.disabled ? "停止新增关联" : "允许新增关联", "badge " + (item.disabled ? "neutral" : "good"));
+    const label = el("span", libraryFact(item, "disabled"), "badge " + (item.disabled ? "neutral" : "good"));
     if (item.disabled) label.title = libraryDisabledHint;
     return label;
   }
@@ -52,8 +52,8 @@ function libraryActions(item) {
   const change = action => libraryChange({action, ids: [item.id]});
   cell.append(
     button("编辑", () => editLibrary(item.id)),
-    button("复制为新记录", () => editLibrary(item.id, true)),
-    button(item.disabled ? "允许新增关联" : "停止新增关联", () => change(item.disabled ? "enable" : "disable")),
+    button("复制", () => editLibrary(item.id, true)),
+    button(item.disabled ? "启用" : "停用", () => change(item.disabled ? "enable" : "disable")),
     button("删除", () => change("delete"), "danger"),
   );
   return cell;
@@ -63,7 +63,7 @@ function libraryStatsTrigger(count, item) {
   const stats = item.stats;
   if (!stats) return;
   const pairs = [["全部关联",item.references],["启用且未到期",stats.enabled],["其中即将到期",stats.soon],
-    ["已停用",stats.disabled],["已到期",stats.expired],["回收站历史关联",stats.recycled],
+    ["停用",stats.disabled],["已到期",stats.expired],["回收站历史关联",stats.recycled],
     ["涉及项目",stats.projects],["涉及视图",stats.views]];
   count.setAttribute("aria-label","查看关联域名记录 · "+pairs.map(([label,n])=>label+" "+(n||0)).join("，"));
   let hide;
@@ -406,7 +406,7 @@ function libraryPage() {
     if (active || list.search) {
       counts.append(el("span", "筛选结果 " + state.matched.toLocaleString() + " 条"));
     } else {
-      for (const [key, title] of [["enabled", "允许新增关联"], ["disabled", "停止新增关联"], ["unlinked", "未关联"]]) {
+      for (const [key, title] of [["enabled", "启用"], ["disabled", "停用"], ["unlinked", "未关联"]]) {
         counts.append(button(title + " " + state.stats[key].toLocaleString(), () => {
           applyFilter(key === "unlinked" ? {linked: false} : {status: key});
         }, "plain"));
@@ -464,7 +464,7 @@ function libraryFilters(data, apply) {
   }
   form.append(types);
   const options = [
-    ["新增关联", "status", [["enabled", "允许"], ["disabled", "停止"]]],
+    ["状态", "status", [["enabled", "启用"], ["disabled", "停用"]]],
     ["关联状态", "linked", [[true, "已关联"], [false, "未关联"]]],
     ["重复值", "duplicate", [[true, "存在重复值"], [false, "无重复值"]]],
     ...[["负责人", "owner", "owners"], ["项目", "project", "projects"], ["操作员", "createdBy", "operators"]]
@@ -573,7 +573,7 @@ async function editLibrary(id = "", copy = false) {
       enabled.type = "checkbox";
       enabled.name = "enabled";
       enabled.checked = !draft.disabled;
-      label.append(enabled,"允许新增关联");
+      label.append(enabled,"启用");
       line.append(el("strong","复制自 "+(original.name||original.value)),label);
       summary.append(line, el("p","复制后将生成独立的常用记录，不复制原有关联。"));
       grid.append(summary);
@@ -585,12 +585,7 @@ async function editLibrary(id = "", copy = false) {
       grid.append(el("small","已关联 "+original.references+" 条域名记录。修改记录值将同步更新这些域名，解除全部关联后才可修改类型。","full library-info"));
     }
     grid.append(value.box);
-    const feedback = el("div",undefined,"record-feedback full");
-    feedback.setAttribute("role","status");
-    feedback.hidden = true;
-    grid.append(feedback);
-    ui.group(grid,"归属与备注");
-    appendRecordMetadata(grid,draft);
+    const feedback = recordEditor.editorFeedback(grid,draft);
     let pending, timer, busy = false, blocked = false;
     const active = () => !signal.aborted && editor.open && grid.isConnected && target === current && group === managementKey;
     function read() {
@@ -601,9 +596,7 @@ async function editLibrary(id = "", copy = false) {
     const command = record => ({action:existing?"edit":"create",record});
     function show(level,...items) {
       blocked = level === "error";
-      feedback.className = "record-feedback full " + level;
-      feedback.hidden = !items.length;
-      feedback.replaceChildren(...items);
+      feedback.preview(level,...items);
       submit.disabled = busy || blocked || !businessEditable();
     }
     function cancelPreview() {
@@ -618,7 +611,7 @@ async function editLibrary(id = "", copy = false) {
       try {
         await task();
       } catch (err) {
-        if (!active() || err.name === "AbortError") return;
+        if (!active() || err.name === "AbortError" || feedback.managementError(err)) return;
         if (err.status === 400) show("error",err.message.replace(key,"当前常用记录"));
         else notice(err.message);
       } finally {
@@ -626,18 +619,23 @@ async function editLibrary(id = "", copy = false) {
         if (active()) submit.disabled = blocked || !businessEditable();
       }
     }
-    function preview() {
+    const impact = button("查看影响范围",()=>save(false));
+    const conflicts = button("查看冲突与处理",()=>save(false));
+    const recheck = button("核对最新数据",()=>lock(()=>rebase(read(),false)));
+    function preview(event) {
+      if (recordEditor.metadata.has(event?.target.name) || event?.target.name === "name") return;
       cancelPreview();
       if (existing && original.references && draft.type!==original.type) {
         return show("error","当前已有域名使用此记录，无法更改类型。请保留服务器的类型和记录值后重新编辑。",
           button("采用当前类型和记录值",()=>render(snapshot,{...read(),type:original.type,value:original.value})));
       }
-      show("");
+      if (blocked) show("");
       timer = setTimeout(async()=>{
-        if (!active() || busy || $(":invalid",grid)) return;
+        if (!active() || busy) return;
+        if ($(":invalid",grid)) return show("");
         const record = read();
-        if (!record.value.trim() || (existing && libraryFacts.every(([k])=>
-          k==="disabled" ? !!original[k]===!!record[k] : (original[k]??"")===(record[k]??"")))) return;
+        if (!record.value.trim() || (existing && original.type===record.type &&
+            original.value===record.value && !!original.disabled===record.disabled)) return show("");
         const request = pending = new AbortController();
         try {
           const p = await libraryCall("preview",{...command(record),id:newID(),expected:revision},request.signal);
@@ -648,15 +646,14 @@ async function editLibrary(id = "", copy = false) {
           if (p.conflicts?.length) lines.push("与 "+p.conflicts.length+" 条有效域名记录冲突，请先处理。");
           lines.push(...(p.warnings||[]));
           if (lines.length || p.blocked) {
-            const more = button(p.blocked || p.expired_conflicts?.length ? "查看冲突与处理" : "查看影响范围",()=>save(false));
+            const more = p.blocked || p.expired_conflicts?.length ? conflicts : impact;
             show(p.blocked && !p.expired_conflicts?.length ? "error" : "warning",
-              ...lines.slice(0,3).map(t=>el("p",t)),more);
-          }
+              ...lines.slice(0,3),more);
+          } else show("");
         } catch (err) {
-          if (!active() || request.signal.aborted) return;
+          if (!active() || request.signal.aborted || feedback.managementError(err)) return;
           if (err.status === 400) show("error",err.message.replace(key,"当前常用记录"));
-          else if (err.status === 409) show("warning","记录或关联范围已变化，草稿已保留。",
-            button("核对最新数据",()=>lock(()=>rebase(read(),false))));
+          else if (err.status === 409) show("warning","记录或关联范围已变化，草稿已保留。",recheck);
           else show("warning","暂时无法预检，保存时将重新校验。");
         }
       },400);
@@ -719,7 +716,7 @@ async function editLibrary(id = "", copy = false) {
 const libraryLabels = {
   bind:"建立关联", replace:"替换常用记录值", recycle_restore:"从回收站恢复", recycle_retention:"修改常用记录保留期限",
   create: "添加常用记录", edit: "修改常用记录", restore: "恢复常用记录", import: "导入常用记录",
-  enable: "允许新增关联", disable: "停止新增关联", delete: "删除", owner: "修改负责人", project: "修改项目",
+  enable: "启用", disable: "停用", delete: "删除", owner: "修改负责人", project: "修改项目",
   merge: "合并常用记录", unlink: "解除关联", relink: "变更关联",
 };
 
@@ -854,17 +851,16 @@ function libraryItemPreview(parent, command, preview) {
   const newlyDisabled = items.filter(row => row.after?.disabled && !row.before?.disabled);
   if (newlyDisabled.length) {
     const count = newlyDisabled.reduce((n, row) => n + row.references, 0);
-    parent.append(el("p",count?"现有 "+count+" 条关联域名继续解析并跟随记录值更新。本次仅停止新增关联。":"当前没有关联域名。确认后，新增和编辑域名时不能再选择这条常用记录。","library-info"));
+    parent.append(el("p",count?"停用后不能建立新关联。已关联的 "+count+" 条域名记录仍正常解析，并随记录值的修改而更新。":"当前没有关联域名。确认后，新增和编辑域名时不能再选择这条常用记录。","library-info"));
   }
   if (["edit","restore"].includes(command.action)) {
     const {before, after} = items[0];
     const fields = [["name","名称"],["type","类型"],["value","记录值"],["owner","负责人"],
       ["project","项目"],["remark","备注"],["disabled","状态"]];
-    const text = (r, key) => key === "disabled" ? (r.disabled ? "停止新增关联" : "允许新增关联") : r[key] || "—";
     parent.append(el("h3", before.name || before.value),
       libraryTable(["字段", "变更前", "变更后"],
         fields.filter(([key]) => (before[key] ?? "") !== (after[key] ?? "")),
-        ([key,title]) => [title, text(before,key), text(after,key)]));
+        ([key,title]) => [title, libraryFact(before,key), libraryFact(after,key)]));
     if (command.action === "restore") {
       parent.append(el("p", "恢复仅更新常用记录及当前关联的域名值，保留现有的关联关系。", "help"));
     }

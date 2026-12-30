@@ -104,11 +104,11 @@ function routingValue(kind, value) {
   if (!value) return "—";
   if (kind === "bootstrap_dns") return value.join("\n");
   if (kind === "forward") return [value.suffix, value.view || "所有视图", "→ "+value.group,
-    value.disabled?"已停用":"启用",value.view_first?"本视图优先":"",value.remark].filter(Boolean).join(" · ");
+    value.disabled?"停用":"启用",value.view_first?"本视图优先":"",value.remark].filter(Boolean).join(" · ");
   const tier = (key, label) => (value[key]||[]).map(address =>
-    label+(value["disabled_"+key]?.includes(address)?"（已停用）":"")+"  "+address);
+    label+(value["disabled_"+key]?.includes(address)?"（停用）":"")+"  "+address);
   const backup = value.fallback_servers?.some(a => !value.disabled_fallback_servers?.includes(a));
-  return [value.name+(value.disabled?" · 已停用":""),...tier("servers","首选"),...tier("fallback_servers","备用"),
+  return [value.name+(value.disabled?" · 停用":""),...tier("servers","首选"),...tier("fallback_servers","备用"),
     "首选单次 "+(value.server_timeout || (backup?"1s":"跟随总超时")),
     backup && "首选阶段 "+(value.primary_timeout||"2s")+" · 备用单次 "+(value.fallback_server_timeout||"300ms"),
     value.remark].filter(Boolean).join("\n");

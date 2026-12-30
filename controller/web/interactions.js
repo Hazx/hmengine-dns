@@ -45,6 +45,14 @@ const interactions = (() => {
     return {height:css.height,opacity:css.opacity,marginBottom:css.marginBottom,
       paddingTop:css.paddingTop,paddingBottom:css.paddingBottom,overflow:"clip"};
   }
+  // 已显示的提示增减行数时只过渡高度，保留原内容的透明度。
+  function resize(host, update) {
+    if (host.hidden || !enabled() || !host.isConnected || running.has(host)) return update();
+    const from = size(host);
+    update();
+    const to = size(host);
+    if (from.height !== to.height) play(host,[from,to],150);
+  }
   function show(host, visible, clear = false) {
     const open = !!visible, job = running.get(host);
     if (job?.closing === !open) return;
@@ -137,5 +145,5 @@ const interactions = (() => {
     observer.observe(nav,{childList:true,subtree:true,attributes:true,attributeFilter:["class","aria-pressed","aria-current","aria-selected"]});
   },true);
 
-  return {fade,show,bar,clear,renderTab};
+  return {fade,show,resize,bar,clear,renderTab};
 })();

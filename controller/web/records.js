@@ -44,7 +44,7 @@ function recordSelect(title, name, options, value) {
   return label;
 }
 function recordViewField(views, current) {
-  return recordSelect("解析视图", "view", [["","默认"], ...(views || []).map(v => [v.name,v.name+(v.disabled?"（已停用）":"")])], current || "");
+  return recordSelect("解析视图", "view", [["","默认"], ...(views || []).map(v => [v.name,v.name+(v.disabled?"（停用）":"")])], current || "");
 }
 async function editDomain(id = "", copy = false) {
   requireBusinessWrite();
@@ -103,7 +103,6 @@ function recordFilters(host,filter,search,list,reload,clear){
     category:"分类",source:"来源",source_id:"来源编号",batch:"导入批次",impact:"内网影响",coverage:"覆盖关系",
     hits:"最近 24 小时命中",match:"匹配方式",action:"动作",references:"关联数",hitRange:"命中次数",
     created:"创建时间",updated:"修改时间",expires:"到期时间",last:"最近命中"};
-  const lib=list.key==="common_records";
   const filters=list.filters||{},entries=[];
   function chip(key,text,keys=[key]){
     entries.push({label:(labels[key]||key)+" · "+text,remove:()=>{
@@ -131,7 +130,7 @@ function recordFilters(host,filter,search,list,reload,clear){
     if(v==null||handled.has(key))continue;
     const text=key==="types"?v.join("、")
       :key==="view"?v==="@default"?"所有视图":v||"默认视图"
-      :key==="status"?({enabled:lib?"允许新增关联":"启用",disabled:lib?"停止新增关联":"停用",soon:"即将到期",expiring:"即将到期",expired:"已到期"})[v]
+      :key==="status"?({enabled:"启用",disabled:"停用",soon:"即将到期",expiring:"即将到期",expired:"已到期"})[v]
       :key==="force"?v?"开启":"关闭":key==="linked"?v?"已关联":"未关联":key==="duplicate"?v?"有重复":"无重复"
       :key==="expiry"?v==="permanent"?"永久":"指定范围":key==="zone"?state.zone_name||"已指定"
       :key==="match"?blockModes[v]:key==="coverage"?blockRelations[v]:key==="action"?blockActions[v]
@@ -246,7 +245,7 @@ function domainActions(r) {
   if (!businessEditable()) return button("详情",()=>domainDetails(r.id));
   const actions = el("div", undefined, "record-row-actions");
   const single = action => planRecordChange({action,ids:[r.id]});
-  actions.append(button("编辑",()=>editDomain(r.id)),button("复制为新记录",()=>editDomain(r.id,true)),
+  actions.append(button("编辑",()=>editDomain(r.id)),button("复制",()=>editDomain(r.id,true)),
     button(r.disabled?"启用":"停用",()=>single(r.disabled?"enable":"disable")),
     button("删除",()=>single("delete"),"danger"));
   return actions;
@@ -624,7 +623,7 @@ function auditFields(record) {
 }
 
 function domainFacts(record, common) {
-  const association = common ? [common.name, common.value, common.project, common.disabled ? "已停用" : ""]
+  const association = common ? [common.name, common.value, common.project, common.disabled ? "停用" : ""]
     .filter(Boolean).join(" · ") : "未关联";
   const value = (key, label) => copyable(el("span", record[key]),
     key === "name" ? record.name.replace(/\.$/, "") : record.value, label);

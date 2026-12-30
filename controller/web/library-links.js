@@ -264,13 +264,13 @@ function libraryPicker(host, {type, bound, exclude, use, signal, expected}) {
 }
 
 const libraryFacts = [
-  ["name", "名称"], ["type", "记录类型"], ["value", "记录值"], ["disabled", "新增关联"],
+  ["name", "名称"], ["type", "记录类型"], ["value", "记录值"], ["disabled", "状态"],
   ["owner", "负责人"], ["project", "项目"], ["remark", "备注"],
 ];
 
 function libraryFact(record, key) {
   if (!record) return "—";
-  if (key === "disabled") return record.disabled ? "已停止" : "允许";
+  if (key === "disabled") return record.disabled ? "停用" : "启用";
   return record[key] || "—";
 }
 

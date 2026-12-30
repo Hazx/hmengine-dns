@@ -142,7 +142,7 @@ function showLibraryImpact(parent,preview,command,sourceItem,targetItem) {
   const rows=[];
   for(const r of [...preview.rows,...indirect]){
     const kind=r.effect||"indirect";
-    const state=({enabled:"启用",disabled:"已停用",expired:"已到期"})[r.status]||(r.soon?"即将到期":"启用");
+    const state=({enabled:"启用",disabled:"停用",expired:"已到期"})[r.status]||(r.soon?"即将到期":"启用");
     const excluded=outside.has(r.id)||outside.has(r.source)||outside.has(r.target);
     rows.push({...r,kind,state,excluded,search:[r.name,r.type,r.project,r.view||"默认",r.value,r.via,r.before,r.after,excluded?"筛选外":""].join(" ")});
   }
@@ -217,7 +217,7 @@ function libraryReplace(ids,revision,outsideIDs=[]){
     note.textContent=subnet?"同一地址族、前缀长度相同。填写网络地址，迁移后保留主机位。":"按类型和完整 DNS 记录值匹配，等价写法视为相同。";
     const all=$("select",scope).value==="all";
     note.classList.toggle("domain-warnings",all);
-    if(all)note.textContent+=" 将跨全部常用记录查找，包含停止新增关联的记录，忽略搜索和筛选。";
+    if(all)note.textContent+=" 将跨全部常用记录查找，包含已停用的记录，忽略搜索和筛选。";
   }
   form.addEventListener("change",update);
   const actions=el("div",undefined,"dialog-actions full");

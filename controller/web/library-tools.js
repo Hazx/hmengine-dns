@@ -89,7 +89,7 @@ function showCommonCandidates(host,dialog,item,revision,signal,source,origin) {
       const label=el("label","关联方式");
       choice=el("select");label.append(choice);
       for(const r of options){
-        const option=new Option((r.disabled?"已停用 · ":"")+commonIdentity(r),r.id);
+        const option=new Option((r.disabled?"停用 · ":"")+commonIdentity(r),r.id);
         option.disabled=r.disabled;choice.add(option);
       }
       choice.add(new Option("创建独立的常用记录",""));
@@ -214,7 +214,7 @@ function openCommonRecycle() {
     identity.append(desc);
     for(const [key,text] of [["负责人",r.owner],["备注",r.remark],["原操作员",r.created_by],
         ["创建时间",recordTime(r.created_at)],["修改时间",recordTime(r.updated_at)],
-        ["原状态",r.disabled?"已停用":"启用"],["域名回收站关联",row.references+" 条"],["记录 ID",r.id],["合并保留项 ID",row.target]]){
+        ["原状态",r.disabled?"停用":"启用"],["域名回收站关联",row.references+" 条"],["记录 ID",r.id],["合并保留项 ID",row.target]]){
       if(text)identity.append(el("div",key+" · "+text,"help"));
     }
     const remaining=row.deleted_at+data.retention_days*86400-data.now;

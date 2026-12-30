@@ -174,7 +174,7 @@ const workspace=(()=>{
     for(const [key] of pages.filter(([k])=>data.counts[k])){
      const items=data.items.filter(v=>v.page===key);
      result.append(el("h3",label(key)+" · "+data.counts[key]));
-     for(const v of items)add(v.title,(v.disabled?"已停用 · ":"")+(v.subtitle||label(v.page)),()=>jump(v));
+     for(const v of items)add(v.title,(v.disabled?"停用 · ":"")+(v.subtitle||label(v.page)),()=>jump(v));
      if(offset>0)add("上一页",label(key),()=>run(text,key,offset-25));
      if(data.counts[key]>items.length+offset)add(category?"下一页":"查看更多",label(key),()=>run(text,key,category?offset+25:0));
     }
@@ -440,7 +440,7 @@ const workspace=(()=>{
   "alert.ack":"确认告警","alert.resume":"恢复提醒","alert.mute":"静默告警",
   "console.export":"导出运维报告","console.report":"导出运维报告","console.check":"检查配置",
   "task.confirm":"核对提交结果","session.revoke":"注销会话","node.resume":"恢复解析","node.pause":"暂停解析",
-  "common.enable":"允许新增关联","common.disable":"停止新增关联","raft.transfer":"转移领导权",
+  "common.enable":"启用","common.disable":"停用","raft.transfer":"转移领导权",
   "ha.switch":"主备切换","backup.verify_all":"校验全部备份","backup.apply":"恢复全局备份",
   "backup.settings":"修改备份计划","backup.file":"下载备份","backup.run":"立即备份",
   "business.update":"更新业务配置","backup.auto":"定时备份","backup.manual":"立即备份",

@@ -13,7 +13,7 @@ const zonePage = (() => {
   ].map(([key,label,required=false,initial=true])=>({key,label,required,initial}));
   const types={forward:"正向区域",ipv4:"IPv4 反向",ipv6:"IPv6 反向"};
   let list, scope, account, pending, jump;
-  const views=()=>[["","所有视图"],...(state.views||[]).map(v=>[v.name,v.name+(v.disabled?"（已停用）":"")])];
+  const views=()=>[["","所有视图"],...(state.views||[]).map(v=>[v.name,v.name+(v.disabled?"（停用）":"")])];
   const link=(text,action)=>button(text,action,"plain zone-link");
   // 关联查询中的条件转发目标是组名。带齐后缀和视图，在目标配置快照中核对唯一规则。
   function related(ref,from){
@@ -159,7 +159,7 @@ const zonePage = (() => {
   function represent(z) {
     if (!z) return "—";
     const cfg = z.soa;
-    return [z.name,z.view||"所有视图",z.disabled?"已停用":"启用",z.owner,z.project,z.remark,
+    return [z.name,z.view||"所有视图",z.disabled?"停用":"启用",z.owner,z.project,z.remark,
       cfg && ["SOA", cfg.server||"自动", cfg.mailbox||"自动", cfg.refresh, cfg.retry, cfg.expire, cfg.negative].join(" "),
       z.ns?.length && "NS "+z.ns.join("、")].filter(Boolean).join(" · ");
   }
@@ -373,7 +373,7 @@ const zonePage = (() => {
         div.append(link(z.name,()=>zoneDialogs.details(z)));
         if(z.network)div.append(el("small",z.network));return div;
       }
-      if(key==="disabled")return el("span",z.disabled?"已停用":"启用","badge "+(z.disabled?"neutral":"good"));
+      if(key==="disabled")return el("span",z.disabled?"停用":"启用","badge "+(z.disabled?"neutral":"good"));
       if(key==="kind")return el("span",types[z.kind],"badge "+(z.kind==="forward"?"":"zone-reverse"));
       if(key==="direct"||key==="children") return link(String(z[key]),()=>zoneDialogs.details(z,key==="direct"?1:2));
       if(key.endsWith("_at"))return recordTime(z[key]);

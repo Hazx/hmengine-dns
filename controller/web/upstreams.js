@@ -8,7 +8,7 @@ const upstreamProtocols = {udp: "UDP", tcp: "TCP", https: "DoH", tls: "DoT"};
 const upstreamStates = {
   bad: ["异常", "bad"], partial: ["部分异常", "warn"], warn: ["波动", "warn"],
   noneSucceeded: ["时段内无成功", "warn"], missing: ["数据不足", "neutral"], good: ["正常", "good"], idle: ["暂无流量", "neutral"],
-  standby: ["待命", "neutral"], disabled: ["已停用", "neutral"],
+  standby: ["待命", "neutral"], disabled: ["停用", "neutral"],
 };
 
 function upstreamNumber(n) {
@@ -796,7 +796,7 @@ function upstreamGroupTable(box, data, test) {
       const count=items.filter(a=>!config["disabled_"+key]?.includes(a)).length;
       const actual=attempts.get(name)?.[label];
       const noData=actual==null||!Number.isFinite(actual);
-      const desc=!config?"缺少配置":config.disabled?"组已停用":items.length?"启用 "+count+" / "+items.length:"未配置";
+      const desc=!config?"缺少配置":config.disabled?"停用":items.length?"启用 "+count+" / "+items.length:"未配置";
       const text=noData?(config&&!items.length?"—":"暂无统计"):actual?upstreamNumber(actual)+" 次尝试":
         !count||config?.disabled?"0 次尝试":label==="fallback"?"待命":"暂无流量";
       cell.append(el("strong",text),el("small",desc));

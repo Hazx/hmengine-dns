@@ -206,7 +206,7 @@ const zoneDialogs=(()=>{
     }
     const list=el("div"),nodeSet=new Set(nodes),others=rows.filter(v=>!nodeSet.has(v));
     body.append(tree,el("h3","关联配置 · "+others.length),list);
-    pageRows(list,["类型","名称","视图","说明"],others,v=>[v.kind,link(v.name,()=>showLink(v)),v.view||(["条件转发","域名屏蔽","访问策略"].includes(v.kind)?"所有视图":"默认"),v.detail],"links");
+    pageRows(list,["类型","名称","视图","说明"],others,v=>[v.kind,link(v.name,()=>showLink(v)),v.view||(["条件转发","域名屏蔽","访问策略"].includes(v.kind)?"所有视图":"默认"),relatedConfigDetail(v)],"links");
   }
   function records(body,z){
     const controls=el("div",undefined,"zone-buttons"),counts=el("p",undefined,"help"),data=el("div");
@@ -245,7 +245,7 @@ const zoneDialogs=(()=>{
       const body=el("div");area.replaceChildren(body);
       if(index===0){
         const authority=el("div");
-        body.append(detailFacts([["区域名称",z.name],["类型",types[z.kind]],["解析视图",z.view||"所有视图"],["状态",z.disabled?"已停用":"启用"],["生效范围",z.disabled?"区域停用，域名记录仍保留":(z.network||z.name)+" · 本域及子域，优先匹配更具体的区域",true]],
+        body.append(detailFacts([["区域名称",z.name],["类型",types[z.kind]],["解析视图",z.view||"所有视图"],["状态",z.disabled?"停用":"启用"],["生效范围",z.disabled?"区域停用，域名记录仍保留":(z.network||z.name)+" · 本域及子域，优先匹配更具体的区域",true]],
           [["负责人",z.owner],["项目",z.project],["备注",z.remark,true],["操作员",z.created_by],["直属记录",z.direct],["创建时间",recordTime(z.created_at)],["修改时间",recordTime(z.updated_at)]]),authority);
         query("authority",{target:z.id}).then(v=>{
           if(!authority.isConnected)return;

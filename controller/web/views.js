@@ -17,8 +17,8 @@ const viewPage=(()=>{
   const call=(op,body,signal=pageController.signal)=>nodeAPI("/api/views/"+op,{method:"POST",body:JSON.stringify(body),signal});
   const query=(mode,fields={},signal)=>call("query",{mode,expected:state.revision,...fields},signal);
   const lines=s=>s.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
-  const status=v=>el("span",v.disabled?"已停用":"启用","badge "+(v.disabled?"neutral":"good"));
-  const parts=(v,full=true)=>!v?"—":["第 "+v.priority+" 位",v.name,(v.cidrs||[]).join("、"),v.disabled?"已停用":"启用",
+  const status=v=>el("span",v.disabled?"停用":"启用","badge "+(v.disabled?"neutral":"good"));
+  const parts=(v,full=true)=>!v?"—":["第 "+v.priority+" 位",v.name,(v.cidrs||[]).join("、"),v.disabled?"停用":"启用",
     ...(full?[v.owner,v.project,v.remark]:[])].filter(Boolean).join(" · ");
   function backup(host,changes){
     const rows=changes.filter(c=>c.kind==="view");
@@ -85,7 +85,7 @@ const viewPage=(()=>{
         ctrl.setAttribute("aria-expanded",String(show));
         if(!show)return interactions.bar(body);
         const content=el("div");
-        pageRows(content,["视图","名称","内容"],items,v=>[v.view||(["域名记录","本地记录差异"].includes(v.kind)?"默认":"所有视图"),v.name,v.detail],"view-impact");
+        pageRows(content,["视图","名称","内容"],items,v=>[v.view||(["域名记录","本地记录差异"].includes(v.kind)?"默认":"所有视图"),v.name,relatedConfigDetail(v)],"view-impact");
         interactions.bar(body,content);
       });
       tabs.append(ctrl);

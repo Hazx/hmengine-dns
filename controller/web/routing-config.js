@@ -32,10 +32,10 @@ const routingConfig = (() => {
     return value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
   }
   function viewOptions() {
-    return [["","所有视图"], ...(state.views || []).map(v => [v.name || v, (v.name || v)+(v.disabled?"（已停用）":"")])];
+    return [["","所有视图"], ...(state.views || []).map(v => [v.name || v, (v.name || v)+(v.disabled?"（停用）":"")])];
   }
   function status(disabled) {
-    return el("span", disabled ? "已停用" : "启用", "badge " + (disabled ? "neutral" : "good"));
+    return el("span", disabled ? "停用" : "启用", "badge " + (disabled ? "neutral" : "good"));
   }
   function options(enabled) {
     return recordSelect("状态", "disabled", [["0","启用"], ["1","停用"]], enabled ? "0" : "1");
@@ -193,7 +193,7 @@ const routingConfig = (() => {
       counts.set(label,(counts.get(label)||0)+1);
     }
     const items = [...counts].map(([name,count]) => name+" × "+count);
-    if (disabled.size) items.push(disabled.size+" 已停用");
+    if (disabled.size) items.push("停用 "+disabled.size);
     return items.join(" · ");
   }
   function references(group) {
@@ -294,7 +294,9 @@ const routingConfig = (() => {
         const disabled = g[t.disabled]?.includes(address);
         const action = !g.disabled && !disabled && editable()
           ? button("测试上游",() => { dialog.close(); return routingOpenTest(g.name,t.tier,address); }) : "—";
-        return [address,g.disabled && !disabled ? el("span","组已停用","badge neutral") : status(disabled),action];
+        const label = status(g.disabled || disabled);
+        if (g.disabled && !disabled) label.title = "所属上游组已停用，地址本身仍启用";
+        return [address,label,action];
       });
       section.append(rows.length ? table(["上游地址","状态","操作"],rows) : el("p","未配置备用上游","help"));
       body.append(section);
@@ -462,7 +464,7 @@ const routingConfig = (() => {
           const select = $("select",row);
           const change = $(".rc-move",row);
           enabled.setAttribute("aria-label","启用"+label);
-          enabled.title = enabled.checked ? "已启用" : "已停用";
+          enabled.title = enabled.checked ? "已启用" : "停用";
           change.textContent = "移至"+tiers[1-i].label;
           $(".rc-up",row).disabled = pos===0;
           $(".rc-down",row).disabled = pos===rows.length-1;
@@ -658,7 +660,7 @@ const routingConfig = (() => {
     input.required = true;
     const views = recordSelect("解析视图","view",viewOptions(),before.view || "");
     const view = $("select",views);
-    const group = recordSelect("上游组","group",state.groups.map(g=>[g.name, g.name+(g.disabled?"（已停用）":"")]),
+    const group = recordSelect("上游组","group",state.groups.map(g=>[g.name, g.name+(g.disabled?"（停用）":"")]),
       before.group || list.filters.group || "default");
     const target = $("select",group);
     const enabled = options(!before.disabled);
@@ -743,7 +745,7 @@ const routingConfig = (() => {
     const filter = list.filters;
     const view = recordSelect("解析视图","view",[["","不限"],...viewOptions().map(([v,label])=>["v:"+v,label])],filter.view || "");
     const group = recordSelect("上游组","group",[["","不限"],...state.groups.map(g=>[g.name,g.name])],filter.group || "");
-    const active = recordSelect("状态","status",[["","不限"],["active","启用"],["disabled","已停用"]],filter.status || "");
+    const active = recordSelect("状态","status",[["","不限"],["active","启用"],["disabled","停用"]],filter.status || "");
     const actions = el("div",undefined,"dialog-actions full");
     const submit = el("button","应用筛选","primary");
     submit.type = "submit";

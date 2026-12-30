@@ -457,7 +457,7 @@ function blockOption(key, current="") {
   const options=category?[["","未分类"]]:[];
   const available=category?state.categories:state.sources;
   for (const item of available || []) {
-    if (!item.disabled || item.name===current) options.push([item.name,item.name+(item.disabled?"（已停用）":"")]);
+    if (!item.disabled || item.name===current) options.push([item.name,item.name+(item.disabled?"（停用）":"")]);
   }
   if (current && !options.some(([value])=>value===current)) options.push([current,current]);
   if (!category && !current) options.unshift(["","未指定（按手动添加统计）"]);
@@ -917,7 +917,7 @@ function blockCheck() {
         output.append(el("h3",(index?"CNAME 目标 · ":"查询域名 · ")+step.name));
         if (!step.rules?.length) output.append(el("p","无匹配规则。","help"));
         else output.append(table(["候选规则","匹配方式","视图","动作","判定"],step.rules.map(r=>[
-          r.name,blockText(r,"match"),blockText(r,"view"),blockActionBadge(r),step.winner===r.id?badge(r.reason,true):r.reason,
+          r.name,blockText(r,"match"),blockText(r,"view"),blockActionBadge(r),step.winner===r.id?badge(r.reason,true):r.disabled?"停用":r.reason,
         ])));
       }
     } catch(err) {

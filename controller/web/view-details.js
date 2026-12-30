@@ -7,7 +7,7 @@ const viewTools=(()=>{
   const {link,pageRows,pagerFor}=zonePage;
   const {call,query,save,nameOf,status}=viewPage;
   const names=()=>[viewPage.defaultRow(),...state.views];
-  const label=v=>nameOf(v.name)+(v.disabled?"（已停用）":"");
+  const label=v=>nameOf(v.name)+(v.disabled?"（停用）":"");
   const typeOptions=()=>recordTypes.map(t=>[t,t]);
   const base=()=>({expected:state.revision});
   function flag(text,checked=false){
@@ -64,7 +64,7 @@ const viewTools=(()=>{
           const x=results[0];
           out.append(el("p",x.allowed?x.ip+" · 允许查询 · 最终命中「"+nameOf(x.view)+"」":x.ip+" · 来源被拒绝（REFUSED）",x.allowed?"vp-note":"zone-warning"));
           const candidates=el("div");
-          pageRows(candidates,["优先级","视图名称","匹配网段","结果"],x.candidates||[],c=>[c.priority,c.name,c.cidrs?.join("、")||"—",el("span",c.result,"badge "+(c.result==="最终命中"?"good":"neutral"))]);
+          pageRows(candidates,["优先级","视图名称","匹配网段","结果"],x.candidates||[],c=>[c.priority,c.name,c.cidrs?.join("、")||"—",el("span",c.result==="已停用"?"停用":c.result,"badge "+(c.result==="最终命中"?"good":"neutral"))]);
           out.append(candidates);
           if(info.trace)out.append(traceBox(info.trace));
         }else pageRows(out,["客户端 IP","来源权限","命中视图","匹配网段"],results,x=>[x.ip,x.allowed?"允许":"拒绝",x.allowed?nameOf(x.view):"—",x.network||"—"],"ipmatches");
@@ -252,7 +252,7 @@ const viewTools=(()=>{
       const subset=rows.filter(r=>key==="全部"||r.kind===key);
       const b=button(key+" "+subset.length,()=>{
         for(const c of tabs.children)c.classList.toggle("primary",b===c);
-        pageRows(area,["类型","名称","范围","说明"],subset,r=>[r.kind,link(r.name,()=>zonePage.related(r,originOf(v,3))),r.view||"所有视图",r.detail],"view-links");
+        pageRows(area,["类型","名称","范围","说明"],subset,r=>[r.kind,link(r.name,()=>zonePage.related(r,originOf(v,3))),r.view||"所有视图",relatedConfigDetail(r)],"view-links");
       });
       tabs.append(b);
     }
