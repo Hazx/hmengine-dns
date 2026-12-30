@@ -42,7 +42,7 @@ function openEventHistory() {
   const dates = el("div", undefined, "event-filters");
   const prefix = "hmengine-dns.events.";
   const list = {key:"events", prefix, size:readRecordPageSize(prefix), page:1};
-  let sort = "time", dir = "desc", timer, request, keyword = "", last = "";
+  let sort = "time", dir = "desc", timer, request, keyword = "", last = "", lastView;
   const search = searchBox("搜索事件内容、节点或上游地址", "", text => {
     keyword = text.trim();
     change(250);
@@ -108,10 +108,10 @@ function openEventHistory() {
   dialog.onclose = () => {
     clearTimeout(timer);
     request?.abort();
-    dialog.replaceChildren();
+    motion.afterExit(dialog,()=>dialog.replaceChildren());
     if (page === "overview" && user && trendChart && trend) overview();
   };
-  dialog.showModal();
+  motion.open(dialog);
   syncMessageSurface();
   load(true);
 
@@ -169,7 +169,13 @@ function openEventHistory() {
         const y = prev?.scrollTop || 0, x = prev?.scrollLeft || 0;
         const opened = new Set([...body.querySelectorAll("details[open]")].map(d => d.dataset.id));
         for (const d of wrap.querySelectorAll("details")) d.open = opened.has(d.dataset.id);
+        const view = JSON.stringify([sort,dir,data.page,list.size,keyword,level.value,category.value,
+          node.value,active.checked,scope.value,from.value,to.value]);
+        const focused = [...body.querySelectorAll("thead button")].indexOf(document.activeElement);
         body.replaceChildren(wrap);
+        if (focused >= 0) heads[focused]?.focus({preventScroll:true});
+        if (manual && lastView && lastView !== view) interactions.fade(wrap);
+        lastView = view;
         if (!manual) { wrap.scrollTop = y; wrap.scrollLeft = x; }
         last = key;
       } else {

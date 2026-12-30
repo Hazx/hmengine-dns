@@ -63,7 +63,7 @@ const webUpdate = (() => {
     if (reloading || awaitingLogin) return;
     if(typeof desk!=="undefined"&&desk.pending()){setTimeout(showUpdate,500);return}
     captureDraft();
-    if (!dialog.open) dialog.showModal();
+    if (!dialog.open) motion.open(dialog);
     if (!draft && Math.abs(Date.now() - lastReload) >= 30000) {
       refresh();
       return;

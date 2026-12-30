@@ -130,8 +130,7 @@ const dnsDiagnostic=(()=>{
             next.note="此模式仅带入首项，返回「"+modes[mode]+"」可继续使用完整条件。";
           use(next);
         }
-        render();
-        document.querySelector(".dx-tabs [aria-current=page]")?.focus({preventScroll:true});
+        interactions.renderTab(".dx > .panel", ".dx-output");
       },"plain");
       if(mode===key)b.setAttribute("aria-current","page");nav.append(b);
     }

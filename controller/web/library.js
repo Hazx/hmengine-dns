@@ -73,12 +73,14 @@ function libraryStatsTrigger(count, item) {
     pop.setAttribute("role","tooltip");
     for (const [label,n] of pairs) pop.append(el("dt",label),el("dd",(n||0).toLocaleString()));
     // 脱离表格的滚动裁剪区域，翻页或滚动后立即收起。
+    pop.hidden=true;
     document.body.append(pop);
+    motion.visible(pop,true,"hint");
     const rect=count.getBoundingClientRect();
     pop.style.left=Math.max(8,Math.min(rect.left-40,document.documentElement.clientWidth-pop.offsetWidth-8))+"px";
     pop.style.top=Math.max(8,rect.top>pop.offsetHeight+16?rect.top-pop.offsetHeight-6:rect.bottom+6)+"px";
     const scope=new AbortController();
-    hide=()=>{scope.abort();pop.remove();hide=undefined;};
+    hide=()=>{scope.abort();motion.visible(pop,false,"hint",()=>pop.remove());hide=undefined;};
     const options={capture:true,signal:scope.signal};
     document.addEventListener("scroll",hide,options);
     window.addEventListener("resize",hide,options);
@@ -286,7 +288,7 @@ function libraryPage() {
   }
   function loading() {
     ready=false;ui.closeMenu();more.inert=true;
-    rows.inert=selection.hidden=counts.inert=pager.element.inert=true;
+    rows.inert=selection.inert=counts.inert=pager.element.inert=true;
     filter.disabled=batch.disabled=download.disabled=columns.disabled=pager.selectAll.disabled=true;
     add.disabled=recycle.disabled=upload.disabled=true;
     recordFilters(chips,filter,search,list,()=>applyFilter(list.filters),()=>reset.click());
@@ -300,6 +302,7 @@ function libraryPage() {
     error.setAttribute("role","alert");
     error.append(el("p",message),button("重新查询",()=>load()));
     rows.replaceChildren(error);
+    interactions.clear(selection);
     pager.element.hidden=true;
   }
   function load(delay=0) {
@@ -349,11 +352,9 @@ function libraryPage() {
     download.title={selected:"仅导出勾选的记录",filtered:"导出全部筛选结果（含其他页）",all:"导出全部常用记录"}[scope];
     const ticket=serial, choice=++picked;
     const valid=()=>ready&&currentPage(ticket,choice);
-    selection.replaceChildren();
     state.outside=(state.outside||[]).filter(id=>selected.has(id));
-    selection.hidden=!selected.size || !businessEditable();
-    download.hidden=!selection.hidden;
-    if(selection.hidden)return;
+    download.hidden=!!selected.size&&businessEditable();
+    if(!download.hidden)return interactions.bar(selection);
     const extra=state.outside.length, inside=selected.size-extra;
     const commands=[batch,button(download.textContent,()=>download.click())];
     const view=async()=>{
@@ -376,7 +377,7 @@ function libraryPage() {
         updateSelection();
       }));
     }
-    selection.append(ui.batch({count:selected.size,offPage:selected.size-checked,outside:extra,actions:commands,view,removeOutside,clear:()=>{selected.clear();updateSelection();}}));
+    interactions.bar(selection,ui.batch({count:selected.size,offPage:selected.size-checked,outside:extra,actions:commands,view,removeOutside,clear:()=>{selected.clear();updateSelection();}}));
   }
 
   pager.selectAll.onchange=()=>{
@@ -435,10 +436,8 @@ function libraryPage() {
     });
     recordTableLayout(grid,list,visible,state.matched,"常用记录",()=>editLibrary(),()=>reset.click(),sort);
     $(".record-select-all",pager.element).hidden=!businessEditable();
-    const left = $(".table-wrap", rows)?.scrollLeft || 0;
-    rows.replaceChildren(grid);
-    grid.scrollLeft = left;
-    rows.inert = counts.inert = pager.element.inert = pager.element.hidden = columns.disabled = filter.disabled = false;
+    listMotion.replace(rows,grid,list,state.common_records);
+    rows.inert = selection.inert = counts.inert = pager.element.inert = pager.element.hidden = columns.disabled = filter.disabled = false;
     batch.disabled = add.disabled = recycle.disabled = upload.disabled = !businessEditable();
     pager.update(Math.max(1, Math.ceil(state.matched / list.size)));
     updateSelection();
@@ -745,8 +744,8 @@ function libraryBatch() {
   });
   actions.replaceChildren(...commands, button("取消", () => dialog.close(), "batch-cancel"));
   dialog.oncancel = null;
-  dialog.onclose = () => { if (!dialog.open) actions.replaceChildren(); };
-  dialog.showModal();
+  dialog.onclose = () => { motion.afterExit(dialog,()=>actions.replaceChildren()); };
+  motion.open(dialog);
   syncMessageSurface();
 }
 
@@ -780,7 +779,7 @@ function libraryTable(head, items, row) {
   const pager = recordPager(draw, list);
   function draw() {
     const offset = (list.page - 1) * list.size;
-    body.replaceChildren(table(head, items.slice(offset, offset+list.size).map(row)));
+    listMotion.replace(body,table(head,items.slice(offset,offset+list.size).map(row)),list);
     body.scrollTop = 0;
     pager.update(Math.max(1, Math.ceil(items.length/list.size)));
   }
@@ -950,7 +949,8 @@ async function libraryChange(change, {
       commonList.selected.clear();
       notice(change.action==="recycle_retention" ? "常用记录保留期限已更新。" :
         title + "成功，本次变更 " + preview.changed + " 条记录。", true);
-      await refresh().catch(err => notice("变更已提交，刷新失败：" + err.message));
+      const changed=page==="records"?preview.rows:preview.items;
+      await listMotion.commit(changed,{compare:change.action==="import"}).catch(err => notice("变更已提交，刷新失败：" + err.message));
     } finally {
       pending = false;
     }

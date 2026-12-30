@@ -129,7 +129,7 @@ const nodeCache=(()=>{
     pager.element.setAttribute("aria-label","缓存分页");
     const info=nodeInfo(name,false),modern=v2(name),read=filters(grid,initial,info.peers.map(x=>x.name),modern,false);
     let revision=0,delay,request;
-    const restart=()=>{revision++;request?.abort();list.page=1;clearTimeout(delay);delay=setTimeout(load,310);};
+    const restart=()=>{revision++;area.inert=pager.element.inert=true;request?.abort();list.page=1;clearTimeout(delay);delay=setTimeout(load,310);};
     const search=searchBox("搜索域名、应答地址或来源 IP","",restart);
     grid.oninput=restart;
     const sort=el("select");sort.setAttribute("aria-label","缓存排序");sort.name="sort";
@@ -160,9 +160,10 @@ const nodeCache=(()=>{
       const seq=++revision;
       request?.abort();request=new AbortController();clearTimeout(delay);
       const criteria=read(),f={...criteria,search:view.search.value.trim()};
-      chips.replaceChildren(ui.chips(null,Object.entries(criteria).map(([k,v])=>({label:describe({[k]:v}),remove:()=>removeFilter(k)})),()=>removeFilter()));
+      interactions.bar(chips,ui.chips(null,Object.entries(criteria).map(([k,v])=>({label:describe({[k]:v}),remove:()=>removeFilter(k)})),()=>removeFilter()));
       const [key,order]=sort.value.split("-");
       area.setAttribute("aria-busy","true");
+      area.inert=pager.element.inert=true;
       try{
         const result=await nodeOp("cache",{node:name,filter:f,page:list.page,size:list.size,sort:key,desc:order==="desc"},request.signal);
         if(!host.isConnected||seq!==revision)return;
@@ -197,9 +198,9 @@ const nodeCache=(()=>{
         const columns=["域名 / 来源","解析结果","客户端 / 视图","剩余 TTL","命中","最近命中 / 占用","操作"];
         const wrap=overviewTable(columns,rows);
         if(!rows.length)ui.empty(wrap,result.entries?"没有符合条件的缓存":"该网关暂无缓存",view.search.value||Object.keys(criteria).length?button("清空筛选",()=>removeFilter()):null);
-        area.replaceChildren(wrap);pager.update(pages);
+        listMotion.replace(area,wrap,{...list,search:f.search,filters:criteria,sort:sort.value});pager.update(pages);
       }catch(e){if(host.isConnected&&seq===revision&&e.name!=="AbortError"){area.replaceChildren();note.textContent="检索未完成，请调整条件或重新刷新。";notice(e.message)}}
-      finally{if(seq===revision)area.removeAttribute("aria-busy")}
+      finally{if(seq===revision){area.removeAttribute("aria-busy");area.inert=pager.element.inert=false;}}
     }
     load();
   }

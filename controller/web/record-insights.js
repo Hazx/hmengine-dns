@@ -15,7 +15,7 @@ function insightList(host, key, rows, headings, render, options = {}) {
   const choices = [];
   function draw() {
     const start = (list.page - 1) * list.size;
-    view.replaceChildren(table(headings, filtered.slice(start, start + list.size).map(render)));
+    listMotion.replace(view,table(headings,filtered.slice(start,start+list.size).map(render)),{...list,search:query,filters:kind});
     view.scrollTop = 0;
     total.textContent = "显示 " + filtered.length.toLocaleString() + " 条";
     pager.update(Math.max(1, Math.ceil(filtered.length / list.size)));

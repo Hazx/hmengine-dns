@@ -156,8 +156,9 @@ function libraryBrowser(host, {key, mode, columns, signal, fields, render, toolb
     timer = setTimeout(async () => {
       if (signal.aborted || !host.isConnected) return;
       try {
+        const params = fields();
         const data = await libraryQuery(mode, {
-          ...fields(), page:list.page, size:list.size, search:list.search,
+          ...params, page:list.page, size:list.size, search:list.search,
           sort:list.sort.key, direction:list.sort.direction,
         }, active.signal);
         if (!host.isConnected || active.signal.aborted) return;
@@ -172,7 +173,7 @@ function libraryBrowser(host, {key, mode, columns, signal, fields, render, toolb
           cell.setAttribute("scope", "col");
           cell.setAttribute("aria-sort", key !== list.sort.key ? "none" : list.sort.direction === "asc" ? "ascending" : "descending");
         }
-        result.replaceChildren(grid);
+        listMotion.replace(result,grid,list,null,params.filter);
         result.scrollTop = 0;
         pager.element.hidden = false;
         pager.update(Math.max(1, Math.ceil(data.matched / list.size)));
@@ -678,7 +679,10 @@ function libraryHistory(host, dialog, item, revision, signal, archived=false) {
       comparison.disabled=true;
       try {
         const {detail}=await libraryQuery("history_detail",{id:item.id,event:version.id,expected:revision},signal);
-        if (signal.aborted || !association.isConnected) return;
+        if (signal.aborted || !association.isConnected || association.closest("dialog")!==motion.top()) return;
+        // 加载期间临时禁用的按钮不会被原生 dialog 记录为焦点返回位置。
+        comparison.disabled=false;
+        comparison.focus({preventScroll:true});
         showHistoryComparison(association,detail,true,item.id);
       } finally {comparison.disabled=false;}
     },"plain");
@@ -709,7 +713,7 @@ function libraryHistory(host, dialog, item, revision, signal, archived=false) {
       if (!archived && businessEditable()) columns.push("操作");
       const grid = table(columns, (history || []).slice(0,25).map(row));
       if (!history?.length) $(".empty",grid).textContent = "当前后端没有保留此记录的审计历史";
-      records.replaceChildren(grid);
+      listMotion.replace(records,grid,{page:number});
       records.scrollTop = 0;
       location.textContent = "第 " + number + " 页";
       previous.disabled = number === 1;

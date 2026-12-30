@@ -1279,10 +1279,10 @@ dialog :is(h2,h3,p) { overflow-wrap: anywhere; }
 @media (max-width: 600px) {
   dialog:not(.record-dialog) { padding: 16px; }
 }
-:root:has(.record-dialog[open]) {
+:root:has(.record-dialog[data-layer]) {
   overflow: hidden;
 }
-.record-dialog[open] {
+.record-dialog[data-layer] {
   position: fixed;
   inset: 0;
   display: flex;
@@ -1684,7 +1684,7 @@ canvas {
 .cache-percent progress::-webkit-progress-bar { background: #e9eef9; }
 .cache-percent progress::-webkit-progress-value { background: #6375e6; }
 .cache-percent progress::-moz-progress-bar { background: #6375e6; }
-#event-history[open] {
+#event-history[data-layer] {
   display: flex;
   flex-direction: column;
   width: min(1280px, 96vw);
@@ -1727,7 +1727,7 @@ canvas {
 #event-history .record-pager { align-items: center; flex-wrap: wrap; }
 #event-history .record-pager .help { margin: 0; }
 @media (max-width: 850px) {
-  #event-history[open] { padding: 16px; }
+  #event-history[data-layer] { padding: 16px; }
   #event-history .event-filters { gap: 6px; }
   .event-filters select { min-width: 0; flex: 1 1 112px; max-width: none; }
   .event-filters .search-box { flex-basis: 100%; }

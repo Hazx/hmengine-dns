@@ -27,14 +27,14 @@ function commonWindow(title, kind) {
   dialog.onclose = () => {
     if (!dialog.open) {
       syncMessageSurface();
-      dialog.replaceChildren();
+      motion.afterExit(dialog,()=>dialog.replaceChildren());
     }
   };
   return dialog;
 }
 
 function showCommon(dialog) {
-  dialog.showModal();
+  motion.open(dialog);
   syncMessageSurface();
   dialog.scrollTop = 0;
 }

@@ -193,11 +193,17 @@ const communicationUI=(()=>{
  function tabs(){
   const root=$("#content"),nav=el("nav",undefined,"rpc-tabs ui-tabs"),body=el("div",undefined,"rpc-host panel");
   function choose(open){
+   const changed=list.hasAttribute("aria-current")&&open!==body.isConnected;
    list.setAttribute("aria-current",open?"false":"page");links.setAttribute("aria-current",open?"page":"false");
    list.setAttribute("aria-pressed",String(!open));links.setAttribute("aria-pressed",String(open));
-   if(!open){overviewLoad=null;body.remove();body.replaceChildren();return}
+   if(!open){
+    overviewLoad=null;body.remove();body.replaceChildren();
+    if(changed)interactions.fade(...[...root.children].filter(el=>el!==nav));
+    return;
+   }
    if(body.isConnected)return;
    root.append(body);const slot=el("div");body.append(slot);attach(slot,"");
+   if(changed)interactions.fade(body);
   }
   const list=button("节点列表",()=>choose(false)),links=button("组件通信",()=>choose(true));
   openPanel=()=>choose(true);nav.append(list,links);root.prepend(nav);choose(false);

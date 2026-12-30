@@ -29,10 +29,12 @@ function routingFromOverview(item) {
 function routingTab(tab, focus) {
   if (page !== "routing" || !Object.hasOwn(routingPages,tab)) return;
   if ($("dialog[open]")) return notice("请先关闭当前窗口");
+  const changed = routingView !== tab;
   routingView = tab;
   routingFocus = focus;
   try { desk.prefs.setItem("dns.routing.view", tab); } catch {}
-  render();
+  if (changed) interactions.renderTab(".routing-content");
+  else render();
 }
 
 function routing() {
@@ -175,7 +177,7 @@ async function routingSave(config, options={}) {
       ctx.call, (mode,fields)=>ctx.call("query",{mode,...fields}));
     ctx.check();
     notice("上游配置已保存 · 业务版本 "+result.revision,true);
-    await refresh();
+    await listMotion.commit(preview.changes,{kind:routingView==="groups"?"group":"forward"});
     return true;
   } catch (err) {
     if (!ctx.signal.aborted) notice(err.status===409 ? "配置已变化或存在冲突，请核对后重新预览。"+err.message : err.message);

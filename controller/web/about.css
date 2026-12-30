@@ -33,7 +33,7 @@
   color: #253044;
   overflow: hidden;
 }
-#about-dialog[open] {
+#about-dialog[data-layer] {
   display: flex;
   flex-direction: column;
 }

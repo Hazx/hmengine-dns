@@ -270,11 +270,11 @@ function nodeSection(backend){
     for(const x of area.querySelectorAll("input[data-name]"))x.checked=list.selected.has(x.dataset.name);
     const all=$("thead input",area);
     if(all){all.checked=selected>0&&selected===current.length;all.indeterminate=selected>0&&selected<current.length;all.disabled=!current.length;}
-    bulk.hidden=!list.selected.size;bulk.replaceChildren();
-    if(list.selected.size){
+    if(!list.selected.size)interactions.bar(bulk);
+    else{
       const extra=[...list.selected].filter(name=>!matched.some(x=>x.name===name));
       batch.disabled=!!nodeReport?.running;
-      bulk.append(ui.batch({count:list.selected.size,unit:"个节点",noun:"节点",offPage:list.selected.size-selected,outside:extra.length,actions:[batch],
+      interactions.bar(bulk,ui.batch({count:list.selected.size,unit:"个节点",noun:"节点",offPage:list.selected.size-selected,outside:extra.length,actions:[batch],
         view:reviewSelection,removeOutside:()=>{extra.forEach(x=>list.selected.delete(x));selection()},clear:()=>{list.selected.clear();selection()}}));
     }
   }
@@ -292,7 +292,7 @@ function nodeSection(backend){
     if(conditionStamp!==conditions){
       conditionStamp=conditions;
       const items=Object.entries(list.filters||{}).filter(([,v])=>v).map(([key,text])=>({label:filterLabels[key]+" · "+text,remove:()=>{delete list.filters[key];reset()}}));
-      chips.replaceChildren(ui.chips(filter,items,clearAll));
+      interactions.bar(chips,ui.chips(filter,items,clearAll));
     }
     pager.element.hidden=members.length<=25;pager.update(pages);
     const next=JSON.stringify([groups.size,list.sort,current.map(x=>[x.cluster,x.name])]);
@@ -323,7 +323,7 @@ function nodeSection(backend){
         });
       }
       if(!current.length)ui.empty(grid,!members.length?"没有纳管"+title:"没有符合条件的"+title,members.length?button("清空筛选",clearAll):null);
-      area.replaceChildren(grid);selection();
+      listMotion.replace(area,grid,list,null,[list.filters,nodeFaults]);selection();
     }
     const rows=area.querySelectorAll("tr[data-node]");current.forEach((v,i)=>updateNodeRow(rows[i],v));
   }

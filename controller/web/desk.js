@@ -164,7 +164,7 @@ const desk=(()=>{
   const controls=el("div",undefined,"dialog-actions");
   controls.append(button("继续编辑",()=>dlg.close()),button("放弃修改",()=>{editing=dirtyPlan=null;dlg.close();if($("#editor").open)$("#editor").close();fn()},"danger"));
   dlg.append(el("h2","存在未保存的修改"),el("p","离开后将丢失当前修改。请确认是否放弃。","help"),controls);
-  document.body.append(dlg);dlg.addEventListener("close",()=>dlg.remove(),{once:true});dlg.showModal();return false;
+  document.body.append(dlg);dlg.addEventListener("close",()=>motion.afterExit(dlg,()=>dlg.remove()),{once:true});motion.open(dlg);return false;
  }
  function scopedList(key,create){
   const k=JSON.stringify([managementKey,key]);
@@ -221,7 +221,12 @@ const desk=(()=>{
   requestAnimationFrame(()=>{if(page!==id)return;window.scrollTo(0,stored[0]);const box=$(".table-wrap",$("#content"));if(box)box.scrollLeft=stored[1]});
  }
  let highlighted="",refreshDue;
- function clearChange(){highlighted="";clearTimeout(refreshDue);$("#desk-info").hidden=true;$("#desk-info").replaceChildren()}
+ function clearChange(animate=false){
+  highlighted="";clearTimeout(refreshDue);
+  const host=$("#desk-info");
+  if(animate)interactions.show(host,false,true);
+  else interactions.clear(host);
+ }
  function busyReading(){
   if(pending||dirty()||document.hidden||$("dialog[open]")||activeColumns||document.activeElement?.matches("input,select,textarea")||$(".record-selection:checked"))return true;
   if(lists().some(v=>v.key===page&&v.selected.size))return true;
@@ -235,15 +240,16 @@ const desk=(()=>{
   if(!user||!managementPages.has(page)||page==="backup"||!state?.revision)return;
   const g=managementGroups.find(x=>x.key===managementKey);
   const rev=data.nodes.find(x=>x.name===g?.read_node&&!x.error)?.status?.revision;
-  if(!rev||rev<=state.revision)return clearChange();
+  if(!rev||rev<=state.revision)return clearChange(true);
   const key=[page,managementKey,rev].join();
   const unsafe=busyReading;
   if(unsafe()){
    highlighted="";
-   const host=$("#desk-info");host.hidden=false;
-   if(host.dataset.change===key&&host.firstChild)return;
+   const host=$("#desk-info");
+   if(host.dataset.change===key&&host.firstChild)return interactions.show(host,true);
    host.dataset.change=key;
    host.replaceChildren(el("span","业务版本已由 "+state.revision+" 更新至 "+rev+"，已保留当前内容，请重新核对后再提交。"),button("重新读取",()=>guard(()=>{if($("dialog[open]"))throw Error("请先关闭当前窗口");refresh()})));
+   interactions.show(host,true);
    const modal=$("#editor[open]");
    if(modal&&!$(".desk-stale",modal))$("#edit-fields",modal).prepend(el("div","业务数据已变化，保存前将核对服务器最新内容。","desk-stale zone-warning"));
    return;

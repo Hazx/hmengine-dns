@@ -146,7 +146,8 @@ function showCommonCandidates(host,dialog,item,revision,signal,source,origin) {
       draw();
     };
     selectPage.className="record-selection";
-    grid.replaceChildren(table([selectPage,"域名","视图","类型","记录值","负责人","项目","状态"],rows));
+    listMotion.replace(grid,table([selectPage,"域名","视图","类型","记录值","负责人","项目","状态"],rows),
+      {...list,search:query,filters:filter().filter});
     pager.element.hidden=data.matched<=25;
     pager.update(Math.max(1,Math.ceil(data.matched/list.size)));
   }
@@ -233,7 +234,8 @@ function openCommonRecycle() {
         if(!data){input.value=result.retention_days;input.disabled=false;}
         data=result;list.page=data.page;
         total.textContent="共 "+data.total+" 条 · 自删除时起保留 "+data.retention_days+" 天，恢复不会自动迁回域名。";
-        results.replaceChildren(table(["名称 / 详情","类型","记录","项目","移除原因","删除人","删除时间","剩余保留","操作"],data.rows.map(item)));
+        listMotion.replace(results,table(["名称 / 详情","类型","记录","项目","移除原因","删除人","删除时间","剩余保留","操作"],data.rows.map(item)),
+          {...list,search:searchText});
         pager.element.hidden=false;
         pager.update(Math.max(1,Math.ceil(data.total/list.size)));
         save.disabled=!businessEditable();

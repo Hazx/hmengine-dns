@@ -1,0 +1,40 @@
+/* Copyright (c) 2026 Hazx
+   SPDX-License-Identifier: AGPL-3.0-only */
+
+/* 包含子元素的上下间距，收起时表格随整栏一起移动。 */
+.ix-bar:not([hidden]) {display:flow-root;min-width:0}
+.ix-bar[hidden] {display:none!important}
+
+/* 让原生 details 继续负责键盘、展开状态及惰性内容。 */
+body details:not(:has(> .dx-menu)) > summary {list-style:none}
+body details > summary::-webkit-details-marker {display:none}
+body details:not(:has(> .dx-menu)) > summary::before {
+  content:"";display:inline-block;width:.48em;height:.48em;flex:none;
+  margin:0 .7em .16em .15em;border:solid currentColor;border-width:0 1.5px 1.5px 0;
+  transform:rotate(-45deg);vertical-align:middle;
+}
+body details[open]:not(:has(> .dx-menu)) > summary::before {transform:rotate(45deg)}
+body .dx-node details[open] > summary::after {transform:rotate(225deg)}
+body .dx-part[open] > summary {margin-bottom:0}
+body .dx-part > summary + * {margin-top:12px}
+
+@media (prefers-reduced-motion:no-preference) {
+  html:not(.ix-hidden) details > summary::before,
+  html:not(.ix-hidden) .dx-node summary::after {transition:transform 160ms ease-out}
+  @supports (interpolate-size:allow-keywords) and selector(details::details-content) {
+    html:not(.ix-hidden) details::details-content {
+      opacity:0;
+      transition:opacity 140ms ease-out,content-visibility 160ms allow-discrete;
+    }
+    html:not(.ix-hidden) details[open]::details-content {opacity:1}
+    html:not(.ix-hidden) details:not([open])::details-content {pointer-events:none;interactivity:inert}
+    html:not(.ix-hidden) details:not(:has(> .dx-menu))::details-content {
+      interpolate-size:allow-keywords;
+      block-size:0;
+      overflow:clip;
+      overflow-clip-margin:4px;
+      transition:block-size 170ms cubic-bezier(.2,.7,.25,1),opacity 140ms ease-out,content-visibility 170ms allow-discrete;
+    }
+    html:not(.ix-hidden) details[open]:not(:has(> .dx-menu))::details-content {block-size:auto}
+  }
+}

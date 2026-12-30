@@ -103,10 +103,11 @@ const nodeCommands=(()=>{
   }
   function expand(){
     if(nodeReport?.owner!==user)return notice("本次操作结果已移至节点操作历史");
-    nodeReport.collapsed=false;results();
+    const wasCollapsed=nodeReport.collapsed;
+    nodeReport.collapsed=false;results(wasCollapsed);
     document.querySelector("#node-results")?.scrollIntoView({block:"nearest"});
   }
-  function results(){
+  function results(expanding=false){
     const host=$("#node-results"),rep=nodeReport;if(!host||!rep||rep.owner!==user)return;
     for(const b of document.querySelectorAll(".node-panel [data-batch]"))b.disabled=rep.running;
     const done=rep.rows.filter(x=>x.result&&x.result!=="running").length;
@@ -114,18 +115,28 @@ const nodeCommands=(()=>{
     const actions=$(".actions",box),failures=rep.rows.filter(x=>x.result==="failed");
     const summary=["success","failed","skipped","partial","unknown","timeout"].map(code=>[code,rep.rows.filter(x=>x.result===code).length]).filter(([,n])=>n);
     box.append(el("div",summary.map(([code,n])=>nodeResults[code]+" "+n).join(" · "),"help"));
+    const reopen=button("展开结果",expand);
+    reopen.setAttribute("aria-expanded","false");
     if(rep.collapsed&&!rep.running){
-      actions.append(button("展开结果",expand));
+      actions.append(reopen);
       host.hidden=false;host.replaceChildren(box);return;
     }
+    const area=el("div",undefined,"nm-data");box.append(area);
+    const collapse=button("收起结果",()=>{
+      rep.collapsed=true;
+      actions.replaceChildren(reopen);
+      reopen.focus({preventScroll:true});
+      interactions.show(area,false,true);
+    },"plain");
+    collapse.setAttribute("aria-expanded","true");
     if(!rep.running){
       if(failures.length)actions.append(button("重试失败节点",()=>recheck(failures.map(x=>x.name))));
-      actions.append(button("收起结果",()=>{rep.collapsed=true;results()},"plain"));
+      actions.append(collapse);
     }
-    const area=el("div",undefined,"nm-data");box.append(area);
     zonePage.pageRows(area,["节点","执行状态","耗时","说明","操作"],rep.rows,x=>[x.name,mark(x.result||"pending"),x.duration!=null?x.duration+" ms":"—",(x.message||"—")+(x.freed_bytes!=null?" · 释放 "+nodeCache.bytes(x.freed_bytes):""),
       !rep.running&&["failed","skipped","partial"].includes(x.result)?nodeLink("重新预览",()=>recheck([x.name])):checkButton(x,results)],"node-results");
     host.hidden=false;host.replaceChildren(box);
+    if(expanding){area.hidden=true;interactions.show(area,true);collapse.focus({preventScroll:true});}
     function recheck(names){
       if(rep.action==="clear"&&rep.extra.filter?.include_aliases)return nodeCache.clear(names,rep.extra.filter);
       return preview(rep.action,names,rep.extra);

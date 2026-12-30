@@ -194,10 +194,10 @@ const nodeTools=(()=>{
     }
     tabs.classList.add("ui-segments");
     tabs.replaceChildren(...labels.map(([k,title])=>button(title,()=>{if(current?.key!==k)select(k)})));
-    ui.drawer(d);d.dataset.name=name;d.showModal();syncMessageSurface();
+    ui.drawer(d);d.dataset.name=name;motion.open(d);syncMessageSurface();
     const requested=["queue","db-backups"].includes(initial)?"storage":initial;
     select(labels.some(([key])=>key===requested)?requested:"basic");programInfo.showNode(name,backend);
-    d.addEventListener("close",()=>{if(!d.open){current=null;body.replaceChildren();}},{once:true});
+    d.addEventListener("close",()=>{if(!d.open){current=null;motion.afterExit(d,()=>body.replaceChildren());}},{once:true});
   }
   return {open,update,versions,controller};
 })();

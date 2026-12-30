@@ -289,7 +289,7 @@ function upstreamEndpointList(box, focus, open, test) {
     for(const select of [group,tier,protocol,status])if(select.value){
       active.push({label:select.getAttribute("aria-label")+" · "+select.selectedOptions[0].textContent,remove:()=>{select.value="";resetPage();}});
     }
-    tags.replaceChildren(ui.chips(null,active,clearFilters));
+    interactions.bar(tags,ui.chips(null,active,clearFilters));
     const rows = all.filter(r =>
       (!selectedEndpoint || [...r.samples.values()].some(s => s.id === selectedEndpoint)) &&
       (!keyword || (r.group + " " + r.address).toLowerCase().includes(keyword)) &&
@@ -302,6 +302,7 @@ function upstreamEndpointList(box, focus, open, test) {
     count.textContent = rows.length === all.length ? "共 " + rows.length + " 项" : "匹配 " + rows.length + " / " + all.length + " 项";
     const visible = columns.filter(c => list.visible.has(c.key));
     const layout = JSON.stringify([visible, list.sort]);
+    const reveal = listMotion.begin(body,list,[selectedEndpoint,group.value,tier.value,protocol.value,status.value]);
     if (keys !== layout) {
       keys = layout;
       sortBy.value = list.sort.key;
@@ -340,6 +341,7 @@ function upstreamEndpointList(box, focus, open, test) {
     for (const row of old.values()) row.remove();
     $(".empty", grid).hidden = rows.length > 0;
     if(!rows.length)ui.empty(grid,active.length?"没有符合条件的上游":"当前没有可用的上游统计",active.length?button("清除筛选",clearFilters):undefined);
+    reveal?.();
     if (focused?.isConnected && document.activeElement !== focused) focused.focus({preventScroll:true});
   }
   let desired = focus?.group;
@@ -502,14 +504,16 @@ function upstreamDetails(signal, members, query) {
     request?.abort();
     resetChart();
     selector.onchange = null;
-    selector.replaceChildren();
-    body.replaceChildren();
-    $("#upstream-endpoint").textContent = $("#upstream-group").textContent = "";
-    content.replaceChildren();
-    chartBox.replaceChildren();
+    if (dialog.open) dialog.close();
+    motion.afterExit(dialog,()=>{
+      selector.replaceChildren();
+      body.replaceChildren();
+      $("#upstream-endpoint").textContent = $("#upstream-group").textContent = "";
+      content.replaceChildren();
+      chartBox.replaceChildren();
+    });
     samples = null;
     dialog.removeEventListener("close", destroy);
-    if (dialog.open) dialog.close();
   }
   function renderDetails() {
     if (!isOpen()) return;
@@ -582,7 +586,7 @@ function upstreamDetails(signal, members, query) {
       body.replaceChildren(tabs, metric, info, content);
       info.textContent = "";
       dialog.addEventListener("close", destroy, {once:true});
-      ui.drawer(dialog);dialog.showModal();
+      ui.drawer(dialog);motion.open(dialog);
       syncMessageSurface();
       renderDetails();
       refreshDetails();
@@ -684,7 +688,7 @@ async function routingOpenTest(group, tier, address, preferred) {
   dialog.addEventListener("close",() => {
     controller.abort();
     parent.removeEventListener("abort",close);
-    dialog.remove();
+    motion.afterExit(dialog,()=>dialog.remove());
     syncMessageSurface();
   },{once:true});
   form.oninput = () => output.replaceChildren();
@@ -711,7 +715,7 @@ async function routingOpenTest(group, tier, address, preferred) {
       submit.textContent = "发送实际查询";
     }
   };
-  dialog.showModal();
+  motion.open(dialog);
   syncMessageSurface();
   input.focus();
 }

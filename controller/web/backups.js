@@ -106,6 +106,7 @@ const backupCenter=(()=>{
       if(dirty&&k===tab)return;
       if(k!==tab&&dirty){notice("请先保存设置或放弃修改");return;}
       if(k==="bad-files"){k="files";list.search="";list.filters={status:"bad"};list.page=1;list.selected.clear()}
+      const changed=!!scope&&k!==tab;
       tab=k;try{desk.prefs.setItem("hmengine-dns.backup.tab",k);}catch{}
       for(const [i,b] of [...nav.children].entries())b.setAttribute("aria-current",Object.keys(tabs)[i]===tab?"page":"false");
       scope?.abort();body.replaceChildren();draw=update=null;scope=new AbortController();
@@ -113,6 +114,7 @@ const backupCenter=(()=>{
       if(tab==="schedule")schedule();
       if(tab==="history")historyList();
       if(tab==="storage")storage();
+      if(changed)interactions.fade(body);
       load();
     }
     function cardsView(){
@@ -204,8 +206,8 @@ const backupCenter=(()=>{
         const names={kind:"类型",status:"完整性",protect:"保护状态",from:"开始",to:"结束"};
         const labels={...integrity,...kinds,yes:"已保护",no:"未保护"};
         const conditions=Object.entries(list.filters).map(([key,value])=>({label:names[key]+" · "+(labels[value]||(key==="from"||key==="to"?recordTime(value):value)),remove:()=>{delete list.filters[key];reset()}}));
-        chips.replaceChildren(ui.chips(filter,conditions,resetAll));
-        bulk.replaceChildren(ui.batch({count:sel.size,unit:"份备份",noun:"备份",offPage:sel.size-n,view,clear:()=>{sel.clear();draw()},actions:[batch,...(sel.size===2?[compare]:[])]}));
+        interactions.bar(chips,ui.chips(filter,conditions,resetAll));
+        interactions.bar(bulk,ui.batch({count:sel.size,unit:"份备份",noun:"备份",offPage:sel.size-n,view,clear:()=>{sel.clear();draw()},actions:[batch,...(sel.size===2?[compare]:[])]}));
       }
       pager.selectAll.onchange=()=>{for(const f of data.files)pager.selectAll.checked?sel.add(f.name):sel.delete(f.name);draw();};
       function sort(key){
@@ -232,7 +234,8 @@ const backupCenter=(()=>{
         for(const th of grid.querySelectorAll("th:has(button)"))th.classList.add("record-sort-header");
         for(const tr of grid.querySelectorAll("tbody tr"))cols.forEach((v,i)=>tr.cells[i+1].dataset.field=v.label);
         if(!data.files.length)ui.empty(grid,data.total?"没有符合条件的备份文件":"尚未保存全局备份",data.total?button("清空筛选",resetAll):!run.disabled?button("立即备份",()=>run.click()):null);
-        area.replaceChildren(grid);const pages=Math.max(1,Math.ceil(data.matched/list.size));list.page=Math.min(list.page,pages);pager.update(pages);selected();
+        const pages=Math.max(1,Math.ceil(data.matched/list.size));list.page=Math.min(list.page,pages);
+        listMotion.replace(area,grid,list);pager.update(pages);selected();
       };
     }
 
@@ -357,7 +360,7 @@ const backupCenter=(()=>{
           const fields=[...grid.querySelectorAll("th")].map(x=>x.textContent);
           for(const tr of grid.querySelectorAll("tbody tr"))[...tr.cells].forEach((cell,i)=>cell.dataset.label=fields[i]);
           grid.classList.add("bk-log-grid");
-          area.replaceChildren(grid);pager.update(Math.max(1,Math.ceil(result.total/jobs.size)));
+          listMotion.replace(area,grid,jobs);pager.update(Math.max(1,Math.ceil(result.total/jobs.size)));
         }catch(e){if(area.isConnected)area.replaceChildren(el("p",e.message,"zone-warning"));}
       };
     }

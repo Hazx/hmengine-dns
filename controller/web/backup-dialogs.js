@@ -273,7 +273,8 @@ function backupDialogs(optionsAPI){
       clearInterval(previewTimer);
       $("h2",d).textContent="选择恢复范围";
       const scope=recordSelect("恢复范围","scope",[["","选择恢复方式"],["merge","选择性恢复 · 合并"],["replace","选择性恢复 · 覆盖模块"],["full","全量覆盖"]],mode);
-      const choose=el("div",undefined,"bk-modules"),items=el("div"),hint=el("p",undefined,"help");
+      const choose=el("div",undefined,"bk-modules"),items=el("div"),choices=el("div"),hint=el("p",undefined,"help");
+      items.append(choices);
       const summary=el("div",undefined,"bk-tools");
       const selected=el("small");
       const explain=()=>{
@@ -289,9 +290,13 @@ function backupDialogs(optionsAPI){
         const l=tick(title,chosen.has(k));$("input",l).onchange=e=>{e.target.checked?chosen.add(k):chosen.delete(k);explain();};choose.append(l);
       }
       const select=button("选择具体条目",()=>{
-        if(selectItems){items.replaceChildren();select.textContent="选择具体条目";selectItems=false;return;}
-        selectItems=true;select.textContent="收起条目";
-        browse(items,"inspect",{name},"",(rows,host)=>itemRows(rows,host,picked,explain));
+        selectItems=!selectItems;
+        select.setAttribute("aria-expanded",String(selectItems));
+        select.textContent=selectItems?"收起条目":"选择具体条目";
+        if(!selectItems)return interactions.bar(choices);
+        const content=el("div");
+        browse(content,"inspect",{name},"",(rows,host)=>itemRows(rows,host,picked,explain));
+        interactions.bar(choices,content);
       });
       selectItems=false;summary.append(select,selected);
       const check=button("预览变更",async()=>{

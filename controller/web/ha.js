@@ -392,7 +392,7 @@ const haUI=(()=>{
     cancel.disabled=false;cancel.onclick=()=>d.close();d.oncancel=null;
     const heading=$("#ha-switch-title");
     heading.tabIndex=-1;
-    d.showModal();heading.focus({preventScroll:true});d.scrollTop=0;syncMessageSurface();
+    motion.open(d);heading.focus({preventScroll:true});d.scrollTop=0;syncMessageSurface();
   }
   function diffBox(g,target,initial,box,signal){
     const types={record:"域名记录",common_record:"常用记录",block:"域名屏蔽",policy:"域名策略",source_rule:"来源规则",source_default:"来源默认动作",zone:"解析区域",view:"解析视图",group:"上游组",forward:"条件转发",bootstrap_dns:"引导 DNS"};

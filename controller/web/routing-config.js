@@ -252,6 +252,7 @@ const routingConfig = (() => {
       rows.push([name, ...end, count ? link(String(count),() => routingTab("forwards",{group:g.name})) : "0",status(g.disabled),ops]);
     }
     const grid = displayTable(["组名称","首选上游","备用上游","转发规则","状态","操作"], rows);
+    listMotion.identify(grid,groups);
     if(!groups.length)ui.empty(grid,"尚未配置上游组");
     grid.classList.add("rc-table");
     box.append(el("p","点击组名称查看配置。首选耗尽或阶段超时后启用备用，下一次查询仍从首选开始。","help"),grid);
@@ -953,7 +954,7 @@ const routingConfig = (() => {
       const headers = ["",...fields.map(c=>recordSortHeader(c,sort,list.sort)),"操作"];
       const grid = displayTable(headers,pageItems.map(f=>row(f,fields)));
       for (const th of grid.querySelectorAll("th:has(.record-sort-button)")) th.classList.add("record-sort-header");
-      area.replaceChildren(grid);
+      listMotion.replace(area,grid,list,pageItems);
       pager.update(total);
       shared.display(grid,visible,pageItems);
     }

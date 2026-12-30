@@ -17,8 +17,8 @@ const workspace=(()=>{
   const ctrl=new AbortController(),owner=user,previous=document.activeElement,group=managementKey;
   d.setAttribute("aria-label",title);heading.append(el("h2",title),button("关闭",()=>d.close(),"plain"));
   d.append(heading,body);document.body.append(d);
-  d.addEventListener("close",()=>{ctrl.abort();d.remove();syncMessageSurface();if(previous?.isConnected&&!$("dialog[open]"))previous.focus({preventScroll:true})},{once:true});
-  d.showModal();syncMessageSurface();
+  d.addEventListener("close",()=>{ctrl.abort();motion.afterExit(d,()=>d.remove());syncMessageSurface();if(previous?.isConnected&&!$("dialog[open]"))previous.focus({preventScroll:true})},{once:true});
+  motion.open(d);syncMessageSurface();
   return {d,body,signal:ctrl.signal,valid:()=>owner===user&&d.open&&group===managementKey};
  }
  function actions(...buttons){const a=el("div",undefined,"desk-actions");a.append(...buttons);return a}
@@ -209,13 +209,14 @@ const workspace=(()=>{
    abort.abort();
    d.classList.remove("related-active");if(!body.isConnected)return;
    body.remove();toolbar.remove();d.scrollTop=top;
+   if(d.open)interactions.fade(...[...d.children].filter(c=>!c.matches(".dialog-heading,#message")));
    if(d.open&&previous?.isConnected)previous.focus({preventScroll:true});
   }
   const back=button("← 返回"+name,restore,"plain");
   toolbar.append(back,el("h2","关联信息"),button("关闭",()=>d.close(),"plain"));
-  d.classList.add("related-active");d.append(toolbar,body);d.scrollTop=0;back.focus({preventScroll:true});
+  d.classList.add("related-active");d.append(toolbar,body);d.scrollTop=0;interactions.fade(body);back.focus({preventScroll:true});
   d.addEventListener("cancel",e=>{e.preventDefault();restore()},{signal});
-  d.addEventListener("close",restore,{once:true,signal});
+  d.addEventListener("close",()=>{abort.abort();motion.afterExit(d,restore)},{once:true,signal});
   const valid=()=>d.open&&user===owner&&group===managementKey&&!signal.aborted&&body.isConnected;
   let res;
   try{res=await call("links",{kind,id,limit:10},signal)}catch(e){if(valid())body.append(el("p","无法读取关联信息 · "+e.message,"help"));return}
@@ -494,7 +495,8 @@ const workspace=(()=>{
   const badge=$("#jobs"),counts={verify:0,publish:0,running:0,done:0};
   for(const t of rows)counts[pendingResult(t)]++;
   const kind=["verify","publish","running"].find(k=>counts[k]>0);
-  badge.hidden=!control()||!kind;
+  motion.visible(badge,control()&&!!kind,"status");
+  if(!kind)return;
   const items=["verify","publish","running"].filter(k=>counts[k]>0).map(k=>buckets[k]+" "+counts[k]+" 项");
   badge.textContent=items[0]||"操作进度";badge.dataset.state=kind||"";
   badge.title="查看操作进度"+(items.length?" · "+items.join("，"):"");
@@ -702,8 +704,8 @@ const workspace=(()=>{
    if(old!==session)return;
    jobBadge();
    const active=alertRows.filter(x=>!x.mark.action);
-   const b=$("#attention");b.hidden=!alertRows.length;b.classList.toggle("desk-muted",!active.length);
-   b.textContent="活动告警 "+alertRows.length+(active.length?" · 待确认 "+active.length:"");
+   const b=$("#attention");motion.visible(b,!!alertRows.length,"status");b.classList.toggle("desk-muted",!active.length);
+   if(alertRows.length)b.textContent="活动告警 "+alertRows.length+(active.length?" · 待确认 "+active.length:"");
    b.title="当前告警 "+alertRows.length+" 项，未确认 "+active.length+" 项";
    if(active.some(v=>v.level==="严重"&&!known.has(v.id))&&lastRoster)notice("出现严重告警，请查看异常详情");
    known=new Set(active.map(v=>v.id));
@@ -752,6 +754,6 @@ const workspace=(()=>{
   jobBadge();
  }
  document.addEventListener("keydown",e=>{if(session&&user===session&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){e.preventDefault();search()}});
- function clear(){ui.closeMenu();session=undefined;cache=[];serverTasks=[];listVersion=undefined;requestNumber++;desk.stop("latest-jobs");lastRoster=null;desk.stop("local-status");receipts.clear();alertRows=[];known.clear();enter=origin=null;$("#attention").hidden=true;$("#desk-back").hidden=true;syncSince=0}
+ function clear(){ui.closeMenu();session=undefined;cache=[];serverTasks=[];listVersion=undefined;requestNumber++;desk.stop("latest-jobs");lastRoster=null;desk.stop("local-status");receipts.clear();alertRows=[];known.clear();enter=origin=null;motion.hide($("#attention"));motion.hide($("#jobs"));$("#desk-back").hidden=true;syncSince=0}
  return {controllerPanel,tasks,sync,account,detail:(kind,id,signal)=>call("detail",{kind,id},signal),request,bind,pulse,clear,entered,addLinks,health,inspect,report,jump,dialog,syncing:on=>syncSince=on?(syncSince||Date.now()):0};
 })();

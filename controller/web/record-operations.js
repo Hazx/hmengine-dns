@@ -35,10 +35,10 @@ function chosenRecords(rows, outside, redraw) {
     const start=(list.page-1)*list.size;
     count.textContent="共 "+items.length+" 条 · 筛选外 "+items.filter(r=>outside.has(r.id)).length+" 条";
     remove.hidden=!items.some(r=>outside.has(r.id));
-    body.replaceChildren(table(["域名","视图","类型","记录值","范围","操作"],items.slice(start,start+list.size).map(r=>[
+    listMotion.replace(body,table(["域名","视图","类型","记录值","范围","操作"],items.slice(start,start+list.size).map(r=>[
       r.name,r.view||"默认",r.type,r.value,outside.has(r.id)?el("span","筛选外","badge warn"):"筛选内",
       button("移除",()=>{selected.delete(r.id);changed();}),
-    ])));
+    ])),list);
     pager.update(pages);
   }
   dialog.append(header,body,pager.element);
@@ -88,7 +88,7 @@ function showRecycleBin() {
           return [r.name,r.view||"默认",r.type,r.value,item.deleted_by,recordTime(item.deleted_at),
             remaining,button("恢复",()=>restore(r,item.common,item.view_id))];
         });
-        body.replaceChildren(table(["域名","视图","类型","记录值","删除人","删除时间","剩余保留","操作"],rows));
+        listMotion.replace(body,table(["域名","视图","类型","记录值","删除人","删除时间","剩余保留","操作"],rows),{...list,search:query});
         body.inert=false;save.disabled=!businessEditable();
         pager.element.hidden=false;pager.update(Math.max(1,Math.ceil(data.total/list.size)));
       } catch(err){

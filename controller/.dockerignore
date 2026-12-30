@@ -197,6 +197,8 @@
 !web/forms.js
 !web/ha.js
 !web/index.html
+!web/interactions.css
+!web/interactions.js
 !web/interface.css
 !web/library-impact.css
 !web/library-impact.js
@@ -206,7 +208,11 @@
 !web/library-tools.js
 !web/library.css
 !web/library.js
+!web/list-motion.css
+!web/list-motion.js
 !web/login.js
+!web/motion.css
+!web/motion.js
 !web/node-cache.js
 !web/node-commands.js
 !web/node-tools.js

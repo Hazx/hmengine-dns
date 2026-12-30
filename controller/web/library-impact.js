@@ -17,7 +17,8 @@ function libraryImpactTable(host,key,rows,headings,render,{categories,placeholde
   let selected="",query="",filtered=rows;
   function draw() {
     const index=(list.page-1)*list.size;
-    view.replaceChildren(table(headings,filtered.slice(index,index+list.size).map(render)));
+    const filters=[selected,...Array.from(controls.querySelectorAll("select"),choice=>choice.value)];
+    listMotion.replace(view,table(headings,filtered.slice(index,index+list.size).map(render)),{...list,search:query,filters});
     view.scrollTop=0;
     count.textContent="显示 "+filtered.length.toLocaleString()+" 条";
     pager.update(Math.max(1,Math.ceil(filtered.length/list.size)));

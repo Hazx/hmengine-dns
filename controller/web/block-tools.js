@@ -224,7 +224,8 @@ function blockDifference(host,items,preview={},update=false) {
   function draw(){
     total.textContent=filtered.length+" 条";
     const start=(list.page-1)*list.size;
-    body.replaceChildren(table(["序号","域名 / 视图","结果","变更明细"],filtered.slice(start,start+list.size).map(({line,rule,kind,detail})=>[line,[rule.name,rule.view||"所有视图"].join("\n"),labels[kind]||kind,detail])));
+    const grid=table(["序号","域名 / 视图","结果","变更明细"],filtered.slice(start,start+list.size).map(({line,rule,kind,detail})=>[line,[rule.name,rule.view||"所有视图"].join("\n"),labels[kind]||kind,detail]));
+    listMotion.replace(body,grid,{...list,search:query,filters:select.value});
     pager.update(Math.max(1,Math.ceil(filtered.length/list.size)));
     pager.element.hidden=filtered.length<=25;
   }
@@ -316,7 +317,7 @@ function blockArchive(mode) {
         total.textContent=(recycle?"删除后保留 "+data.retention_days+" 天，恢复时会重新校验。":"仅列出产生变更的导入批次。")+" 共 "+data.total+" 项";
         const rows=data.rows||[];
         const titles=recycle?["域名 / 视图","动作","删除人","删除时间","清理时间","操作"]:["来源 / 批次","导入时间 / 操作员","新增 / 更新","不变 / 移除 / 跳过","状态","操作"];
-        area.replaceChildren(table(titles,rows.map(recycle?recycleRow:batchRow)));
+        listMotion.replace(area,table(titles,rows.map(recycle?recycleRow:batchRow)),{...list,search:query});
         pager.update(Math.max(1,Math.ceil(data.total/list.size)));
         pager.element.hidden=false;
         area.inert=save.disabled=pager.element.inert=false;

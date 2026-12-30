@@ -66,7 +66,7 @@ const auditPage=(()=>{
       }
     }
     const apply=el("button","应用筛选","primary");apply.type="submit";
-    tools.append(button("重置",()=>{filter={};if(period==="custom")period="86400";d.close();render();}),button("取消",()=>d.close()),apply);
+    tools.append(button("重置",()=>{filter={};if(period==="custom")period="86400";d.close();reset();}),button("取消",()=>d.close()),apply);
     form.append(grid,tools);d.append(form);
     form.onsubmit=e=>{
       e.preventDefault();const next={};
@@ -150,11 +150,19 @@ const auditPage=(()=>{
     const root=el("div",undefined,"au"),nav=el("nav",undefined,"routing-nav ui-tabs"),cards=el("div",undefined,"au-cards");
     const signal=pageController.signal;
     const tools=el("div",undefined,"au-bar"),meta=el("div",undefined,"au-meta"),area=el("div",undefined,"au-data");
-    let seq=0,request,timer,rows=[],total=0;
+    const chipsHost=el("div"),metadata=el("div",undefined,"au-context");
+    meta.append(chipsHost,metadata);
+    let seq=0,request,timer,rows=[],total=0,waiting=false,slow,lastScope,restoreFocus;
     const active=()=>!signal.aborted&&root.isConnected&&page==="audit"&&account===user;
     const rememberTab=()=>{try{desk.prefs.setItem(list.prefix+"tab",tab);}catch{}};
-    const reset=()=>{list.page=1;load(true);};
-    const changeTab=k=>{tab=k;rememberTab();list.page=1;delete filter.category;delete filter.action;render();};
+    const reset=()=>{list.page=1;windowPick.value=period;load(true);};
+    const changeTab=(k,keepFilters=false)=>{
+      if(tab===k)return;
+      tab=k;rememberTab();
+      if(!keepFilters){delete filter.category;delete filter.action;}
+      [...nav.children].forEach((b,i)=>b.setAttribute("aria-current",Object.keys(tabs)[i]===tab?"page":"false"));
+      reset();
+    };
     for(const [k,label] of Object.entries(tabs)){
       const b=button(label,()=>changeTab(k),"plain");if(k===tab)b.setAttribute("aria-current","page");nav.append(b);
     }
@@ -176,8 +184,12 @@ const auditPage=(()=>{
     });
     const download=button("导出审计",()=>exportLogs(total));
     const filterBtn=button("筛选",()=>filters(reset));
-    const clearAll=()=>{filter={};list.search=node="";period="86400";list.page=1;render()};
-    tools.append(countText,search,filterBtn,columnButton(draw,list));
+    const clearAll=()=>{
+      filter={};$("input",search).value=list.search=node="";period="86400";
+      nodeHost.replaceChildren(nodeMenu(reset));filterBtn.focus({preventScroll:true});reset();
+    };
+    const columnsButton=columnButton(draw,list);
+    tools.append(countText,search,filterBtn,columnsButton);
     if(editable())tools.append(download);
     const pager=recordPager(()=>load(false),list);pager.element.setAttribute("aria-label","操作审计分页");
     if(!editable())$(".record-select-all",pager.element)?.remove();
@@ -188,7 +200,7 @@ const auditPage=(()=>{
       ["操作总数","业务变更","失败操作","高风险操作"].forEach((label,i)=>{
         const b=button("",()=>{
           // 统计值已包含当前页签及所有筛选条件。点击卡片时只在原范围内筛选。
-          if(i===1&&tab==="all"){tab="business";rememberTab();list.page=1;render();return;}
+          if(i===1&&tab==="all"){changeTab("business",true);return;}
           if(i===2&&!filter.result)filter.result="errors";
           if(i===3)filter.risk="high";
           reset();
@@ -211,6 +223,7 @@ const auditPage=(()=>{
       reset();
     }
     function draw(){
+      if(waiting||!ticket)return;
       const fields=list.columns.filter(x=>list.visible.has(x.key));
       const grid=table([...(editable()?[""]:[]),...fields.map(x=>recordSortHeader(x,sort,list.sort)),"操作"],rows.map(r=>{
         const c=el("input",undefined,"record-selection");c.type="checkbox";c.checked=list.selected.has(r.key);
@@ -221,20 +234,52 @@ const auditPage=(()=>{
       for(const th of grid.querySelectorAll("th:has(button)"))th.classList.add("record-sort-header");
       for(const tr of grid.querySelectorAll("tbody tr"))fields.forEach((col,k)=>tr.cells[k+(editable()?1:0)].dataset.field=col.label);
       if(!rows.length)ui.empty(grid,"当前范围内没有操作记录",list.search||node||period!=="86400"||Object.keys(filter).length?button("清空筛选",clearAll):null);
-      area.replaceChildren(grid);
+      listMotion.replace(area,grid,list,null,[scope,node,period,tab,filter]);
       pager.update(Math.max(1,Math.ceil(total/list.size)));stateText();
     }
+    const parts=[cards,meta,area,pager.element];
     function hold(){
       seq++;request?.abort();ticket="";rows=[];total=0;
-      area.replaceChildren(el("div",undefined,"dx-shimmer dx-wait"));pager.element.hidden=true;
-      countText.textContent="";meta.replaceChildren();download.disabled=true;
-      cards.replaceChildren(...[1,2,3,4].map(()=>el("div",undefined,"dx-shimmer")));
+      const target=document.activeElement;
+      if(!waiting&&parts.some(part=>part.contains(target))){
+        const key=target.dataset.recordSort,index=[...cards.children].indexOf(target);
+        restoreFocus=()=>key?area.querySelector('[data-record-sort="'+key+'"]'):index>=0?cards.children[index]:target;
+      }
+      waiting=true;
+      root.setAttribute("aria-busy","true");
+      for(const part of parts)part.inert=true;
+      columnsButton.disabled=download.disabled=true;
+      // 初次读取或切换管理对象立即移除旧内容，其他操作保持就地占位。
+      if(!area.firstChild||scope!==lastScope){
+        lastScope=scope;
+        area.replaceChildren(el("div",undefined,"dx-shimmer dx-wait"));pager.element.hidden=true;
+        countText.textContent="";interactions.clear(chipsHost);metadata.replaceChildren();
+        cards.replaceChildren(...[1,2,3,4].map(()=>el("div",undefined,"dx-shimmer")));
+      }
+    }
+    function release(){
+      clearTimeout(slow);waiting=false;
+      root.classList.remove("au-waiting");root.removeAttribute("aria-busy");
+      for(const part of parts)part.inert=false;
+      columnsButton.disabled=false;
+    }
+    function restore(){
+      if(restoreFocus&&document.activeElement===document.body){
+        const target=restoreFocus();
+        const next=target?.isConnected&&!target.disabled?target:filterBtn;
+        next.focus({preventScroll:true});
+      }
+      restoreFocus=undefined;
     }
     async function load(reload=false){
       if(!active())return;
+      clearTimeout(timer);clearTimeout(slow);
       const prior=reload?"":ticket;hold();
       if(!prior)list.selected.clear();
       const current=seq;
+      slow=setTimeout(()=>{
+        if(active()&&seq===current&&waiting&&area.querySelector(".table-wrap"))root.classList.add("au-waiting");
+      },180);
       request=new AbortController();
       const handle=request;
       signal.addEventListener("abort",()=>handle.abort(),{once:true,signal:handle.signal});
@@ -243,7 +288,7 @@ const auditPage=(()=>{
         if(!active()||seq!==current)return;
         ticket=data.snapshot;total=data.total;rows=data.rows||[];
         if(list.page>1&&!rows.length){list.page=Math.max(1,Math.ceil(total/list.size));return load();}
-        pager.element.hidden=false;
+        release();pager.element.hidden=false;
         const chips=Object.entries(filter).map(([key,v])=>({
           label:labels[key]+" · "+(key==="start"||key==="end"?v.replace("T"," "):dictionaries[key]?.[v]??v),
           remove:()=>{
@@ -252,19 +297,22 @@ const auditPage=(()=>{
             reset();
           }
         }));
-        meta.append(ui.chips(filterBtn,chips,clearAll));
-        if(!chips.length&&(list.search||node||period!=="86400"))meta.append(button("清空筛选",clearAll,"plain node-link"));
-        if(data.warnings?.length)meta.append(el("p","记录覆盖不完整 · "+data.warnings.join("，"),"zone-warning"));
-        meta.append(el("small","已读取 "+data.sources.join("、")+" · 北京时间 "+at(data.time)));
-        stats(data.counts);draw();markUpdated();
+        interactions.bar(chipsHost,ui.chips(filterBtn,chips,clearAll));
+        metadata.replaceChildren();
+        if(!chips.length&&(list.search||node||period!=="86400"))metadata.append(button("清空筛选",clearAll,"plain node-link"));
+        if(data.warnings?.length)metadata.append(el("p","记录覆盖不完整 · "+data.warnings.join("，"),"zone-warning"));
+        metadata.append(el("small","已读取 "+data.sources.join("、")+" · 北京时间 "+at(data.time)));
+        stats(data.counts);draw();restore();markUpdated();
         if(focus){const id=focus;focus="";const match=rows.find(r=>r.id===id)||rows.find(r=>r.related===id);if(match)details(match);else notice("当前范围未找到对应审计，可能尚未归档或记录已过保留期");}
       }catch(e){
         if(!active()||current!==seq||e.name==="AbortError")return;
         if(prior&&e.status===409){notice("查询快照已过期，已重新读取并取消原选择");return load(true);}
-        cards.replaceChildren();area.replaceChildren(el("p",e.message,"zone-warning"),button("重新读取",reset));notice(e.message);
+        release();ticket="";countText.textContent="";download.disabled=true;pager.element.hidden=true;
+        cards.replaceChildren();interactions.clear(chipsHost);metadata.replaceChildren();
+        area.replaceChildren(el("p",e.message,"zone-warning"),button("重新读取",reset));restore();notice(e.message);
       }
     }
-    signal.addEventListener("abort",()=>{clearTimeout(timer);request?.abort();},{once:true});
+    signal.addEventListener("abort",()=>{clearTimeout(timer);clearTimeout(slow);request?.abort();},{once:true});
     loadNow=load;load(true);
   }
   return {show,go,clear,title};

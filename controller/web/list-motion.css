@@ -1,0 +1,19 @@
+/* Copyright (c) 2026 Hazx
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
+.list-motion-layer {
+  position: fixed;
+  z-index: 2;
+  overflow: clip;
+  pointer-events: none;
+  user-select: none;
+  contain: strict;
+}
+
+.record-sort-icon[data-leaving]::before { content: attr(data-leaving); }
+.table-wrap tr.list-changed td:last-child { background-color: inherit !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  .list-motion-layer { display: none; }
+}

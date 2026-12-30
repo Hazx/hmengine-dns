@@ -57,7 +57,7 @@ const zonePage = (() => {
     const content=el("div");
     function draw(){
       const offset=(pages.page-1)*pages.size;
-      content.replaceChildren(table(headers,items.slice(offset,offset+pages.size).map(render)));
+      listMotion.replace(content,table(headers,items.slice(offset,offset+pages.size).map(render)),pages);
       pager.update(Math.max(1,Math.ceil(items.length/pages.size)));
     }
     draw();host.replaceChildren(content);
@@ -99,7 +99,7 @@ const zonePage = (() => {
           describe(v),!inside.has(v.id)?"筛选外":pageIDs.has(v.id)?"当前页":"其他页",
           button("移除选择",()=>{selected.delete(v.id);draw();render();},"plain")
         ]);
-        content.replaceChildren(table([subject,"范围","操作"],items));controls.update(pages);
+        listMotion.replace(content,table([subject,"范围","操作"],items),view);controls.update(pages);
       }
       render();
     }
@@ -117,9 +117,7 @@ const zonePage = (() => {
           (!active&&defaults.length?"（含 "+defaults.length+" 条默认策略）":"");
         exportButton.disabled=!total;
       }
-      bulk.hidden=!count;
-      bulk.replaceChildren();
-      if(!count)return;
+      if(!count)return interactions.bar(bulk);
       const beyond=[...selected].filter(id=>!inside.has(id));
       const actions=batchActions([...selected],beyond.length);
       const extra=inside.size-(count-beyond.length);
@@ -133,7 +131,7 @@ const zonePage = (() => {
         actions.push(...(extra?choices:choices.slice(0,1)));
       }
       if(editable())actions.push(button("导出已选 · "+count+" 条",()=>exportItems(rows.filter(v=>selected.has(v.id)))));
-      bulk.append(ui.batch({count,offPage:count-here,outside:beyond.length,actions,view:review,
+      interactions.bar(bulk,ui.batch({count,offPage:count-here,outside:beyond.length,actions,view:review,
         removeOutside:()=>{for(const id of beyond)selected.delete(id);draw();},
         clear:()=>{selected.clear();draw();}
       }));
@@ -143,7 +141,7 @@ const zonePage = (() => {
       const conditions=criteria().filter(item=>item.value).map(item=>({label:item.label,remove:()=>{item.remove();reset();}}));
       if(list.search.trim())conditions.unshift({label:"搜索 · "+list.search.trim(),remove:()=>{clearSearch();reset();}});
       active=conditions.length>0;
-      chips.replaceChildren(ui.chips(filter,conditions,clearAll));
+      interactions.bar(chips,ui.chips(filter,conditions,clearAll));
       if(!matched.length)ui.empty(grid,active?"没有符合条件的"+subject:"尚未配置"+subject,active?button("清除筛选",clearAll):undefined);
       update();
     }
@@ -177,8 +175,10 @@ const zonePage = (() => {
         const show=toggle.getAttribute("aria-expanded")!=="true";
         for(const b of controls.children)b.setAttribute("aria-expanded","false");
         toggle.setAttribute("aria-expanded",String(show));
-        body.replaceChildren();
-        if(show)pageRows(body,["名称","视图","说明"],rows,r=>[r.name,r.view||"所有视图",r.detail]);
+        if(!show)return interactions.bar(body);
+        const content=el("div");
+        pageRows(content,["名称","视图","说明"],rows,r=>[r.name,r.view||"所有视图",r.detail]);
+        interactions.bar(body,content);
       });
       toggle.setAttribute("aria-expanded","false");
       controls.append(toggle);
@@ -241,7 +241,7 @@ const zonePage = (() => {
       });
       if(!accepted||!valid())return;
       parent?.close();
-      await refresh();
+      await listMotion.commit(p.changes);
     } finally { if(pending===signal)pending=undefined; }
   }
 
@@ -415,7 +415,7 @@ const zonePage = (() => {
       for(const row of grid.querySelectorAll("tbody tr")){
         fields.forEach((c,i)=>row.cells[i+1].dataset.label=c.label);
       }
-      area.replaceChildren(grid);pager.update(total);shared.display(grid,filtered,current);
+      listMotion.replace(area,grid,list,current);pager.update(total);shared.display(grid,filtered,current);
     }
     draw();
     const requested=jump;jump=null;

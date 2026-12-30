@@ -169,6 +169,8 @@ const programInfo = (() => {
   async function activate(section) {
     const view = currentView;
     const tab = $("#about-" + section);
+    const changed = view.active && view.active !== section;
+    view.active = section;
     for (const choice of tabs) {
       choice.tabIndex = choice === tab ? 0 : -1;
       choice.setAttribute("aria-selected", String(choice === tab));
@@ -192,6 +194,7 @@ const programInfo = (() => {
       if (section === "source") showSource(view.about);
       if (section === "license") showLicense(view.notices);
       if (section === "notices") showNotices(view.notices);
+      if (changed) interactions.fade(content);
     } catch {
       if (!dialog.open || view !== currentView || signal.aborted) return;
       content.replaceChildren(el("p", "无法读取授权信息，请检查连接后重试。", "about-note"),
@@ -202,7 +205,7 @@ const programInfo = (() => {
   function open(section, node, about) {
     currentView = {node, about};
     title.textContent = "关于 HMengine-DNS" + (node ? " · " + node : "");
-    dialog.showModal();
+    motion.open(dialog);
     syncMessageSurface();
     activate(section);
   }
@@ -221,15 +224,17 @@ const programInfo = (() => {
     if (dialog.open) return;
     currentView?.request?.abort();
     currentView = undefined;
-    content.replaceChildren();
-    title.textContent = "关于 HMengine-DNS";
+    motion.afterExit(dialog,()=>{
+      content.replaceChildren();
+      title.textContent = "关于 HMengine-DNS";
+    });
   });
 
   // 只在打开节点详情时请求程序信息，状态刷新仅更新原有的状态区域。
   nodeDialog.addEventListener("close", () => {
     if (nodeDialog.open) return;
     nodeRequest?.abort();
-    nodeBox.replaceChildren();
+    motion.afterExit(nodeDialog,()=>nodeBox.replaceChildren());
     if (currentView?.node) dialog.close();
   });
   async function showNode(name, backend) {

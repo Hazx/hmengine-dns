@@ -195,15 +195,18 @@ function showSyncStatus(status, details = "") {
     const delayed=rows.filter(v=>v.status?.ha?.warning||v.status?.ha?.protected);
     if(delayed.length)title="节点同步延迟 · "+delayed.length;
   }
-  popup.hidden=status==="synced";
-  workspace.syncing(!popup.hidden);
+  const shown=status!=="synced";
+  motion.visible(popup,shown,"status");
+  workspace.syncing(shown);
+  document.body.classList.toggle("has-sync-status",shown);
+  if(!shown)return;
   popup.dataset.state=["syncing","checking"].includes(status)&&!title.includes("延迟")?"pending":["error","conflict"].includes(status)?"critical":"error";
   popup.dataset.group=entry?.key||"";
   const text=context+title;
   if($("#sync-status-text").textContent!==text)$("#sync-status-text").textContent=text;
   popup.setAttribute("aria-label",text+"，查看同步状态");
   popup.title = details;
-  document.body.classList.toggle("has-sync-status", !popup.hidden);
+
 }
 
 async function updateSynchronization() {
@@ -279,7 +282,7 @@ function pauseMessage() {
   messagePopup.classList.remove("leaving");
 }
 function syncMessageSurface() {
-  const parent = $("#ha-switch[open]") || $("#routing-test[open]") || $("#about-dialog[open]") || $("#record-review[open]") || $("#record-tools[open]") || $("#common-window[open]") || $("dialog[open]") || document.body;
+  const parent = motion.top() || document.body;
   if (messagePopup.parentElement !== parent) parent.append(messagePopup);
 }
 function notice(text, success = false) {
@@ -433,6 +436,7 @@ function showLogin(message = "") {
   pageController?.abort();
   disposeTrend();
   cancelPageReveal();
+  releasePage();displayedGroup=undefined;
   summary = { latest: {}, events: [] }; trend = undefined;
   ui.closeMenu();ui.showNav(false);webUpdate.signedOut();desk.logout();
   managementGroups = []; managementKey = ""; current = ""; state = null;
@@ -448,7 +452,7 @@ function showLogin(message = "") {
   clearTimeout(sessionTimer);
   clearTimeout(activityTimer);
   activityTimer = undefined;
-  document.querySelectorAll("dialog[open]:not(#web-update)").forEach((dialog) => dialog.close());
+  motion.clear();
   resetRecordView();
   if (!$("#app").hidden) loginMemory.reset();
   $("#login").hidden = false;
@@ -544,7 +548,7 @@ async function start() {
   $("#app").hidden = false;
   await refresh();
 }
-async function refresh({background = false, force = false} = {}) {
+async function refresh({background = false, force = false, afterWrite = false} = {}) {
   if (background && refreshPending && !force) return;
   pageController?.abort();
   const controller = new AbortController();
@@ -553,7 +557,7 @@ async function refresh({background = false, force = false} = {}) {
   const serial = ++refreshSerial, activePage = page, target = current, account = user,groupID=managementKey;
   const valid = () => !controller.signal.aborted && serial === refreshSerial && activePage === page && target === current && groupID===managementKey && account === user;
   if (!background) activeColumns?.close();
-  if (!background && !$("dialog[open]")) showPageLoading();
+  if (!afterWrite && !background && !$("dialog[open]")) beginPage(valid);
   try {
     await desk.load(activePage);
     if(!valid())return;
@@ -567,7 +571,7 @@ async function refresh({background = false, force = false} = {}) {
           : await nodeAPI("/api/state", {signal: controller.signal}, target);
         if (!valid()) return;
         if (background && desk.busyReading()) return;
-        state = next;desk.clearChange();
+        state = next;desk.clearChange(background);
       } catch (err) {
         if (!valid()) return;
         if (["records","common_records","blocks","routing","zones","views","policies"].includes(activePage)) {
@@ -602,6 +606,7 @@ async function refresh({background = false, force = false} = {}) {
   } finally {
     if (serial === refreshSerial) {
       refreshPending = false;
+      releasePage();
       $("#content").removeAttribute("aria-busy");
     }
   }
@@ -638,7 +643,36 @@ function renderHeader() {
       if(selected)n.setAttribute("aria-current","page");else n.removeAttribute("aria-current");
     });
 }
+// 快请求直接换页。等待期间只保留同一管理对象的旧画面，操作立即失效。
+let pendingPage, displayedGroup;
+function releasePage() {
+  const pending = pendingPage;
+  if (!pending) return;
+  pendingPage = null;
+  clearTimeout(pending.timer);
+  pending.content.inert = false;
+  pending.content.classList.remove("page-retiring");
+}
+function beginPage(valid) {
+  const content = $("#content");
+  cancelPageReveal();
+  releasePage();
+  renderHeader();
+  $("#updated").textContent = "";
+  if (!motion.enabled() || !content.childElementCount || displayedGroup!==managementKey ||
+      content.querySelector(":scope > .page-skeleton")) {
+    showPageLoading();
+    return;
+  }
+  content.inert = true;
+  content.setAttribute("aria-busy","true");
+  content.classList.add("page-retiring");
+  pendingPage = {content, timer:setTimeout(()=>{
+    if (valid()) showPageLoading();
+  },110)};
+}
 function showPageLoading(message = "") {
+  releasePage();
   disposeTrend();
   cancelPageReveal();
   renderHeader();
@@ -677,6 +711,7 @@ function showPageLoading(message = "") {
     loading.append(placeholder(kinds[page] || ""));
   }
   $("#content").replaceChildren(loading);
+  if(motion.enabled())loading.animate([{opacity:.35},{opacity:1}],{duration:120,easing:"ease-out"});
   $("#content").setAttribute("aria-busy", "true");
 }
 function cancelPageReveal() {
@@ -699,7 +734,7 @@ function replacePageContent(...children) {
   return skeleton;
 }
 function revealPageContent(skeleton) {
-  if (!skeleton || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (!skeleton || !motion.enabled()) return;
   const content = $("#content"), items = Array.from(content.children);
   if (!items.length) return;
   const reveal = {content, skeleton, items};
@@ -722,6 +757,9 @@ function revealPageContent(skeleton) {
 function render() {
   renderHeader();
 
+  const fast = !!pendingPage;
+  releasePage();
+  displayedGroup=managementKey;
   const skeleton = replacePageContent();
   switch (page) {
     case "overview":
@@ -763,6 +801,7 @@ function render() {
   }
   dnsDiagnostic.after();
   revealPageContent(skeleton);
+  if(fast && motion.enabled()) $("#content").animate({opacity:[.67,1]},{duration:140,easing:"ease-out"});
 }
 function overview() {
   if (!trendChart) trendChart = createOverview();
@@ -960,10 +999,8 @@ function chooseRecordColumns(trigger, draw, list) {
     ctrl.abort();
     observer.disconnect();
     trigger.setAttribute("aria-expanded", "false");
-    if (popup.hidePopover && popup.matches(":popover-open")) popup.hidePopover();
-    popup.hidden = true;
-    choices.replaceChildren();
     activeColumns = null;
+    motion.floatOut(popup,()=>choices.replaceChildren());
     if (focus && trigger.isConnected) trigger.focus({preventScroll:true});
   }
   function place() {
@@ -1002,10 +1039,11 @@ function chooseRecordColumns(trigger, draw, list) {
   activeColumns = {trigger, close};
   trigger.setAttribute("aria-expanded", "true");
   popup.hidden = false;
-  popup.showPopover?.();
+  if(popup.showPopover && !popup.matches(":popover-open"))popup.showPopover();
   choices.scrollTop = 0;
   place();
   if (signal.aborted) return;
+  motion.floatIn(popup,trigger);
   observer.observe(trigger);
   observer.observe(popup);
   const exit = $("#record-columns-close");
@@ -1056,7 +1094,7 @@ function openEditor(recordLayout = false, identity="", submitLabel="保存变更
   webUpdate.beginEdit();desk.begin(identity);
   editor.querySelector("[type=submit]").disabled = !businessEditable();
   editor.classList.toggle("record-dialog", recordLayout);
-  editor.showModal();
+  motion.open(editor);
   syncMessageSurface();
   if (recordLayout) editor.scrollTop = 0;
 }
@@ -1067,7 +1105,7 @@ function fieldHelp(grid, input, id, label, text) {
   hint.hidden = true;
   let hintPinned = false;
   const showHint = (visible) => {
-    hint.hidden = !visible;
+    motion.visible(hint,visible,"hint");
     help.setAttribute("aria-expanded", String(visible));
   };
   const closeHint = () => {
@@ -1096,10 +1134,10 @@ function fieldHelp(grid, input, id, label, text) {
   };
   help.onblur = closeHint;
   grid.addEventListener("pointerdown", (event) => {
-    if (!hint.hidden && !helpAnchor.contains(event.target)) closeHint();
+    if (help.getAttribute("aria-expanded")==="true" && !helpAnchor.contains(event.target)) closeHint();
   });
   grid.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !hint.hidden) {
+    if (event.key === "Escape" && help.getAttribute("aria-expanded")==="true") {
       event.preventDefault();
       closeHint();
     }

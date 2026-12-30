@@ -220,7 +220,7 @@ function opsAlertLink(event) {
   return detail("查看节点状态","basic");
 }
 
-function overviewAlerts(container, alerts) {
+function overviewAlerts(container, alerts, initial) {
   const outage = new Set(alerts.filter(a => a.kind === "stale_cache_mode").map(a => a.node));
   const rows = document.createDocumentFragment();
   for (const group of overviewGroups(alerts)) {
@@ -233,8 +233,10 @@ function overviewAlerts(container, alerts) {
     if(event.kind!=="audit_risk")row.append(nodeLink(link.label,link.run));
     rows.append(row);
   }
-  container.hidden = !rows.childElementCount;
-  preserveIncidentExpansion(container, rows);
+  const visible = !!rows.childElementCount;
+  if (initial) container.hidden = !visible;
+  if (visible) preserveIncidentExpansion(container, rows);
+  interactions.show(container,visible,true);
 }
 
 function overviewCoverage(stats, field="seconds", unit="节点") {
@@ -473,7 +475,7 @@ function createOverview() {
     const current = summary.alerts || [];
     const key = JSON.stringify(current);
     if (alertsKey !== key) {
-      overviewAlerts(alerts, current);
+      overviewAlerts(alerts, current, alertsKey === undefined);
       alertsKey = key;
     }
     overviewCards(members).forEach(([name, value, sub, details, tone], i) => {

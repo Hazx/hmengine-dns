@@ -1,0 +1,155 @@
+/* Copyright (c) 2026 Hazx
+   SPDX-License-Identifier: AGPL-3.0-only */
+
+/* 以原生顶层的打开次序决定遮罩强度。第三层以后不再叠加暗度或模糊。 */
+dialog[data-layer]:not([open]) {display:none!important}
+dialog[data-layer] {
+  --surface-start: translateY(6px) scale(.98);
+  --surface-end: scale(.985);
+  --surface-in: 180ms;
+  --surface-out: 130ms;
+  --surface-ease: cubic-bezier(.18,.76,.25,1);
+  position: fixed;
+  inset: 0;
+  pointer-events: auto;
+}
+dialog[data-layer].desk-search { --surface-start:translateY(-6px); --surface-end:translateY(-4px) }
+dialog[data-layer]:is(.desk-guard,#record-review,#record-batch,#ha-switch,#web-update) { --surface-start:scale(.98); --surface-end:none }
+dialog[data-layer].ui-drawer {
+  --surface-start:translateX(26px);
+  --surface-end:translateX(22px);
+  --surface-in:220ms;
+  --surface-out:170ms;
+}
+html body dialog[data-layer]::backdrop {
+  background-color:rgb(24 36 67 / 22%);
+  -webkit-backdrop-filter:blur(2.5px);
+  backdrop-filter:blur(2.5px);
+  opacity:1;
+}
+html body dialog[data-layer="2"]::backdrop {
+  background-color:rgb(24 36 67 / 12%);
+  -webkit-backdrop-filter:blur(1.5px);
+  backdrop-filter:blur(1.5px);
+}
+html body dialog[data-layer="3"]::backdrop {
+  background-color:rgb(24 36 67 / 8%);
+  -webkit-backdrop-filter:blur(1px);
+  backdrop-filter:blur(1px);
+}
+html body dialog[data-layer="4"]::backdrop {
+  background-color:transparent;
+  -webkit-backdrop-filter:none;
+  backdrop-filter:none;
+}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
+  html body dialog[data-layer="1"]::backdrop {background-color:rgb(24 36 67 / 32%)}
+}
+@media (prefers-reduced-motion:no-preference) {
+  /* display 与 overlay 延后退出顶层，保留原生 close 的同步语义。 */
+  dialog[data-layer] {
+    opacity:0;
+    transform:var(--surface-end);
+    transition:opacity var(--surface-out) ease-in,transform var(--surface-out) ease-in;
+    transition-property:opacity,transform,display,overlay;
+    transition-behavior:allow-discrete;
+  }
+  dialog[data-layer][open] {
+    opacity:1;
+    transform:none;
+    transition-duration:var(--surface-in);
+    transition-timing-function:var(--surface-ease);
+  }
+  dialog[data-layer][data-entering] {
+    opacity:0;
+    transform:var(--surface-start);
+    transition:none;
+  }
+  dialog[data-layer]:not([open]) {pointer-events:none}
+  html body dialog[data-layer]::backdrop {
+    transition:opacity 150ms ease-out;
+    transition-property:opacity,display,overlay;
+    transition-behavior:allow-discrete;
+  }
+  html body dialog[data-layer][open]::backdrop {transition-duration:180ms}
+  html body dialog[data-layer][data-entering]::backdrop {transition:none;opacity:0}
+  html body dialog[data-layer]:not([open])::backdrop {opacity:0}
+}
+:root:is([data-instant],.ix-hidden) dialog[data-layer],:root:is([data-instant],.ix-hidden) dialog[data-layer]::backdrop {transition:none!important}
+@media(max-width:740px) {
+  dialog[data-layer].ui-drawer{--surface-start:translateX(12%);--surface-end:translateX(8%)}
+}
+
+/* 移动导航只移动侧栏，不推动内容区或改变表格宽度。 */
+@media(max-width:740px) {
+  #app #sidebar {
+    display:flex;
+    visibility:hidden;
+    pointer-events:none;
+    transform:translateX(-100%);
+  }
+  #app #nav-shade {
+    display:block;
+    position:fixed;
+    inset:0;
+    z-index:1510;
+    visibility:hidden;
+    opacity:0;
+    pointer-events:none;
+    background:rgb(24 36 67 / 22%);
+    -webkit-backdrop-filter:blur(2px);
+    backdrop-filter:blur(2px);
+  }
+  body.nav-open #app #sidebar {visibility:visible;pointer-events:auto;transform:none}
+  body.nav-open #app #nav-shade {visibility:visible;pointer-events:auto;opacity:1}
+}
+@media(max-width:740px) and (prefers-reduced-motion:no-preference) {
+  #app #sidebar {transition:transform 160ms ease-in, visibility 0s 160ms}
+  #app #nav-shade {transition:opacity 150ms ease-in, visibility 0s 160ms}
+  body.nav-open #app #sidebar {transition:transform 190ms cubic-bezier(.18,.76,.25,1),visibility 0s}
+  body.nav-open #app #nav-shade {transition:opacity 180ms ease-out,visibility 0s}
+}
+@media(prefers-reduced-motion:no-preference) {
+  #content.page-retiring {opacity:.64; transition:opacity 110ms ease-out}
+  :is(input:not([type=checkbox],[type=radio],[type=file]),textarea,select) {
+    transition:border-color 140ms,box-shadow 140ms,outline-color 140ms;
+  }
+  :is(input:not([type=checkbox],[type=radio],[type=file]),textarea,select):focus {
+    border-color:#899aec;
+    box-shadow:0 0 0 3px rgb(83 101 221 / 10%);
+  }
+  :is(input,textarea,select)[aria-invalid=true]:focus {border-color:#ce5463;box-shadow:0 0 0 3px #ce54631a}
+  :where(button:not(.record-hold)), #nav a {
+    transition-property:background-color,color,border-color,box-shadow,scale;
+    transition-duration:140ms,140ms,140ms,140ms,90ms;
+  }
+  button:enabled:active:not(.record-hold,.record-sort-button,.plain),.record-column-choice:active input:enabled {scale:.978}
+  .record-column-choice,.record-column-choice input {transition:background-color 130ms,border-color 130ms,color 130ms}
+  input[type="checkbox"]:not(.record-force-switch):enabled {transition:accent-color .12s,scale .12s,background-color .12s,border-color .12s}
+  input[type="checkbox"]:not(.record-force-switch):enabled:active{scale:.9}
+  #nav a:active{scale:.985}
+}
+@media(prefers-reduced-motion:reduce) {
+  button,#nav a,#sidebar,#nav-shade {transition:none!important}
+}
+
+@media(prefers-reduced-motion:no-preference){
+  [data-tab-motion]{position:relative;isolation:isolate}
+  [data-tab-motion]::after{
+    content:"";position:absolute;pointer-events:none;z-index:-1;
+    top:var(--tab-y);left:var(--tab-x);width:var(--tab-w);height:var(--tab-h);
+    box-sizing:border-box;background:var(--accent);transform-origin:left center;
+    animation:tab-travel 160ms cubic-bezier(.18,.76,.25,1) both;
+  }
+  [data-tab-motion=segment]::after{
+    border:1px solid #dfe5f0;background:#fff;border-radius:6px;box-shadow:0 1px 3px #273c6210;
+  }
+  body :is(#app,dialog) [data-tab-motion] > button {
+    background-color:transparent!important;box-shadow:none!important;border-color:transparent!important;
+    transition-property:color;
+  }
+}
+@keyframes tab-travel {
+  from{transform:translateX(var(--tab-delta)) scaleX(var(--tab-ratio))}
+  to{transform:translateX(0) scaleX(1)}
+}

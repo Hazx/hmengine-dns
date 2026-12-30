@@ -28,9 +28,9 @@ function recordModal(title, review = false) {
   dialog.replaceChildren(heading);
   dialog.oncancel = null;
   dialog.onclose = () => {
-    if (!dialog.open) { syncMessageSurface(); dialog.replaceChildren(); }
+    if (!dialog.open) { syncMessageSurface(); motion.afterExit(dialog,()=>dialog.replaceChildren()); }
   };
-  dialog.showModal();
+  motion.open(dialog);
   syncMessageSurface();
   return dialog;
 }
@@ -138,7 +138,7 @@ function recordFilters(host,filter,search,list,reload,clear){
       :key==="hits"||key==="impact"?v==="yes"?"有":"无":key==="category"&&v==="@empty"?"未分类":v||"未填写";
     chip(key,text??v);
   }
-  host.replaceChildren(ui.chips(filter,entries,clear));
+  interactions.bar(host,ui.chips(filter,entries,clear));
 }
 function recordDownloadLabel(scope,count){
   return "导出"+({all:"全部",selected:"已选",filtered:"筛选结果"})[scope]+" · "+count+" 条";
@@ -357,7 +357,7 @@ function domainRecords() {
     ready=false;ui.closeMenu();more.inert=true;
     updateFilters();
     rows.inert=counts.inert=pager.element.inert=true;
-    selection.hidden=true;
+    selection.inert=true;
     filter.disabled=columnsButton.disabled=pager.selectAll.disabled=batch.disabled=download.disabled=add.disabled=upload.disabled=bin.disabled=true;
   }
   function failed(message) {
@@ -369,6 +369,7 @@ function domainRecords() {
     retry.setAttribute("role","alert");
     retry.append(el("p",message),button("重新查询",()=>load()));
     rows.replaceChildren(retry);
+    interactions.clear(selection);
     counts.replaceChildren();
     pager.element.hidden=true;
   }
@@ -435,10 +436,8 @@ function domainRecords() {
     download.textContent=recordDownloadLabel(scope,count);
     download.title={all:"导出全部记录",selected:"仅导出勾选的记录",filtered:"导出全部筛选结果（含其他页）"}[scope];
     download.disabled=!count;
-    selection.replaceChildren();
-    selection.hidden=!selected.size||!businessEditable();
-    download.hidden=!selection.hidden;
-    if(selection.hidden)return;
+    download.hidden=!!selected.size&&businessEditable();
+    if(!download.hidden)return interactions.bar(selection);
     state.outside=(state.outside||[]).filter(id=>selected.has(id));
     const outside=state.outside.length, inside=selected.size-outside;
     const commands=[batch,button(download.textContent,()=>download.click())];
@@ -466,7 +465,7 @@ function domainRecords() {
         selectState();
       }));
     }
-    selection.append(ui.batch({count:selected.size,offPage:selected.size-checked,outside,actions:commands,view,removeOutside,clear:()=>{selected.clear();selectState();}}));
+    interactions.bar(selection,ui.batch({count:selected.size,offPage:selected.size-checked,outside,actions:commands,view,removeOutside,clear:()=>{selected.clear();selectState();}}));
   }
   pager.selectAll.onchange=()=>{
     if (!ready) return;
@@ -500,9 +499,8 @@ function domainRecords() {
     });
     recordTableLayout(grid,list,columns,state.matched,"域名记录",()=>editDomain(),()=>reset.click(),changeSort);
     more.inert=false;
-    const left=$(".table-wrap",rows)?.scrollLeft||0;
-    rows.replaceChildren(grid);grid.scrollLeft=left;
-    rows.inert=counts.inert=pager.element.inert=false;
+    listMotion.replace(rows,grid,list,state.records);
+    rows.inert=selection.inert=counts.inert=pager.element.inert=false;
     filter.disabled=columnsButton.disabled=false;
     batch.disabled=add.disabled=upload.disabled=bin.disabled=!businessEditable();
     pager.element.hidden=false;
@@ -726,7 +724,7 @@ function domainBatch(){
   if(!count)return notice("请先选择记录。");
   const dialog=$("#record-batch"),actions=$("#record-batch-actions");
   $("#record-batch-title").textContent="批量操作 "+count+" 条记录";
-  dialog.onclose=()=>{if(!dialog.open)actions.replaceChildren();};
+  dialog.onclose=()=>{motion.afterExit(dialog,()=>actions.replaceChildren());};
   dialog.oncancel=null;
   const items=["enable","disable","ttl","owner","project","expiry","delete"].map(action=>{
     return button(recordActions[action],async()=>{
@@ -739,7 +737,7 @@ function domainBatch(){
     },action==="delete"?"danger":"");
   });
   actions.replaceChildren(...items,button("取消",()=>dialog.close(),"batch-cancel"));
-  dialog.showModal();syncMessageSurface();
+  motion.open(dialog);syncMessageSurface();
 }
 function batchFields(action){
   const dialog=recordModal(action==="replace"?"查找与替换 · 域名记录":recordActions[action]);
@@ -819,7 +817,7 @@ async function planRecordChange(change,{revision=state.revision,parent,direct=fa
       dialog?.close();parent?.close();
       recordList.selected.clear();
       notice(recordActions[change.action]+"成功，共变更 "+preview.changed+" 条记录。",true);
-      await refresh().catch(e=>notice("已提交，刷新失败："+e.message));
+      await listMotion.commit(preview.rows,{imported:preview.import_diff}).catch(e=>notice("已提交，刷新失败："+e.message));
     }finally{pending=false;}
   };
   const outside=new Set(state.outside||[]);
@@ -874,9 +872,9 @@ async function planRecordChange(change,{revision=state.revision,parent,direct=fa
       const text=v=>change.action==="rrset"?engineUI.describe(v):change.action==="expiry"?v?recordTime(v):"永久":v===""?"（清空）":v??"—";
       function draw(){
         const start=(list.page-1)*list.size;
-        body.replaceChildren(table(["域名","视图","类型","原值","新值",...(hidden?["范围"]:[])],rows.slice(start,start+list.size).map(v=>[
+        listMotion.replace(body,table(["域名","视图","类型","原值","新值",...(hidden?["范围"]:[])],rows.slice(start,start+list.size).map(v=>[
           v.name,v.view||"默认",v.type,text(v.before),v.skipped?"已关联，跳过":text(v.after),...(hidden?[outside.has(v.id)?el("span","筛选外","badge warn"):"筛选内"]:[]),
-        ])));
+        ])),list);
         pager.update(Math.ceil(rows.length/list.size));
       }
       draw();dialog.append(body,pager.element);

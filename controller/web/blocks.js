@@ -171,7 +171,7 @@ function blockPage() {
   function disable() {
     ui.closeMenu();more.inert=true;
     ready=false;
-    selection.hidden=rows.inert=pager.element.inert=counts.inert=sync.disabled=true;
+    selection.inert=rows.inert=pager.element.inert=counts.inert=sync.disabled=true;
     for (const b of actions) if (b.tagName==="BUTTON") b.disabled=true;
     recordFilters(chips,filter,search,list,()=>applyFilter(list.filters),clear);
     clearTimeout(nextUpdate);
@@ -186,6 +186,7 @@ function blockPage() {
     counts.replaceChildren();
     coverage.hidden=sync.hidden=pager.element.hidden=true;
     rows.replaceChildren(error);
+    interactions.clear(selection);
   }
   function load(delay=0) {
     clearTimeout(timer);
@@ -282,10 +283,8 @@ function blockPage() {
     download.title=selected.size?"导出所选规则":list.search.trim() || Object.keys(list.filters).length?"导出所有筛选结果（含其他页）":"导出全部规则";
     batch.disabled=!selected.size;
     const ticket=serial, choice=++stamp;
-    selection.replaceChildren();
-    selection.hidden=!selected.size || !businessEditable();
-    download.hidden=!selection.hidden;
-    if (selection.hidden) return;
+    download.hidden=!!selected.size && businessEditable();
+    if (!download.hidden) return interactions.bar(selection);
     const outside=[...selected].filter(id=>!inside.has(id));
     state.outside=outside;
     const n=selected.size-outside.length;
@@ -299,7 +298,7 @@ function blockPage() {
       for (const id of ids) selected.add(id);
       updateSelection();
     }));
-    selection.append(ui.batch({count:selected.size,offPage:selected.size-checked,outside:outside.length,
+    interactions.bar(selection,ui.batch({count:selected.size,offPage:selected.size-checked,outside:outside.length,
       actions:commands,view:()=>getSelected(false),
       removeOutside:()=>{outside.forEach(id=>selected.delete(id));updateSelection();},
       clear:()=>{selected.clear();updateSelection();}
@@ -354,10 +353,8 @@ function blockPage() {
     });
     recordTableLayout(grid,list,visible,state.total,"屏蔽规则",()=>blockEditor(),clear,sort);
     $(".record-select-all",pager.element).hidden=!businessEditable();
-    const scroll=$(".table-wrap",rows)?.scrollLeft || 0;
-    rows.replaceChildren(grid);
-    grid.scrollLeft=scroll;
-    rows.inert=pager.element.inert=counts.inert=sync.disabled=sync.hidden=pager.element.hidden=false;
+    listMotion.replace(rows,grid,list,state.rows || []);
+    rows.inert=selection.inert=pager.element.inert=counts.inert=sync.disabled=sync.hidden=pager.element.hidden=false;
     pager.update(Math.max(1,Math.ceil(state.total/list.size)));
     updateSelection();
   }
@@ -513,8 +510,8 @@ function blockBatch() {
   actions.replaceChildren(...buttons.map(([key,label])=>button(label,()=>choose(key),key==="delete"?"danger":"")),
     button("取消",()=>dialog.close(),"batch-cancel"));
   dialog.oncancel=null;
-  dialog.onclose=()=>{if (!dialog.open) actions.replaceChildren();};
-  dialog.showModal();
+  dialog.onclose=()=>{motion.afterExit(dialog,()=>actions.replaceChildren());};
+  motion.open(dialog);
   syncMessageSurface();
 }
 
@@ -827,7 +824,7 @@ async function blockChange(change,{
       for (const item of parents) item?.close();
       blockList.selected.clear();
       notice(title+"成功。",true);
-      await refresh().catch(e=>notice("变更已保存，刷新失败。"+e.message));
+      await listMotion.commit(preview.changes).catch(e=>notice("变更已保存，刷新失败。"+e.message));
     } catch(err) {
       if (!valid()) return;
       if (err.status===409) {

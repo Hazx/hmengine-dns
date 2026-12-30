@@ -15,6 +15,13 @@
 .au-meta{margin-bottom:12px}.au-meta p{width:100%;margin:0}.au-meta small{margin-left:auto;color:var(--muted)}
 .au-meta .au-chip{font-size:12px;background:#f0f3ff;border:none;color:#475bc4;overflow-wrap:anywhere;white-space:normal;padding:4px 9px}
 .au .panel{min-width:0}.au-data .table-wrap{max-width:100%;overflow:auto}
+.au-context {display:contents}
+.au-waiting :is(.au-cards,.au-meta,.au-data,.record-pager) {opacity:.52}
+.au-waiting .au-bar .help::after {content:" · 正在读取…"}
+.au[aria-busy=true] .au-data {cursor:progress}
+@media (prefers-reduced-motion:no-preference) {
+ html:not(.ix-hidden) .au :is(.au-cards,.au-meta,.au-data,.record-pager) {transition:opacity 140ms ease-out}
+}
 .au .au-data td{max-width:250px;text-overflow:ellipsis}
 .au-data td>.node-link{max-width:100%;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
 .au-data :is(th,td):last-child{position:sticky;right:0;text-align:right;background:white;width:1%;padding-left:9px;padding-right:10px}
@@ -33,9 +40,8 @@
 .au-tools .search-box{flex:1 1 200px}
 .au-change{border:1px solid var(--border);margin:8px 0;border-radius:8px;overflow:hidden}
 .au-change summary{display:flex;align-items:center;padding:11px 12px;gap:10px;cursor:pointer;overflow-wrap:anywhere}
-.au-change summary::before{content:"▸";color:var(--muted)}
+.au-change summary::before{color:var(--muted)}
 .au-change[open] summary{background:#f6f8fc}
-.au-change[open] summary::before{content:"▾"}
 .au-change .au-tools{justify-content:flex-end;padding:0 12px}
 .au-counts{border-radius:6px;padding:12px;background:#f6f8fc}
 .au-diff table{table-layout:fixed;width:100%;min-width:0}

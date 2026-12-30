@@ -114,7 +114,7 @@
   width: min(760px, 94vw);
 }
 #record-tools:has(.domain-details > .table-wrap) { width: min(1000px, 94vw); }
-#record-tools[open]:has(.domain-details, > .common-facts) {
+#record-tools[data-layer]:has(.domain-details, > .common-facts) {
   display: flex;
   flex-direction: column;
 }

@@ -85,13 +85,16 @@ const policyPage=(()=>{
       const result=await submitRecordCommand({...cmd,token:p.token},p,signal,call,query);
       if(!valid())return;
       parent?.close();notice("策略配置已保存 · 业务版本 "+result.revision,true);
-      await refresh();
+      await listMotion.commit(p.changes,{kind:change.kind==="source"?"source_rule":"policy"});
     }catch(err){
       if(!signal.aborted)notice(err.status===409?err.message+"，请核对后重试。":err.message);
     }finally{if(pending===signal)pending=null;}
   }
   function selectTab(key){if(Object.hasOwn(tabs,key))requestedTab=key;}
-  function changeTab(key){tab=key;remember("tab",tab);render();}
+  function changeTab(key){
+    if(tab===key)return;
+    tab=key;remember("tab",tab);interactions.renderTab(".ap-body");
+  }
   function setMinutes(value){minutes=value;remember("minutes",value);report=null;render();}
   function show(){
     clearTimeout(timer);
@@ -260,7 +263,7 @@ const policyPage=(()=>{
       }));
       for(const th of grid.querySelectorAll("th:has(.record-sort-button)"))th.classList.add("record-sort-header");
       for(const tr of grid.querySelectorAll("tbody tr"))fields.forEach((c,i)=>tr.cells[i+1].dataset.label=c.label);
-      area.replaceChildren(grid);pager.update(pages);shared.display(grid,matched,visible);
+      listMotion.replace(area,grid,list,visible);pager.update(pages);shared.display(grid,matched,visible);
     }
     return draw;
   }

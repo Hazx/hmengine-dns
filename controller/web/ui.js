@@ -34,7 +34,12 @@ const ui = (() => {
   function valid(input) {
     const extra=input.dataset.errorId;
     if(!extra)return;
-    document.getElementById(extra)?.remove();
+    const error=document.getElementById(extra);
+    if(error){
+      error.removeAttribute("role");
+      error.setAttribute("aria-hidden","true");
+      motion.field(error,false);
+    }
     const ids=(input.getAttribute("aria-describedby")||"").split(/\s+/).filter(id=>id&&id!==extra);
     if(ids.length)input.setAttribute("aria-describedby",ids.join(" "));else input.removeAttribute("aria-describedby");
     delete input.dataset.errorId;input.removeAttribute("aria-invalid");
@@ -49,6 +54,7 @@ const ui = (() => {
     input.setAttribute("aria-describedby",[input.getAttribute("aria-describedby"),text.id].filter(Boolean).join(" "));
     const wrap=input.closest("label");
     if(wrap)wrap.append(text);else input.after(text);
+    motion.field(text,true);
     if(focus){input.focus({preventScroll:true});input.scrollIntoView({block:"nearest"})}return input;
   }
   // 文本框失焦会触发 change，保留已有提示直到真正输入，避免下方操作按钮移位。
@@ -95,14 +101,15 @@ const ui = (() => {
   function closeMenu(focus=false) {
     const m=activeMenu;if(!m)return;
     activeMenu=null;m.control.setAttribute("aria-expanded","false");
-    if(m.list.hidePopover&&m.list.matches(":popover-open"))m.list.hidePopover();
-    m.list.hidden=true;
+    motion.floatOut(m.list);
     if(focus)m.control.focus();
   }
   function positionMenu(m) {
     const rect=m.control.getBoundingClientRect();
+    // 侧栏尚在滑入时，使用最终位置定位账号菜单。
+    const shift=m.control.closest("#sidebar")?.getBoundingClientRect().left || 0;
     const list=m.list,width=list.offsetWidth,height=list.offsetHeight;
-    list.style.left=Math.max(8,Math.min(innerWidth-width-8,rect.right-width))+"px";
+    list.style.left=Math.max(8,Math.min(innerWidth-width-8,rect.right-shift-width))+"px";
     list.style.top=Math.max(8,Math.min(innerHeight-height-8,rect.bottom+height+12>innerHeight?rect.top-height-5:rect.bottom+5))+"px";
   }
   function menu(control,list) {
@@ -114,8 +121,9 @@ const ui = (() => {
       if(activeMenu?.control===control)return closeMenu();
       closeMenu();activeMenu={control,list};list.hidden=false;
       control.setAttribute("aria-expanded","true");
-      if(list.showPopover)list.showPopover();
+      if(list.showPopover&&!list.matches(":popover-open"))list.showPopover();
       positionMenu(activeMenu);
+      motion.floatIn(list,control);
       list.querySelector("button:not(:disabled):not([hidden])")?.focus({preventScroll:true});
     };
     list.addEventListener("click",e=>{if(e.target.closest("button:not(:disabled)"))closeMenu(true)},true);
@@ -142,7 +150,7 @@ const ui = (() => {
     if(!d.hasAttribute("aria-labelledby")&&!d.hasAttribute("aria-label")){
       const h=d.querySelector("h2");if(h){h.id||="drawer-"+newID();d.setAttribute("aria-labelledby",h.id)}
     }
-    d.addEventListener("close",()=>{if(!d.open)d.classList.remove("ui-drawer")},{once:true});
+    d.addEventListener("close",()=>motion.afterExit(d,()=>d.classList.remove("ui-drawer")),{once:true});
     return d;
   }
   function reading(root) {

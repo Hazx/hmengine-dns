@@ -82,8 +82,11 @@ const viewPage=(()=>{
       const ctrl=button(kind+" "+items.length,()=>{
         const show=ctrl.getAttribute("aria-expanded")!=="true";
         for(const c of tabs.children)c.setAttribute("aria-expanded","false");
-        ctrl.setAttribute("aria-expanded",String(show));body.replaceChildren();
-        if(show)pageRows(body,["视图","名称","内容"],items,v=>[v.view||(["域名记录","本地记录差异"].includes(v.kind)?"默认":"所有视图"),v.name,v.detail],"view-impact");
+        ctrl.setAttribute("aria-expanded",String(show));
+        if(!show)return interactions.bar(body);
+        const content=el("div");
+        pageRows(content,["视图","名称","内容"],items,v=>[v.view||(["域名记录","本地记录差异"].includes(v.kind)?"默认":"所有视图"),v.name,v.detail],"view-impact");
+        interactions.bar(body,content);
       });
       tabs.append(ctrl);
     }
@@ -118,7 +121,7 @@ const viewPage=(()=>{
       const result=await submitRecordCommand({...cmd,token:p.token},p,signal,call,query);
       if(!valid())return;
       parent?.close();notice("视图配置已保存 · 业务版本 "+result.revision,true);
-      await refresh();
+      await listMotion.commit(p.changes,{kind:"view"});
     }catch(err){
       if(!signal.aborted)notice(err.status===409?"配置或影响范围已变化，草稿已保留，请核对最新配置。":err.message);
     }finally{if(pending===signal)pending=null;}
@@ -471,7 +474,7 @@ const viewPage=(()=>{
       }));
       for(const th of grid.querySelectorAll("th:has(.record-sort-button)"))th.classList.add("record-sort-header");
       for(const tr of grid.querySelectorAll("tbody tr"))fields.forEach((c,i)=>tr.cells[i+1].dataset.label=c.label);
-      area.replaceChildren(grid);pager.update(pages);shared.display(grid,matched,visible);
+      listMotion.replace(area,grid,list,visible,[list.status,list.family]);pager.update(pages);shared.display(grid,matched,visible);
     }
     draw();
   }
