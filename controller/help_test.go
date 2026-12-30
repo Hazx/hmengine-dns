@@ -6,6 +6,8 @@ package main
 import (
 	"encoding/json"
 	"io/fs"
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -16,7 +18,57 @@ type helpTopic struct {
 	Blocks   []json.RawMessage
 }
 
-// 同时检查随程序交付的正文与页面入口，防止文档脱离发布清单或出现无法展示的条目。
+// 从侧栏取栏目键，防止新增栏目时同时漏掉帮助文件、页面入口和镜像清单。
+func TestHelpCoverage(t *testing.T) {
+	app, err := assets.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav := regexp.MustCompile(`(?s)const\s+pages\s*=\s*\[(.*?)\];`).FindSubmatch(app)
+	if nav == nil {
+		t.Fatal("找不到侧栏栏目定义")
+	}
+	keys := regexp.MustCompile(`\[\s*"([^"]+)"\s*,`).FindAllSubmatch(nav[1], -1)
+	index, err := assets.ReadFile("web/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := os.ReadFile(".dockerignore")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := map[string]int{}
+	for _, line := range strings.Fields(string(manifest)) {
+		if strings.HasPrefix(line, "!web/help-") && strings.HasSuffix(line, ".json") {
+			listed[line[1:]]++
+		}
+	}
+	docs, err := fs.Glob(assets, "web/help-*.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	registered := strings.Count(string(index), `name="page-help"`)
+	if len(keys) == 0 || len(keys) != registered || len(keys) != len(docs) || len(keys) != len(listed) {
+		t.Errorf("帮助数量不符，侧栏 %d，页面入口 %d，内嵌文档 %d，构建清单 %d", len(keys), registered, len(docs), len(listed))
+	}
+	seen := map[string]bool{}
+	for _, match := range keys {
+		key := string(match[1])
+		if seen[key] {
+			t.Errorf("栏目键重复 %q", key)
+		}
+		seen[key] = true
+		name := "web/help-" + key + ".json"
+		if listed[name] != 1 {
+			t.Errorf("构建清单中的 %s 应恰好出现一次", name)
+		}
+		if _, err := fs.Stat(assets, name); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// 检查文档入口、可展示内容与示例表格。
 func TestPageHelp(t *testing.T) {
 	docs, err := fs.Glob(assets, "web/help-*.json")
 	if err != nil || len(docs) == 0 {
@@ -30,8 +82,8 @@ func TestPageHelp(t *testing.T) {
 		t.Run(file, func(t *testing.T) {
 			key := strings.TrimSuffix(strings.TrimPrefix(file, "web/help-"), ".json")
 			resource := `data-page="` + key + `" content="/help-` + key + `.json?v={{.BuildID}}"`
-			if !strings.Contains(string(index), resource) {
-				t.Fatalf("未登记帮助资源 %s", file)
+			if strings.Count(string(index), resource) != 1 {
+				t.Fatalf("帮助资源 %s 必须恰好登记一次", file)
 			}
 			data, err := assets.ReadFile(file)
 			if err != nil {

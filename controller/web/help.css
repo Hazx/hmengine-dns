@@ -4,18 +4,15 @@
 /* 只在有文档的栏目提供入口，保留标题原有基线。 */
 .page-heading {display:flex;align-items:center;gap:10px;flex:none}
 #page-help {
-  position:relative;
+  position:relative;top:2px;
   width:32px;height:34px;
   padding:0;border:0;
-  background:transparent;color:#70809d;
-  font:600 13px/1 Arial,sans-serif;
+  background:transparent;color:#798ba7;
 }
-#page-help::before {
-  content:"";position:absolute;inset:7px 6px;
-  border:1px solid #9daac1;border-radius:50%;
-}
+#page-help:not([hidden]){display:grid;place-items:center}
+#page-help svg{display:block;border-radius:50%;pointer-events:none}
 #page-help:is(:hover,:focus-visible){color:var(--accent)}
-#page-help:is(:hover,:focus-visible)::before {border-color:currentColor;background:#5365dd0b}
+#page-help:is(:hover,:focus-visible) svg{background-color:var(--ui-soft)}
 #page-help:is(:hover,:focus-visible)::after {
   content:attr(aria-label);
   position:absolute;left:50%;top:calc(100% + 2px);z-index:6;
@@ -123,7 +120,7 @@
   .help-tools{padding-bottom:6px}
 }
 @media(prefers-reduced-motion:no-preference){
-  #help-body summary,#page-help::before{transition:background-color 140ms,border-color 140ms,color 140ms}
+  #help-body summary,#page-help,#page-help svg{transition:background-color 140ms,border-color 140ms,color 140ms}
   #page-help::after{animation:help-hint 120ms ease-out}
 }
 @keyframes help-hint{from{opacity:0;translate:0 -3px}to{opacity:1;translate:0 0}}

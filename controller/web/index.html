@@ -77,7 +77,18 @@
     <link rel="stylesheet" href="/console.css?v={{.BuildID}}" />
     <link rel="stylesheet" href="/interface.css?v={{.BuildID}}" />
     <link rel="stylesheet" href="/help.css?v={{.BuildID}}" />
+    <meta name="page-help" data-page="overview" content="/help-overview.json?v={{.BuildID}}" />
     <meta name="page-help" data-page="records" content="/help-records.json?v={{.BuildID}}" />
+    <meta name="page-help" data-page="common_records" content="/help-common_records.json?v={{.BuildID}}" />
+    <meta name="page-help" data-page="blocks" content="/help-blocks.json?v={{.BuildID}}" />
+    <meta name="page-help" data-page="routing" content="/help-routing.json?v={{.BuildID}}" />
+    <meta name="page-help" data-page="zones" content="/help-zones.json?v={{.BuildID}}" />
+    <meta name="page-help" data-page="views" content="/help-views.json?v={{.BuildID}}" />
+    <meta name="page-help" data-page="policies" content="/help-policies.json?v={{.BuildID}}" />
+    <meta name="page-help" data-page="nodes" content="/help-nodes.json?v={{.BuildID}}" />
+    <meta name="page-help" data-page="diagnose" content="/help-diagnose.json?v={{.BuildID}}" />
+    <meta name="page-help" data-page="audit" content="/help-audit.json?v={{.BuildID}}" />
+    <meta name="page-help" data-page="backup" content="/help-backup.json?v={{.BuildID}}" />
     <link rel="stylesheet" href="/motion.css?v={{.BuildID}}" />
     <link rel="stylesheet" href="/interactions.css?v={{.BuildID}}" />
     <link rel="stylesheet" href="/list-motion.css?v={{.BuildID}}" />
@@ -149,7 +160,13 @@
         <header>
           <div class="page-heading">
             <h1 id="page-title" tabindex="-1">运行总览</h1>
-            <button id="page-help" type="button" aria-label="查看帮助" aria-controls="help-dialog" aria-haspopup="dialog" hidden>?</button>
+            <button id="page-help" type="button" aria-label="查看帮助" aria-controls="help-dialog" aria-haspopup="dialog" hidden>
+              <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                <circle cx="10" cy="10" r="9.25" />
+                <path d="M7.55 7.3C7.82 6.08 8.82 5.35 10.05 5.35C11.53 5.35 12.55 6.26 12.55 7.56C12.55 9.54 10 9.61 10 11.55" />
+                <circle cx="10" cy="14.45" r=".9" fill="currentColor" stroke="none" />
+              </svg>
+            </button>
           </div>
           <div class="header-actions">
             <div class="desk-tools">
