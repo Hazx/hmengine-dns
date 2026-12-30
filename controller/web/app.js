@@ -379,6 +379,11 @@ function button(text, fn, cls) {
       .catch((e) => {if(e.name!=="AbortError")notice(e.message)});
   return b;
 }
+function dialogCloseButton(dialog) {
+  const close = button("×", () => dialog.close(), "plain dialog-close");
+  close.setAttribute("aria-label", "关闭");
+  return close;
+}
 function panel(title, actions = []) {
   const p = el("section", undefined, "panel"),
     bar = el("div", undefined, "toolbar");

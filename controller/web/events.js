@@ -37,7 +37,7 @@ function openEventHistory() {
   const header = el("div", undefined, "dialog-heading");
   const title = el("h2", "运行事件");
   title.id = "event-title";
-  header.append(title, button("关闭", () => dialog.close(), "plain"));
+  header.append(title, dialogCloseButton(dialog));
   const filters = el("div", undefined, "event-filters");
   const dates = el("div", undefined, "event-filters");
   const prefix = "hmengine-dns.events.";

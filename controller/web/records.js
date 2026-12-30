@@ -24,7 +24,7 @@ function recordModal(title, review = false) {
   const heading = el("div", undefined, "dialog-heading");
   const label = el("h2", title);
   label.id = dialog.id + "-title";
-  heading.append(label, button("关闭", () => dialog.close(), "plain"));
+  heading.append(label, dialogCloseButton(dialog));
   dialog.replaceChildren(heading);
   dialog.oncancel = null;
   dialog.onclose = () => {

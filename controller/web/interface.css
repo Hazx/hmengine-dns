@@ -194,8 +194,8 @@ dialog.related-active .related-view{display:grid;gap:12px}
 #record-columns::backdrop{background:transparent;pointer-events:none}
 #record-columns .column-heading{display:flex;align-items:center;justify-content:space-between;padding:9px 10px 9px 17px;border-bottom:1px solid var(--border);flex:none}
 #record-columns-title{font-size:14px;line-height:22px;font-weight:600;margin:0}
-#record-columns-close{display:grid;place-items:center;flex:none;width:28px;height:28px;padding:0;border:0;background:transparent;color:var(--ui-subtle);font:20px/1 Arial,sans-serif}
-#record-columns-close:hover{background:#f0f3f9;color:var(--ui-ink)}
+button.dialog-close{display:grid;place-items:center;flex:none;width:28px;height:28px;padding:0;border:0;background:transparent;color:var(--ui-subtle);font:20px/1 Arial,sans-serif}
+button.dialog-close:enabled:hover{background:#f0f3f9;color:var(--ui-ink)}
 #record-column-list{min-height:0;padding:6px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#cbd4e4 transparent}
 .record-column-choice{display:flex;align-items:center;gap:10px;min-height:34px;border-radius:6px;padding:5px 11px;cursor:pointer;color:#32425c;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
 .record-column-choice:hover,.record-column-choice:focus-within{background:var(--ui-soft);color:var(--ui-link)}

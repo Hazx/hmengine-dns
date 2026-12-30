@@ -292,7 +292,11 @@ const haUI=(()=>{
     }catch(e){if(current())status.textContent=e.message+" · "+fields.id+"。请先核对原操作记录。"}
     finally{
       clearInterval(tick);busy=false;d.removeEventListener("cancel",abort);
-      if(current())for(const b of buttons)if(["关闭","取消"].includes(b.textContent))b.disabled=false;
+      if (current()) {
+        for (const b of buttons) {
+          if (b.matches(".dialog-close") || ["关闭","取消"].includes(b.textContent)) b.disabled=false;
+        }
+      }
       if(user===owner){await updateSynchronization();if(page==="nodes")await refresh({background:true,force:true})}
     }
   }

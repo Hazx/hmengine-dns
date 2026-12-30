@@ -16,7 +16,7 @@ function commonWindow(title, kind) {
   const heading = el("div", undefined, "dialog-heading");
   const label = el("h2", title);
   label.id = "common-title";
-  heading.append(label, button("关闭", () => dialog.close(), "plain"));
+  heading.append(label, dialogCloseButton(dialog));
   dialog.replaceChildren(heading);
   dialog.onclick = event => {
     if (event.target !== dialog) return;

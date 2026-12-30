@@ -655,7 +655,7 @@ async function routingOpenTest(group, tier, address, preferred) {
   const heading = el("div",undefined,"dialog-heading");
   const title = el("h2",tier === "group" ? "测试上游组" : boot ? "测试引导 DNS" : "测试上游");
   title.id = "routing-test-title";
-  heading.append(title,button("关闭",() => dialog.close(),"plain"));
+  heading.append(title,dialogCloseButton(dialog));
   const destination = el("div",undefined,"us-attempt");
   destination.append(el("span",upstreamLabels[tier],"badge " + tier),
     el("strong",address || group));

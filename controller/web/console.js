@@ -15,7 +15,7 @@ const workspace=(()=>{
  function dialog(title,kind=""){
   const d=el("dialog",undefined,"desk-dialog "+kind),heading=el("div",undefined,"dialog-heading"),body=el("div",undefined,"desk-body");
   const ctrl=new AbortController(),owner=user,previous=document.activeElement,group=managementKey;
-  d.setAttribute("aria-label",title);heading.append(el("h2",title),button("关闭",()=>d.close(),"plain"));
+  d.setAttribute("aria-label",title);heading.append(el("h2",title),dialogCloseButton(d));
   d.append(heading,body);document.body.append(d);
   d.addEventListener("close",()=>{ctrl.abort();motion.afterExit(d,()=>d.remove());syncMessageSurface();if(previous?.isConnected&&!$("dialog[open]"))previous.focus({preventScroll:true})},{once:true});
   motion.open(d);syncMessageSurface();
@@ -213,7 +213,7 @@ const workspace=(()=>{
    if(d.open&&previous?.isConnected)previous.focus({preventScroll:true});
   }
   const back=button("← 返回"+name,restore,"plain");
-  toolbar.append(back,el("h2","关联信息"),button("关闭",()=>d.close(),"plain"));
+  toolbar.append(back,el("h2","关联信息"),dialogCloseButton(d));
   d.classList.add("related-active");d.append(toolbar,body);d.scrollTop=0;interactions.fade(body);back.focus({preventScroll:true});
   d.addEventListener("cancel",e=>{e.preventDefault();restore()},{signal});
   d.addEventListener("close",()=>{abort.abort();motion.afterExit(d,restore)},{once:true,signal});
