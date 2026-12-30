@@ -7,7 +7,7 @@ set -euo pipefail
 # 镜像路径、tag 和公开源码地址。版本仅在用户明确要求时更新。
 component=controller
 IMAGE_PATH=${IMAGE_PATH:-hazx/hmengine-dns}
-IMAGE_TAG=${IMAGE_TAG:-controller-1.49-r0}
+IMAGE_TAG=${IMAGE_TAG:-controller-1.49-r1}
 BASE_IMAGE=${BASE_IMAGE:-ubuntu:resolute-20261123}
 SOURCE_URL=${SOURCE_URL:-}
 project_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
@@ -42,7 +42,7 @@ done
 [[ -n "$BASE_IMAGE" && -n "$IMAGE_PATH" && -n "$OUTPUT_DIR" ]] || die "构建参数不能为空"
 image_pattern='^[][a-zA-Z0-9._:/-]+$'
 [[ $IMAGE_PATH =~ $image_pattern && $IMAGE_PATH != -* ]] || die "镜像路径包含无效字符"
-[[ $IMAGE_TAG =~ ^${component}-[0-9]+\.[0-9]+-r[0-9]+$ ]] || die "tag 必须为 ${component}-大版本号.小版本号-r修订版本号，例如 ${component}-1.49-r0"
+[[ $IMAGE_TAG =~ ^${component}-[0-9]+\.[0-9]+-r[0-9]+$ ]] || die "tag 必须为 ${component}-大版本号.小版本号-r修订版本号，例如 ${component}-1.49-r1"
 if [[ -n $SOURCE_URL ]]; then
     url_pattern='^https?://([a-zA-Z0-9][a-zA-Z0-9.-]*|\[[a-fA-F0-9:]+\])(:([0-9]{1,5}))?(/[a-zA-Z0-9._~/-]*)?$'
     [[ $SOURCE_URL =~ $url_pattern ]] || die "源码地址仅允许公开 HTTP(S) 地址，不可含凭据、查询参数或片段"
@@ -62,7 +62,7 @@ esac
 # .dockerignore 的 !行逐个列明文件，不允许通配、路径跳转或链接。
 read_manifest() {
     local entry file path
-    local pattern='^(\.dockerignore|\.gitignore|Dockerfile|build\.sh|apt-mirror\.sh|go\.mod|go\.sum|config\.example\.yaml|LICENSE|COPYRIGHT|[A-Z-]+\.md|(internal/[a-z0-9_]+/)?[a-zA-Z0-9_]+\.go|web/[a-zA-Z0-9_-]+\.(js|css|html)|web/help-[a-zA-Z0-9_-]+\.json|licenses/([a-zA-Z0-9_-]+/)?[a-zA-Z0-9_.-]+\.txt)$'
+    local pattern='^(\.dockerignore|\.gitignore|Dockerfile|build\.sh|apt-mirror\.sh|go\.mod|go\.sum|config\.example\.yaml|LICENSE|COPYRIGHT|[A-Z-]+\.md|(internal/[a-z0-9_]+/)?[a-zA-Z0-9_]+\.go|web/[a-zA-Z0-9_-]+\.(js|css|html)|web/dropdown\.svg|web/help-[a-zA-Z0-9_-]+\.json|licenses/([a-zA-Z0-9_-]+/)?[a-zA-Z0-9_.-]+\.txt)$'
     [[ -f .dockerignore && ! -L .dockerignore ]] || die ".dockerignore 清单无效"
     while IFS= read -r entry || [[ -n $entry ]]; do
         case $entry in
@@ -84,7 +84,7 @@ read_manifest() {
     shopt -s nullglob
     for file in .dockerignore .gitignore Dockerfile build.sh apt-mirror.sh go.mod go.sum config.example.yaml \
         LICENSE COPYRIGHT LICENSING.md THIRD-PARTY-NOTICES.md README.md *.go internal/*/*.go \
-        web/*.js web/*.css web/*.html web/help-*.json licenses/*.txt licenses/*/*.txt; do
+        web/*.js web/*.css web/*.html web/dropdown.svg web/help-*.json licenses/*.txt licenses/*/*.txt; do
         [[ $listed == *" $file "* ]] || die "请核对 .dockerignore 源码清单：$file"
     done
     shopt -u nullglob

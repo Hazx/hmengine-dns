@@ -1,0 +1,9 @@
+<!-- Copyright (c) 2026 Hazx
+     SPDX-License-Identifier: AGPL-3.0-only -->
+<svg xmlns="http://www.w3.org/2000/svg" width="10" height="6" viewBox="0 0 10 6"
+     fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+  <view id="active" viewBox="0 6 10 6"/>
+  <defs><path id="arrow" d="M1 1l4 4 4-4"/></defs>
+  <use href="#arrow" stroke="#62708a"/>
+  <use href="#arrow" y="6" stroke="#354563"/>
+</svg>

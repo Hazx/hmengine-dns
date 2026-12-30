@@ -193,6 +193,7 @@
 !web/diagnostic-report.js
 !web/diagnostics.css
 !web/diagnostics.js
+!web/dropdown.svg
 !web/engine.js
 !web/events.js
 !web/forms.js

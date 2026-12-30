@@ -1711,7 +1711,7 @@ canvas {
   #event-history .table-wrap { overscroll-behavior-y: auto; }
 }
 @media (max-width: 460px) {
-  #overview-window { min-width: 0; padding-inline: 6px; }
+  #overview-window { min-width: 0; }
   .header-refresh { flex-wrap: wrap; }
 }
 

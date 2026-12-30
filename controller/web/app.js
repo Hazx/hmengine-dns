@@ -538,7 +538,7 @@ async function start() {
   await updateSynchronization();
   if(user!==signed)return;
   desk.start();workspace.bind();
-  $("#identity").replaceChildren(el("span",user.name),ui.icon("down"));
+  $("#identity").replaceChildren(el("span",user.name));
   $("#nav").replaceChildren(
     ...pages.filter(p=>p[0]!=="backup"||editable()).flatMap(([id,,title]) => {
       const b = el("a");b.href="#/"+id;

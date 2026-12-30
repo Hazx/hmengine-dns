@@ -21,7 +21,7 @@ const ui = (() => {
     copy:"M9 8h10a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2z M4 16a1 1 0 0 1-1-1V5a2 2 0 0 1 2-2h10a1 1 0 0 1 1 1v1",
     search:"M17.5 10.5a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M16 16l5 5",
     menu:"M3 5h18 M3 12h18 M3 19h18", close:"M5 5l14 14M5 19L19 5",
-    down:"M6 9l6 6 6-6", user:"M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M4 21v-2a8 6 0 0 1 16 0v2",
+    user:"M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M4 21v-2a8 6 0 0 1 16 0v2",
   };
   function icon(name) {
     const ns="http://www.w3.org/2000/svg";
@@ -137,7 +137,7 @@ const ui = (() => {
   }
   function more(items) {
     const wrap=el("div",undefined,"ui-more"),list=el("div"),toggle=button("更多");
-    toggle.append(icon("down"));list.append(...items.filter(Boolean));list.setAttribute("aria-label","更多操作");
+    list.append(...items.filter(Boolean));list.setAttribute("aria-label","更多操作");
     wrap.append(toggle,list);wrap.hidden=!list.childElementCount;menu(toggle,list);return wrap;
   }
   for(const type of ["pointerdown","focusin"])document.addEventListener(type,e=>{

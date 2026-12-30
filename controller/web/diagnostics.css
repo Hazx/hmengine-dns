@@ -7,8 +7,8 @@
 .dx-grid textarea {min-height:96px;resize:vertical;margin:0}
 .dx-grid ::placeholder {color:#c4ccda}
 .dx-node {position:relative}
-.dx-node summary {border:1px solid #d9e0f3;border-radius:7px;display:flex;align-items:center;justify-content:space-between;padding:0 11px;color:#253044;cursor:pointer;overflow:hidden;white-space:nowrap}
-.dx-node summary::after {content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:0 3px 4px 8px}
+.dx-node summary {border:1px solid #d9e0f3;border-radius:7px;list-style:none;justify-content:space-between;padding-inline:var(--dropdown-inset);color:#253044;cursor:pointer}
+.dx-node summary span {overflow:hidden;text-overflow:ellipsis}
 .dx-menu {position:absolute;z-index:8;inset:100% auto auto 0;width:min(320px,calc(100cqw - 48px));background:white;border:1px solid var(--border);border-radius:9px;box-shadow:0 8px 28px #2530441f;padding:13px;max-height: min(380px,55vh);overflow:auto}
 .dx .dx-menu label,.dx .dx-views label,.dx-advanced label {display:flex;align-items:center;gap:8px;padding:6px 0;min-width:0;overflow-wrap:anywhere;cursor:pointer}
 .dx-menu label small {margin-left:auto;text-align:right}

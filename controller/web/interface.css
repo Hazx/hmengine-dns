@@ -9,6 +9,10 @@
   --ui-subtle: #62708a;
   --ui-danger: #b62e40;
   --ui-gap: 20px;
+  --dropdown-icon: url("dropdown.svg");
+  --dropdown-inset: 12px;
+  --dropdown-gap: 10px;
+  --dropdown-width: 10px;
 }
 #app :where(button,input,select,textarea),dialog :where(button,input,select,textarea){font-variant-numeric:tabular-nums}
 :where(button,a,input,select,textarea,summary,[tabindex]):focus-visible{outline:2px solid #5a70dc;outline-offset:3px}
@@ -29,8 +33,7 @@
 .nav-heading{font-weight:500;color:#8390a8;font-size:12px;letter-spacing:1px;padding:14px 13px 4px}
 .sidebar-bottom{padding-top:14px;flex:none;font-size:12px}
 .sidebar-account{position:relative}
-#identity{display:inline-flex;gap:4px;align-items:center;min-width:0;color:#445578}
-#identity .ui-icon,.ui-more .ui-icon{width:14px;height:14px}
+#identity{min-width:0;color:#445578}
 #identity span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #logout{white-space:nowrap;color:var(--ui-link)}
 #platform-version{font-size:12px;color:#74839b}
@@ -78,7 +81,43 @@ dialog .dialog-actions .danger:not(.plain),dialog .record-hold.danger:not(.plain
 dialog .dialog-actions .danger:hover:not(:disabled){background:#ad2435}
 #app :is(.ui-more,.ui-batch,.ui-chips)[hidden],dialog :is(.ui-more,.ui-batch,.ui-chips)[hidden],.ui-menu[hidden]{display:none!important}
 .ui-more{display:inline-flex;flex:none;position:relative}
-.ui-more>button{display:inline-flex;align-items:center;justify-content:center;gap:5px;white-space:nowrap}
+/* 下拉箭头只做装饰，单选下拉框的选择与键盘操作仍由浏览器处理。 */
+:is(select, .ui-more > button, #identity, .dx-node summary):not(:disabled):is(:hover, :focus-visible, [aria-expanded=true]) {
+  --dropdown-icon: url("dropdown.svg#active");
+}
+.ui-more > button, #identity, .dx-node summary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--dropdown-gap);
+  white-space: nowrap;
+}
+.ui-more > button { padding-inline: var(--dropdown-inset); }
+.ui-more > button::after, #identity::after, .dx-node summary::after {
+  content: "";
+  flex: none;
+  width: var(--dropdown-width);
+  height: 6px;
+  background: var(--dropdown-icon) center / contain no-repeat;
+}
+:is(#app, dialog) select:not([multiple]):where(:not([size]), [size="1"], [size="0"]) {
+  appearance: none;
+  padding-inline: var(--dropdown-inset) calc(var(--dropdown-inset) + var(--dropdown-width) + var(--dropdown-gap));
+  background-image: var(--dropdown-icon);
+  background-size: var(--dropdown-width) 6px;
+  background-position: right var(--dropdown-inset) center;
+  background-repeat: no-repeat;
+  text-overflow: ellipsis;
+}
+/* 短筛选项按当前选项收窄，表单与分栏网格仍按原布局对齐。 */
+#overview-window, .us-controls select, .us-filters select, .record-page-size { field-sizing: content; }
+@media (forced-colors: active) {
+  :is(#app, dialog) select:not([multiple]):where(:not([size]), [size="1"], [size="0"]) {
+    appearance: auto;
+    padding-inline: 8px;
+    background-image: none;
+  }
+}
 .ui-more>button[aria-expanded=true],#app button.ui-filter-on,dialog button.ui-filter-on{background:var(--ui-soft);color:var(--ui-link);border-color:#bdcafa}
 .ui-menu{position:fixed;inset:auto;margin:0;z-index:1800;width:max-content;min-width:176px;max-width:calc(100vw - 16px);max-height:calc(100dvh - 22px);overflow:auto;padding:6px;background:white;border:1px solid #dce2f0;border-radius:10px;box-shadow:0 10px 32px #25365e24;color:var(--ui-ink)}
 body .ui-menu:not([hidden]){display:grid;gap:2px}

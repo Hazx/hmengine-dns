@@ -157,7 +157,9 @@ const dnsDiagnostic=(()=>{
     picker.append(summary,menu);
     function nodeList(){
       const choices=targets(mode);
-      summary.textContent=m.nodes.length>1?"已选 "+m.nodes.length+" 个节点":m.nodes[0]||"请选择节点";
+      const selected=m.nodes.length>1?"已选 "+m.nodes.length+" 个节点":m.nodes[0]||"请选择节点";
+      summary.replaceChildren(el("span",selected));
+      summary.title=selected;
       menu.replaceChildren();
       const set=names=>{
         if(names.length>8)return notice("最多选择 8 个节点");

@@ -14,7 +14,7 @@ body details:not(:has(> .dx-menu)) > summary::before {
   transform:rotate(-45deg);vertical-align:middle;
 }
 body details[open]:not(:has(> .dx-menu)) > summary::before {transform:rotate(45deg)}
-body .dx-node details[open] > summary::after {transform:rotate(225deg)}
+body .dx-node details[open] > summary::after {transform:rotate(180deg)}
 body .dx-part[open] > summary {margin-bottom:0}
 body .dx-part > summary + * {margin-top:12px}
 
