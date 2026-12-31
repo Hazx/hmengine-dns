@@ -51,11 +51,12 @@
   margin: 14px 0 18px;
 }
 .bk {min-width:0;container-type:inline-size}
-.bk-cards {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-bottom:20px}
-.bk-cards .bk-stat {display:grid;align-content:space-between;gap:8px;background:#fff;text-align:left;padding:18px 21px;border-color:var(--border);border-radius:10px;white-space:normal}
+.bk-cards {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-bottom:20px;--value-height:32px;--note-height:20px;--pad:18px}
+.bk-cards>*{min-height:calc(38px + var(--pad) * 2 + var(--value-height) + var(--note-height))}
+.bk-cards .bk-stat {display:grid;grid-template-rows:20px minmax(var(--value-height),auto) minmax(var(--note-height),auto);gap:8px;background:#fff;text-align:left;padding:var(--pad) 21px;border-color:var(--border);border-radius:10px;white-space:normal;overflow-wrap:anywhere}
 .bk-cards .bk-stat:hover {border-color:#9ca9fb}
 .bk-stat span,.bk-stat small {color:var(--muted);font-size:12px}
-.bk-stat strong{font-size:22px;color:#253044;font-weight:600;line-height:1.4}
+.bk-stat strong{display:flex;align-items:center;font-size:22px;color:#253044;font-weight:600;line-height:1.4;font-variant-numeric:tabular-nums}
 .bk-stat strong .badge {padding:4px 10px;font-size:14px}
 .bk .backup-panel{margin:0 0 24px}
 .bk .backup-row[hidden],.bk [hidden],.bk-dialog [hidden] {display:none!important}
@@ -137,11 +138,21 @@
 .bk-modules{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:2px 12px}
 .bk-content summary{cursor:pointer}
 .bk-content details .help{display:block}
+/* 预留时间和说明的换行空间，轮询更新时与首次占位保持相同高度。 */
+@container (min-width:941px) and (max-width:1190px){
+ .bk-cards{--note-height:40px;--pad:15px}
+ .bk-cards .bk-stat strong {font-size:20px}
+}
 @container(max-width:940px){
- .bk-cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
- .bk-cards .bk-stat {padding:14px}
+ .bk-cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;--pad:14px}
+ .bk-cards .bk-stat {padding-inline:14px}
  .bk-cards .bk-stat strong {font-size:18px}
  .bk .bk-tools .search-box{order:-1;flex:1 1 100%}
+}
+@container(max-width:550px){
+ .bk-cards{--pad:11px;--note-height:40px}
+ .bk-cards .bk-stat {padding-inline:10px}
+ .bk-cards .bk-stat strong {font-size:clamp(14px,5cqw,18px)}
 }
 @container(max-width:940px){
  .bk .bk-files colgroup{display:none}

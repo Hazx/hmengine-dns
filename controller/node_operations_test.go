@@ -13,7 +13,120 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 )
+
+func TestNodeTrendsPreserveExtremaAndMissingSamples(t *testing.T) {
+	c := &Controller{history: map[string][]Sample{}, communications: map[string]*commSeries{}}
+	c.Config.Name = "controller"
+	c.Config.Interval = 2 * time.Second
+	comm := &commSeries{Name: c.Config.Name}
+	c.communications[comm.Name] = comm
+	now := time.Now()
+	for i := range 1800 {
+		at := now.Add(time.Duration(i-1799) * c.Config.Interval)
+		v := 8.0
+		switch i {
+		case 1751:
+			v = 1024
+		case 1752:
+			v = 0
+		}
+		row := Sample{Time: at, Metrics: map[string]any{"resources": map[string]any{"cpu_percent": v, "heap_bytes": uint64(100)}}}
+		if i == 1766 {
+			row.Error = "missing"
+		}
+		c.history["node"] = append(c.history["node"], row)
+		comm.Points = append(comm.Points, commPoint{T: at.UnixMilli(), Fails: v, Rate: 100, Missing: row.Error != ""})
+	}
+	check := func(stats *nodeTrendStats, count int, peak, low, missing, gap bool) {
+		t.Helper()
+		if count > 600 || !peak || !low || !missing || !gap {
+			t.Fatalf("count=%d peak=%t low=%t missing=%t gap=%t", count, peak, low, missing, gap)
+		}
+		if stats == nil || stats.Peak == nil || *stats.Peak != 1024 || stats.Minimum == nil || *stats.Minimum != 0 ||
+			stats.Average == nil || *stats.Average != (8*1797+1024)/1799.0 || stats.Current == nil || *stats.Current != 8 ||
+			stats.PeakTime != comm.Points[1751].T || stats.MinTime != comm.Points[1752].T {
+			t.Fatalf("invalid stats %+v", stats)
+		}
+	}
+	w := httptest.NewRecorder()
+	c.nodeTrendData(w, httptest.NewRequest("GET", "/api/node-resources?node=node&minutes=60&metric=cpu_percent", nil), session{})
+	var data struct {
+		Samples []resourcePoint
+		Stats   *nodeTrendStats
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &data); err != nil {
+		t.Fatal(err)
+	}
+	var peak, low, missing, gap bool
+	for _, p := range data.Samples {
+		peak = peak || p.Values["cpu_percent"] == 1024.0
+		low = low || p.Values["cpu_percent"] == 0.0
+		missing = missing || p.Values == nil
+		gap = gap || p.Break
+	}
+	check(data.Stats, len(data.Samples), peak, low, missing, gap)
+	w = httptest.NewRecorder()
+	c.communicationPage(w, httptest.NewRequest("GET", "/api/communication?node=controller&minutes=60&metric=failed", nil), session{})
+	var reply struct{ Nodes []commSeries }
+	if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil || len(reply.Nodes) != 1 {
+		t.Fatalf("communication %v", err)
+	}
+	peak, low, missing, gap = false, false, false, false
+	for _, p := range reply.Nodes[0].Points {
+		peak = peak || p.Fails == 1024
+		low = low || p.Fails == 0
+		missing = missing || p.Missing
+		gap = gap || p.Break
+	}
+	check(reply.Nodes[0].Stats, len(reply.Nodes[0].Points), peak, low, missing, gap)
+	if len(comm.Points) != 1800 || comm.Points[1751].Fails != 1024 || comm.Points[1767].Break {
+		t.Fatal("trend request changed collection history")
+	}
+}
+
+func TestNodeTrendTimeGapsAndCurrent(t *testing.T) {
+	for _, n := range []int{8, 1800} {
+		points := make([]nodeReading, n)
+		for i := range points {
+			at := int64(i) * 10000
+			if i >= 3 {
+				at += 500000
+			}
+			points[i] = nodeReading{at: at, value: 8, weight: 1}
+		}
+		points[n-1].weight = 0
+		stats := summarizeNodeTrend("heap_bytes", points, points[n-1].at, 10000)
+		if stats.Current != nil || stats.Peak == nil || *stats.Peak != 8 {
+			t.Fatal(stats)
+		}
+		found := false
+		for _, p := range points {
+			if !p.keep {
+				continue
+			}
+			if p.gap {
+				if found || p.at < 530000 {
+					t.Fatal("spurious break")
+				}
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal("missing time gap")
+		}
+	}
+	s := commSeries{Points: []commPoint{{T: 1000, Rate: 6, elapsed: 1}, {T: 4000, Rate: 2, elapsed: 3}}}
+	s.compactTrend("rate", 10000, 2000)
+	if !s.Stats.Stale || s.Stats.Current != nil || s.Stats.Average == nil || *s.Stats.Average != 3 {
+		t.Fatal(s.Stats)
+	}
+	s.compactTrend("offset", 4000, 2000)
+	if s.Stats.Average != nil || s.Stats.Current != nil {
+		t.Fatal("unknown clock treated as zero")
+	}
+}
 
 func TestNodePreviewRoleImpactAndAudit(t *testing.T) {
 	var commands atomic.Int64

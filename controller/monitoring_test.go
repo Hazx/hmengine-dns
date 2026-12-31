@@ -58,6 +58,50 @@ func TestIntervalMetrics(t *testing.T) {
 		t.Fatal(a, b)
 	}
 }
+func TestTrendWindowExtremaAndGaps(t *testing.T) {
+	start := time.Unix(1800000000, 0)
+	samples := make([]Sample, 1800)
+	for i := range samples {
+		samples[i] = Sample{Time: start.Add(time.Duration(i) * 2 * time.Second), QPS: 8, elapsed: 2}
+	}
+	samples[1751].QPS = 1024
+	samples[1752].QPS = 0
+	samples[1766].Error = "missing"
+	for _, kind := range []string{"qps", "quality"} {
+		full := chartSamples(samples, kind, len(samples), 2*time.Second)
+		for _, limit := range []int{2, 17, 600, 1200} {
+			line := chartSamples(samples, kind, limit, 2*time.Second)
+			if len(line.Points) != limit || *line.Average != *full.Average || *line.Peak != 1024 || *line.Current != 8 || line.PeakTime != samples[1751].Time.UnixMilli() {
+				t.Fatalf("%s: incorrect aggregate for %d points", kind, limit)
+			}
+			var high, low bool
+			var last int64
+			for _, p := range line.Points {
+				if p.Time <= last {
+					t.Fatal("points out of order")
+				}
+				if !p.Missing {
+					high = high || p.Value == 1024
+					low = low || p.Value == 0
+					if last > 0 && last < samples[1766].Time.UnixMilli() && p.Time > samples[1766].Time.UnixMilli() && !p.Break {
+						t.Fatal("gap bridged")
+					}
+				}
+				last = p.Time
+			}
+			if !high || !low {
+				t.Fatalf("%s: lost extrema at %d points", kind, limit)
+			}
+		}
+	}
+	// 仅一个有效点的桶不能在缺采区间补造数值。
+	samples[1751].Error, samples[1753].Error = "missing", "missing"
+	one := chartSamples(samples[1751:1754], "qps", 2, 2*time.Second)
+	if !one.Points[0].Missing || one.Points[1].Missing || one.Points[1].Value != 0 || one.Current != nil {
+		t.Fatal(one)
+	}
+}
+
 func TestOverviewWindows(t *testing.T) {
 	c := historyFixture()
 	c.Config.Gateways = []platform.Node{{Name: "a"}, {Name: "b"}, {Name: "old"}}

@@ -101,9 +101,9 @@
 .block-diffs .insight-rows table { min-width:625px; }
 .block-review .insight-list,.block-detail .insight-list { margin-bottom:14px; }
 .block-stats-counts { display:flex; gap:12px; flex-wrap:wrap; margin:16px 0 18px; }
-.block-stats-counts div { flex:1 1 95px; display:grid; gap:5px; font-variant-numeric:tabular-nums; }
+.block-stats-counts div { flex:1 1 95px; display:grid; grid-template-columns:minmax(0,1fr); min-width:0; gap:5px; font-variant-numeric:tabular-nums; }
 .block-stats-counts div.last_hit { flex:2 1 175px; }
-.block-stats-counts strong { font-size:16px; font-weight:600; }
+.block-stats-counts strong { font-size:16px; font-weight:600; white-space:nowrap; overflow:auto; scrollbar-width:thin; }
 .block-stats-counts span { color:var(--muted); font-size:12px; }
 .block-stats-counts .direct span::before,.block-stats-counts .cname span::before {
   content:"";
@@ -114,10 +114,12 @@
   border-radius:2px;
   background:#6070e3;
 }
-.block-scale { display:grid; grid-template-columns:auto minmax(0,1fr); padding-right:18px; margin-top:21px; }
+.block-scale { display:grid; grid-template-columns:64px minmax(0,1fr); padding-right:18px; margin-top:21px; }
 .block-y { position:relative; display:grid; padding-right:9px; min-width:25px; }
 .block-y span { grid-area:1 / 1; align-self:end; position:relative; transform:translateY(50%); font-size:11px; color:var(--muted); text-align:right; }
 .block-bars { display:flex; align-items:stretch; }
+.block-bars:has(>p) {background:none;align-items:center;justify-content:center}
+.block-bars>p {margin:0;text-align:center}
 .block-axis { display:grid;grid-template-columns:repeat(25,minmax(0,1fr));grid-column:2; }
 .block-axis { margin-block:6px 12px; color:var(--muted); font-size:11px; }
 .block-axis span { justify-self:center;white-space:nowrap; }
@@ -149,7 +151,9 @@
   #record-tools .block-filter { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
   #record-tools .block-filter .full { grid-column:1/-1; }
   .block-stats-counts { display:grid; grid-template-columns:1fr 1fr; }
-  .block-stats-counts strong { font-size:14px; overflow-wrap:anywhere; }
+  .block-stats-counts strong { font-size:14px; }
+  .block-stats-counts .last_hit strong { white-space:normal; min-height:3.2em; line-height:1.6; }
+  .block-scale {grid-template-columns:56px minmax(0,1fr);padding-right:5px}
   .block-axis span:nth-child(8n+5) { visibility:hidden; }
 
   .block-subhead label select { max-width:170px; }

@@ -52,7 +52,11 @@ func (c *Controller) dashboardResponse(w http.ResponseWriter, r *http.Request, t
 				if kind == "hit" && c.isBackend(node.Name) {
 					continue
 				}
-				series[node.Name] = chartSamples(samples[first:last], kind, limit, step)
+				line := chartSamples(samples[first:last], kind, limit, step)
+				if last > first && step > 0 && to.Sub(samples[last-1].Time) >= 2*step {
+					line.Current = nil
+				}
+				series[node.Name] = line
 			}
 		}
 	}
@@ -65,10 +69,38 @@ func chartSamples(samples []Sample, kind string, limit int, interval time.Durati
 	size := min(len(samples), limit)
 	out := chartSeries{Points: make([]chartPoint, 0, size)}
 	var total, weight, peak, current float64
-	gap := false
-	for i := 0; i < size; i++ {
+	// 相邻输出点之间只要有缺采就断线，即使缺采点本身未被选中。
+	type candidate struct {
+		chartPoint
+		segment int
+	}
+	segment, previous := 0, 0
+	emit := func(p candidate) {
+		p.Break = previous != p.segment
+		out.Points = append(out.Points, p.chartPoint)
+		previous = p.segment
+	}
+	pair := len(samples) > size && size >= 2 && (kind == "qps" || kind == "quality")
+	// 奇数预算先保留起点，剩余预算按完整的高低点对分配。
+	anchor := 0
+	if pair {
+		anchor = size % 2
+	}
+	for i := 0; i < size; {
+		n := 1
 		first, end := i*len(samples)/size, (i+1)*len(samples)/size
-		point := chartPoint{Time: samples[first].Time.UnixMilli(), Missing: true}
+		// 总览的两个趋势图按时间先后保留桶内高低点。命中率仍按请求量加权。
+		if i < anchor {
+			end = 1
+		} else if pair {
+			n = 2
+			first = anchor + (i-anchor)*(len(samples)-anchor)/(size-anchor)
+			end = anchor + (i+n-anchor)*(len(samples)-anchor)/(size-anchor)
+		}
+		i += n
+		point := candidate{chartPoint: chartPoint{Time: samples[first].Time.UnixMilli(), Missing: true}, segment: segment}
+		low := point
+		validCount := 0
 		var sum, weights float64
 		for k := first; k < end; k++ {
 			s := &samples[k]
@@ -89,10 +121,10 @@ func chartSamples(samples []Sample, kind string, limit int, interval time.Durati
 				}
 			}
 			if k > 0 && interval > 0 && s.Time.Sub(samples[k-1].Time) >= 2*interval {
-				gap = true
+				segment++
 			}
 			if !valid || w <= 0 {
-				gap = true
+				segment++
 				continue
 			}
 			total += v * w
@@ -110,18 +142,34 @@ func chartSamples(samples []Sample, kind string, limit int, interval time.Durati
 				sum += v * w
 				weights += w
 			}
+			validCount++
+			value := candidate{chartPoint{Time: s.Time.UnixMilli(), Value: v}, segment}
 			if point.Missing || kind == "hit" || v > point.Value {
-				point.Time = s.Time.UnixMilli()
-				point.Value = v
-				point.Missing = false
-				point.Break = point.Break || gap
-				gap = false
+				point = value
+			}
+			if n == 2 && (low.Missing || v <= low.Value) {
+				low = value
 			}
 		}
 		if weights > 0 {
 			point.Value = sum / weights
 		}
-		out.Points = append(out.Points, point)
+		if n == 2 {
+			if validCount < 2 {
+				// 桶内只有一个有效点或全部缺失，另一端保留缺采标记。
+				low = candidate{chartPoint: chartPoint{Time: samples[first].Time.UnixMilli(), Missing: true}, segment: previous}
+				if low.Time == point.Time {
+					low.Time = samples[end-1].Time.UnixMilli()
+					low.segment = segment
+				}
+			}
+			if low.Time < point.Time {
+				point, low = low, point
+			}
+			emit(point)
+			point = low
+		}
+		emit(point)
 	}
 	if weight > 0 {
 		avg := total / weight

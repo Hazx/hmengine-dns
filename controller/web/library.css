@@ -79,7 +79,7 @@
   width: min(214px, 90vw);
   max-height: calc(100dvh - 16px);
   overflow: auto;
-  pointer-events: none;
+  overscroll-behavior: contain;
   border: 1px solid var(--border);
   border-radius: 9px;
   background: white;

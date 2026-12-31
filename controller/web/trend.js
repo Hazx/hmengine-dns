@@ -6,6 +6,18 @@
 const trendPreference = "hmengine-dns.overview.hiddenNodes";
 const trendColors = ["#4869df", "#9060d6", "#0aa487", "#ed9029", "#dc5573", "#2098c3", "#798b36", "#b56237"];
 const trendRate = new Intl.NumberFormat("zh-CN", {maximumFractionDigits: 3});
+const trendSmall = new Intl.NumberFormat("zh-CN", {maximumSignificantDigits: 4});
+
+function trendValue(value) {
+  if (!Number.isFinite(value)) return "—";
+  if (value && Math.abs(value) < 0.01) return Math.abs(value) < 1e-7 ? value.toExponential(3) : trendSmall.format(value);
+  return trendRate.format(value);
+}
+
+function trendDay(time) {
+  // 北京时间的月、日固定各两位，跨月不改变图头和悬浮提示所需宽度。
+  return new Date(time + 8 * 3600000).toISOString().slice(5, 10).replace("-", "/");
+}
 
 function trendScale(peak) {
   const target = (peak || 1) / 4;
@@ -13,7 +25,14 @@ function trendScale(peak) {
   const step = [1, 2, 2.5, 5, 10].find(n => n * unit >= target) * unit;
   const count = Math.max(3, Math.ceil((peak || 1) / step));
   const digits = Math.max(0, -Math.floor(Math.log10(step))) + (step === 2.5 * unit && unit < 10 ? 1 : 0);
-  const labels = Array.from({length: count + 1}, (_, i) => i ? (i * step).toFixed(digits) : "0");
+  const labels = Array.from({length: count + 1}, (_, i) => {
+    if (!i) return "0";
+    const n = i * step;
+    if (n >= 1e12 || digits > 6) return n.toExponential(2);
+    if (n >= 1e8) return Number((n / 1e8).toPrecision(3)) + "亿";
+    if (n >= 1e4) return Number((n / 1e4).toPrecision(3)) + "万";
+    return n.toFixed(digits);
+  });
   return {labels, max: count * step};
 }
 
@@ -28,14 +47,15 @@ function trendTicks(start, end, width) {
   const ticks = [];
   for (let time = Math.ceil((start + offset) / step) * step - offset; time <= end; time += step) {
     const clock = beijingClock.format(time);
-    const date = new Date(time + offset).toISOString().slice(5, 10).replace("-", "/");
-    const label = step >= day ? date : (span >= day ? date + " " : "") + clock.slice(0, step < 60000 ? 8 : 5);
+    const date = trendDay(time);
+    const midnight = (time + offset) % day === 0 && start < time;
+    const label = step >= day ? date : (span >= day || midnight ? date + " " : "") + clock.slice(0, step < 60000 ? 8 : 5);
     ticks.push({time, label});
   }
   return ticks;
 }
 
-function trendSample(points, time, tolerance, interval) {
+function trendSample(points, time, tolerance, interval, bucket) {
   let lo = 0, hi = points.length;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
@@ -43,7 +63,14 @@ function trendSample(points, time, tolerance, interval) {
     else hi = mid;
   }
   const left = points[lo - 1], right = points[lo];
-  if (right?.break_before && left) tolerance = Math.min(tolerance, interval / 2);
+  if (bucket > 0) {
+    const point = right?.t === time ? right : left;
+    if (!point || point.missing || Math.floor(point.t / bucket) !== Math.floor(time / bucket)) return;
+    return point;
+  }
+  if (right?.break_before || left?.missing || right?.missing || !right || !left) {
+    tolerance = Math.min(tolerance, interval / 2);
+  }
   const point = !right || (left && time - left.t < right.t - time) ? left : right;
   if (!point || point.missing || Math.abs(point.t - time) > tolerance) return;
   return point;
@@ -52,8 +79,7 @@ function trendSample(points, time, tolerance, interval) {
 function createTrendChart(nodes, kind, title, unit) {
   const preference = trendPreference + (kind === "qps" ? "" : "." + kind);
   const percent = kind === "hit";
-  const format = value => !Number.isFinite(value) ? "—" :
-    (value > 0 && value < 0.001 ? "<0.001" : trendRate.format(value)) + (percent ? "%" : "");
+  const format = value => trendValue(value) + (percent && Number.isFinite(value) ? "%" : "");
   const range = el("span", "", "trend-range");
   const root = panel(title, [range]);
   root.classList.add("trend-panel");
@@ -71,7 +97,28 @@ function createTrendChart(nodes, kind, title, unit) {
   legend.setAttribute("aria-label", "显示或隐藏节点曲线");
   const stats = el("div", undefined, "trend-tip trend-stats");
   stats.hidden = true;
-  root.append(plot, legend, stats);
+  let expanded = false;
+  const expand = button("", () => {
+    expanded = !expanded;
+    fitLegend();
+    if (!expanded) expand.focus({preventScroll: true});
+  }, "plain trend-expand");
+  expand.hidden = true;
+  root.append(plot, legend, expand, stats);
+  // 按真实换行位置折叠。隐藏的图例不进入键盘焦点顺序，曲线仍可见。
+  function fitLegend() {
+    if (lines.length <= 2 || !legend.clientWidth) return;
+    for (const line of lines) line.item.hidden = false;
+    const tops = [...new Set(lines.map(line => line.item.offsetTop))];
+    expand.hidden = tops.length <= 2;
+    if (expand.hidden) return;
+    const fold = lines.filter(line => line.item.offsetTop >= tops[2]);
+    if (!expanded && !fold.some(line => line.item === document.activeElement)) {
+      for (const line of fold) line.item.hidden = true;
+    } else expanded = true;
+    expand.textContent = expanded ? "收起图例" : "展开全部图例（" + lines.length + "）";
+    expand.setAttribute("aria-expanded", String(expanded));
+  }
   let highlighted;
   function highlight(line) {
     highlighted = line;
@@ -82,7 +129,8 @@ function createTrendChart(nodes, kind, title, unit) {
     const data = line.stats;
     stats.replaceChildren(el("strong", line.name + " · " + unit));
     for (const [label, value] of [
-      ["当前", format(data.current)], ["平均", format(data.average)], ["峰值", format(data.peak)],
+      ["当前", Number.isFinite(data.current) ? format(data.current) : data.currentLabel || "—"],
+      ["平均", format(data.average)], ["峰值", format(data.peak)],
       ["峰值时间", data.peak_time ? beijingTime(new Date(data.peak_time)) : "—"],
     ]) {
       const row = el("div");
@@ -100,6 +148,13 @@ function createTrendChart(nodes, kind, title, unit) {
     const saved = JSON.parse(desk.prefs.getItem(preference));
     if (Array.isArray(saved)) hidden = new Set(saved);
   } catch {}
+  // 节点经常共用长前缀，窄屏省略中段时保留末尾的编号。
+  function seriesName(name) {
+    const label = el("span", name, "trend-name");
+    const suffix = name.match(/[-_.]\d{1,5}$/)?.[0];
+    if (suffix && name.length > 10) label.replaceChildren(el("span", name.slice(0, -suffix.length)), suffix);
+    return label;
+  }
   const lines = nodes.map(({name, colorIndex: index}) => {
     const color = trendColors[index] || `hsl(${(index * 137.508) % 360} 57% 46%)`;
     const item = button(name, () => {
@@ -109,39 +164,47 @@ function createTrendChart(nodes, kind, title, unit) {
       try { desk.prefs.setItem(preference, JSON.stringify([...hidden])); } catch {}
       draw();
     }, "plain");
+    item.replaceChildren(seriesName(name));
+    item.setAttribute("aria-label", name);
     item.style.setProperty("--line", color);
     item.setAttribute("aria-pressed", String(!hidden.has(name)));
     legend.append(item);
     const row = el("div", undefined, "trend-value");
     row.style.setProperty("--line", color);
     const value = el("b");
-    row.append(el("span", name), value);
-    const line = {name, color, points: [], row, value, item, stats: {}};
+    const at = el("small");
+    row.append(seriesName(name), at, value);
+    const line = {name, color, points: [], row, value, at, item, stats: {}};
     item.onpointerenter = item.onfocus = () => highlight(line);
     item.onpointerleave = item.onblur = () => highlight(undefined);
     return line;
   });
 
-  let start, end, interval, bounds, pointer, frame;
+  let start, end, interval, bucket, bounds, pointer, frame, lastWindow, emptyLabel;
   function update(data) {
+    if (lastWindow !== data.window_ms) pointer = undefined;
+    lastWindow = data.window_ms;
     start = data.start;
     end = data.end;
-    interval = kind === "quality" || data.window_ms > data.retention_ms ? Math.max(60000, data.interval_ms) : data.interval_ms;
+    interval = data.interval_ms || 10000;
+    bucket = data.bucket_ms;
+    emptyLabel = data.emptyLabel;
+    if (kind === "quality" || data.window_ms > data.retention_ms) interval = Math.max(60000, interval);
     for (const line of lines) {
       line.stats = data.charts[kind][line.name] || {};
       line.points = line.stats.points || [];
-      if (!line.points.length) continue;
+      if (!line.points.length) { line.tolerance = 0; continue; }
       const first = line.points[0].t, last = line.points.at(-1).t;
       // 降采样保留各桶的实际峰值时间，允许相邻节点的代表点略有偏移。
       line.tolerance = Math.max(interval, (last - first) / Math.max(1, line.points.length - 1)) * 0.95;
     }
-    range.textContent = "";
+    let text = "";
     if (end >= start) {
       const sameDay = beijingDate.format(start) === beijingDate.format(end);
-      const stamp = t => sameDay ? beijingClock.format(t).slice(0, end - start < 60000 ? 8 : 5) : beijingTime(new Date(t)).slice(0, -3);
-      range.textContent = `${stamp(start)} – ${stamp(end)} · 北京时间`;
-      if (end - start < data.interval_ms) start = end - data.interval_ms;
+      const stamp = t => (sameDay ? "" : trendDay(t) + " ") + beijingClock.format(t).slice(0, end - start < 60000 ? 8 : 5);
+      text = (end === start ? stamp(start) : stamp(start) + " – " + stamp(end)) + " · 北京时间";
     }
+    if (range.textContent !== text) range.textContent = text;
     draw();
   }
 
@@ -150,9 +213,13 @@ function createTrendChart(nodes, kind, title, unit) {
     if (!w || !h) return;
     if (highlighted) showStats(highlighted);
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
+    const width = Math.round(w * dpr), height = Math.round(h * dpr);
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
     const ctx = canvas.getContext("2d");
+    ctx.resetTransform();
+    ctx.clearRect(0, 0, width, height);
+    ctx.globalAlpha = 1;
     ctx.scale(dpr, dpr);
     ctx.font = '11px "Segoe UI", "Microsoft YaHei", sans-serif';
     ctx.textBaseline = "middle";
@@ -165,7 +232,7 @@ function createTrendChart(nodes, kind, title, unit) {
     if (peak < 0) {
       bounds = undefined;
       tip.hidden = guide.hidden = true;
-      const message = lines.length && !visible.length ? "点击下方图例显示节点" : end >= start ? "暂无有效采样" : "等待采集";
+      const message = lines.length && !visible.length ? "点击下方图例显示节点" : emptyLabel || (end >= start ? "暂无有效采样" : "等待采集");
       ctx.textAlign = "center";
       ctx.fillText(message, w / 2, h / 2);
       canvas.setAttribute("aria-label", message);
@@ -173,12 +240,15 @@ function createTrendChart(nodes, kind, title, unit) {
     }
     canvas.setAttribute("aria-label", title + "（" + unit + "） " + visible.map(l => l.name).join("、"));
     const {labels, max} = percent ? {labels: ["0", "25", "50", "75", "100"], max: 100} : trendScale(peak);
-    const left = Math.ceil(Math.max(...labels.map(label => ctx.measureText(label).width))) + 16;
+    // 刻度变化不能改变横轴映射，同宽的图表保留相同的绘图区。
+    const left = 64;
     const right = w - 7, top = 10, bottom = h - 30;
-    const x = t => left + (right - left) * (t - start) / (end - start);
+    const x = t => end === start ? (left + right) / 2 : left + (right - left) * (t - start) / (end - start);
     const y = value => bottom - (bottom - top) * value / max;
-    bounds = {left, right, top, bottom, visible};
-    tip.replaceChildren(tipTitle, ...visible.map(line => line.row));
+    if (bounds?.visible.length !== visible.length || visible.some((line, i) => bounds.visible[i] !== line)) {
+      tip.replaceChildren(tipTitle, ...visible.map(line => line.row));
+    }
+    bounds = {left, right, top, bottom, visible, x};
     ctx.strokeStyle = "#e9edf4";
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -187,7 +257,7 @@ function createTrendChart(nodes, kind, title, unit) {
       const row = Math.round(bottom - i * (bottom - top) / (labels.length - 1)) + 0.5;
       ctx.moveTo(left, row);
       ctx.lineTo(right, row);
-      ctx.fillText(label, left - 12, row);
+      ctx.fillText(label, left - 12, row, left - 14);
     });
     ctx.stroke();
     ctx.strokeStyle = "#edf1f6";
@@ -195,7 +265,8 @@ function createTrendChart(nodes, kind, title, unit) {
     ctx.beginPath();
     ctx.textAlign = "center";
     let previous = -Infinity;
-    for (const {time, label} of trendTicks(start, end, right - left)) {
+    const ticks = start === end ? [{time:start, label:beijingClock.format(start)}] : trendTicks(start, end, right - left);
+    for (const {time, label} of ticks) {
       const col = Math.round(x(time)) + 0.5;
       const half = ctx.measureText(label).width / 2;
       const center = Math.max(half, Math.min(w - half, col));
@@ -236,24 +307,40 @@ function createTrendChart(nodes, kind, title, unit) {
       tip.hidden = guide.hidden = true;
       return;
     }
-    const {left, right, visible} = bounds;
-    const time = start + (pointer.x - left) / (right - left) * (end - start);
-    guide.style.left = pointer.x + "px";
+    const {left, right, visible, x} = bounds;
+    // 自动刷新时保留正在核对的时刻，直到用户移动指针或该时刻离开窗口。
+    const time = pointer.time ??= start + (pointer.x - left) / (right - left) * (end - start);
+    if (time < start || time > end) {
+      pointer = undefined;
+      tip.hidden = guide.hidden = true;
+      return;
+    }
+    const anchor = x(time);
+    guide.style.left = anchor + "px";
     guide.hidden = tip.hidden = false;
-    tipTitle.textContent = beijingTime(new Date(time)) + " · " + unit;
+    const stamp = beijingTime(new Date(time));
+    tipTitle.textContent = stamp + " · " + unit;
     for (const line of visible) {
-      const p = trendSample(line.points, time, line.tolerance, interval);
+      const p = trendSample(line.points, time, line.tolerance, interval, bucket);
       const value = p ? format(p.v ?? 0) : "—";
       if (line.value.textContent !== value) line.value.textContent = value;
+      const clock = !p || Math.floor(p.t / 1000) === Math.floor(time / 1000) ? "" :
+        (beijingDate.format(p.t) === beijingDate.format(time) ? "" : trendDay(p.t) + " ") + beijingClock.format(p.t);
+      if (line.at.textContent !== clock) line.at.textContent = clock;
     }
-    const width = tip.offsetWidth;
-    const x = pointer.x + 14 + width <= plot.clientWidth ? pointer.x + 14 : pointer.x - width - 14;
-    tip.style.left = Math.max(0, x) + "px";
-    tip.style.top = Math.max(0, Math.min(pointer.y - 18, plot.clientHeight - tip.offsetHeight)) + "px";
+    const width = tip.offsetWidth, room = plot.clientWidth - width;
+    const narrow = plot.clientWidth < 460;
+    // 指针在临界位置微动时不反复翻边。较窄的图内固定在顶部。
+    if (pointer.left == null) pointer.left = anchor > plot.clientWidth / 2;
+    if (anchor < width - 12) pointer.left = false;
+    else if (anchor > room + 12) pointer.left = true;
+    const offset = pointer.left ? anchor - width - 14 : anchor + 14;
+    tip.style.left = (narrow ? Math.max(0, room / 2) : Math.max(0, Math.min(offset, room))) + "px";
+    tip.style.top = (narrow ? 0 : Math.max(0, Math.min(pointer.y - 18, plot.clientHeight - tip.offsetHeight))) + "px";
   }
 
   canvas.onpointermove = event => {
-    pointer = {x: event.offsetX, y: event.offsetY};
+    pointer = {x: event.offsetX, y: event.offsetY, left: pointer?.left};
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(showTip);
   };
@@ -264,7 +351,7 @@ function createTrendChart(nodes, kind, title, unit) {
     tip.scrollTop += event.deltaY * (event.deltaMode === 1 ? 24 : 1);
     if (tip.scrollTop !== before) event.preventDefault();
   }, {passive: false});
-  const observer = new ResizeObserver(draw);
+  const observer = new ResizeObserver(() => { fitLegend(); draw(); });
   observer.observe(canvas);
   return {
     panel: root, update,

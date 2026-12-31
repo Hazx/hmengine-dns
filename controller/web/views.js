@@ -532,8 +532,8 @@ const viewPage=(()=>{
         reset();
       }
       const off=rows.filter(v=>v.disabled).length,issues=rows.filter(v=>v.conflicts).length;
-      counts.replaceChildren(zonePage.totalLabel(rows.length,matched.length,list.status||list.family||term));
-      for(const [label,flag] of [["启用 "+(rows.length-off),"on"],["停用 "+off,"off"],["需核对 "+issues,"issue"]]){
+      counts.replaceChildren(zonePage.totalLabel(rows.length,matched.length,list.status||list.family||term),el("span","全部视图","rule-scope"));
+      for(const [label,flag] of [["启用 "+(rows.length-off).toLocaleString(),"on"],["停用 "+off.toLocaleString(),"off"],["需核对 "+issues.toLocaleString(),"issue"]]){
         counts.append(link(label,()=>{list.status=flag;reset();}));
       }
       const pages=Math.max(1,Math.ceil(matched.length/list.size));

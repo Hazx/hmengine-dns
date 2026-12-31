@@ -110,15 +110,41 @@ const communicationUI=(()=>{
   host.append(el("p","累计计数按本次进程运行期统计。签名身份表示双方核对了身份声明，证书身份还需核对增强模式和双向 TLS。","help"));
   return host;
  }
- function attach(host,fixed){
+ function attach(host,fixed,memory={choices:new Map()}){
   const who=user,bar=el("div",undefined,"rpc-controls"),main=el("div"),plot=el("div",undefined,"rpc-plot"),stamp=el("span",undefined,"help");
   host.classList.add("rpc-area");
-  let guard,timer,chart,chartKey,latest,serial=0;
+  let guard,timer,latest,serial=0,selected="",fallback="";
+  const trend=nodeTrendPlot(plot);
   const select=(label,values)=>{
    const s=el("select");s.setAttribute("aria-label",label);s.replaceChildren(...values.map(([k,v])=>new Option(v,k)));s.onchange=()=>load(true);return s;
   };
   const targets=select("组件节点",[]),kind=select("趋势指标",Object.entries(measures).map(([k,[label]])=>[k,label]));
   const period=select("趋势时段",overviewRanges.map(ms=>[ms/60000,overviewRangeLabel(ms)]));period.value=60;
+  function remember(){
+    memory.target=selected;
+    memory.choices.set(selected,{metric:kind.value,minutes:period.value});
+  }
+  function prepare(target){
+    if(selected!==target){
+      selected=target;
+      fallback="";
+      if(latest){
+        latest=null;
+        main.style.minHeight=main.offsetHeight+"px";
+        main.replaceChildren(el("div",undefined,"dx-shimmer"));
+      }
+      retry.hidden=true;stamp.textContent="";
+      const saved=memory.choices.get(target);
+      for(const item of kind.options)item.hidden=false;
+      if(saved){
+        if(kind.value!==saved.metric)fallback="已恢复该节点的趋势指标";
+        kind.value=saved.metric;period.value=saved.minutes;
+      }
+      remember();
+    }
+    trend.prepare(target||"控制器","rpc-"+kind.value,period.value,...measures[kind.value]);
+  }
+  kind.onchange=period.onchange=()=>{fallback="";remember();load(true)};
   if(!fixed)bar.append(targets);
   const retry=button("重新读取",()=>load(true));
   const feedback=el("div",undefined,"rpc-feedback");
@@ -128,9 +154,7 @@ const communicationUI=(()=>{
   main.append(el("div",undefined,"dx-shimmer"));host.append(bar,plot,main);
   const valid=id=>id===serial&&host.isConnected&&who===user;
   const pause=()=>{clearTimeout(timer);guard?.abort();serial++;};
-  const cleanup=()=>{pause();chart?.destroy();watch.disconnect()};
-  const reset=()=>{chart?.destroy();chart=null;chartKey="";plot.replaceChildren()};
-  let selection="";
+  const cleanup=()=>{pause();watch.disconnect();trend.reset()};
   const watch=new MutationObserver(()=>{if(!host.isConnected||who!==user)cleanup()});
   watch.observe(document.body,{childList:true,subtree:true});
   async function load(force=false){
@@ -138,28 +162,16 @@ const communicationUI=(()=>{
    clearTimeout(timer);
    if(host.hidden)return;
    if(document.hidden){timer=setTimeout(load,10000);return}
-   if(!force&&(ui.reading(main)||ui.reading(plot)||plot.matches(":hover"))){
-     if(latest)stamp.textContent="采样于 "+beijingClock.format(latest.at)+" · 阅读时暂停刷新";
-     timer=setTimeout(load,10000);return
-   }
    const id=++serial;guard?.abort();
    guard=new AbortController();
    const signal=guard.signal;
-   const keyOf=()=>JSON.stringify([fixed||targets.value,kind.value,period.value]);
-   if(selection!==keyOf()){
-    retry.hidden=true;stamp.textContent="";
-    reset();plot.append(el("div",undefined,"dx-shimmer"));
-    if(latest&&latest.name!==(fixed||targets.value)){
-     latest=null;stamp.textContent="";
-     main.replaceChildren(el("div",undefined,"dx-shimmer"));
-    }
-   }
-   retry.disabled=true;plot.setAttribute("aria-busy","true");
+   prepare(fixed||targets.value||memory.target||"");
+   retry.disabled=true;
    try{
     if(!fixed){
      const all=await api("/api/communication",{signal});
      if(!valid(id))return;
-     const old=targets.value;
+     const old=targets.value||memory.target;
      const choices=[[all.controller,"控制器 · "+all.controller],...nodes.backends.map(x=>[x.name,"后端 · "+x.name]),...nodes.gateways.map(x=>[x.name,"网关 · "+x.name])];
      const info=new Map(all.nodes.map(n=>[n.name,n]));
      const labels=choices.map(([name,label])=>[name,label+(info.get(name)?.issues?.length||info.get(name)?.error?" · 异常":"")]);
@@ -171,45 +183,45 @@ const communicationUI=(()=>{
      if(choices.some(([k])=>k===old))targets.value=old;
     }
     const target=fixed||targets.value;
-    if(latest&&latest.name!==target){
-      latest=null;stamp.textContent="";chart?.destroy();chart=null;chartKey="";plot.replaceChildren();
-      main.replaceChildren(el("div",undefined,"dx-shimmer"));
-    }
-    const data=await api("/api/communication?"+new URLSearchParams({node:target,minutes:period.value}),{signal});
+    if(selected!==target)prepare(target);
+    const data=await api("/api/communication?"+new URLSearchParams({node:target,minutes:period.value,metric:kind.value}),{signal});
     if(!valid(id))return;
-    if(!force&&(ui.reading(main)||ui.reading(plot)||plot.matches(":hover")))return;
     const frame=data.nodes[0];
     retry.hidden=true;
-    if(!frame){reset();latest=null;stamp.textContent="";main.replaceChildren(el("p","等待该节点的首轮采样。","help"));return;}
-    stamp.textContent="采样于 "+beijingClock.format(frame.at);
+    main.style.minHeight="";
+    if(!frame){
+     latest=null;stamp.textContent="等待该节点的首轮采样";
+     main.replaceChildren();
+     trend.render(target,"rpc-"+kind.value,data,[]);
+     return;
+    }
     for(const item of kind.options){
      item.hidden=item.value==="rejected"&&frame.component==="controller"||item.value==="retries"&&!frame.pair&&!frame.forward;
     }
-    if(kind.selectedOptions[0]?.hidden)kind.value="rate";
-    selection=keyOf();
-    if(force||latest?.at!==frame.at||latest?.name!==frame.name||latest?.error!==frame.error){
+    if(kind.selectedOptions[0]?.hidden){
+      fallback="原指标不可用，已改为出站请求";
+      kind.value="rate";remember();
+      // 新指标有独立的峰值与缺口，不能用原指标的压缩点代替。
+      return load(true);
+    }
+    const reading=!force&&ui.reading(main);
+    stamp.textContent=(fallback||(frame.stats?.stale?"采样已过期":"采样于"))+" "+beijingClock.format(frame.at)+(reading?" · 下方详情暂停更新":"");
+    fallback="";
+    if(!reading&&(force||latest?.at!==frame.at||latest?.name!==frame.name||latest?.error!==frame.error)){
      const positions=[...main.querySelectorAll(".table-wrap")].map(x=>x.scrollLeft);
      main.replaceChildren(view(frame));
      if(latest?.name===frame.name)main.querySelectorAll(".table-wrap").forEach((x,i)=>{x.scrollLeft=positions[i]||0});
      latest=frame;
     }
-    const key=kind.value,points=(frame.points||[]).map(p=>({t:p.t,v:p[key],missing:p.missing||key==="offset"&&!p.clock||!Number.isFinite(p[key])}));
-    const used=points.filter(x=>!x.missing);
-    if(!used.length){reset();if(frame.detail)plot.append(el("p","此时段没有连续的有效样本。","help"));return}
-    const peak=used.reduce((a,b)=>a.v>b.v?a:b),title=target;
-    const series={points,peak:peak.v,peak_time:peak.t,current:used.at(-1).v,average:used.reduce((n,p)=>n+p.v,0)/used.length};
-    const [label,unit]=measures[key],tag="rpc-"+key;
-    if(!chart||chartKey!==tag+":"+target){
-     reset();chartKey=tag+":"+target;
-     chart=createTrendChart([{name:title,colorIndex:0}],tag,label,unit);plot.append(chart.panel);
-    }
-    chart.update({start:points[0].t,end:points.at(-1).t,interval_ms:Math.max(data.interval_ms,(points.at(-1).t-points[0].t)/Math.max(points.length-1,1)),charts:{[tag]:{[title]:series}}});
+    const key=kind.value,points=(frame.points||[]).map(p=>({t:p.t,v:p[key],missing:p.missing||key==="offset"&&!p.clock||!Number.isFinite(p[key]),break_before:p.break_before}));
+    trend.render(target,"rpc-"+key,data,points,frame.stats);
    }catch(e){
     if(!valid(id)||signal.aborted)return;
-    if(e.status===403){reset();latest=null;selection="";}
-    stamp.textContent="读取失败"+(latest?" · 上次采样 "+beijingClock.format(latest.at):"");
+    if(e.status===403)latest=null;
+    const retained=trend.failed(e);
+    stamp.textContent="读取失败"+(retained&&latest?" · 上次采样 "+beijingClock.format(latest.at):"");
+    main.style.minHeight="";
     if(!latest)main.replaceChildren();
-    if(!chart)plot.replaceChildren(el("p",e.message,"zone-warning"));
     retry.hidden=false;
    }finally{
     if(valid(id)){
@@ -223,6 +235,7 @@ const communicationUI=(()=>{
  }
  function tabs(){
   const root=$("#content"),nav=el("nav",undefined,"rpc-tabs ui-tabs"),body=el("div",undefined,"rpc-host panel");
+  const memory={choices:new Map()};
   function choose(open){
    const changed=list.hasAttribute("aria-current")&&open!==body.isConnected;
    list.setAttribute("aria-current",open?"false":"page");links.setAttribute("aria-current",open?"page":"false");
@@ -233,7 +246,7 @@ const communicationUI=(()=>{
     return;
    }
    if(body.isConnected)return;
-   root.append(body);const slot=el("div");body.append(slot);attach(slot,"");
+   root.append(body);const slot=el("div");body.append(slot);attach(slot,"",memory);
    if(changed)interactions.fade(body);
   }
   const list=button("节点列表",()=>choose(false)),links=button("组件通信",()=>choose(true));

@@ -677,10 +677,11 @@ async function refresh({background = false, force = false, afterWrite = false, m
       trend = history;
     }
     if (!valid()) return;
-    if(!["backup","audit","diagnose"].includes(activePage)&&!(background&&activePage==="overview"&&$("dialog[open]")))markUpdated();
+    if(!["backup","audit","diagnose"].includes(activePage))markUpdated();
     if(background&&managementPages.has(activePage)&&($("dialog[open]")||desk.dirty()))return;
     if (background && activePage === "nodes" && $(".nm-summary")) {updateNodeStatuses();if(force&&$(".rpc-host"))communicationUI.refresh()}
-    else if (background && activePage === "overview" && !$("dialog[open]") && trendChart) overview();
+    // 总览只原位更新图表和摘要，打开帮助或详情不应丢弃已经返回的时段。
+    else if (background && activePage === "overview" && trendChart) overview();
     else if (!background || !$("dialog[open]")) {
       const restore=retain?keepListPosition(content):null;
       adopt();
@@ -698,6 +699,7 @@ async function refresh({background = false, force = false, afterWrite = false, m
       showPageLoading("当前账号没有查看权限，请在账号与会话中核对权限。");
       return;
     }
+    if(activePage==="overview" && background && trendChart) trendChart.failed(err);
     if(!retain&&!background&&!$("dialog[open]"))showPageLoading(err.message||"无法读取数据，请检查节点连接。");
     throw err;
   } finally {
@@ -719,6 +721,7 @@ function disposeTrend() {
 }
 function markUpdated() {
   const stamp = $("#updated");
+  delete stamp.dataset.overviewState;
   stamp.textContent = "更新于 " + beijingClock.format(new Date());
   stamp.title = "当前页面最近一次成功获取数据的时间（北京时间）";
 }
@@ -734,6 +737,7 @@ function navigate(id) {
 }
 function renderHeader() {
   $("#overview-window").hidden = page !== "overview";
+  if (page !== "overview") delete $("#updated").dataset.overviewState;
   updateManagementHeader();
   const item = pages.find((p) => p[0] === page);
   $("#page-title").textContent = item[2];

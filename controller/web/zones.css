@@ -153,6 +153,10 @@ button.zone-link { padding:0; color:var(--accent); font-size:inherit; overflow-w
   .ap-rank .rule-grid colgroup {display:none}
 }
 .zone-panel .rule-total {font-variant-numeric:tabular-nums;white-space:nowrap}
+.zone-panel .rule-scope {border-left:1px solid var(--border);padding-left:10px;white-space:nowrap}
+@container records (max-width:420px) {
+  .zone-panel .domain-counts:has(.rule-scope){flex-basis:100%}
+}
 
 /* 详情仅固定标题、页签和当前适用的操作区。历史列表仍随抽屉滚动。 */
 dialog.ui-drawer > .zone-tabs:has(+ .rule-tabs-content) {

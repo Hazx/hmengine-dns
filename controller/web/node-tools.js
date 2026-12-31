@@ -3,6 +3,71 @@
 
 "use strict";
 
+// 资源与通信趋势复用同一个绘图区。换条件时标明旧图来源，普通轮询不清空内容。
+function nodeTrendPlot(plot){
+  let chart,identity="",selection="",displayed="",source="",minutes,mount;
+  const overlay=el("div",undefined,"node-trend-cover");
+  overlay.setAttribute("role","status");
+  plot.append(overlay);
+  function reset(){
+    chart?.destroy();chart=null;identity=displayed=source="";
+    plot.replaceChildren(overlay);
+  }
+  function prepare(target,tag,period,caption,unit){
+    const next=JSON.stringify([target,tag]);
+    minutes=Number(period);
+    mount=()=>{
+      if(next!==identity){
+        reset();identity=next;
+        chart=createTrendChart([{name:target,colorIndex:0}],tag,caption,unit);
+        plot.prepend(chart.panel);
+      }
+      source=target+" · "+caption+" · "+overviewRangeLabel(minutes*60000);
+    };
+    if(!chart)mount();
+    selection=JSON.stringify([target,tag,period]);
+    chart.panel.inert=selection!==displayed;
+    overlay.hidden=!chart.panel.inert;
+    if(!overlay.hidden){
+      overlay.classList.toggle("dx-shimmer",!displayed);
+      overlay.replaceChildren();
+      if(displayed)overlay.append(el("span","切换中，图中仍为 "+source));
+      overlay.setAttribute("aria-label",overlay.textContent||"读取"+caption+"趋势");
+    }
+    plot.setAttribute("aria-busy","true");
+  }
+  function render(target,tag,data,points,stats,scale=1){
+    mount();
+    const interval=data.interval_ms||10000;
+    const last=points.at(-1);
+    const series={points,currentLabel:"暂无采样"};
+    // 旧接口没有统计摘要及断点，只能从返回的原始点判断。
+    if(!stats){
+      const used=points.filter(p=>!p.missing);
+      const peak=used.reduce((a,b)=>!a||b.v>a.v?b:a,null);
+      if(points.length<600)points.forEach((p,i)=>{
+        if(i&&p.t-points[i-1].t>=2*interval)p.break_before=true;
+      });
+      stats={current:last&&!last.missing&&!(data.now-last.t>=2*interval)?last.v:null,
+        peak:peak?.v,peak_time:peak?.t,average:used.length?used.reduce((n,x)=>n+x.v,0)/used.length:null};
+    }
+    for(const key of ["peak","average","current"])series[key]=Number.isFinite(stats[key])?stats[key]/scale:null;
+    if(!last||last.missing||stats.stale)series.current=null;
+    series.peak_time=stats.peak_time;
+    if(scale!==1)for(const point of points)if(!point.missing)point.v/=scale;
+    chart.update({start:points[0]?.t,end:last?.t,window_ms:minutes*60000,interval_ms:interval,charts:{[tag]:{[target]:series}}});
+    displayed=selection;chart.panel.inert=false;overlay.hidden=true;
+  }
+  function failed(error){
+    if(error.status===403)reset();
+    if(displayed&&displayed===selection)return true;
+    overlay.hidden=false;overlay.classList.remove("dx-shimmer");overlay.removeAttribute("aria-label");
+    overlay.replaceChildren(el("span",displayed?"读取失败，图中仍为 "+source:error.message||"趋势读取失败"));
+    return false;
+  }
+  return {prepare,render,failed,reset};
+}
+
 const nodeTools=(()=>{
   const refs=()=>[...nodes.backends.map(n=>nodeInfo(n.name,true)),...nodes.gateways.map(n=>nodeInfo(n.name,false))];
   const cap=nodeCapacity;
@@ -32,60 +97,46 @@ const nodeTools=(()=>{
     const status=el("span",undefined,"help"),retry=button("重新读取",()=>draw());
     status.setAttribute("role","status");retry.hidden=true;
     const feedback=el("div",undefined,"node-read-feedback");
-    feedback.append(status,retry);feedback.hidden=true;
+    feedback.append(status,retry);
     nav.append(metric,minutes);
     plot.className="node-trend";facts.className="node-resource-facts";
     host.append(nav,feedback,facts,plot,note);
     ui.detailLoading(facts,"读取运行指标");
-    function resetChart(){
-      chart?.destroy();chart=null;plot.replaceChildren();
-    }
-    let chart,chartKey,timer,request,serial=0;
+    const trend=nodeTrendPlot(plot);
+    let timer,request,serial=0;
     function pause(){clearTimeout(timer);request?.abort();serial++;}
-    function stop(){pause();chart?.destroy();observer.disconnect();}
+    function stop(){pause();trend.reset();observer.disconnect();}
     const observer=new MutationObserver(()=>{if(!host.isConnected)stop();});observer.observe(document.body,{subtree:true,childList:true});
     async function draw(){
       clearTimeout(timer);if(!host.isConnected)return stop();if(host.hidden)return;if(document.hidden){timer=setTimeout(draw,10000);return;}
       const id=++serial,k=$("select",metric).value,m=Number($("select",minutes).value);
-      const key=k+":"+m,changed=chartKey!==key;
-      if(changed){
-        feedback.hidden=true;
-        resetChart();chartKey=key;
-        plot.append(el("div",undefined,"dx-shimmer"));
-      }
-      plot.setAttribute("aria-busy","true");
+      const title=name||"控制器",[caption,unit]=options[k],tag="node-"+k;
+      trend.prepare(title,tag,m,caption,unit);
       retry.disabled=true;
       try{
         request?.abort();request=new AbortController();
-        const data=await api("/api/node-resources?node="+encodeURIComponent(name)+"&minutes="+m,{signal:request.signal});
+        const data=await api("/api/node-resources?"+new URLSearchParams({node:name,minutes:m,metric:k}),{signal:request.signal});
         if(id!==serial||!host.isConnected)return;
-        const samples=data.samples||[],r=data.resources||samples.at(-1)?.values||{};
-        const v=name?nodeInfo(name,!!nodes.backends.find(x=>x.name===name)).sample?.metrics:null;
+        const samples=data.samples||[],last=samples.at(-1);
+        const stale=data.stats?.stale??(last&&data.now-last.time>=2*data.interval_ms);
+        const r=data.resources||(!stale&&last?.values)||{};
+        const v=name&&!stale&&last?.values?nodeInfo(name,!!nodes.backends.find(x=>x.name===name)).sample?.metrics:null;
         const fields=[["CPU（单核 %）",fmt(r.cpu_percent)],["RSS",cap(r.rss_bytes)],["Go 堆",cap(r.heap_bytes)],["Goroutine",fmt(r.goroutines)],
           ["GC 次数",fmt(r.gc_count)],["GC 暂停 P95 上界",Number.isFinite(r.gc_p95_us)?fmt(r.gc_p95_us)+" μs":"—"],
           ["文件描述符",r.fd_count==null?"—":fmt(r.fd_count)+" / "+fmt(r.fd_limit)],["Go 并行度",fmt(r.gomaxprocs)],["容器 CPU 限额",r.cgroup_cpu_cores?fmt(r.cgroup_cpu_cores)+" 核":"—"],["容器内存限额",cap(r.cgroup_memory_bytes)]];
-        if(v)fields.push(["正在处理的请求",fmt(v.inflight)],["并发占用 · "+(nodes.backends.some(x=>x.name===name)?"上游请求":"转发与预刷新"),v.slots_limit?fmt(v.slots_used)+" / "+fmt(v.slots_limit)+" · "+usagePercent(v.slots_used/v.slots_limit):"—"]);
+        if(name)fields.push(["正在处理的请求",fmt(v?.inflight)],["并发占用 · "+(nodes.backends.some(x=>x.name===name)?"上游请求":"转发与预刷新"),v?.slots_limit?fmt(v.slots_used)+" / "+fmt(v.slots_limit)+" · "+usagePercent(v.slots_used/v.slots_limit):"—"]);
         if(!name)fields.push(["程序版本",data.version],["构建标识",cut(data.build_id)]);
         engineUI.liveFacts(facts,fields);
-        feedback.hidden=retry.hidden=true;
-        const title=name||"控制器",[caption,unit]=options[k];
-        const points=samples.map(p=>({t:p.time,v:p.values?.[k]/(unit==="MB"?1048576:1),missing:!Number.isFinite(p.values?.[k])}));
-        const available=points.filter(x=>!x.missing);
-        if(!available.length){
-          if(chart||!$(".help",plot)){resetChart();plot.append(el("p","当前时段没有此指标的有效样本","help"));}
-          return;
-        }
-        const peak=available.reduce((x,y)=>x.v>=y.v?x:y);
-        const series={points,peak:peak.v,peak_time:peak.t,current:available.at(-1).v,average:available.reduce((n,x)=>n+x.v,0)/available.length};
-        if(!chart){chart=createTrendChart([{name:title,colorIndex:0}],"node-"+k,caption,unit);plot.replaceChildren(chart.panel);}
-        chart.update({start:points[0].t,end:points.at(-1).t,interval_ms:Math.max(data.interval_ms,(points.at(-1).t-points[0].t)/Math.max(points.length-1,1)),charts:{["node-"+k]:{[title]:series}}});
+        retry.hidden=true;
+        status.textContent=last?(stale?"采样已过期 · ":Number.isFinite(last.values?.[k])?"最近采样 ":"当前指标缺采 · ")+beijingClock.format(last.time):"当前时段暂无采样";
+        const points=samples.map(p=>({t:p.time,v:p.values?.[k],missing:!Number.isFinite(p.values?.[k]),break_before:p.break_before}));
+        trend.render(title,tag,data,points,data.stats,unit==="MB"?1048576:1);
       }catch(e){
         if(id!==serial||!host.isConnected||e.name==="AbortError")return;
-        if(e.status===403){resetChart();delete facts.dataset.fields;}
+        if(e.status===403)delete facts.dataset.fields;
         if(e.status===403||$(".detail-pending",facts))facts.replaceChildren();
-        status.textContent=chart?"读取失败，保留上次采样。":"读取失败";
-        if(!chart)plot.replaceChildren(el("p",e.message,"zone-warning"));
-        feedback.hidden=retry.hidden=false;
+        status.textContent=trend.failed(e)?"读取失败，保留上次采样。":"读取失败";
+        retry.hidden=false;
       }finally{
         if(id===serial&&host.isConnected){
           plot.removeAttribute("aria-busy");retry.disabled=false;

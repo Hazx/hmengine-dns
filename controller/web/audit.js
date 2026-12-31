@@ -6,7 +6,8 @@
 // 读取失败时留住原列表和当前位置，仅允许从当前条件重试。
 function listReadError(host,message,retry){
   const bar=el("div");bar.setAttribute("role","alert");
-  bar.append(el("span",message),button("重新读取",retry));
+  bar.append(el("span",message));
+  if(retry)bar.append(button("重新读取",retry));
   host.replaceChildren(bar);
 }
 
@@ -160,7 +161,7 @@ const auditPage=(()=>{
     const tools=el("div",undefined,"au-bar"),meta=el("div",undefined,"au-meta"),area=el("div",undefined,"au-data");
     const chipsHost=el("div"),metadata=el("div",undefined,"au-context"),error=el("div",undefined,"list-read-error");
     meta.append(chipsHost,metadata);
-    let seq=0,request,timer,rows=[],total=0,waiting=false,slow,lastScope,restoreFocus;
+    let seq=0,request,timer,rows=[],total=0,waiting=false,slow,lastScope,restoreFocus,displayed="";
     const active=()=>!signal.aborted&&root.isConnected&&page==="audit"&&account===user;
     const rememberTab=()=>{try{desk.prefs.setItem(list.prefix+"tab",tab);}catch{}};
     const reset=()=>{list.page=1;windowPick.value=period;load(true);};
@@ -203,7 +204,19 @@ const auditPage=(()=>{
     const pager=recordPager(()=>load(false),list);pager.element.setAttribute("aria-label","操作审计分页");
     if(!editable())$(".record-select-all",pager.element)?.remove();
     pager.selectAll.onchange=()=>{for(const r of rows)pager.selectAll.checked?list.selected.add(r.key):list.selected.delete(r.key);draw();};
-    p.append(tools,meta,error,area,pager.element);root.append(nav,cards,ui.batchRegion(p,selection));$("#content").append(root);
+    const range=el("div",undefined,"au-range"),caption=el("span"),retry=button("重新读取",reset,"plain");
+    caption.setAttribute("role","status");retry.hidden=true;
+    range.append(caption,retry);
+    p.append(tools,meta,error,area,pager.element);root.append(nav,range,cards,ui.batchRegion(p,selection));$("#content").append(root);
+    function scopeText(){
+      const span=period==="custom"?[filter.start||"不限",filter.end||"不限"].join(" 至 ").replaceAll("T"," "):windows[period];
+      return [tabs[tab],node&&$("select",nodeHost).selectedOptions[0]?.textContent,span].filter(Boolean).join(" · ");
+    }
+    function report(text,failed=false){
+      caption.textContent=caption.title=text;
+      range.classList.toggle("failed",failed);
+      retry.hidden=!failed;
+    }
     function stats(counts){
       if(cards.dataset.counts===JSON.stringify(counts)&&cards.firstElementChild?.classList.contains("au-stat"))return;
       cards.dataset.counts=JSON.stringify(counts);
@@ -218,7 +231,7 @@ const auditPage=(()=>{
         },"au-stat");
         b.disabled=!counts[i];
         b.title=i===0?"查看当前筛选范围内的全部记录":"在当前筛选范围内查看"+label;
-        b.append(el("span",label),el("strong",counts[i].toLocaleString()));cards.append(b);
+        b.append(el("span",label),el("strong",counts[i]?.toLocaleString()??"—"));cards.append(b);
       });
     }
     function stateText(){
@@ -281,11 +294,13 @@ const auditPage=(()=>{
       columnsButton.disabled=download.disabled=true;
       // 初次读取或切换管理对象立即移除旧内容，其他操作保持就地占位。
       if(!area.firstChild||scope!==lastScope){
-        lastScope=scope;painted=undefined;
+        lastScope=scope;painted=undefined;displayed="";
         area.replaceChildren(el("div",undefined,"dx-shimmer dx-wait"));pager.element.hidden=true;
         countText.textContent="";interactions.clear(chipsHost);metadata.replaceChildren();
         cards.replaceChildren(...[1,2,3,4].map(()=>el("div",undefined,"dx-shimmer")));
       }
+      error.replaceChildren();
+      report(displayed?"仍显示上次结果 · "+displayed+"，正在更新":"正在读取 · "+scopeText());
     }
     function release(){
       clearTimeout(slow);waiting=false;
@@ -332,6 +347,7 @@ const auditPage=(()=>{
         if(chips.length||list.search||node||period!=="86400")metadata.append(button("清空筛选",clearAll,"plain node-link"));
         if(data.warnings?.length)metadata.append(el("p","记录覆盖不完整 · "+data.warnings.join("，"),"zone-warning"));
         metadata.append(el("small","已读取 "+data.sources.join("、")+" · 北京时间 "+at(data.time)));
+        displayed=scopeText();report(displayed);
         stats(data.counts);draw();restore();markUpdated();
         if(focus){const id=focus;focus="";const match=rows.find(r=>r.id===id)||rows.find(r=>r.related===id);if(match)details(match);else notice("当前范围未找到对应审计，可能尚未归档或记录已过保留期");}
       }catch(e){
@@ -339,8 +355,10 @@ const auditPage=(()=>{
         if(prior&&e.status===409){notice("查询快照已过期，已重新读取并取消原选择");return load(true);}
         release();ticket="";download.disabled=columnsButton.disabled=true;
         for(const part of parts)part.inert=true;
-        if(!area.querySelector("table")){cards.replaceChildren();pager.element.hidden=true;}
-        listReadError(error,e.message,reset);
+        if(!area.querySelector("table")){area.replaceChildren();pager.element.hidden=true;}
+        report("统计读取失败 · "+scopeText(),true);
+        stats([]);countText.textContent=displayed?"上次列表 · "+displayed:"";
+        listReadError(error,e.message);
         restore();
       }
     }

@@ -16,10 +16,105 @@ import (
 type resourcePoint struct {
 	Time   int64          `json:"time"`
 	Values map[string]any `json:"values"`
+	Break  bool           `json:"break_before,omitempty"`
+}
+
+type nodeTrendStats struct {
+	Metric   string   `json:"metric"`
+	Current  *float64 `json:"current"`
+	Average  *float64 `json:"average"`
+	Peak     *float64 `json:"peak"`
+	PeakTime int64    `json:"peak_time"`
+	Minimum  *float64 `json:"minimum"`
+	MinTime  int64    `json:"min_time"`
+	Stale    bool     `json:"stale"`
+}
+
+type nodeReading struct {
+	at            int64
+	value, weight float64 // 零权重表示缺采，零读数仍可有效。
+	keep, gap     bool
+}
+
+// 对完整时段计算统计。只压缩绘图点，每个时间桶保留极值和一个缺采点。
+// 同一桶内有多段缺采时，未保留的断点顺延到下一个输出点，不能跨缺口连线。
+func summarizeNodeTrend(metric string, points []nodeReading, now, interval int64) nodeTrendStats {
+	const limit = 600
+	const buckets = (limit - 2) / 3
+	out := nodeTrendStats{Metric: metric}
+	if len(points) == 0 {
+		return out
+	}
+	last := len(points) - 1
+	out.Stale = interval > 0 && now-points[last].at >= 2*interval
+	span := max(1, points[last].at-points[0].at+1)
+	var total, weight, peak, low float64
+	var minIdx, maxIdx, missing int
+	bucket := int64(-1)
+	flush := func() {
+		for _, i := range []int{minIdx, maxIdx, missing} {
+			if i >= 0 {
+				points[i].keep = true
+			}
+		}
+	}
+	for i := range points {
+		p := &points[i]
+		p.keep = len(points) <= limit || i == 0 || i == last
+		p.gap = i > 0 && interval > 0 && p.at-points[i-1].at >= 2*interval
+		if b := (p.at - points[0].at) * buckets / span; b != bucket {
+			if i > 0 {
+				flush()
+			}
+			bucket, minIdx, maxIdx, missing = b, -1, -1, -1
+		}
+		if p.weight <= 0 {
+			if missing < 0 {
+				missing = i
+			}
+			continue
+		}
+		if minIdx < 0 || p.value < points[minIdx].value {
+			minIdx = i
+		}
+		if maxIdx < 0 || p.value > points[maxIdx].value {
+			maxIdx = i
+		}
+		if weight == 0 || p.value > peak {
+			peak, out.PeakTime = p.value, p.at
+		}
+		if weight == 0 || p.value < low {
+			low, out.MinTime = p.value, p.at
+		}
+		total += p.value * p.weight
+		weight += p.weight
+		if i == last && !out.Stale {
+			current := p.value
+			out.Current = &current
+		}
+	}
+	flush()
+	if weight > 0 {
+		avg := total / weight
+		out.Average, out.Peak, out.Minimum = &avg, &peak, &low
+	}
+	gap := false
+	for i := range points {
+		p := &points[i]
+		gap = gap || p.gap
+		if p.keep {
+			p.gap = gap
+			gap = false
+		}
+		if p.weight <= 0 {
+			gap = true
+		}
+	}
+	return out
 }
 
 func (c *Controller) collectControllerResources() {
-	v := resourcePoint{time.Now().UnixMilli(), platform.Resources()}
+	v := resourcePoint{Time: time.Now().UnixMilli(), Values: platform.Resources()}
 	c.metricsMu.Lock()
 	defer c.metricsMu.Unlock()
 	size := max(1, min(10000, int(c.Config.Retention/c.Config.Interval)))
@@ -49,20 +144,34 @@ func (c *Controller) nodeTrendData(w http.ResponseWriter, r *http.Request, _ ses
 			if s.Error != "" {
 				v = nil
 			}
-			rows = append(rows, resourcePoint{s.Time.UnixMilli(), v})
+			rows = append(rows, resourcePoint{Time: s.Time.UnixMilli(), Values: v})
 		}
 	}
 	c.metricsMu.RUnlock()
 	rows = slices.DeleteFunc(rows, func(p resourcePoint) bool { return p.Time < cut })
-	// 等距保留首尾和中间采样点，限制跨网络的历史明细。
-	if len(rows) > 600 {
-		compact := make([]resourcePoint, 0, 601)
-		for i := 0; i < 600; i++ {
-			compact = append(compact, rows[i*(len(rows)-1)/599])
-		}
-		rows = compact
+	metric := r.URL.Query().Get("metric")
+	switch metric {
+	case "cpu_percent", "rss_bytes", "heap_bytes", "goroutines", "gc_p95_us", "fd_count":
+	default:
+		metric = "heap_bytes"
 	}
-	out := map[string]any{"samples": rows, "interval_ms": c.Config.Interval.Milliseconds(), "now": now.UnixMilli()}
+	points := make([]nodeReading, len(rows))
+	for i, p := range rows {
+		points[i].at = p.Time
+		switch v := p.Values[metric].(type) {
+		case float64, int, uint64, int64:
+			points[i].value, points[i].weight = commNum(v), 1
+		}
+	}
+	stats := summarizeNodeTrend(metric, points, now.UnixMilli(), c.Config.Interval.Milliseconds())
+	samples := rows[:0]
+	for i, p := range points {
+		if p.keep {
+			rows[i].Break = p.gap
+			samples = append(samples, rows[i])
+		}
+	}
+	out := map[string]any{"samples": samples, "stats": stats, "interval_ms": c.Config.Interval.Milliseconds(), "now": now.UnixMilli()}
 	if node == "" {
 		out["resources"] = platform.Resources()
 		out["build_id"] = platform.ProgramDigest()

@@ -461,31 +461,40 @@ function upstreamTrend(samples, minutes, metric) {
   const interval = Math.max(1, Math.floor(minutes / 60)) * 60000;
   const end = samples.size ? Math.max(...[...samples.values()].map(s => s.report.now)) * 1000 : Date.now();
   const start = end - minutes * 60000;
+  const lastBucket = Math.floor(end / interval) * interval;
   let overflow = false;
   for (const [name,sample] of samples) {
     const points = [];
-    for (const item of sample.trend || []) {
-      if (!item.requests) continue;
+    // 后端只发送产生过请求的桶。将空桶标为缺值，避免悬浮时跨桶读取上一次请求。
+    const byTime = new Map((sample.trend || []).map(item => [Math.floor(item.time * 1000 / interval) * interval, item]));
+    for (let bucket = Math.floor(start / interval) * interval; bucket <= lastBucket; bucket += interval) {
+      const t = Math.max(start, bucket);
+      const item = byTime.get(bucket);
+      if (!item?.requests) { points.push({t, missing:true}); continue; }
       let value;
       if (ratio) {
         const buckets = item.buckets.map((n,i) => [sample.report.bounds_ms[i] ?? Infinity, n]);
         value = upstreamQuantile(buckets, item.requests, ratio)?.value;
         if (value === Infinity) overflow = true;
       } else value = project(item);
-      const t = Math.max(start, Math.min(end, item.time * 1000));
       if (!Number.isFinite(value)) { points.push({t, missing:true}); continue; }
-      points.push({t, v:value, break_before: points.length > 0 && t - points.at(-1).t > interval});
+      points.push({t, v:value});
     }
     const valid = points.filter(p => !p.missing);
     const peak = valid.reduce((best,p) => !best || p.v > best.v ? p : best, null);
-    series[name] = {points, current: points.at(-1)?.v, peak:peak?.v, peak_time: peak?.t,
+    const observed=sample.report.now*1000>=lastBucket&&!sample.disabled&&(Array.isArray(sample.trend)||sample.requests===0);
+    const currentLabel=!observed?"暂无采样":!byTime.get(lastBucket)?.requests?"无请求":ratio?"无上界":"暂无采样";
+    const current=observed?points.at(-1)?.v??null:null;
+    series[name] = {points, current, currentLabel, peak:peak?.v, peak_time: peak?.t,
       average:valid.length ? valid.reduce((sum,p) => sum + p.v,0) / valid.length : null};
   }
+  const idle=samples.size&&[...samples.values()].every(row=>!row.disabled&&row.requests===0);
   return {
-    start, end, interval_ms:interval, window_ms:minutes*60000, retention_ms:minutes*60000,
+    start, end, interval_ms:interval, bucket_ms:interval, window_ms:minutes*60000, retention_ms:minutes*60000,
+    emptyLabel:idle?"所选时段无请求":"暂无有效采样",
     charts: {["upstream-" + metric]: series},
     caption: "每 " + interval/60000 + " 分钟统计一次，悬浮图例查看各时段" + (unit === "ms" && ratio ? "分位上界" : "数值") +
-      "的均值与峰值。" + (overflow ? "超过最高延迟桶的点无上界，图中留空。" : ""),
+      "的均值与峰值。无请求时留空。" + (overflow ? "超过最高延迟桶的点无上界，图中留空。" : ""),
   };
 }
 
@@ -766,7 +775,7 @@ async function routingOpenTest(group, tier, address, preferred) {
 }
 
 function upstreamCacheTable(box, signal, refresh) {
-  const body = el("div");
+  const body = el("div",undefined,"us-bootstrap-table");
   box.append(el("p","各后端独立缓存加密上游的地址。引导刷新失败时，已有地址最多可再沿用 5 分钟。","help us-caption"),body);
   const pending = new Set();
   const labels = {ok:["正常","good"],stale:["沿用过期地址","warn"],idle:["尚未使用","neutral"],error:["刷新失败","bad"]};
@@ -882,6 +891,11 @@ function routingStatus(tab, container, signal, focus) {
   const root = el("div",undefined,"us-runtime");
   const controls = el("div",undefined,"us-controls");
   const warning = el("p","","upstream-warning us-caption");
+  const feedback = el("div",undefined,"us-feedback");
+  const retry = button("重新读取",()=>reloadStats(),"plain");
+  warning.setAttribute("role","status");
+  retry.hidden=true;
+  feedback.append(warning,retry);
   const statsNote = el("small");
   const storage = "hmengine-dns.upstreams.minutes";
   let minutes = 1440;
@@ -906,21 +920,37 @@ function routingStatus(tab, container, signal, focus) {
   groups.classList.add("us-groups");
   groups.append(el("p","首选和备用分别列出所选时段的尝试次数及当前配置的启用数。一次转发可能尝试多台服务器。点击组名查看配置。","help us-caption"),groupRows);
   const poolRows=el("div",undefined,"engine-pools");pressure.append(pressureRows,poolRows);
-  root.append(...(isStats ? [controls,warning,cards,box,groups,pressure] : [box]));
+  root.append(...(isStats ? [controls,feedback,cards,box,groups,pressure] : [box]));
   container.append(root);
-  let timer, version = 0, pending, list, cache, data, health;
+  let timer, version = 0, pending, list, cache, data, health, displayed;
   const details = upstreamDetails(signal, members, query);
   const test = row => routingOpenTest(row.group,row.tier,row.address,selector.value);
   if (isStats) {
     box.classList.add("us-endpoints");
     list = upstreamEndpointList(box,focus,key => details.open(data.rows.find(r => r.id === key),selector.value,minutes),test);
   } else {
-    box.append(warning);
+    box.append(feedback);
     cache = upstreamCacheTable(box,signal,refreshStats);
   }
   const loading = el("div",undefined,"skeleton-surface us-skeleton");
   box.append(loading);
   root.classList.add("us-pending");
+  function freeze(value) {
+    const sections=isStats?[box,groups,pressure]:[$(".us-bootstrap-table",box)];
+    for(const part of sections)part.inert=value;
+  }
+  function status(text,failed=false) {
+    warning.textContent=text;
+    warning.title=text;
+    retry.hidden=!failed;
+    feedback.classList.toggle("caution",failed);
+  }
+  function rangeLabel(){
+    return (selector.value||"全部后端")+(isStats?" · "+overviewRangeLabel(minutes*60000):"");
+  }
+  function previous(){
+    return displayed?" · 保留 "+displayed.at+" 的统计（"+displayed.label+"）":"";
+  }
 
   async function query(names,payload,cancel) {
     const reports = new Array(names.length), messages = [];
@@ -943,7 +973,14 @@ function routingStatus(tab, container, signal, focus) {
   }
   function apply(reports, names, messages, cached=false) {
     loading.remove();
-    root.classList.remove("us-pending");root.removeAttribute("aria-busy");box.inert=false;
+    root.classList.remove("us-pending");root.removeAttribute("aria-busy");
+    if(!reports.length&&displayed){
+      freeze(displayed.key!==context());
+      status(rangeLabel()+"读取失败"+previous()+" · "+(messages.join("　")||"没有可用的后端"),true);
+      details.refresh();
+      return;
+    }
+    freeze(false);
     const detail = [];
     const times = [];
     if (!members.length) messages.push("管理对象无可用后端");
@@ -960,8 +997,8 @@ function routingStatus(tab, container, signal, focus) {
     const coverage = isStats && times.length && minimum < minutes*60 - 60 ? "最短覆盖 " + uptime(minimum) : "";
     statsNote.textContent = [names.length > 1 ? "已采集 " + reports.length + " / " + names.length + " 个后端" : "", coverage].filter(Boolean).join(" · ");
     statsNote.title = detail.join("\n");
-    warning.textContent = messages.join("　");
-    warning.hidden = !messages.length;
+    if(reports.length)displayed={label:rangeLabel(),key:context(),at:beijingClock.format(cached?remembered.last.stamp:Date.now())};
+    status(messages.join("　")||(isStats?rangeLabel()+" · "+(cached?"保留上次统计，正在更新":"约每 10 秒更新"):""),!!messages.length);
     if (reports.length&&!cached) markUpdated();
     if (!isStats) { cache(reports); return; }
     data = mergeUpstreams(reports,names,health);
@@ -972,9 +1009,8 @@ function routingStatus(tab, container, signal, focus) {
     details.refresh();
   }
   function readingStats(){
-    const el=document.activeElement;
-    return root.contains(el)&&el.matches("input,textarea,select")||
-      !window.getSelection()?.isCollapsed&&ui.reading(root);
+    const selection=getSelection();
+    return !selection?.isCollapsed&&root.contains(selection?.anchorNode);
   }
   async function refreshStats(force=false) {
     if (!active() || document.hidden) return;
@@ -999,7 +1035,12 @@ function routingStatus(tab, container, signal, focus) {
       }
       apply(result.reports,names,result.messages);
     } catch (err) {
-      if (active() && !cancel.aborted) notice(err.message);
+      if (token===version&&active()&&!cancel.aborted){
+        loading.remove();
+        root.classList.remove("us-pending");root.removeAttribute("aria-busy");
+        freeze(!!displayed&&displayed.key!==context());
+        status(rangeLabel()+"读取失败"+previous()+" · "+err.message,true);
+      }
     } finally {
       if (token === version && active() && !document.hidden) timer = setTimeout(refreshStats,10000);
     }
@@ -1013,7 +1054,8 @@ function routingStatus(tab, container, signal, focus) {
   function reloadStats(){
     remembered.node=selector.value;
     root.setAttribute("aria-busy","true");
-    if(isStats)box.inert=true;
+    freeze(true);
+    status("正在读取"+rangeLabel()+previous());
     refreshStats(true);
   }
   signal.addEventListener("abort",() => {

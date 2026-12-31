@@ -435,9 +435,10 @@ function libraryReferences(host,dialog,item,stats,revision,signal,saved) {
   let outside=new Set(), checks=[], matched=0, version=0, view, project, owner;
   const canWrite = businessEditable();
   const summary = el("div",undefined,"library-ref-summary");
-  for (const [label,count] of [["关联",item.references],["启用",stats.enabled],["其中即将到期",stats.soon],
-      ["停用",stats.disabled],["已到期",stats.expired],["回收站历史关联",stats.recycled]]) {
-    if (Number.isFinite(count)) summary.append(el("span",label+" "+count.toLocaleString()+" 条"));
+  for (const [label,count,unit="条"] of [["关联",item.references],["启用且未到期",stats.enabled],["其中即将到期",stats.soon],
+      ["停用",stats.disabled],["已到期",stats.expired],["回收站历史关联",stats.recycled],
+      ["涉及项目",stats.projects,"个"],["涉及视图",stats.views,"个"]]) {
+    if (Number.isFinite(count)) summary.append(el("span",label+" "+count.toLocaleString()+" "+unit));
   }
   const bar=el("div",undefined,"library-search");
   const actions=el("div",undefined,"library-ref-actions drawer-footer");

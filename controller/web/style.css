@@ -897,10 +897,20 @@ td button {
 .overview-events th:nth-child(3) { width: 16%; }
 .overview-events td { vertical-align: top; }
 .overview-events td:nth-child(n+3) { white-space: normal; overflow-wrap: anywhere; }
-.trend-panel { position: relative; }
+.trend-panel { position: relative; min-width: 0; container: trend / inline-size; }
 .trend-panel .toolbar {
   margin-bottom: 17px;
   gap: 6px 14px;
+}
+.trend-panel .toolbar .actions { min-height: 20px; }
+.trend-panel .toolbar h2 { overflow-wrap: anywhere; }
+.trend-range { white-space: nowrap; }
+@container trend (max-width: 450px) {
+  .trend-panel .toolbar { display: grid; grid-template-columns: minmax(0,1fr); }
+  .trend-panel .toolbar .actions { justify-content: flex-start; }
+}
+@container trend (max-width: 265px) {
+  .trend-panel .trend-range { font-size: 11px; white-space: normal; }
 }
 .trend-panel h2 small, .trend-range {
   color: var(--muted);
@@ -934,7 +944,16 @@ td button {
   color: #48566f;
   font-size: 12px;
   max-width: 100%;
-  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.trend-legend button span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.trend-name:has(span) { display: inline-flex; }
+.trend-legend button[hidden], .trend-expand[hidden] { display: none; }
+.trend-panel .trend-expand:not([hidden]) {
+  display: block;
+  margin: 6px auto 0;
+  color: var(--accent);
+  font-size: 12px;
 }
 .trend-legend button:hover { background: #f3f5fa; }
 .trend-panel .trend-stats {
@@ -985,6 +1004,14 @@ td button {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
+.trend-plot .trend-tip {
+  width: min(290px, 46%);
+  overscroll-behavior: contain;
+}
+@container trend (width < 460px) {
+  .trend-plot .trend-tip { width: 100%; max-height: 42%; padding: 6px 10px; }
+  .trend-plot .trend-tip strong { top: -6px; }
+}
 .trend-tip strong {
   display: block;
   position: sticky;
@@ -1005,10 +1032,13 @@ td button {
   border-radius: 50%;
 }
 .trend-value span {
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
 }
+.trend-value small { margin-left: auto; color: var(--muted); flex: none; }
 .trend-value b {
-  margin-left: auto;
+  flex: none;
   font-weight: 600;
 }
 pre {
@@ -1656,6 +1686,9 @@ canvas {
 
 #overview-window { width: auto; min-width: 116px; }
 #overview-window[hidden] { display: none; }
+#overview-window:not([hidden]) ~ #updated { min-width: 105px; text-align: center; }
+#app #updated[data-overview-state="pending"] { color: #4b60b2; }
+#app #updated[data-overview-state="error"] { color: #aa510b; }
 .cache-percent { display: grid; gap: 6px; }
 .cache-percent progress {
   width: min(100%, 112px);

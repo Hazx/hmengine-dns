@@ -286,7 +286,7 @@
   #common-window.common-library[data-tab=links] .library-context {display:none}
   #common-window .library-references .library-ref-actions.drawer-footer {position:static;flex-wrap:wrap;padding:9px 0}
   #common-window .library-references > .library-result {flex:none}
-  #common-window .library-references > .library-ref-summary {display:none}
+  #common-window .library-references > .library-ref-summary {flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}
   #common-window .library-pane.library-references {gap:8px}
 }
 @media(max-height:440px) {

@@ -11,7 +11,7 @@ const policyPage=(()=>{
   const tabs={source:"来源访问控制",domain:"域名访问策略",match:"匹配推演",stats:"运行统计"};
   const read=(key,fallback)=>{try{return desk.prefs.getItem("hmengine-dns.policy."+key)||fallback;}catch{return fallback;}};
   const remember=(key,v)=>{try{desk.prefs.setItem("hmengine-dns.policy."+key,v);}catch{}};
-  let tab="source",minutes=1440,scope,account,lists={},report,requestedTab,pending,timer,changedAt;
+  let tab="source",minutes=1440,scope,account,lists={},report,requestedTab,pending,stopPoll,changedAt;
   const call=(op,body,signal=pageController.signal)=>nodeAPI("/api/policies/"+op,{method:"POST",body:JSON.stringify(body),signal});
   const query=(mode,fields={},signal)=>call("query",{mode,expected:state.revision,...fields},signal);
   const label=r=>r.cidr||(r.match==="default"?"默认动作":(r.match==="sub"?"*.":r.match==="exact"?"":"**.")+r.suffix);
@@ -98,9 +98,8 @@ const policyPage=(()=>{
     if(tab===key)return;
     tab=key;remember("tab",tab);interactions.renderTab(".ap-body");
   }
-  function setMinutes(value){minutes=value;remember("minutes",value);report=null;render();}
   function show(){
-    clearTimeout(timer);
+    stopPoll?.();
     if(state?.queryError){const box=panel("访问策略读取失败",[button("重新读取",()=>refresh())]);box.append(el("p",state.queryError,"zone-warning"));$("#content").append(box);return;}
     if(scope!==managementKey||account!==user){
       scope=managementKey;account=user;lists={};report=null;
@@ -119,14 +118,21 @@ const policyPage=(()=>{
     bar.append(nav,sync);host.append(bar);
     const body=el("div",undefined,"ap-body");host.append(body);
     const signal=pageController.signal;
-    let redraw;
+    let redraw,request,stats,timer;
+    function setMinutes(value){
+      minutes=value;remember("minutes",value);report=null;
+      if(stats)stats(null,minutes,"pending");
+      else redraw(true);
+      poll();
+    }
     if(tab==="match")policyTools.match(body);
     else if(tab==="stats"){
-      const updateStats=policyStats.show(body,minutes,setMinutes);
-      redraw=()=>updateStats(report);
+      stats=policyStats.show(body,minutes,setMinutes,poll);
+      redraw=()=>stats(report,minutes);
     }
-    else redraw=showList(body,tab);
-    const current=()=>!signal.aborted&&sync.isConnected&&page==="policies"&&account===user&&scope===managementKey;
+    else redraw=showList(body,tab,setMinutes);
+    const activeTab=tab;
+    const current=()=>!signal.aborted&&activeTab===tab&&sync.isConnected&&page==="policies"&&account===user&&scope===managementKey;
     function update(){
       sync.replaceChildren();
       if(report&&tab!=="match")policyStats.sync(sync,report,state.version);
@@ -135,21 +141,40 @@ const policyPage=(()=>{
     }
     async function poll(){
       if(!current())return;
-      if(document.hidden){timer=setTimeout(poll,10000);return;}
+      clearTimeout(timer);
+      request?.abort();
+      if(document.hidden)return;
+      request=new AbortController();
+      const cancel=request.signal;
       try{
-        const data=await call("stats",{minutes,sync:tab==="match"});
-        if(!current())return;
+        const data=await call("stats",{minutes,sync:tab==="match"},cancel);
+        if(cancel.aborted||!current())return;
         if(tab!=="match")report=data;
         if(!ui.reading(sync)){
           sync.replaceChildren();policyStats.sync(sync,data,state.version);
         }
-        if(tab!=="match"&&!$("dialog[open]")&&!ui.reading(body)&&!body.querySelector("details[open],.record-selection:checked"))redraw?.(true);
-      }catch(e){if(current())sync.replaceChildren(el("span","策略状态不可用","help"));}
-      if(current())timer=setTimeout(poll,10000);
+        // 图例与范围控件原位更新，保留焦点。规则列表的选择、排序仍独立保护。
+        const readingList=ui.reading(body)&&!document.activeElement?.matches(".ap-period select");
+        if(stats||tab!=="match"&&!$("dialog[open]")&&!readingList&&!body.querySelector("details[open],.record-selection:checked"))redraw?.(true);
+      }catch(e){
+        if(cancel.aborted||!current())return;
+        sync.replaceChildren(el("span","策略状态不可用","help"));
+        stats?.(null,minutes,"failed");
+      }
+      if(!cancel.aborted&&current())timer=setTimeout(poll,10000);
     }
+    stopPoll=()=>{
+      clearTimeout(timer);
+      request?.abort();
+      document.removeEventListener("visibilitychange",poll);
+      signal.removeEventListener("abort",stopPoll);
+      stopPoll=null;
+    };
+    document.addEventListener("visibilitychange",poll);
+    signal.addEventListener("abort",stopPoll,{once:true});
     update();poll();
   }
-  function showList(host,kind){
+  function showList(host,kind,setMinutes){
     const src=kind==="source",rows=src?state.sources:state.rules.filter(v=>v.match!=="default"),can=businessEditable();
     const columns=[["name",src?"来源网段":"域名",true],...(src?[["family","地址族"]]:[["view","视图"],["types","查询类型"],["target","地址 / 上游组",false,false]]),
       ["action","动作",true],["owner","负责人",false,false],["project","项目",false,false],["remark","备注"],["created_by","操作员",false,false],

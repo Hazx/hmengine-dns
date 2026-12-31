@@ -132,7 +132,6 @@ function openEventHistory() {
     clearTimeout(timer);
     request?.abort();
     motion.afterExit(dialog,()=>dialog.replaceChildren());
-    if (page === "overview" && user && trendChart && trend) overview();
   };
   motion.open(ui.drawer(dialog,"wide"));
   syncMessageSurface();

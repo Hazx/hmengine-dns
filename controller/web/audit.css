@@ -1,8 +1,13 @@
 /* Copyright (c) 2026 Hazx
    SPDX-License-Identifier: AGPL-3.0-only */
 .au{container-type:inline-size;min-width:0}
+.au-range{display:flex;align-items:center;gap:10px;min-width:0;height:28px;margin:0 0 8px;color:var(--muted);font-size:12px}
+.au-range span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
+.au-range.failed{color:#905d16}
+.au-range button{flex:none;padding:3px 0;color:var(--accent);font-size:12px}
 .au-cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin:0 0 20px}
-.au-cards .au-stat{display:grid;gap:6px;text-align:left;padding:18px 22px;color:var(--muted);border-color:var(--border);border-radius:10px;background:white;font-size:13px}
+.au-cards>*{min-height:105px}
+.au-cards .au-stat{display:grid;gap:6px;text-align:left;padding:18px 22px;color:var(--muted);border-color:var(--border);border-radius:10px;background:white;font-size:13px;line-height:1.6}
 .au-stat strong{font-weight:600;color:#253044;font-size:25px;font-variant-numeric:tabular-nums}
 .au-stat:nth-child(3) strong{color:#b33740}.au-stat:nth-child(4) strong{color:#ae6309}
 .au-cards .au-stat:hover{border-color:#b7c1ef;background:#fdfdff}
@@ -70,7 +75,9 @@ dialog .list-read-error{top:66px}
 .au-body pre{white-space:pre-wrap;overflow-wrap:anywhere}
 @container (max-width:800px){
  .au-cards{gap:10px;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .au-cards>*{min-height:93px}
  .au-cards .au-stat{padding:12px}
+ .au-stat strong{font-size:clamp(14px,6cqw,25px)}
  .au .toolbar .actions{justify-content:flex-start}
  .au .au-bar .search-box{order:-1;flex-basis:100%}
  .au .toolbar .actions>div{max-width:100%}

@@ -480,19 +480,24 @@
 .storage-panel .storage-error {color:#9d4a13;font-size:12px;overflow-wrap:anywhere}
 .storage-panel .storage-heading button[aria-disabled=true] {opacity:.6;cursor:progress}
 #node-details-body > [hidden],.rpc-controls [hidden],.nm-toolbar [hidden] {display:none!important}
-.node-trend > .dx-shimmer,.rpc-plot > .dx-shimmer {min-height:280px}
-.node-trend > .zone-warning,.rpc-plot > .zone-warning {padding:16px;overflow-wrap:anywhere}
+.node-trend,.rpc-plot {position:relative;min-width:0}
+.node-trend {margin-bottom:20px}
+.rpc-plot {margin-bottom:16px}
+.node-trend>.trend-panel,.rpc-plot>.trend-panel {margin:0}
+.node-trend-cover:not([hidden]) {position:absolute;inset:0;display:grid;place-items:center;z-index:2;border-radius:10px;color:#925314;padding:16px;overflow-wrap:anywhere;font-size:13px}
+.node-trend-cover:not(.dx-shimmer) {background:rgba(245,247,252,.65)}
+.node-trend-cover>span {background:#fff;border:1px solid var(--border);border-radius:8px;padding:8px 12px;max-width:100%;text-align:center}
+.node-trend-cover:only-child {position:relative;min-height:380px}
 .node-resource-facts {margin-top:12px}
 .node-resource-facts:empty {margin:0}
 .node-resource-facts .detail-pending {min-height:194px}
-.node-read-feedback:not([hidden]),.rpc-feedback {display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-height:24px}
-.rpc-feedback {margin-left:auto}
-.node-read-feedback button,.rpc-feedback button {padding:4px 8px;font-size:12px}
-.node-read-feedback .help {color:#925314}
+.node-read-feedback:not([hidden]),.rpc-feedback {display:flex;align-items:center;gap:6px;min-height:32px;font-variant-numeric:tabular-nums}
+.rpc-feedback {margin-left:auto;flex:0 0 min(100%,272px)}
+.node-read-feedback button,.rpc-feedback button {padding:4px 8px;font-size:12px;white-space:nowrap}
+.node-read-feedback:has(button:not([hidden])) .help,.rpc-feedback:has(button:not([hidden])) .help {color:#925314}
 #node-details .nm-node-jumps:empty {display:none}
 #node-details-body .nm-data > .nm-toolbar {margin-top:0}
 @media(max-width:620px) {
-  .node-trend > .dx-shimmer,.rpc-plot > .dx-shimmer {min-height:240px}
   .node-resource-facts .detail-pending {min-height:346px}
 }
 .storage-heading,.storage-tools {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
@@ -531,6 +536,9 @@
 .rpc-area,.rpc-facts,.rpc-plot {min-width:0}
 .rpc-controls {display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:15px}
 .rpc-controls select {max-width:100%;width:auto;min-width:105px}
+.rpc-controls select[aria-label="组件节点"] {width:210px}
+.rpc-controls select[aria-label="趋势指标"] {width:215px}
+.rpc-controls select[aria-label="趋势时段"] {width:134px}
 .rpc-controls .help {margin-left:auto}
 .rpc-area h3,.rpc-facts h3 {font-size:15px;margin:21px 0 12px}
 .rpc-facts .help,.rpc-area .help {font-size:12px;line-height:1.7}
@@ -547,7 +555,6 @@
 .rpc-facts .rpc-table button {font-size:12px}
 .rpc-facts .common-facts dl>div {grid-template-columns:minmax(100px,30%) minmax(0,1fr);font-variant-numeric:tabular-nums}
 .rpc-facts .common-facts .fact-wide {grid-template-columns:minmax(100px,15%) minmax(0,1fr)}
-.rpc-plot>.trend-panel {margin:0 0 16px}
 .rpc-area {container:rpc / inline-size}
 @container rpc (width < 720px) {
  .rpc-facts .rpc-table :is(table,tbody,tr) {display:block;width:100%;min-width:0}

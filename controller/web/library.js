@@ -66,23 +66,35 @@ function libraryStatsTrigger(count, item) {
     ["停用",stats.disabled],["已到期",stats.expired],["回收站历史关联",stats.recycled],
     ["涉及项目",stats.projects],["涉及视图",stats.views]];
   count.setAttribute("aria-label","查看关联域名记录 · "+pairs.map(([label,n])=>label+" "+(n||0)).join("，"));
-  let hide;
+  let hide,leave;
+  const deferHide=()=>{clearTimeout(leave);leave=setTimeout(()=>hide?.(),150);};
   function show(){
+    clearTimeout(leave);
     if (!count.isConnected || hide) return;
     const pop=el("dl",undefined,"library-stats-popover");
     pop.setAttribute("role","tooltip");
     for (const [label,n] of pairs) pop.append(el("dt",label),el("dd",(n||0).toLocaleString()));
-    // 脱离表格的滚动裁剪区域，翻页或滚动后立即收起。
+    // 脱离表格的滚动裁剪区域；两侧均放不下时在较宽裕的一侧滚动查看。
     pop.hidden=true;
     document.body.append(pop);
     motion.visible(pop,true,"hint");
-    const rect=count.getBoundingClientRect();
+    const rect=count.getBoundingClientRect(),height=document.documentElement.clientHeight;
+    const above=rect.top-14,below=height-rect.bottom-14;
+    const up=above>=pop.offsetHeight||above>below;
+    pop.style.maxHeight=Math.max(0,up?above:below)+"px";
     pop.style.left=Math.max(8,Math.min(rect.left-40,document.documentElement.clientWidth-pop.offsetWidth-8))+"px";
-    pop.style.top=Math.max(8,rect.top>pop.offsetHeight+16?rect.top-pop.offsetHeight-6:rect.bottom+6)+"px";
+    pop.style.top=Math.max(8,up?rect.top-pop.offsetHeight-6:rect.bottom+6)+"px";
     const scope=new AbortController();
-    hide=()=>{scope.abort();motion.visible(pop,false,"hint",()=>pop.remove());hide=undefined;};
+    hide=()=>{clearTimeout(leave);scope.abort();motion.visible(pop,false,"hint",()=>pop.remove());hide=undefined;};
     const options={capture:true,signal:scope.signal};
-    document.addEventListener("scroll",hide,options);
+    pop.onpointerenter=()=>clearTimeout(leave);
+    pop.onpointerleave=deferHide;
+    document.addEventListener("scroll",event=>{if(event.target!==pop)hide?.();},options);
+    count.addEventListener("keydown",event=>{
+      if(pop.scrollHeight<=pop.clientHeight||!["ArrowUp","ArrowDown"].includes(event.key))return;
+      event.preventDefault();
+      pop.scrollTop+=event.key==="ArrowUp"?-48:48;
+    },options);
     window.addEventListener("resize",hide,options);
     document.addEventListener("keydown",e=>{ if (e.key==="Escape") hide?.(); },options);
     pageController.signal.addEventListener("abort",hide,{signal:scope.signal});
@@ -90,9 +102,10 @@ function libraryStatsTrigger(count, item) {
     watch.observe(count.closest(".record-table"), {childList:true});
     scope.signal.addEventListener("abort",()=>watch.disconnect(),{once:true});
   }
-  count.addEventListener("pointerenter",show);
+  count.addEventListener("pointerenter",event=>{if(event.pointerType!=="touch")show();});
   count.addEventListener("focus",show);
-  for (const name of ["pointerleave","blur","click"]) count.addEventListener(name,()=>hide?.());
+  count.addEventListener("pointerleave",deferHide);
+  for (const name of ["blur","click"]) count.addEventListener(name,()=>hide?.());
 }
 
 // 关联域名和常用记录的选择清单共用同一套移除规则，不触碰实际数据。
@@ -185,7 +198,7 @@ function libraryPage() {
   const list = commonList;
   list.filters ||= {};
   const signal = pageController.signal;
-  const counts = el("div",undefined,"domain-counts");
+  const counts = el("div",undefined,"domain-counts record-summary");
   let timer, pending, serial = 0, picked = 0, ready = false;
   const search = searchBox("搜索名称、记录、负责人、项目或备注",list.search,value=>{
     list.search=value;

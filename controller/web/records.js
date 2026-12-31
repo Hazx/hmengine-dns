@@ -318,7 +318,7 @@ function domainRecords() {
   let timer, pending, expiryTimer, deferred = false, ready = false;
   let serial = 0, selectionSerial = 0;
   const signal = pageController.signal;
-  const counts = el("div",undefined,"domain-counts");
+  const counts = el("div",undefined,"domain-counts record-summary");
   const search = searchBox("搜索域名、记录、负责人、项目或备注", list.search, value => {
     delete list.filters.id;
     list.search=value;
@@ -535,7 +535,7 @@ function domainRecords() {
     if(list.filters.zone&&state.zone_name)counts.append(zonePage.link(state.zone_name,()=>zonePage.open({id:list.filters.zone,tab:1})));
     if(Object.keys(list.filters).length||list.search) counts.append(el("span","筛选结果 "+state.matched.toLocaleString()+" 条"));
     else for(const [key,label] of [["enabled","启用"],["disabled","停用"],["soon","即将到期"],["expired","已到期"]]){
-      counts.append(button(label+" "+state.stats[key],()=>{list.filters={...list.filters,status:key};resetResults();},"plain"));
+      counts.append(button(label+" "+state.stats[key].toLocaleString(),()=>{list.filters={...list.filters,status:key};resetResults();},"plain"));
     }
     const links=commonIndex(state);
     const columns=list.columns.filter(c=>list.visible.has(c.key));

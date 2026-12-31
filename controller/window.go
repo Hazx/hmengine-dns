@@ -387,11 +387,11 @@ func (c *Controller) windowStats(from, to time.Time, limit int) (windowReport, m
 		}
 		return a.ID < b.ID
 	})
-	return report, qualitySeries(quality, limit, max(time.Minute, c.Config.Interval)), minutes
+	return report, qualitySeries(quality, limit, max(time.Minute, c.Config.Interval), to), minutes
 }
 
 // 先按相同的时间区间合并各节点的原始计数，再计算平均延迟和分位数。
-func qualitySeries(data map[int64]*qualityMinute, limit int, step time.Duration) map[string]chartSeries {
+func qualitySeries(data map[int64]*qualityMinute, limit int, step time.Duration, to time.Time) map[string]chartSeries {
 	keys := slices.Sorted(maps.Keys(data))
 	rows := map[string][]Sample{"客户端平均": {}, "客户端 P95 上界": {}, "上游平均": {}}
 	for _, id := range keys {
@@ -414,7 +414,11 @@ func qualitySeries(data map[int64]*qualityMinute, limit int, step time.Duration)
 	}
 	out := map[string]chartSeries{}
 	for k, v := range rows {
-		out[k] = chartSamples(v, "quality", limit, step)
+		line := chartSamples(v, "quality", limit, step)
+		if len(v) > 0 && to.Sub(v[len(v)-1].Time) >= 2*step {
+			line.Current = nil
+		}
+		out[k] = line
 	}
 	return out
 }

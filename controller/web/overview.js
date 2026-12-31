@@ -439,20 +439,26 @@ function createOverview() {
     cards.append(card);
   }
   const selector = $("#overview-window");
+  const stamp = $("#updated");
+  let displayed, updatedAt;
   selector.replaceChildren(...overviewRanges.map(ms => new Option(overviewRangeLabel(ms), ms)));
   selector.onchange = async () => {
-    const ms = Number(selector.value);
-    overviewWindow = ms;
+    overviewWindow = Number(selector.value);
+    stamp.dataset.overviewState = "pending";
+    stamp.textContent = "仍显示" + overviewRangeLabel(displayed).replace("最近 ", "近 ");
+    stamp.title = "正在读取" + overviewRangeLabel(overviewWindow) + "，画面保留" + overviewRangeLabel(displayed) + "的数据";
     try {
       await refresh({background: true, force: true});
-      if (page === "overview" && trend?.window_ms === ms) {
-        try { desk.prefs.setItem(overviewStorage, String(ms)); } catch {}
-      }
     } catch (err) {
       notice(err.message);
-      if (overviewWindow === ms && trend) selector.value = overviewWindow = trend.window_ms;
     }
   };
+  function failed(err) {
+    selector.value = overviewWindow = displayed;
+    stamp.dataset.overviewState = "error";
+    stamp.textContent = "刷新失败 " + updatedAt;
+    stamp.title = "刷新失败，保留 " + updatedAt + " 读取的" + overviewRangeLabel(displayed) + "数据。点击刷新重试。" + err.message;
+  }
   const quality = ["客户端平均", "客户端 P95 上界", "上游平均"].map((name, i) => ({name, colorIndex: [0, 2, 3][i]}));
   const charts = [
     createTrendChart(all, "qps", "请求速率趋势", "次/秒"),
@@ -496,7 +502,12 @@ function createOverview() {
 
   let eventsKey, alertsKey;
   function update(data) {
-    selector.value = data.window_ms;
+    if (displayed && displayed !== data.window_ms) {
+      try { desk.prefs.setItem(overviewStorage, String(data.window_ms)); } catch {}
+    }
+    displayed = overviewWindow = data.window_ms;
+    updatedAt = beijingClock.format(new Date());
+    selector.value = displayed;
     const info=summary.backup||{};
     backupInfo.onclick=()=>workspace.jump({page:"backup",tab:info.issues||info.busy?"history":"schedule"});
     backupInfo.textContent=info.issues?"查看备份历史 · "+info.issues+" 项需核对":info.busy?"查看备份进度":info.enabled?"查看定时备份 · "+info.enabled+" 个计划":"配置定时备份";
@@ -546,5 +557,8 @@ function createOverview() {
     }
     charts.forEach(chart => chart.update(data));
   }
-  return {update, destroy: () => charts.forEach(chart => chart.destroy())};
+  return {update, failed, destroy() {
+    selector.onchange = null;
+    charts.forEach(chart => chart.destroy());
+  }};
 }

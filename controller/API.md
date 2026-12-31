@@ -26,6 +26,7 @@
 
 `GET /api/communication?node=<名称>&minutes=60` 查询选定组件的最新链路明细和最多 600 个趋势点。仅支持本控制器及已纳管的节点。时间范围为 1 至 1440 分钟，实际范围还受指标保留期及每节点 3600 个采样点限制。页面刷新只读取控制器已有样本。
 
+- 可选参数 `metric` 指定绘图指标，支持 `rate`（默认）、`failed`、`rejected`、`retries`、`p95` 和 `offset`。例如 `GET /api/communication?node=backend-1&minutes=15&metric=failed` 读取最近 15 分钟的出站失败速率。响应中对应节点的 `stats` 为该指标的完整时段统计。速率按有效区间时长加权，时差与 P95 按有效样本平均，`clock=false` 的点不参与时差统计。
 - `detail` 列出协议版本、认证模式、轮换状态、启动和实例标识、证书到期、热加载状态。`detail.auth` 提供接收端认证和防重放统计，`detail.links` 展示出站用途、对端、连接复用、TLS、签名声明、认证错误分类、时间偏差估计及误差。旧协议没有可核实的时差时保持空白。身份声明核对与双向 TLS 分开显示。
 - `forward` 汇总网关对各后端的转发、重试及后台请求。主备和 Raft 的附加状态分别在 `pair` 和 `raft` 中。计数为当前进程累计值，发送与接收以字节计。
 - `points` 中 `t`、外层 `at` 和 `now` 使用 Unix 毫秒。链路成功、失败以及证书到期时间使用 Unix 秒。`rate`、`failed`、`rejected`、`retries` 表示每秒出站请求、出站失败、入站认证拒绝和重试次数。`p95` 为该节点报告的各链路 P95 中的最大值，`offset` 为有效时间偏差绝对值的最大值，单位均为毫秒。无连续样本、采集中断、计数回退或启动标识变化时标记 `missing`，不跨进程计算增量。
@@ -38,6 +39,8 @@
 ## 节点管理
 
 - `GET /api/node-status` 返回各节点最近的指标、节点状态、最近成功采样时间和采集间隔。指定 `fresh=1` 读取实时状态。`GET /api/node-resources?node=<名称>&minutes=60` 查询资源趋势，省略节点名称读取本控制器的数据。历史范围受 `history_retention` 限制。
+- 资源趋势的可选参数 `metric` 支持 `heap_bytes`（默认）、`rss_bytes`、`cpu_percent`、`goroutines`、`gc_p95_us` 和 `fd_count`。例如 `GET /api/node-resources?node=backend-1&minutes=60&metric=cpu_percent` 返回 `samples` 和对应指标的 `stats`。资源平均值按有效采样点计算，内存统计使用字节。
+- 资源与通信趋势均先按完整时段计算 `stats`，再按所选指标压缩至最多 600 个绘图点。切换指标时请重新查询。`stats.metric` 为实际使用的指标，`current`、`average`、`peak`、`minimum` 分别表示当前、平均、峰值和谷值。`peak_time`、`min_time` 为对应的 Unix 毫秒时间，无有效值时为 0。最新样本缺少该指标或已过期时 `current` 为 `null`。距末次采样达到两倍采集间隔时 `stale` 为真。点带有 `break_before` 时从该点重新起线，不跨缺口插值。
 - `POST /api/node-ops` 使用 `op` 选择操作。`history` 按 `node` 和 `page` 查询本控制器的操作日志，`cache` 使用 `node`、`filter`、`page` 和 `size` 查询网关缓存。两者需要读取权限。
 - `cache` 可指定 `sort` 为 `hits`、`last`、`ttl`、`bytes`，`desc=true` 时降序。支持扩展筛选的网关在状态中提供 `cache_schema=2`。筛选项及返回字段见[网关 API](../gateway/API.md)。用 `filter.id` 查询完整单条应答。
 - `cache_stats` 由控制器按 `node` 读取本地分钟汇总，`minutes` 为 1 至 1440，默认 60。返回的 `cache` 与趋势中的单个网关明细一致。此操作仅需读取权限，不会主动发起解析或扫描缓存。
@@ -223,7 +226,7 @@
 - 缓存命中延迟按采样间隔的桶增量合并，毫秒上界为 `p95_ms` 和 `p99_ms`，溢出使用下界 `p95_over_ms` 和 `p99_over_ms`。最近盘点数据在 `latest[节点名].metrics.cache_scan` 中，`at` 表示 Unix 秒，`usable` 为故障时可用条数估算。
 - 增加 `overview=1` 可读取最长 24 小时的总览窗口，只返回 `qps` 和 `quality` 两组曲线。窗口长于原始采样保留期时使用分钟汇总。响应中的 `report.clients` 为网关合计，`report.nodes` 为节点统计，`report.upstreams` 在各管理对象内按组、层级和目标合并各后端的请求及延迟桶，不含引导 DNS。状态 `states` 按节点返回。质量曲线 `charts.quality` 含客户端平均延迟、客户端 P95 上界及上游平均延迟（毫秒）。分钟统计使用有效采样之间的增量，按采样结束时间归入分钟，窗口边界精度为一分钟。
 - 每个序列提供 `points`、`current`、`average`、`peak` 和 `peak_time`。统计使用降采样前的有效样本。速率按时长加权，命中率按请求数加权，延迟平均值为各有效采集间隔 P95 上界的算术平均值。
-- 点的 `t` 和峰值时间均为 Unix 毫秒。点值 `v` 为零时可省略，`missing` 表示无有效值，`break_before` 表示该点前有采集空档。降采样时速率和延迟取峰值，命中率按请求量加权。
+- 点的 `t` 和峰值时间均为 Unix 毫秒。点值 `v` 为零时可省略，`missing` 表示无有效值，`break_before` 表示该点前有采集空档。压缩时，`qps` 与 `quality` 在点数预算内按时间顺序保留分段高低值，`latency` 取区间峰值，`hit` 按请求量加权。最新采样无效或过期时 `current` 为 `null`。
 - `/api/summary` 最新样本中的 `rate_missing` 和 `error_rate_missing` 表示对应速率不可用。`p95_ms` 是当前采集间隔的延迟上界，超过最高有限桶时返回 `p95_over_ms` 表示下界。进程重启、首次采集或连续采集失败后需重新建立基线。告警和事件均含 `node`、`kind` 及可选的 `value`，事件另含 `time`。
 
 ## 缓存滚动窗口汇总

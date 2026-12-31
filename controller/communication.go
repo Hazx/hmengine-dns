@@ -9,6 +9,7 @@ import (
 	"hmengine-dns/controller/internal/platform"
 	"math"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,6 +26,8 @@ type commPoint struct {
 	Offset    float64 `json:"offset"`
 	HasTime   bool    `json:"clock"`
 	Missing   bool    `json:"missing"`
+	Break     bool    `json:"break_before,omitempty"`
+	elapsed   float64
 }
 type commTotals struct {
 	at                                    time.Time
@@ -38,16 +41,17 @@ type commStreak struct {
 	samples   int
 }
 type commSeries struct {
-	At        int64          `json:"at"`
-	Component string         `json:"component"`
-	Name      string         `json:"name"`
-	Detail    map[string]any `json:"detail,omitempty"`
-	Forward   map[string]any `json:"forward,omitempty"`
-	Pair      map[string]any `json:"pair,omitempty"`
-	Raft      map[string]any `json:"raft,omitempty"`
-	Points    []commPoint    `json:"points,omitempty"`
-	Error     string         `json:"error,omitempty"`
-	Issues    []string       `json:"issues,omitempty"`
+	At        int64           `json:"at"`
+	Component string          `json:"component"`
+	Name      string          `json:"name"`
+	Detail    map[string]any  `json:"detail,omitempty"`
+	Forward   map[string]any  `json:"forward,omitempty"`
+	Pair      map[string]any  `json:"pair,omitempty"`
+	Raft      map[string]any  `json:"raft,omitempty"`
+	Points    []commPoint     `json:"points,omitempty"`
+	Stats     *nodeTrendStats `json:"stats,omitempty"`
+	Error     string          `json:"error,omitempty"`
+	Issues    []string        `json:"issues,omitempty"`
 	previous  commTotals
 	streaks   map[string]*commStreak
 }
@@ -220,6 +224,7 @@ func (c *Controller) sampleCommunication(name string, at time.Time, full map[str
 			gap := at.Sub(p.at)
 			if gap <= 3*c.Config.Interval {
 				point.Missing = false
+				point.elapsed = gap.Seconds()
 				point.Rate = float64(next.requests-p.requests) / gap.Seconds()
 				if next.retries >= p.retries {
 					point.RetryRate = float64(next.retries-p.retries) / gap.Seconds()
@@ -316,6 +321,52 @@ func (c *Controller) updateCommAlerts(frame *commSeries, levels map[string]strin
 		s.active = desired
 	}
 }
+
+// 仅处理接口的副本。每秒速率按原始计数区间的时长加权，时差与延迟按有效样本平均。
+func (s *commSeries) compactTrend(metric string, now, interval int64) {
+	switch metric {
+	case "rate", "failed", "rejected", "retries", "p95", "offset":
+	default:
+		metric = "rate"
+	}
+	points := make([]nodeReading, len(s.Points))
+	for i, p := range s.Points {
+		v := &points[i]
+		v.at = p.T
+		if p.Missing || metric == "offset" && !p.HasTime {
+			continue
+		}
+		v.weight = p.elapsed
+		if v.weight <= 0 {
+			v.weight = 1
+		}
+		switch metric {
+		case "rate":
+			v.value = p.Rate
+		case "failed":
+			v.value = p.Fails
+		case "rejected":
+			v.value = p.Rejected
+		case "retries":
+			v.value = p.RetryRate
+		case "p95":
+			v.value, v.weight = p.P95, 1
+		case "offset":
+			v.value, v.weight = p.Offset, 1
+		}
+	}
+	stats := summarizeNodeTrend(metric, points, now, interval)
+	s.Stats = &stats
+	rows := s.Points[:0]
+	for i, p := range points {
+		if p.keep {
+			s.Points[i].Break = p.gap
+			rows = append(rows, s.Points[i])
+		}
+	}
+	s.Points = rows
+}
+
 func (c *Controller) communicationPage(w http.ResponseWriter, r *http.Request, s session) {
 	name := r.URL.Query().Get("node")
 	minutes, _ := strconv.Atoi(r.URL.Query().Get("minutes"))
@@ -328,7 +379,8 @@ func (c *Controller) communicationPage(w http.ResponseWriter, r *http.Request, s
 			return
 		}
 	}
-	cut := time.Now().Add(-time.Duration(minutes) * time.Minute).UnixMilli()
+	now := time.Now()
+	cut := now.Add(-time.Duration(minutes) * time.Minute).UnixMilli()
 	c.metricsMu.RLock()
 	result := []commSeries{}
 	for k, series := range c.communications {
@@ -339,11 +391,7 @@ func (c *Controller) communicationPage(w http.ResponseWriter, r *http.Request, s
 		copy.Points = nil
 		if name != "" {
 			start := sort.Search(len(series.Points), func(i int) bool { return series.Points[i].T >= cut })
-			view := series.Points[start:]
-			for i := 0; i < min(600, len(view)); i++ {
-				x := i * (len(view) - 1) / max(1, min(600, len(view))-1)
-				copy.Points = append(copy.Points, view[x])
-			}
+			copy.Points = slices.Clone(series.Points[start:])
 		} else {
 			copy.Detail = commData(series.Detail, "protocol_version minimum_version mode require_tls boot_id name")
 			copy.Forward = nil
@@ -353,6 +401,9 @@ func (c *Controller) communicationPage(w http.ResponseWriter, r *http.Request, s
 		result = append(result, copy)
 	}
 	c.metricsMu.RUnlock()
+	if name != "" && len(result) > 0 {
+		result[0].compactTrend(r.URL.Query().Get("metric"), now.UnixMilli(), c.Config.Interval.Milliseconds())
+	}
 	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
-	platform.JSON(w, 200, map[string]any{"schema": 1, "nodes": result, "controller": c.Config.Name, "interval_ms": c.Config.Interval.Milliseconds(), "retention_ms": c.Config.Retention.Milliseconds(), "now": time.Now().UnixMilli()})
+	platform.JSON(w, 200, map[string]any{"schema": 1, "nodes": result, "controller": c.Config.Name, "interval_ms": c.Config.Interval.Milliseconds(), "retention_ms": c.Config.Retention.Milliseconds(), "now": now.UnixMilli()})
 }

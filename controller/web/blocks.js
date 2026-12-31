@@ -1100,29 +1100,26 @@ function blockDetails(id,tab="facts") {
 function blockStats(body,{stats,sync,rule,now},pane) {
   const p=el("div",undefined,"block-stats");
   body.append(p);
-  if (!sync?.available) {
-    p.append(el("p","当前没有可用的网关命中数据。","help"));
-    return;
-  }
-  const nodes=stats.nodes || [];
+  const nodes=stats?.nodes || [];
   const choose=recordSelect("网关","gateway",[["","全部网关"],...nodes.map((n,i)=>[String(i),n.name])]);
   const chart=el("div",undefined,"block-chart");
   const bar=el("div",undefined,"block-subhead");
   bar.append(el("strong","最近 24 小时"),choose);
   p.append(bar);
-  if (sync.partial) p.append(el("p","统计覆盖不完整。部分网关失联、运行不足 24 小时或仅提供部分样本。","insight-result caution"));
+  if (sync?.partial) p.append(el("p","统计覆盖不完整。部分网关失联、运行不足 24 小时或仅提供部分样本。","insight-result caution"));
   p.append(chart);
+  const topList=el("div");
   const draw=()=>{
     const key=$("select",choose).value;
     const selected=key===""?nodes:[nodes[Number(key)]];
-    const live=selected.filter(n=>!n.unavailable);
+    const live=sync?.available?selected.filter(n=>!n.unavailable):[];
     chart.replaceChildren();
-    if (!live.length) return chart.append(el("p","此网关统计不可用。","help"));
+    topList.replaceChildren();
     const total=key===""?stats:live[0];
     const labels=el("div",undefined,"block-stats-counts");
     for (const [field,title] of [["hits","合计"],["direct","直接"],["cname","CNAME"],["last_hit","最近命中"]]) {
       const pair=el("div",undefined,field);
-      pair.append(el("span",title),el("strong",field==="last_hit"?recordTime(total[field]):(total[field] || 0).toLocaleString()));
+      pair.append(el("span",title),el("strong",!live.length?"—":field==="last_hit"?recordTime(total[field]):(total[field] || 0).toLocaleString()));
       labels.append(pair);
     }
     const hours=new Map();
@@ -1136,15 +1133,24 @@ function blockStats(body,{stats,sync,rule,now},pane) {
     const maximum=Math.max(1,...Array.from(hours.values(),h=>h.direct+h.cname));
     const scale=el("div",undefined,"block-scale");
     const values=el("div",undefined,"block-y");
-    for (const y of [maximum,maximum>1?Math.floor(maximum/2):null,0]) {
-      const number=el("span",y===null?"":y.toLocaleString());
-      if (y!==null) number.style.bottom=(y/maximum*100)+"%";
+    const tick=new Intl.NumberFormat("zh-CN",{notation:"compact",maximumFractionDigits:1});
+    for (const y of live.length?[maximum,maximum>1?Math.floor(maximum/2):null,0]:[]) {
+      const number=el("span",y===null?"":tick.format(y));
+      if (y!==null) {
+        number.style.bottom=(y/maximum*100)+"%";
+        number.title=y.toLocaleString();
+      }
       values.append(number);
     }
     const buckets=el("div",undefined,"block-bars");
     const axis=el("div",undefined,"block-axis");
     const first=(from-from%3600);
+    if(!live.length)buckets.append(el("p",key===""?"当前没有可用的网关命中数据。":"此网关统计不可用。","help"));
     for (let h=first,i=0;h<=now;h+=3600,i++) {
+      const stamp=beijingClock.format(new Date(h*1000)).slice(0,5);
+      const label=el("span",i%4===0?(i===0?"昨日 ":i===24?"今日 ":"")+stamp:"");
+      axis.append(label);
+      if(!live.length)continue;
       const point=hours.get(h) || {direct:0,cname:0};
       const windowStart=recordTime(Math.max(h,from)), end=recordTime(Math.min(now,h+3600));
       const slot=el("div");
@@ -1159,17 +1165,14 @@ function blockStats(body,{stats,sync,rule,now},pane) {
         slot.append(value);
       }
       buckets.append(slot);
-      const stamp=beijingClock.format(new Date(h*1000)).slice(0,5);
-      const label=el("span",i%4===0?(i===0?"昨日 ":i===24?"今日 ":"")+stamp:"");
-      axis.append(label);
     }
     scale.append(values,buckets,axis);
     chart.append(labels,scale,el("p","按北京时间的整点分组，首尾小时仅统计窗口内的请求。","help"));
     if (blockMode(rule.name)!=="exact" && live.some(n=>n.top_enabled)) {
       const top=live.flatMap(n=>(n.top || []).map(v=>[n.name,v.name,v.hits]));
-      chart.append(el("h3","热门子域名"));
-      if (top.length) chart.append(libraryTable(["网关","子域名","命中次数"],top,row=>row));
-      else chart.append(el("p","暂无子域名样本。","help"));
+      topList.append(el("h3","热门子域名"));
+      if (top.length) topList.append(libraryTable(["网关","子域名","命中次数"],top,row=>row));
+      else topList.append(el("p","暂无子域名样本。","help"));
     }
   };
   const select=$("select",choose);
@@ -1182,4 +1185,5 @@ function blockStats(body,{stats,sync,rule,now},pane) {
       n.hits,n.direct,n.cname,recordTime(n.last_hit),recordTime(Math.max(n.started_at,now-86400)),n.partial?"部分":"完整",
     ]),
   ])));
+  p.append(topList);
 }

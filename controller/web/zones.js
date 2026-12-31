@@ -586,9 +586,9 @@ const zonePage = (() => {
         return (direction==="asc"?1:-1)*(typeof x==="number"?x-y:collator.compare(x,y))||collator.compare(a.name,b.name);
       });
       const forward=rows.filter(z=>z.kind==="forward").length;
-      counts.replaceChildren(totalLabel(rows.length,filtered.length,term||Object.keys(f).length));
+      counts.replaceChildren(totalLabel(rows.length,filtered.length,term||Object.keys(f).length),el("span","全部区域","rule-scope"));
       for(const [label,n,criteria] of [["正向",forward,{kind:"forward"}],["反向",rows.length-forward,{kind:"reverse"}],["停用",rows.filter(z=>z.disabled).length,{status:"off"}]]){
-        counts.append(link(label+" "+n,()=>{list.filters={...list.filters,...criteria};resetPage();}));
+        counts.append(link(label+" "+n.toLocaleString(),()=>{list.filters={...list.filters,...criteria};resetPage();}));
       }
       const total=Math.max(1,Math.ceil(filtered.length/list.size));
       list.page=Math.min(list.page,total);

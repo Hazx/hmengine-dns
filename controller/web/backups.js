@@ -121,31 +121,43 @@ const backupCenter=(()=>{
       if(changed)interactions.fade(body);
       load();
     }
-    function cardsView(){
-      const j=data.job,a=j.automatic,m=j.manual;
-      const ok=Math.max(a.success||0,m.success||0);
-      const overdue=j.settings.enabled&&(j.missed||j.next)+data.grace<data.now;
-      const [status,color]=data.problem||data.disk.error||data.disk.available<data.disk.reserve?["存储异常","bad"]:data.running?["正在备份","normal"]:data.count.bad?["校验异常","bad"]:j.retry_at?["等待重试","warn"]:overdue?["备份逾期","warn"]:a.error&&j.settings.enabled?["备份失败","bad"]:!j.settings.enabled?["定时已关闭","neutral"]:["正常","good"];
-      const stateTab={"存储异常":"storage","校验异常":"bad-files","备份失败":"history","正在备份":"history"}[status]||"schedule";
-      let index=0;
-      for(const [label,value,hint,k] of [
-        ["备份状态",nodeFlag(status,color),stateTab==="storage"?"核对存储空间":stateTab==="bad-files"?"查看 "+data.count.bad+" 份异常文件":stateTab==="history"?"查看执行历史":j.settings.enabled?"下次执行 "+nodeTime(j.retry_at||j.next,true):"仍可手动备份",stateTab],
-        ["最近成功备份",ok?nodeTime(ok,true):"—",ok?(ok===a.success?"自动备份":"手动备份"):"没有成功记录","history"],
-        ["备份文件",data.total.toLocaleString()+" 份","自动 "+(data.count.auto||0)+" · 手动 "+(data.count.manual||0)+" · 恢复前 "+(data.count.pre||0),"files"],
-        ["存储占用",bytes(data.used.all||0),"磁盘可用 "+bytes(data.disk.available),"storage"]
-      ]){
-        const old=cards.children[index++];
-        if(!old.classList.contains("bk-stat")){
-          const b=button("",()=>choose(b.dataset.tab),"bk-stat");
-          b.append(el("span",label),el("strong"),el("small"));old.replaceWith(b);
+    function paintCards(rows){
+      rows.forEach(([label,value,hint,k],index)=>{
+        let card=cards.children[index];
+        if(!card.classList.contains("bk-stat")){
+          const b=button("",()=>b.dataset.tab?choose(b.dataset.tab):load(),"bk-stat");
+          b.append(el("span",label),el("strong"),el("small"));card.replaceWith(b);card=b;
         }
-        const card=cards.children[index-1],v=$("strong",card),note=$("small",card);
-        card.dataset.tab=k;
+        const v=$("strong",card),note=$("small",card);
+        card.dataset.tab=k||"";
+        card.disabled=!k&&index!==0;
         if(value instanceof Node){
           if(!v.firstChild?.isEqualNode(value))v.replaceChildren(value);
         }else if(v.textContent!==value)v.textContent=value;
         if(note.textContent!==hint)note.textContent=hint;
-      }
+      });
+    }
+    function cardsUnavailable(){
+      paintCards([
+        ["备份状态",nodeFlag("读取失败","warn"),"点击重新读取"],
+        ["最近成功备份","—","暂无有效数据"],
+        ["备份文件","—","暂无有效数据"],
+        ["存储占用","—","暂无有效数据"]
+      ]);
+    }
+    function cardsView(){
+      const j=data.job,a=j.automatic,m=j.manual;
+      const ok=Math.max(a.success||0,m.success||0);
+      const success=new Date(ok*1000);
+      const overdue=j.settings.enabled&&(j.missed||j.next)+data.grace<data.now;
+      const [status,color]=data.problem||data.disk.error||data.disk.available<data.disk.reserve?["存储异常","bad"]:data.running?["正在备份","normal"]:data.count.bad?["校验异常","bad"]:j.retry_at?["等待重试","warn"]:overdue?["备份逾期","warn"]:a.error&&j.settings.enabled?["备份失败","bad"]:!j.settings.enabled?["定时已关闭","neutral"]:["正常","good"];
+      const stateTab={"存储异常":"storage","校验异常":"bad-files","备份失败":"history","正在备份":"history"}[status]||"schedule";
+      paintCards([
+        ["备份状态",nodeFlag(status,color),stateTab==="storage"?"核对存储空间":stateTab==="bad-files"?"查看 "+data.count.bad+" 份异常文件":stateTab==="history"?"查看执行历史":j.settings.enabled?"下次执行 "+nodeTime(j.retry_at||j.next,true):"仍可手动备份",stateTab],
+        ["最近成功备份",ok?beijingClock.format(success):"—",ok?beijingDate.format(success)+(ok===a.success?" · 自动备份":" · 手动备份"):"没有成功记录","history"],
+        ["备份文件",data.total.toLocaleString()+" 份","自动 "+(data.count.auto||0)+" · 手动 "+(data.count.manual||0)+" · 恢复前 "+(data.count.pre||0),"files"],
+        ["存储占用",bytes(data.used.all||0),data.disk.error?"磁盘容量未知":"磁盘可用 "+bytes(data.disk.available),"storage"]
+      ]);
       warning.replaceChildren();
       for(const text of [data.problem,data.disk.error,j.warning,a.error&&"自动备份 · "+a.error,m.error&&"手动备份 · "+m.error])if(text)warning.append(el("p",text,"zone-warning"));
       for(const r of data.pending||[]){
@@ -175,11 +187,12 @@ const backupCenter=(()=>{
       const reading=()=>background===true&&($("dialog[open]")||ui.reading(body));
       waiting=true;
       if(background!==true)lock?.(true);
+      let freshSummary=false;
       try{
         const result=await call("list",{page:list.page,size:list.size,sort:list.sort.key,dir:list.sort.direction,search:list.search,...list.filters},false,handle.signal);
         if(!current()||reading())return;
         if(data&&result.job.catalog!==data.job.catalog&&list.selected.size){list.selected.clear();notice("备份目录已变化，已取消原选择，请重新核对。");}
-        data=result;cardsView();access();
+        data=result;cardsView();access();freshSummary=true;
         await draw?.(handle.signal,reading);
         if(!current())return;
         failure.replaceChildren();lock?.(false);markUpdated();
@@ -188,7 +201,8 @@ const backupCenter=(()=>{
         lock?.(true);
         listReadError(failure,e.message,()=>load());
         if(tab==="files")list.selected.clear();
-        data=null;access();
+        // 执行历史另外读取，失败时仍保留本轮已成功取得的备份摘要。
+        if(!freshSummary){data=null;cardsUnavailable();access();}
       }finally{if(current()){
         waiting=false;
         const tick=()=>{if(!active())return;if(!document.hidden&&!pending&&!$("dialog[open]")&&!ui.reading(body))load(true);else timer=setTimeout(tick,10000);};
@@ -330,6 +344,7 @@ const backupCenter=(()=>{
       timing.setAttribute("role","status");
       bar.append(abandon,save);form.append(grid,help,timing,next,warn,bar);p.append(form,facts);body.append(p);
       const fields=form.elements;
+      lock=busy=>{form.inert=enabled.inert=busy||pending;};
       $("input",every).min="1";$("input",every).max="365";$("input",every).required=true;
       fields.at.required=true;
       for(const input of grid.querySelectorAll('input[type="number"]')){
@@ -483,7 +498,7 @@ const backupCenter=(()=>{
         const usage=k=>bytes(data.used[k]||0)+" · "+(data.count[k]||0)+" 份";
         area.replaceChildren(detailFacts([["备份目录",data.root,true],["当前对象目录",data.directory,true]],
           [["自动备份",usage("auto")],["手动备份",usage("manual")],["恢复前备份",usage("pre")],["受保护（已计入）",usage("protected")]],
-          [["磁盘总容量",bytes(v.total)],["磁盘可用",bytes(v.available)],["使用率",v.percent.toFixed(2)+"%"],["最低预留",bytes(v.reserve)]],
+          [["磁盘总容量",v.error?"—":bytes(v.total)],["磁盘可用",v.error?"—":bytes(v.available)],["使用率",v.error||!Number.isFinite(v.percent)?"—":v.percent.toFixed(2)+"%"],["最低预留",bytes(v.reserve)]],
           [["最近扫描",recordTime(s.scanned)],["最近全量校验",recordTime(s.checked)],["最近清理",recordTime(s.pruned)],["清理结果",s.warning||(s.pruned?"正常":"—")]]));
         const mean=data.count.auto?data.used.auto/data.count.auto:0;
         area.append(el("p",mean?"按当前平均文件大小估算，保留 "+s.settings.keep+" 份自动备份约需 "+bytes(mean*s.settings.keep)+"。":"生成自动备份后可按平均文件大小估算存储需求。","help"));
