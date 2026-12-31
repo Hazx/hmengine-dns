@@ -281,6 +281,7 @@ const zonePage = (() => {
           return save({action:key,ids,...data},true,outside);
         },"primary"));
         edit.append(form,actions);
+        ui.drawerDraft(edit);
       },key==="delete"?"danger":""));
     }
     dialog.append(body);
@@ -310,6 +311,7 @@ const zonePage = (() => {
       return save({action:importing?"import":"save",zones},true);
     },"primary"));
     dialog.append(actions);
+    ui.drawerDraft(dialog);
   }
 
   function show(){

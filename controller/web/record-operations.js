@@ -54,7 +54,7 @@ function showRecycleBin() {
   const body=el("div",undefined,"record-check-list");
   const pager=recordPager(load,list);
   const total=el("p","","help");
-  let query="",data,timer,serial=0;
+  let query="",data,timer,serial=0,restoreChanged=()=>false;
   const search=searchBox("搜索域名、类型、记录值、项目或删除人","",value=>{
     query=value; list.page=1; load(300);
   });
@@ -77,7 +77,10 @@ function showRecycleBin() {
       try {
         const result=await recordQuery("recycle",{search:query,page:list.page,size:list.size});
         if(ticket!==serial||!pane.isConnected)return;
-        if(!data){input.value=result.retention_days;input.disabled=false;}
+        if(!data){
+          input.value=result.retention_days;input.disabled=false;
+          ui.drawerDraft(dialog,()=>[input.value,restoreChanged()]);
+        }
         data=result;
         list.page=data.page;
         total.textContent="共 "+data.total+" 条 · 从删除时起保留 "+data.retention_days+" 天，超期自动清理。";
@@ -144,12 +147,15 @@ function showRecycleBin() {
     };
     pane.hidden=true;
     dialog.append(ui.drawerForm(form));
+    const initial=JSON.stringify(ui.drawerValues(form));
+    restoreChanged=()=>form.isConnected&&JSON.stringify(ui.drawerValues(form))!==initial;
   }
   load();
 }
 
 // 写请求返回不明确时，只向同一管理对象核对操作回执，绝不换 ID 自动重发。
 async function submitRecordCommand(command,preview,signal,call,query) {
+  const release=ui.drawerPending(motion.top());
   try {
     return await call("apply",command,signal);
   } catch(error){
@@ -169,5 +175,7 @@ async function submitRecordCommand(command,preview,signal,call,query) {
       }
     }
     throw Error(unknown);
+  } finally {
+    release();
   }
 }

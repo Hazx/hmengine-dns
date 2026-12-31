@@ -324,6 +324,7 @@ const haUI=(()=>{
       const all=(describe(g).ri.members||[]).filter(m=>m.voter&&m.id!==node);
       const pick=recordSelect("选择被替换的原投票成员","replace",[["","请选择"],...all.map(m=>[m.id,m.id])]);
       pick.onchange=()=>{q.replace=$("select",pick).value;q.id=newID();load()};d.append(pick);
+      ui.drawerDraft(d,()=>$("select",pick).value);
     }
     d.append(area,noticeBox,controls);
     let rev=0;
@@ -400,6 +401,7 @@ const haUI=(()=>{
     const heading=$("#ha-switch-title");
     heading.tabIndex=-1;
     ui.drawer(d,"wide");motion.open(d);heading.focus({preventScroll:true});d.scrollTop=0;syncMessageSurface();
+    if(initial.force)ui.drawerDraft(d,()=>text.value);
   }
   function diffBox(g,target,initial,box,signal){
     const types={record:"域名记录",common_record:"常用记录",block:"域名屏蔽",policy:"域名策略",source_rule:"来源规则",source_default:"来源默认动作",zone:"解析区域",view:"解析视图",group:"上游组",forward:"条件转发",bootstrap_dns:"引导 DNS"};

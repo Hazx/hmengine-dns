@@ -77,6 +77,7 @@ const nodeCache=(()=>{
     if(!modern)panel.append(el("p","部分目标不支持扩展条件，仅提供通用清理选项。","help"));
     panel.append(footer);
     d.append(panel);
+    ui.drawerDraft(d);
   }
   function finishPreview(d){
     // 单条清理直接从列表进入预览，按条件清理另开表单。只关闭后者，保留列表现场。

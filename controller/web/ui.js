@@ -145,8 +145,80 @@ const ui = (() => {
   },true);
   addEventListener("resize",()=>closeMenu());
   document.addEventListener("scroll",e=>{if(activeMenu&&!activeMenu.list.contains(e.target))closeMenu()},true);
+  // 以本次打开的抽屉为单位保存草稿基准，子层和复用同一节点的新窗口互不影响。
+  const drawers = new WeakMap();
+  function drawerValues(root, exclude) {
+    const fields = [];
+    for (const input of root.querySelectorAll("input,select,textarea")) {
+      if (input.matches('[type="button"],[type="submit"],[type="reset"],[type="search"]') ||
+          input.closest(".search-box,.record-pager") || (exclude && input.closest(exclude))) continue;
+      let value = input.value;
+      if (input.type === "checkbox" || input.type === "radio") value = [value,input.checked];
+      if (input.type === "select-multiple") value = Array.from(input.selectedOptions,o=>o.value);
+      if (input.type === "file") value = Array.from(input.files,f=>[f.name,f.size,f.lastModified]);
+      fields.push([input.name,input.type,input.dataset.draftIdentity,input.validity.badInput,value]);
+    }
+    return fields;
+  }
+  function drawerDraft(d, read = () => drawerValues(d)) {
+    const state = drawers.get(d);
+    if (!state) return;
+    if (!read) { state.changed = null; return; }
+    const initial = JSON.stringify(read());
+    state.changed = () => JSON.stringify(read()) !== initial;
+  }
+  function drawerDirty(d) {
+    return !!drawers.get(d)?.changed?.();
+  }
+  function drawerBusy(d, busy) {
+    const state = drawers.get(d);
+    if (state) state.busy = busy;
+  }
+  function drawerPending(d) {
+    const state = drawers.get(d);
+    if (state) state.pending++;
+    return () => { if (state) state.pending--; };
+  }
+  // 原生 dialog 的空白区域和遮罩都可能以 dialog 为事件目标，只接受完全在左侧的单击。
+  let press;
+  function onShade(e, d) {
+    return d && e.target === d && d === motion.top() && d.open && !d.inert &&
+      e.clientX >= 0 && e.clientX < d.getBoundingClientRect().left;
+  }
+  document.addEventListener("pointerdown", e => {
+    press = null;
+    const d = e.target, state = drawers.get(d);
+    if (!state || !e.isPrimary || e.button !== 0 || !onShade(e,d)) return;
+    press = {d,state,id:e.pointerId,x:e.clientX,y:e.clientY};
+  },true);
+  function checkPress(e) {
+    if (!press || e.pointerId !== press.id) return;
+    if (Math.hypot(e.clientX-press.x,e.clientY-press.y) > 8 || !onShade(e,press.d)) press = null;
+    else if (e.type === "pointerup") press.released = true;
+  }
+  document.addEventListener("pointermove",checkPress,true);
+  document.addEventListener("pointerup",checkPress,true);
+  document.addEventListener("pointercancel",()=>{press=null},true);
+  document.addEventListener("click", e => {
+    const hit = press;
+    press = null;
+    if (!hit?.released || !e.detail || !onShade(e,hit.d)) return;
+    const {d,state} = hit;
+    if (drawers.get(d) !== state || state.pending || state.busy?.() ||
+        d.querySelector(".dialog-heading .dialog-close:disabled") || drawerDirty(d)) return;
+    // 复用原生取消事件，保留提交保护、关联信息返回及焦点恢复。
+    if (d.requestClose) d.requestClose();
+    else if (d.dispatchEvent(new Event("cancel",{cancelable:true}))) d.close();
+  },true);
+  document.addEventListener("close",({target:d})=>{
+    if (d.open) return;
+    if (press?.d === d) press = null;
+    drawers.delete(d);
+  },true);
   // 每次打开时显式指定布局，复用同一个 dialog 也不会沿用上一次的宽度。
   function drawer(d, layout = "drawer") {
+    if (layout === "center") drawers.delete(d);
+    else drawers.set(d,{pending:0});
     d.classList.toggle("ui-drawer",layout !== "center");
     d.classList.toggle("ui-drawer-wide",layout === "wide");
     if(!d.hasAttribute("aria-labelledby")&&!d.hasAttribute("aria-label")){
@@ -203,6 +275,7 @@ const ui = (() => {
     if(activeMenu){e.preventDefault();e.stopImmediatePropagation();closeMenu(true)}
     else if(document.body.classList.contains("nav-open")&&!document.querySelector("dialog[open]")){e.preventDefault();showNav(false,true)}
   },true);
-  return {icon,group,invalid,valid,empty,chips,batch,more,menu,closeMenu,drawer,drawerForm,closeDrawers,reading,showNav,init};
+  return {icon,group,invalid,valid,empty,chips,batch,more,menu,closeMenu,drawer,drawerForm,closeDrawers,
+    drawerDraft,drawerDirty,drawerValues,drawerBusy,drawerPending,reading,showNav,init};
 })();
 document.addEventListener("DOMContentLoaded",ui.init);

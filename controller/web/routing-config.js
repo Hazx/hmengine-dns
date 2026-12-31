@@ -555,6 +555,7 @@ const routingConfig = (() => {
         dialog.close();
       },"primary"));
       dialog.append(label,el("p","未写协议的地址按 UDP 处理。DoT 使用 tls://，DoH 使用 https://。","help"),actions);
+      ui.drawerDraft(dialog);
       input.focus();
     }
     for (const [i,t] of tiers.entries()) {
@@ -822,6 +823,7 @@ const routingConfig = (() => {
     const actions = el("div",undefined,"dialog-actions");
     actions.append(button("取消",()=>dialog.close()),apply);
     dialog.append(el("p","相同视图和域名后缀的规则会被更新，其余规则保留。请先在当前管理对象中配置所需的上游组和解析视图。","help"),input,actions);
+    ui.drawerDraft(dialog);
   }
   function changeForwards(ids,action,batch=false,outside=0) {
     const next = draft();

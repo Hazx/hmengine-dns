@@ -172,6 +172,7 @@ const viewPage=(()=>{
         for(const ip of rows.querySelectorAll("input"))if(!ip.value.trim())ip.parentElement.remove();
         values.forEach(x=>add(x));d.close();
       },"primary"));d.append(field,actions);
+      ui.drawerDraft(d);
     };
     for(const raw of v.cidrs?.length?v.cidrs:[""])add(raw);
     function read(){
@@ -277,6 +278,8 @@ const viewPage=(()=>{
       const data=await query("suggest");if(rows.isConnected){ids=data.ids;draw();note.textContent="已生成建议顺序。核对网段并预览调整后才会保存。";}
     }),button("推演新顺序",()=>viewTools.match(draft(),true),"vp-space"),button("取消",()=>d.close()),button("预览变更",()=>save(draft(),true),"primary"));
     d.append(note,rows,el("p","默认视图 · 固定在所有自定义视图之后","zone-note"),actions);draw();
+    // 重排后序号仍从 1 开始，需同时比较视图 ID 的实际顺序和正在输入的序号。
+    ui.drawerDraft(d,()=>[ids,ui.drawerValues(rows)]);
   }
   function migrate(row,remove=false){
     const d=recordModal("迁移关联 · "+row.name);
@@ -298,6 +301,7 @@ const viewPage=(()=>{
       if(!destination)throw Error("请选择目标视图");
       return save({action:"migrate",target:row.id,destination,remove:check.checked},true,"确认迁移关联");
     },"primary"));d.append(bar);
+    ui.drawerDraft(d);
   }
   function batch(ids,outside){
     const d=recordModal("批量操作 "+ids.length+" 个视图",false,"center"),bar=el("div",undefined,"zone-buttons");
@@ -318,6 +322,7 @@ const viewPage=(()=>{
           if(!Object.keys(values).length)throw Error("请勾选要修改的字段");
           return save({action,ids,...values},true,"",outside);
         },"primary"));edit.append(form,actions);
+        ui.drawerDraft(edit);
       },action==="delete"?"danger":""));
     }
   }
@@ -345,6 +350,7 @@ const viewPage=(()=>{
     d.append(el("p",fileMode?"按名称合并，覆盖匹配项的设置。默认保留已有优先级，新视图追加到末尾。":"每行一个视图，名称与网段用空格分隔。多个网段用空格或逗号分隔。","help"),input);
     if(fileMode)d.append(label);
     d.append(actions);
+    ui.drawerDraft(d);
   }
   function show(){
     if(state?.queryError){

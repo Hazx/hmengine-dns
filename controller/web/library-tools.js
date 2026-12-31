@@ -109,6 +109,8 @@ function showCommonCandidates(host,dialog,item,revision,signal,source,origin) {
       choice.onchange=update;
       top.append(el("strong",[source.name,source.type,source.value].join(" · ")),label,details);
       update();
+      // 来源域名始终勾选，数量变化只会来自额外选择的关联域名。
+      ui.drawerDraft(dialog,()=>[choice.selectedIndex,ui.drawerValues(details),selected.size]);
     }
     top.append(el("p","仅列出同类型、同值且尚未关联的域名。建立关联后，记录值跟随常用记录更新，其他属性保留。","help"));
     view=facet("视图",[["","默认"],...(result.views||[]).map(v=>v.name)]);
@@ -231,7 +233,10 @@ function openCommonRecycle() {
       try {
         const result=await libraryQuery("recycle",{search:searchText,page:list.page,size:list.size,expected:source},signal);
         if(signal.aborted||ticket!==serial)return;
-        if(!data){input.value=result.retention_days;input.disabled=false;}
+        if(!data){
+          input.value=result.retention_days;input.disabled=false;
+          ui.drawerDraft(dialog,()=>input.value);
+        }
         data=result;list.page=data.page;
         total.textContent="共 "+data.total+" 条 · 自删除时起保留 "+data.retention_days+" 天，恢复不会自动迁回域名。";
         listMotion.replace(results,table(["名称 / 详情","类型","记录","项目","移除原因","删除人","删除时间","剩余保留","操作"],data.rows.map(item)),

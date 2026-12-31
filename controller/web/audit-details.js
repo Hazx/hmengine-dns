@@ -171,15 +171,17 @@ const auditDetails=(()=>{
           const result=await invoke("result");if(result.committed)return success();
           notice("未查到提交回执，请稍后重新核对。");
         };
+        let submitting=false;
+        ui.drawerBusy(check,()=>submitting);
         const hold=recordHoldButton("长按 3 秒确认恢复",async()=>{
-          hold.disabled=true;
+          submitting=hold.disabled=true;
           try{await invoke("apply");success();}
           catch(e){
             if(e.committed){check.close();d.close();notice(e.message);updateSynchronization();return}
             if(e.status&&e.status<500){notice(e.message);return;}
             summary.append(el("p","提交结果待核对 · 操作 ID "+req.id,"zone-warning"));
             buttons.append(button("核对回执",verify));await verify();
-          }
+          }finally{submitting=false;}
         },stop.signal,p.changes.length>1?"需要长按3秒执行批量命令":"");
         buttons.append(button("取消",()=>check.close()),hold);check.append(summary,buttons);
       }finally{preparing=false;}

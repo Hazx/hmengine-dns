@@ -200,6 +200,16 @@ const recordEditor = (() => {
     return {box, input, id: () => binding?.id || ""};
   }
 
+  // 原始值和分栏共用同一记录值。只有未填全的分栏还没有写入记录值。
+  function drawerValues(editor) {
+    const values = ui.drawerValues(editor, ".record-value-parts");
+    if (!$('[name="value"]',editor).value) {
+      const partial = [...editor.querySelectorAll(".record-value-parts input")].map(input=>input.validity.badInput ? null : input.value);
+      if (partial.some(part=>part!=="")) values.push(partial);
+    }
+    return values;
+  }
+
   function expiryControls(grid, original, start) {
     const input = $('input[name="expires"]',grid);
     let exact = start;
@@ -282,6 +292,7 @@ const recordEditor = (() => {
       apply(merged);
     },"primary"));
     dialog.append(content,buttons);
+    ui.drawerDraft(dialog);
   }
 
   function forceControl(grid, r) {
@@ -620,6 +631,7 @@ const recordEditor = (() => {
       submit.disabled = !businessEditable();
       if (!editor.open) {
         openEditor(true,create?"":id,"保存记录");
+        ui.drawerDraft(editor,()=>drawerValues(editor));
         if (copy) hostname.select();
       }
       schedule();
@@ -627,5 +639,5 @@ const recordEditor = (() => {
     }
     render(initial,initialRecord(initial,copy));
   }
-  return Object.assign(openDomainEditor,{valueControl,mergePlan,mergeDialog,editorFeedback,metadata});
+  return Object.assign(openDomainEditor,{valueControl,drawerValues,mergePlan,mergeDialog,editorFeedback,metadata});
 })();

@@ -27,6 +27,7 @@ const nodeCommands=(()=>{
     const footer=el("div",undefined,"dialog-actions");
     footer.append(button("取消",()=>d.close()),go);
     grid.append(reason,until,auto);d.append(el("p",names.join("、"),"help"),grid,el("p","维护时暂停解析，保留管理与同步。自动恢复由目标节点执行，控制器离线也会生效。","help"),footer);
+    ui.drawerDraft(d);
   }
   async function preview(action,names,extra={},parent=null){
     if(!control()||busy||nodeReport?.running)throw Error("请等待当前操作完成或核对权限");

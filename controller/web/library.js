@@ -704,6 +704,7 @@ async function editLibrary(id = "", copy = false, detail) {
     };
     if (!editor.open) {
       openEditor(true,existing?id:"","保存常用记录");
+      ui.drawerDraft(editor,()=>recordEditor.drawerValues(editor));
       if (copy) $("input",name).select();
     }
     preview();
@@ -822,6 +823,7 @@ async function libraryMerge(ids,outsideIDs=[]) {
   showTarget();
   dialog.append(el("p","仅可合并同类型且解析值相同的记录。请选择启用的保留项，合并后沿用其名称、负责人、项目和备注。","help"),
     candidates, result, actions);
+  ui.drawerDraft(dialog,()=>target?.id);
 }
 
 function libraryItemPreview(parent, command, preview) {

@@ -38,7 +38,7 @@ controller | 提供 Web 管理台，配置解析规则并监控节点 | [控制�
 ---|---
 gateway | `hazx/hmengine-dns:gateway-1.14-r0`
 backend | `hazx/hmengine-dns:backend-1.30-r0`
-controller | `hazx/hmengine-dns:controller-1.49-r1`
+controller | `hazx/hmengine-dns:controller-1.49-r2`
 
 镜像路径和 tag 在各组件的 `build.sh` 前部配置。启动日志显示版本、版权和项目许可。用 `docker run --rm <镜像引用> -about` 可直接查看构建信息，无需挂载配置。
 

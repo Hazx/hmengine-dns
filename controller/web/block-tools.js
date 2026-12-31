@@ -145,6 +145,7 @@ function blockFileForm(update) {
   form.onchange=explain;
   explain();
   dialog.append(ui.drawerForm(form));
+  ui.drawerDraft(dialog);
   form.onsubmit=async e=>{
     e.preventDefault();
     if(submit.disabled)return;
@@ -264,7 +265,10 @@ async function blockOptionsModal(category) {
     e.preventDefault();
     modify(current?"rename":"add",current,text.value.trim()).catch(err=>notice(err.message));
   };
-  if(writable)host.append(edit);
+  if(writable){
+    host.append(edit);
+    ui.drawerDraft(dialog,()=>text.value!==current);
+  }
   host.append(el("p","停用后保留现有归属。重命名会同步更新对应规则。","help"));
   const columns=[title,"启用","停用","到期","状态"];
   if(!category)columns.push("上次导入");
@@ -289,12 +293,13 @@ function blockArchive(mode) {
   const list={key:mode,prefix,page:1,size:readRecordPageSize(prefix)};
   const pager=recordPager(()=>load(),list);
   const area=el("div",undefined,"block-archive-body"),total=el("p","","help");
+  const restoreViews=new Map();
   let query="",timer,ticket=0,data;
   const valid=()=>pane.isConnected&&dialog.open;
   const search=searchBox(recycle?"搜索域名、分类、来源或删除人":"搜索批次、来源或操作员","",v=>{query=v;list.page=1;load(300);});
   bar.append(search);
   const days=field("保留天数","retention_days",30,"number"),input=$("input",days);
-  input.required=true;input.min=1;input.max=3650;
+  input.required=true;input.min=1;input.max=3650;input.disabled=true;
   const save=button("修改期限",()=>input.reportValidity()&&change("retention",{retention_days:Number(input.value)}));
   if(recycle&&writable)bar.append(days,save);
   pane.append(bar,total,area,pager.element);
@@ -312,8 +317,13 @@ function blockArchive(mode) {
       try {
         const result=await blockQuery(mode,{search:query,page:list.page,size:list.size});
         if(!valid()||id!==ticket)return;
+        if (!data && recycle && writable) {
+          input.value=result.retention_days||30;
+          input.disabled=false;
+          // 搜索和翻页只替换列表，不把已改的保留天数当成新初值。
+          ui.drawerDraft(dialog,()=>[input.value,restoreViews.size]);
+        }
         data=result;list.page=data.page;
-        input.value=data.retention_days||30;
         total.textContent=(recycle?"删除后保留 "+data.retention_days+" 天，恢复时会重新校验。":"仅列出产生变更的导入批次。")+" 共 "+data.total+" 项";
         const rows=data.rows||[];
         const titles=recycle?["域名 / 视图","动作","删除人","删除时间","清理时间","操作"]:["来源 / 批次","导入时间 / 操作员","新增 / 更新","不变 / 移除 / 跳过","状态","操作"];
@@ -339,6 +349,9 @@ function blockArchive(mode) {
         target.add(new Option("原视图已删除，请选择",""));target.options[0].disabled=true;
         target.add(new Option("所有视图","v:"));
         for(const v of data.views||[])target.add(new Option(v.name,"v:"+v.name));
+        target.value=restoreViews.get(r.id)||"";
+        if(!target.value)restoreViews.delete(r.id);
+        target.onchange=()=>restoreViews.set(r.id,target.value);
         actions.append(target);
       }
       actions.append(button("恢复",()=>{

@@ -536,6 +536,9 @@ const workspace=(()=>{
    cache.unshift(task);if(cache.length>60)cache.pop();jobBadge();
    if(write)desk.delta(1);
   }
+  // 节点指令先关闭确认窗口再逐台执行，后续请求与此时打开的抽屉无关。
+  const drawerWrite=(write&&route!=="/api/node-ops")||(route==="/api/console"&&data.op==="alert");
+  const releaseDrawer=drawerWrite&&ui.drawerPending(motion.top());
   try{
    const out=await send(path,{...opt,headers,signal:abort.signal},file);
    if(owner===user&&out?.fingerprint&&id&&route.endsWith("/preview")){
@@ -565,6 +568,7 @@ const workspace=(()=>{
    if(abort.signal.reason?.name==="TimeoutError")throw Error(write?"操作结果待核对，请先查看操作进度和操作审计":"读取超时，请稍后重试");
    throw e
   }finally{
+   if(releaseDrawer)releaseDrawer();
    clearTimeout(timer);opt.signal?.removeEventListener("abort",cancel);
    if(task&&owner===user){task.duration=Date.now()-task.at;if(write)desk.delta(-1);jobBadge();
     if(control()&&write){listVersion=undefined;desk.schedule("latest-jobs",()=>{desk.stop("latest-jobs");return readTasks().catch(()=>{})},300,false,250)}

@@ -147,7 +147,11 @@ const desk=(()=>{
   if(!editing||!$("#editor").open)return [];
   return fields().filter((v,i)=>v.value!==formBase[i]?.value||v.binding!==formBase[i]?.binding);
  }
- function dirty(){return !!changed().length||!!dirtyPlan?.root.isConnected&&dirtyPlan.changed()}
+ function dirty(){
+  const editor=$("#editor");
+  const edited=editing&&editor.open&&(editor.classList.contains("ui-drawer")?ui.drawerDirty(editor):changed().length);
+  return !!edited||!!dirtyPlan?.root.isConnected&&dirtyPlan.changed();
+ }
  function draft(){
   if(!dirty())return;
   const edits=changed();

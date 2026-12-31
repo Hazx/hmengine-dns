@@ -1109,6 +1109,10 @@ function openEditor(recordLayout = false, identity="", submitLabel="保存变更
   editor.querySelector("[type=submit]").disabled = !businessEditable();
   editor.classList.toggle("record-dialog", recordLayout);
   ui.drawer(editor,recordLayout ? "drawer" : "center");
+  if (recordLayout) {
+    ui.drawerDraft(editor,()=>ui.drawerValues($("#edit-fields")));
+    ui.drawerBusy(editor,()=>desk.pending() || !!$("#edit-fields > [inert]"));
+  }
   motion.open(editor);
   syncMessageSurface();
   if (recordLayout) $("#edit-fields").scrollTop = 0;

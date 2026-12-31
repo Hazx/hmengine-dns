@@ -26,6 +26,7 @@ const policyEdit=(()=>{
     const actions=el("div",undefined,"dialog-actions");
     d.append(select,el("p","拒绝后，只有匹配允许规则的来源可以查询 DNS。管理 API 的允许网段不受影响。","zone-warning"),actions);
     actions.append(button("取消",()=>d.close()),button("预览变更",()=>save({action:"source_default",kind:"source",default:$("select",select).value}),"primary"));
+    ui.drawerDraft(d);
   }
   function defaults(){
     const d=recordModal("域名默认策略"),rows=state.rules.filter(r=>r.match==="default"),can=businessEditable();
@@ -141,6 +142,7 @@ const policyEdit=(()=>{
       if(options.extend_seconds&&permanent===ids.length)return notice("已选规则均为永久规则，无需延长。");
       return save({action:"expire",kind,ids,...options},true,"预览有效期变更",outside);
     },"primary"));
+    ui.drawerDraft(d);
   }
   function batch(kind,ids,outside){
     const d=recordModal("批量操作 "+ids.length+" 条策略",false,"center"),bar=el("div",undefined,"zone-buttons"),grid=el("div",undefined,"form-grid ap-edit");
@@ -166,6 +168,7 @@ const policyEdit=(()=>{
       if(data.kind!==kind||data.format!=="hmengine-dns-policies/1"||!Array.isArray(data.rules))throw Error("规则文件格式或类别不符");
       await save({action:"import",kind,rules:data.rules},true,"确认合并导入");
     },"primary"));
+    ui.drawerDraft(d);
   }
   return {editor,defaults,batch,validity,importFile,sourceDefault,viewOptions};
 })();

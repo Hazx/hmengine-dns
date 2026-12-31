@@ -801,7 +801,9 @@ function batchFields(action){
     }
     catch(err){notice(err.message);}finally{submit.disabled=false;}
   };
-  dialog.append(dialog.classList.contains("ui-drawer") ? ui.drawerForm(form) : form);
+  const drawer=dialog.classList.contains("ui-drawer");
+  dialog.append(drawer ? ui.drawerForm(form) : form);
+  if(drawer)ui.drawerDraft(dialog);
 }
 
 async function planRecordChange(change,{revision=state.revision,parent,detail,direct=false,hold=false,onConflict,onExpired}={}){

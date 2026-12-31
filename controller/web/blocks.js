@@ -494,6 +494,7 @@ function blockBatch() {
     const preview=el("button","预览变更","primary");
     actions.append(button("取消",()=>parent.close()),preview);
     form.append(actions);
+    if(key==="expire")ui.drawerDraft(parent);
     form.onsubmit=async e=>{
       e.preventDefault();
       if (preview.disabled) return;

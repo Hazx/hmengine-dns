@@ -226,6 +226,7 @@ function libraryReplace(ids,revision,outsideIDs=[]){
   form.append(mode,scope,type,el("div"),from,to,note,actions);
   dialog.append(ui.drawerForm(form));
   update();
+  ui.drawerDraft(dialog);
   form.onsubmit=async e=>{
     e.preventDefault();
     if(submit.disabled)return;

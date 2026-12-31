@@ -40,6 +40,7 @@ const collaboration=(()=>{
     resolve(out);d.close();
    },"primary"));
    body.append(el("p","配置已更新。请逐项选择有冲突的值，合并后仍须重新确认。","help"),grid,buttons);
+   ui.drawerDraft(d);
    d.addEventListener("close",()=>reject(new DOMException("已保留原草稿","AbortError")),{once:true});
    signal?.addEventListener("abort",()=>d.close(),{once:true});
   })

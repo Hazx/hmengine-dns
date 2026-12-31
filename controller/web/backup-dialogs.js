@@ -214,7 +214,8 @@ function backupDialogs(optionsAPI){
   }
 
   function resultView(body,r,summary){
-    const d=body.closest("dialog");if(d)$("h2",d).textContent="恢复结果";
+    const d=body.closest("dialog");
+    if(d){ui.drawerDraft(d,null);$("h2",d).textContent="恢复结果";}
     body.replaceChildren();
     const success=r.result==="success";
     body.append(nodeFlag(success?"恢复提交成功":r.result==="partial"?"恢复已提交，解析发布待核对":r.result==="failed"?"未提交":"结果待核对",success?"good":"warn"));
@@ -368,6 +369,9 @@ function backupDialogs(optionsAPI){
       body.append(diff,note,confirm,error,footer);diffView(diff,id,info);d.scrollTop=0;
     }
     options();
+    // 预览沿用当前抽屉。初始跨页选择均为空，直接检查集合大小，避免遍历所有备份条目。
+    ui.drawerDraft(d,()=>[mode,chosen.size,picked.size,$("[name=confirm]",body)?.value||""]);
+    ui.drawerBusy(d,()=>busy);
   }
   async function verifyAll(){
     const data=get();
@@ -403,6 +407,7 @@ function backupDialogs(optionsAPI){
       body.replaceChildren(tools,host,pager.element,el("p","仅重新登记经校验且归属明确的选中文件。重新登记后默认保护。临时文件、旧版来源未知文件及异常文件保留在原处。","help"));
       if(result.problem)body.append(el("p",result.problem+"。修复将重建索引并暂停定时计划，请核对后再开启。","zone-warning"));
       body.append(bar(button("关闭",()=>d.close()),b));draw();
+      ui.drawerDraft(d,()=>picked.size);
       d.addEventListener("close",()=>load(),{once:true});
     }catch(e){body.replaceChildren(el("p",e.message,"zone-warning"));}
   }
