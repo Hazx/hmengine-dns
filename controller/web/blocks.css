@@ -30,6 +30,8 @@
 
 .block-editor .expiry-presets { margin-top:-6px; }
 .block-editor .expiry-presets button { padding:4px 10px; }
+.block-notices { display:grid; grid-template-columns:minmax(0,1fr); }
+.block-feedback { margin-bottom:16px; }
 .block-examples,.block-feedback {
   font-size:12px;
   color:#596e90;

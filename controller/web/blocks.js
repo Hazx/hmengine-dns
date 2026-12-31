@@ -549,33 +549,52 @@ function blockEditor(rule={}) {
   const remark=field("备注","remark",rule.remark,"textarea",true);
   remark.classList.add("record-metadata-field");
   $("textarea",remark).rows=1;
-  const feedback=el("div",undefined,"full block-feedback");
+  const notices=el("div",undefined,"full block-notices");
+  const feedback=el("div",undefined,"block-feedback");
   feedback.setAttribute("role","status");
+  feedback.hidden=true;
+  notices.append(feedback);
   ui.group(grid,"处理方式与匹配范围");
   grid.append(actions,view,nameField,modes,info);
   ui.group(grid,"生效设置");
-  grid.append(until,recordSelect("状态","disabled",[["0","启用"],["1","停用"]],rule.disabled?"1":"0"),shortcuts,feedback);
-  ui.group(grid,"分类、来源与归属");
+  const status=recordSelect("状态","disabled",[["0","启用"],["1","停用"]],rule.disabled?"1":"0");
+  grid.append(until,status,shortcuts,notices);
+  ui.group(notices,"分类、来源与归属");
   grid.append(blockOption("category",rule.category),blockOption("source",source),
     field("来源编号","source_id",rule.source_id),field("负责人","owner",rule.owner),remark);
   $("#edit-fields").replaceChildren(grid);
   const submit=$("[type=submit]",form);
-  let revision=state.revision, timer, pending, busy=false;
+  const initialRevision=state.revision;
+  let revision=initialRevision, timer, pending, busy=false;
   const signal=pageController.signal;
   const active=()=>!signal.aborted && editor.open && grid.isConnected;
   function cancel() {
     clearTimeout(timer);
     pending?.abort();
   }
-  function read() {
-    const data=Object.fromEntries(new FormData(form));
+  function scope() {
     const prefix={exact:"",sub:"*.",tree:"**."}[mode.value];
     return {
-      id:rule.id || "",name:prefix+input.value.trim(),view:data.view,action:action.value,
-      category:data.category,source:data.source,source_id:data.source_id.trim(),owner:data.owner.trim(),
-      disabled:data.disabled==="1",remark:data.remark,expires_at:expirySeconds(expire.value,rule.expires_at),
-      other_sources:rule.other_sources || "",
+      id:rule.id || "",name:prefix+input.value.trim(),view:$("select",view).value,action:action.value,
+      disabled:$("select",status).value==="1",expires_at:expirySeconds(expire.value,rule.expires_at),
     };
+  }
+  function metadata() {
+    const data=Object.fromEntries(new FormData(form));
+    return {category:data.category,source:data.source,source_id:data.source_id.trim(),
+      owner:data.owner.trim(),remark:data.remark,other_sources:rule.other_sources || ""};
+  }
+  // 自动预检只比较规则范围。正式预览重新读取全部字段，包括最后一次输入的管理信息。
+  const originalMetadata=metadata();
+  const limits={source_id:["来源编号",512],owner:["负责人",256],remark:["备注",4096]};
+  const bytes=new TextEncoder();
+  function validateMetadata(field) {
+    const limit=limits[field.name];
+    if (limit) {
+      const [label,max]=limit;
+      const value=field.name==="remark"?field.value:field.value.trim();
+      field.setCustomValidity(bytes.encode(value).length>max?label+"不能超过 "+max+" 字节":"");
+    }
   }
   function explain() {
     const prefix=blockMode(input.value.trim());
@@ -594,34 +613,53 @@ function blockEditor(rule={}) {
       tree:"匹配 "+name+"、www."+name+"、a.b."+name+" 等本域及全部子域名"};
     const allow=action.value==="allow";
     const viewName=$("select",view).value||"所有视图";
-    info.textContent=viewName+" · "+examples[mode.value]+"。"+(allow?"例外只解除此名称的屏蔽，仍检查访问策略与别名目标。":"命中后返回域名不存在（NXDOMAIN），本地记录及上游解析均不会继续。");
-    submit.textContent=allow?"预览例外放行":"预览屏蔽规则";
+    const example=viewName+" · "+examples[mode.value]+"。"+(allow?"例外只解除此名称的屏蔽，仍检查访问策略与别名目标。":"命中后返回域名不存在（NXDOMAIN），本地记录及上游解析均不会继续。");
+    if (info.textContent!==example) interactions.resize(info,()=>{info.textContent=example;});
+    const label=allow?"预览例外放行":"预览屏蔽规则";
+    if (submit.textContent!==label) submit.textContent=label;
   }
-  function show(kind,...parts) {
-    feedback.hidden=!parts.length;
-    feedback.dataset.kind=kind;
-    feedback.replaceChildren(...parts);
+  function show(kind,text) {
+    if (!text) return interactions.show(feedback,false,true);
+    if (feedback.dataset.kind!==kind || feedback.textContent!==text) {
+      interactions.resize(feedback,()=>{
+        feedback.dataset.kind=kind;
+        feedback.textContent=text;
+      });
+    }
+    if (editor.open) interactions.show(feedback,true);
+    else feedback.hidden=false;
   }
   function check() {
     cancel();
     explain();
-    show("");
-    if (!input.value.trim()) return;
     if (input.validity.customError) return show("error",input.validationMessage);
+    if (!input.value.trim()) return show();
+    if (!expire.validity.valid) return show("error","请填写有效的到期时间，或留空表示永久。");
+    const draft=scope();
+    // 未改动时后端没有差异项，直接使用当前版本已规范化的名称和列表中已有的提示。
+    if (rule.id && revision===initialRevision && draft.name===rule.name &&
+        draft.action===(rule.action || "block") && draft.view===(rule.view || "") &&
+        draft.disabled===!!rule.disabled && draft.expires_at===(rule.expires_at || 0)) {
+      const lines=["规范化域名 "+rule.name];
+      if (rule.impact) lines.push("内网影响 "+rule.impact+" 条");
+      if (blockRelations[rule.coverage]) lines.push(blockRelations[rule.coverage]);
+      return show(lines.length>1?"warn":"ok",lines.join(" · "));
+    }
     timer=setTimeout(async()=>{
-      if (!active() || busy || $(":invalid",grid)) return;
+      if (!active() || busy) return;
       const request=pending=new AbortController();
       try {
-        const result=await blockCall("preview",{id:newID(),expected:revision,action:"save",rule:read()},request.signal);
+        const result=await blockCall("preview",{id:newID(),expected:revision,action:"save",rule:{...draft,...originalMetadata}},request.signal);
         if (request.signal.aborted || !active() || busy) return;
-        const normalized=result.normalized?.[0]?.name || result.changes?.[0]?.after?.name || read().name;
+        const normalized=result.normalized?.[0]?.name || result.changes?.[0]?.after?.name ||
+          (!result.blocked && !result.changed && rule.id ? rule.name : draft.name);
         const lines=["规范化域名 "+normalized];
         if (result.impact_total || result.impact?.length) lines.push("内网影响 "+(result.impact_total || result.impact.length)+" 条");
         if (result.coverage_total || result.coverage?.length) lines.push("覆盖关系 "+(result.coverage_total || result.coverage.length)+" 条");
         lines.push(...(result.warnings || []).slice(0,3));
         show(result.blocked?"error":result.high_risk || lines.length>1?"warn":"ok",lines.join(" · "));
       } catch(err) {
-        if (request.signal.aborted || !active()) return;
+        if (request.signal.aborted || !active() || busy) return;
         if (err.status===409) show("warn","规则已被其他操作修改。草稿已保留，保存时将重新核对。");
         else show("error",err.message);
       }
@@ -630,14 +668,18 @@ function blockEditor(rule={}) {
   for (const [n,label] of [[0,"永久"],[1,"1 小时"],[6,"6 小时"],[12,"12 小时"],[24,"1 天"],[168,"7 天"],[720,"30 天"],[2160,"90 天"]]) {
     shortcuts.append(button(label,()=>{expire.value=expiryInput(n?blockNow()+n*3600:0);check();}));
   }
-  grid.oninput=check;
+  grid.oninput=event=>{
+    const field=event.target;
+    if (["name","match","action","view","disabled","expires_at"].includes(field.name)) check();
+    else validateMetadata(field);
+  };
   form.onsubmit=async e=>{
     e.preventDefault();
     if (busy || !active()) return;
     cancel();
     busy=submit.disabled=true;
     try {
-      const change={action:"save",rule:read()};
+      const change={action:"save",rule:{...scope(),...metadata()}};
       grid.inert=true;
       await blockChange(change,{parent:editor,revision,priorRule:rule,rebase:v=>{revision=v;}});
     } catch(err) {
@@ -650,8 +692,9 @@ function blockEditor(rule={}) {
   editor.addEventListener("close",cancel,{once:true});
   signal.addEventListener("abort",cancel,{once:true});
   editor.addEventListener("close",()=>signal.removeEventListener("abort",cancel),{once:true});
-  openEditor(true,rule.id,"预览屏蔽规则");
+  // 首次排版就包含已保存的规范化域名，打开抽屉后不再补插一行。
   check();
+  openEditor(true,rule.id,submit.textContent);
   input.focus();
 }
 
