@@ -80,6 +80,122 @@ const zonePage = (() => {
     return layout(grid,[36,...fields.map(f=>widths[f.key]),edit?248:74]);
   }
   // 区域与视图共用记录明细。输入立即作废旧请求，延迟只用于合并新条件。
+  // 每个详情抽屉独立持有已访问页签，保留筛选、分页、展开项和推演输入。
+  function detailTabs(dialog,tabs,host,labels,initial,draw){
+    const panes=new Map(),heading=$(".dialog-heading",dialog);
+    const resize=new ResizeObserver(()=>{
+      if(dialog.open&&heading.isConnected)tabs.style.setProperty("--detail-heading",heading.offsetHeight+"px");
+    });
+    resize.observe(heading);
+    dialog.addEventListener("close",()=>resize.disconnect(),{once:true});
+    host.classList.add("rule-tabs-content");
+    let current;
+    function show(index){
+      if(!tabs.isConnected||!dialog.open||current?.index===index)return;
+      if(current){
+        current.top=dialog.scrollTop;
+        current.body.hidden=true;
+        if(current.footer)current.footer.hidden=true;
+      }
+      [...tabs.children].forEach((b,i)=>b.setAttribute("aria-pressed",String(i===index)));
+      if(!panes.has(index)){
+        const body=el("div",undefined,"rule-tab-pane");
+        host.append(body);
+        const footer=el("div",undefined,"dialog-actions drawer-footer");
+        draw(index,body,footer,show);
+        if(footer.childElementCount)dialog.append(footer);
+        panes.set(index,{index,body,footer,top:0});
+      }
+      current=panes.get(index);
+      current.body.hidden=false;current.footer.hidden=false;
+      dialog.scrollTop=current.top;
+      if(panes.size>1)interactions.fade(current.body);
+    }
+    labels.forEach((text,i)=>tabs.append(button(text,()=>show(i))));
+    show(labels[initial]?initial:0);
+  }
+  function leaveRetry(dialog,host){
+    if(host.contains(document.activeElement)&&document.activeElement.closest(".detail-retry")){
+      const target=$('.zone-tabs button[aria-pressed="true"]',dialog)||$(".dialog-close",dialog);
+      target?.focus({preventScroll:true});
+    }
+  }
+  // 慢请求的等待和失败只占用所属页签，不能在用户切走后弹出旧错误。
+  function detailBlock(host,render){
+    const dialog=host.closest("dialog"),owner=managementKey,scope=new AbortController();
+    const stop=()=>scope.abort(),life=pageController.signal;
+    dialog.addEventListener("close",stop,{once:true,signal:scope.signal});
+    life.addEventListener("abort",stop,{once:true,signal:scope.signal});
+    function current(){return !scope.signal.aborted&&managementKey===owner&&dialog.open&&host.isConnected;}
+    async function load(){
+      if(!current())return;
+      leaveRetry(dialog,host);
+      const content=el("div"),skeleton=el("div");
+      ui.detailLoading(skeleton);
+      host.replaceChildren(skeleton,content);
+      host.setAttribute("aria-busy","true");
+      try{
+        await render(content,scope.signal);
+        if(!current())return;
+        skeleton.remove();
+        if(content.getClientRects().length)interactions.fade(content);
+      }catch(e){
+        if(current()&&e.name!=="AbortError")ui.detailError(host,e.message,load);
+      }finally{if(current())host.removeAttribute("aria-busy");}
+    }
+    load();
+  }
+  // 历史接口按 more 指示下一页。翻页只在成功后前进，当前页的恢复操作在等待期间冻结。
+  function historyPager(host,readPage,drawPage){
+    const dialog=host.closest("dialog"),owner=managementKey,life=pageController.signal;
+    const area=el("div"),status=el("div"),bar=el("div",undefined,"dialog-actions");
+    const previous=button("上一页",()=>load(page-1)),next=button("下一页",()=>load(page+1)),label=el("span");
+    let page=0,more=false,pending=false;
+    const scope=new AbortController(),stop=()=>scope.abort();
+    life.addEventListener("abort",stop,{once:true,signal:scope.signal});
+    dialog.addEventListener("close",stop,{once:true,signal:scope.signal});
+    const current=()=>!scope.signal.aborted&&managementKey===owner&&host.isConnected&&dialog.open;
+    function lock(value){
+      pending=area.inert=value;
+      previous.disabled=value||page<=1;next.disabled=value||!more;
+      area.setAttribute("aria-busy",String(value));
+    }
+    async function load(target){
+      if(!current()||pending||target<1||(page&&target>page&&!more))return;
+      leaveRetry(dialog,status);
+      const origin=bar.contains(document.activeElement)?document.activeElement:null;
+      lock(true);status.replaceChildren();
+      if(!page)ui.detailLoading(area);
+      try{
+        const info=await readPage(target,scope.signal);
+        if(!current())return;
+        if(page&&target>page&&!info.items.length){more=false;return;}
+        const visible=el("div");
+        drawPage(visible,info);
+        area.replaceChildren(visible);
+        if(page&&!host.closest("[hidden]"))dialog.scrollTop=0;
+        page=target;more=!!info.more;
+        label.textContent="第 "+page+" 页";
+        bar.hidden=false;
+        if(area.getClientRects().length)interactions.fade(visible);
+      }catch(e){
+        if(!current()||e.name==="AbortError")return;
+        if(!page)area.replaceChildren();
+        ui.detailError(status,e.message,()=>load(target));
+      }finally{
+        if(current()){
+          lock(false);
+          if(origin&&document.activeElement===document.body&&!host.closest("[hidden]")){
+            const focus=origin.disabled?(origin===next?previous:next):origin;
+            if(!focus.disabled)focus.focus({preventScroll:true});
+          }
+        }
+      }
+    }
+    bar.hidden=true;
+    bar.append(previous,label,next);host.append(status,area,bar);
+    load(1);
+  }
   function detailList(body,key,criteria,query,paint){
     const area=el("div",undefined,"rule-detail-list"),message=el("div",undefined,"rule-result-message");
     const [pages,pager]=pagerFor(key,()=>request());
@@ -95,6 +211,7 @@ const zonePage = (() => {
       const ctrl=task=new AbortController();
       const current=()=>ctrl===task&&!ctrl.signal.aborted&&!life.aborted&&managementKey===owner&&body.isConnected&&dialog.open;
       const args={...criteria(),page:pages.page,size:pages.size};
+      if(message.contains(document.activeElement))$(".zone-tabs button[aria-pressed=true]",dialog)?.focus({preventScroll:true});
       message.hidden=true;
       area.inert=true;area.setAttribute("aria-busy","true");
       pager.busy(true);
@@ -110,6 +227,7 @@ const zonePage = (() => {
           pager.element.hidden=false;pager.update(n);area.inert=false;
         }catch(e){
           if(!current())return;
+          if(!$("table",area))area.replaceChildren();
           error.textContent="读取失败，以下内容不可操作。"+e.message;
           message.hidden=false;pager.element.hidden=true;
         }finally{
@@ -117,6 +235,7 @@ const zonePage = (() => {
         }
       },wait);
     }
+    ui.detailLoading(area);
     request();
     return ()=>{pager.busy(false);pages.page=1;request(200);};
   }
@@ -502,5 +621,5 @@ const zonePage = (() => {
     }
   }
   function open(args){jump={...args,key:managementKey};navigate("zones");}
-  return {show,open,types,clean,save,query,call,views,pagerFor,pageRows,layout,listLayout,totalLabel,detailList,link,related,selectionWarning,represent,listControls,filterItems};
+  return {show,open,types,clean,save,query,call,views,pagerFor,pageRows,layout,listLayout,totalLabel,detailTabs,detailBlock,historyPager,detailList,link,related,selectionWarning,represent,listControls,filterItems};
 })();

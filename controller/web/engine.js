@@ -88,7 +88,7 @@ const engineUI=(()=>{
   body.append(el("p",overviewRangeLabel(trend.window_ms)+" · 截至 "+beijingTime(new Date(trend.to))+"（北京时间）","help"));
   for(const n of nodes.backends){
    const s=data[n.name],heading=el("div",undefined,"toolbar");
-   const link=nodeLink("查看节点引擎",()=>{d.close();openNodeDetails(n.name,true,"engine")});
+   const link=nodeLink("查看节点引擎",()=>openNodeDetails(n.name,true,"engine",d));
    heading.append(el("h3",n.name+" · "+(s?.seconds>0?"已采集 "+uptime(Math.floor(s.seconds)):"暂无有效采样")),link);
    const grid=el("div",undefined,"desk-metrics");
    for(const [k,label]of counters){
@@ -98,13 +98,35 @@ const engineUI=(()=>{
   }
   if(!nodes.backends.length)body.append(el("p","未纳管后端","ui-empty"));
  }
+ // 采样刷新仅变更数值，保留用户正在复制的内容和字段节点。
+ function liveFacts(host,rows,caption=""){
+  const labels=JSON.stringify(rows.map(row=>row[0]));
+  if(host.dataset.fields!==labels){
+   host.dataset.fields=labels;
+   host.replaceChildren(...(caption?[el("p",caption,"help")]:[]),detailFacts(rows));
+   return;
+  }
+  const selection=getSelection();
+  host.querySelectorAll("dd").forEach((cell,i)=>{
+   const value=rows[i][1],text=value==null||value===""?"—":String(value);
+   if(cell.textContent===text||selection&&!selection.isCollapsed&&selection.containsNode(cell,true))return;
+   cell.textContent=text;
+   cell.classList.toggle("fact-empty",text==="—");
+  });
+ }
  function facts(host,x,backend){
-  if(!x){host.replaceChildren(el("p","暂无解析引擎采样","help"));return}
+  if(!x){
+   if(host.dataset.fields!=="empty"){
+    host.dataset.fields="empty";
+    host.replaceChildren(el("p","暂无解析引擎采样","help"));
+   }
+   return;
+  }
   const p=x.pool||{};
   let rows=backend?[
    ["最近成功加载",recordTime(x.loaded_at)],["最近构建耗时",(x.build_us/1000).toFixed(2)+" ms"],["索引加载失败",x.load_failures],["强制解析",x.forced],["本地应答",x.local],["权威应答",x.authority],["通配符",x.wildcard],["CNAME 查询",x.cname],["平均 / 最大跳数",(x.cname?(x.hops/x.cname).toFixed(2):"—")+" / "+x.max_hops],["NXDOMAIN",x.nxdomain],["NODATA",x.nodata],["TCP 截断重试",x.tcp_retries],["合并等待",x.merged],["合并率",rate(x.merged,x.merged+x.outbound)],["协议拒绝",x.invalid],["DoH 429 / 503",x.doh_429+" / "+x.doh_503],["连接池活动 / 空闲",p.active+" / "+p.idle],["UDP、TCP、DoT 复用率",rate(p.reused,p.dials+p.reused)],["DoH 复用率",rate(p.doh_reused,p.doh_requests)]
   ]:[["后端请求次数",x.attempts],["合并等待",x.merged],["精确失效批次",x.delta],["全量失效批次",x.full],["精确移除缓存",x.invalidated],["预刷新使用 / 上限",x.prefetch_active+" / "+x.prefetch_limit],["跳过预刷新",x.prefetch_skipped],["无效请求",x.invalid]];
-  host.replaceChildren(el("p","当前进程启动以来累计，运行状态为本次采样值。","help"),detailFacts(rows));
+  liveFacts(host,rows,"当前进程启动以来累计，运行状态为本次采样值。");
  }
  function pools(host,reports){
   const rows=reports.filter(v=>v.pool).map(v=>{
@@ -114,5 +136,5 @@ const engineUI=(()=>{
   host.hidden=!rows.length;
   if(rows.length)host.replaceChildren(el("h3","上游连接池"),el("p","按后端进程累计。活动和空闲为普通 DNS 与 DoT 套接字，DoH 使用独立 HTTP 连接池。","help"),table(["后端","活动","空闲","新建","套接字复用率","DoH 复用率","重连","等待次数"],rows));
  }
- return {edit,members,describe,summary:renderSummary,facts,pools};
+ return {edit,members,describe,summary:renderSummary,facts,liveFacts,pools};
 })();

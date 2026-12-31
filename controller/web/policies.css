@@ -70,3 +70,16 @@
 
 .ap-body>[hidden],.ap-cards[hidden],.ap-rank .record-pager[hidden] {display:none}
 .ap-body .trend-panel {margin:0}
+
+/* 将时间、操作员和版本信息组成卡片首行，操作始终单独占位。 */
+.policy-history td:last-child button{white-space:nowrap}
+@media(max-width:680px){
+  .policy-history table,.policy-history tbody{display:block;width:100%}
+  .policy-history thead{display:none}
+  .policy-history tr{display:flex;gap:5px 12px;flex-wrap:wrap;padding:12px 0;border-bottom:1px solid var(--border);align-items:center}
+  .policy-history tr td{border:none;padding:0;min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+  .policy-history tr td:first-child{white-space:nowrap;color:var(--muted)}
+  .policy-history tr td:nth-child(3){margin-left:auto;color:var(--accent)}
+  .policy-history tr td:nth-child(4){flex-basis:100%;padding:5px 0}
+  .policy-history tr td:last-child{margin-left:auto}
+}

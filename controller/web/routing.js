@@ -83,10 +83,10 @@ function routingContext() {
         user !== account || key !== managementKey || !routingMembers().includes(node))
       throw Error("当前管理对象或配置已变化，请重新打开并预览");
   }
-  async function call(action, payload) {
+  async function call(action, payload,requestSignal=signal) {
     check();
     const data = await nodeAPI("/api/routing/"+action,{
-      method:"POST",body:JSON.stringify(payload),signal,
+      method:"POST",body:JSON.stringify(payload),signal:requestSignal,
     },node);
     check();
     return data;
@@ -198,12 +198,9 @@ async function routingHistory(kind,index) {
   const dialog = recordModal("变更历史");
   const body = el("div",undefined,"routing-history");
   dialog.append(body);
-  let serial=0;
-  async function load(page) {
-    const order=++serial;
-    const info=await ctx.call("query",{mode:"history",expected:ctx.expected,kind:kind==="bootstrap"?key:kind,target,page});
-    if (!dialog.open||!body.isConnected||order!==serial) return;
-    body.replaceChildren();
+  zonePage.historyPager(body,(page,signal)=>ctx.call("query",{
+    mode:"history",expected:ctx.expected,kind:kind==="bootstrap"?key:kind,target,page
+  },signal),(body,info)=>{
     if (!info.items.length) body.append(el("p","没有可用的历史记录","help"));
     for (const event of info.items) {
       const row=el("section");
@@ -227,11 +224,5 @@ async function routingHistory(kind,index) {
       }
       body.append(row);
     }
-    const pager=el("div",undefined,"dialog-actions");
-    const previous=button("上一页",()=>load(page-1)), next=button("下一页",()=>load(page+1));
-    previous.disabled=page===1;next.disabled=!info.more;
-    pager.append(previous,el("span","第 "+page+" 页"),next);
-    body.append(pager);
-  }
-  try {await load(1);} catch (err) {if(body.isConnected)dialog.close();throw err;}
+  });
 }

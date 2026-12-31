@@ -500,7 +500,8 @@ function upstreamDetails(signal, members, query) {
   const caption = el("p","","help us-caption");
   const content = el("div", undefined, "us-detail-content");
   const info = el("div", "", "upstream-warning");
-  let tab = 0, row, names, chart, currentView, samples, minutes, serial = 0;
+  let tab = 0, row, names, chart, currentView, samples, minutes, serial = 0, stale = "";
+  const positions=new Map();
   let request;
   const isOpen = () => dialog.open && row && !signal.aborted;
   function resetChart() {
@@ -525,65 +526,98 @@ function upstreamDetails(signal, members, query) {
   }
   function renderDetails() {
     if (!isOpen()) return;
-    [...tabs.children].forEach((entry,i) => entry.setAttribute("aria-pressed",String(i === tab)));
-    selector.hidden = tab === 1 || tab === 3;
-    metric.hidden = tab !== 1;
-    const view = tab + "/" + metric.value;
-    if (currentView !== view) {
-      currentView = view;
-      resetChart();
-      content.replaceChildren();
+    const key=tab===1 ? "trend/"+metric.value : tab+"/"+selector.value;
+    const changed=key!==currentView;
+    const restore=changed?positions.get(key):null;
+    if(changed && currentView)positions.set(currentView,{top:dialog.scrollTop,left:content.querySelector(".table-wrap")?.scrollLeft||0});
+    currentView=key;
+    [...tabs.children].forEach((entry,i)=>entry.setAttribute("aria-pressed",String(i===tab)));
+    const useNode=tab!==1 && tab!==3;
+    selector.style.visibility=useNode?"":"hidden";
+    selector.disabled=!useNode||names.length===1;
+    metric.hidden=tab!==1;
+    if(!samples){
+      if(!content.querySelector(".detail-pending,.detail-retry"))ui.detailLoading(content);
+      return;
     }
-    if (!samples) return;
-    const missing = names.filter(name => !samples.has(name));
-    info.textContent = missing.length ? "未取得此上游的数据 · " + missing.join("、") : "";
-    if (tab === 1) {
-      if (!chart) {
-        const [title,unit] = upstreamMetrics[metric.value];
-        chart = createTrendChart(names.map((name,colorIndex) => ({name,colorIndex})),
-          "upstream-" + metric.value,title,unit);
-        chartBox.replaceChildren(chart.panel, caption);
-        content.replaceChildren(chartBox);
+    const missing=names.filter(name=>!samples.has(name));
+    ui.hint(info,[stale,missing.length?"未取得此上游的数据 · "+missing.join("、"):""].filter(Boolean).join("。"));
+    if(tab===1){
+      if(!chart){
+        const [title,unit]=upstreamMetrics[metric.value];
+        chart=createTrendChart(names.map((name,colorIndex)=>({name,colorIndex})),
+          "upstream-"+metric.value,title,unit);
+        chartBox.replaceChildren(chart.panel,caption);
       }
-      const view = upstreamTrend(samples, minutes, metric.value);
-      chart.update(view);
-      caption.textContent = view.caption;
-    } else if (tab === 3) {
-      content.replaceChildren(upstreamCompare(names,samples));
-    } else {
-      const s = samples.get(selector.value);
-      if (!s) content.replaceChildren(el("p","该后端当前没有可用的上游详情。","upstream-clear"));
-      else content.replaceChildren(tab === 0 ? upstreamFacts(row,s) : upstreamFailureList(s, minutes));
+      if(content.firstChild!==chartBox)content.replaceChildren(chartBox);
+      const data=upstreamTrend(samples,minutes,metric.value);
+      chart.update(data);
+      ui.hint(caption,data.caption);
+    }else{
+      const sample=samples.get(selector.value);
+      const next=tab===3?upstreamCompare(names,samples):
+        !sample?el("p","该后端当前没有可用的上游详情。","upstream-clear"):
+        tab===0?upstreamFacts(row,sample):upstreamFailureList(sample,minutes);
+      const old=content.firstElementChild;
+      if(!old?.isEqualNode(next)){
+        // 基本信息只更新变化的字段；表格和失败记录按块替换，保留横向阅读位置。
+        if(!changed&&old?.matches("dl")&&next.matches("dl")&&old.children.length===next.children.length){
+          [...next.children].forEach((item,i)=>{
+            if(!old.children[i].isEqualNode(item))old.children[i].replaceWith(item);
+          });
+        }else{
+          const left=old?.matches(".table-wrap")?old.scrollLeft:0;
+          content.replaceChildren(next);
+          if(!changed&&left)next.scrollLeft=left;
+        }
+      }
+    }
+    if(changed){
+      dialog.scrollTop=restore?.top||0;
+      const grid=content.querySelector(".table-wrap");
+      if(grid&&restore)grid.scrollLeft=restore.left;
+      interactions.fade(content);
     }
   }
   function refreshDetails() {
-    if (!isOpen()) return;
+    if(!isOpen())return;
+    const selection=getSelection();
+    if(selection&&!selection.isCollapsed&&selection.anchorNode&&body.contains(selection.anchorNode))return;
+    if(!samples&&content.querySelector(".detail-retry")){
+      if(content.contains(document.activeElement))tabs.children[tab].focus({preventScroll:true});
+      ui.detailLoading(content);
+    }
     request?.abort();
-    request = new AbortController();
-    const token = ++serial;
-    query(names, {action:"stats",minutes,detail:true,endpoint:row.endpoint}, request.signal).then(({reports,health}) => {
-      if (token !== serial || !isOpen()) return;
-      const merged = mergeUpstreams(reports, names, health);
-      samples = merged.rows.find(r => r.id === row.id)?.samples || new Map();
+    request=new AbortController();
+    const token=++serial;
+    query(names,{action:"stats",minutes,detail:true,endpoint:row.endpoint},request.signal).then(({reports,health,messages})=>{
+      if(token!==serial||!isOpen())return;
+      if(!reports.length)throw Error(messages?.join(" · ")||"没有读取到上游详情");
+      const merged=mergeUpstreams(reports,names,health);
+      stale="";
+      samples=merged.rows.find(r=>r.id===row.id)?.samples||new Map();
       renderDetails();
-    }).catch(err => {
-      if (isOpen() && token === serial && err.name !== "AbortError") notice(err.message);
+    }).catch(err=>{
+      if(!isOpen()||token!==serial||err.name==="AbortError")return;
+      if(samples){stale="更新失败，当前为上次结果 · "+err.message;ui.hint(info,stale);}
+      else ui.detailError(content,err.message,refreshDetails);
     });
   }
-  for (const [i,title] of choices.entries()) tabs.append(button(title, () => {
-    tab = i;
-    renderDetails();
+  for(const [i,title] of choices.entries())tabs.append(button(title,()=>{
+    if(i===tab)return;
+    tab=i;renderDetails();
   }));
-  metric.onchange = renderDetails;
+  metric.onchange=()=>{resetChart();renderDetails();};
   signal.addEventListener("abort", destroy, {once:true});
   return {
     open(selected, preferred, period) {
       minutes = period;
       if (signal.aborted || dialog.open || !selected) return;
       row = {...selected, endpoint:[...selected.samples.values()][0]?.id};
-      samples = null;
+      samples = null;stale="";
       tab = 0;
       currentView = null;
+      positions.clear();
       names = members.slice();
       $("#upstream-endpoint").textContent = row.address;
       $("#upstream-group").textContent = [upstreamLabels[row.tier], row.group, overviewRangeLabel(minutes*60000)].filter(Boolean).join(" · ");
@@ -935,7 +969,7 @@ function routingStatus(tab, container, signal, focus) {
     list.update(data.rows);
     upstreamGroupTable(groupRows,data,test);
     upstreamPressureTable(pressureRows,reports);engineUI.pools(poolRows,reports);
-    if(!ui.reading($("#upstream-detail-body")))details.refresh();
+    details.refresh();
   }
   function readingStats(){
     const el=document.activeElement;

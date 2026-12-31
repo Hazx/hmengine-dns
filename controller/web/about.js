@@ -87,7 +87,12 @@ const programInfo = (() => {
     const sections = guide.split(/^## (?:中文|English)\s*$/m);
     const paper = reader("");
     const choices = el("div", undefined, "about-languages");
+    const reading=new Map();
+    let language;
     function change(index) {
+      if(language===index)return;
+      if(language!==undefined)reading.set(language,paper.scrollTop);
+      language=index;
       Array.from(choices.children).forEach((b, i) => b.setAttribute("aria-pressed", String(index === i)));
       paper.replaceChildren();
       paper.lang = index ? "en" : "zh-CN";
@@ -99,7 +104,7 @@ const programInfo = (() => {
           paper.append(raw.startsWith("### ") ? el("strong", label) : label, "\n\n");
         }
       }
-      paper.scrollTop = 0;
+      paper.scrollTop = reading.get(index)||0;
     }
     ["中文说明", "English", "AGPL 原文"].forEach((label, i) => choices.append(button(label, () => change(i))));
     content.append(actions(choices, button("复制正文", () => copyNodeField(paper)),
@@ -166,44 +171,59 @@ const programInfo = (() => {
     return node ? nodeAPI(path, {signal}, node) : api(path, {signal});
   }
 
-  async function activate(section) {
-    const view = currentView;
-    const tab = $("#about-" + section);
-    const changed = view.active && view.active !== section;
-    view.active = section;
-    for (const choice of tabs) {
-      choice.tabIndex = choice === tab ? 0 : -1;
-      choice.setAttribute("aria-selected", String(choice === tab));
+  async function activate(section,retry=false) {
+    const view=currentView;
+    if(!view||!dialog.open||section===view.active&&!retry)return;
+    const tab=$("#about-"+section),previous=view.active;
+    if(previous&&view.ready){
+      view.panes.set(previous,{nodes:[...content.childNodes],restore:ui.rememberPane(content)});
     }
-    content.setAttribute("aria-labelledby", tab.id);
-    tab.focus();
-    content.replaceChildren(el("span", undefined, "sync-spinner"));
-    content.scrollTop = 0;
+    view.active=section;
+    view.ready=false;
     view.request?.abort();
-    view.request = new AbortController();
-    const {signal} = view.request;
-    try {
-      if (section === "license" || section === "notices") {
-        view.notices ??= await request(view.node, "/api/notices", signal);
-      } else {
-        view.about ??= await request(view.node, "/api/about", signal);
+    view.request=new AbortController();
+    const {signal}=view.request;
+    for(const choice of tabs){
+      choice.tabIndex=choice===tab?0:-1;
+      choice.setAttribute("aria-selected",String(choice===tab));
+    }
+    content.setAttribute("aria-labelledby",tab.id);
+    tab.focus({preventScroll:true});
+    content.scrollTop=0;
+    const saved=view.panes.get(section);
+    if(saved){
+      content.replaceChildren(...saved.nodes);
+      saved.restore();
+      view.panes.delete(section);
+      view.ready=true;
+      interactions.fade(content);
+      return;
+    }
+    const materials=section==="license"||section==="notices";
+    const key=materials?"notices":"about";
+    try{
+      if(!view[key]){
+        ui.detailLoading(content,"读取程序信息");
+        const data=await request(view.node,"/api/"+key,signal);
+        if(signal.aborted||!dialog.open||view!==currentView)return;
+        view[key]=data;
       }
-      if (!dialog.open || view !== currentView || signal.aborted) return;
       content.replaceChildren();
-      if (section === "project") showProject(view.about);
-      if (section === "source") showSource(view.about);
-      if (section === "license") showLicense(view.notices);
-      if (section === "notices") showNotices(view.notices);
-      if (changed) interactions.fade(content);
-    } catch {
-      if (!dialog.open || view !== currentView || signal.aborted) return;
-      content.replaceChildren(el("p", "无法读取授权信息，请检查连接后重试。", "about-note"),
-        button("重试", () => activate(section)));
+      if(section==="project")showProject(view.about);
+      if(section==="source")showSource(view.about);
+      if(section==="license")showLicense(view.notices);
+      if(section==="notices")showNotices(view.notices);
+      view.ready=true;
+      if(previous)interactions.fade(content);
+    }catch{
+      if(signal.aborted||!dialog.open||view!==currentView)return;
+      ui.detailError(content,"无法读取授权信息，请检查连接后重试。",()=>activate(section,true));
     }
   }
 
   function open(section, node, about) {
-    currentView = {node, about};
+    currentView?.request?.abort();
+    currentView = {node,about,panes:new Map()};
     title.textContent = "关于 HMengine-DNS" + (node ? " · " + node : "");
     motion.open(dialog);
     syncMessageSurface();

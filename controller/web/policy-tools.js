@@ -93,11 +93,8 @@ const policyTools=(()=>{
     const d=recordModal(row?"默认动作历史":"已删除规则",false,"wide"),body=el("div");d.append(body);historyBody(body,row);
   }
   function historyBody(host,row){
-    let page=1;
-    async function load(){
-      const n=page;
-      const result=await query("history",{target:row?.id||"@deleted",page});
-      if(!host.isConnected||n!==page)return;
+    zonePage.historyPager(host,(page,signal)=>query("history",{target:row?.id||"@deleted",page},signal),(body,result)=>{
+      body.classList.add("policy-history");
       const rows=[];
       for(const event of result.items||[]){
         const restore=(r,before)=>button("恢复",()=>save({kind:r.cidr||r.id==="source-default"?"source":"domain",action:"restore",target:r.id,event:event.id,before},true,"确认恢复策略"));
@@ -106,19 +103,14 @@ const policyTools=(()=>{
           rows.push([recordTime(event.time),event.actor,side,parts(r),businessEditable()?restore(r,side!=="变更后"):"—"]);
         }
       }
-      const controls=el("div",undefined,"dialog-actions"),prev=button("上一页",()=>{page--;return load();}),next=button("下一页",()=>{page++;return load();});
-      prev.disabled=page===1;next.disabled=!result.more;controls.append(prev,el("span","第 "+page+" 页"),next);
-      host.replaceChildren(rows.length?table(["时间","操作员","版本","内容","操作"],rows):el("p","审计保留期内没有相关记录","help"),controls);
-    }
-    load().catch(error);
+      body.append(rows.length?table(["时间","操作员","版本","内容","操作"],rows):el("p","审计保留期内没有相关记录","help"));
+    });
   }
   function details(r,initial=0){
     const d=recordModal("策略详情"),tabs=el("div",undefined,"ui-segments zone-tabs"),panel=el("div",undefined,"ap-results");
     workspace.addLinks(d,r.cidr?"source_rules":"policies",r.id);
     d.append(el("p",label(r),"zone-subtitle"),tabs,panel);
-    async function show(i){
-      [...tabs.children].forEach((b,n)=>b.setAttribute("aria-pressed",String(n===i)));
-      const body=el("div");panel.replaceChildren(body);
+    zonePage.detailTabs(d,tabs,panel,["基本信息","生效范围","关联配置","命中统计","变更历史"],initial,(i,body,bar)=>{
       if(i===0){
         const facts=[[r.cidr?"来源网段":"匹配域名",label(r)],["动作",badgeFor(r)],["状态",status(r)],["到期时间",r.expires_at?recordTime(r.expires_at):"永久"]];
         if(!r.cidr)facts.push(["视图",r.view||"所有视图"],["查询类型",r.types?.join(" / ")||"全部"]);
@@ -126,27 +118,26 @@ const policyTools=(()=>{
         if(r.action==="address")facts.push(["其他类型",actions[r.other||"nodata"]]);
         if(["address","nxdomain","nodata"].includes(r.action))facts.push(["TTL（秒）",String(r.ttl??(r.action==="address"?60:30))]);
         body.append(detailFacts(facts,[["负责人",r.owner],["项目",r.project],["备注",r.remark,true]],[["操作员",r.created_by],["创建时间",recordTime(r.created_at)],["修改时间",recordTime(r.updated_at)]]));
-        body.append(dnsDiagnostic.buttonTo(d,{source:r.cidr?.split("/")[0],name:r.match==="sub"?"test."+r.suffix:r.suffix,view:r.view||undefined,type:r.types?.[0]}));
+        bar.append(dnsDiagnostic.buttonTo(d,{source:r.cidr?.split("/")[0],name:r.match==="sub"?"test."+r.suffix:r.suffix,view:r.view||undefined,type:r.types?.[0]}));
         if(businessEditable()){
-          const bar=el("div",undefined,"dialog-actions");
           if(r.match!=="default")bar.append(button("调整有效期",()=>policyEdit.validity(kind(r),[r.id])));
-          bar.append(button("编辑",()=>policyEdit.editor(kind(r),r),"primary"));body.append(bar);
+          bar.append(button("编辑",()=>policyEdit.editor(kind(r),r),"primary"));
         }
       }else if(i===1){
         const range=state.ranges[r.id];
         body.append(el("p",range?viewPage.addressRange(r.cidr):(modes[r.match||"suffix"]+" · "+(r.view||"所有视图")+" · "+(r.types?.join(" / ")||"全部查询类型")),"help"));
         if(r.legacy_order)body.append(el("p","相同范围的旧策略保持原顺序。","zone-warning"));
         body.append(el("p",r.cidr?"更长的来源前缀优先，未匹配时"+actions[state.source_default]+"。":"优先执行域名屏蔽。匹配时依次比较域名长度、匹配方式、视图和类型。","help"));
-      }else if(i===2){
-        const data=await query("detail",{target:r.id});if(!body.isConnected)return;
+      }else if(i===2)zonePage.detailBlock(body,async(body,signal)=>{
+        const data=await query("detail",{target:r.id},signal);
+        if(!body.isConnected||signal.aborted)return;
         const from={page:"policies",id:r.id,title:label(r),detailTab:2,tab:kind(r)};
         pageRows(body,["类型","名称","视图","关联内容"],data.links||[],x=>[x.kind,link(x.name,()=>zonePage.related(x,from)),x.view||"—",x.detail],"policy-related");
         if(data.links?.length===500)body.append(el("p","显示前 500 项关联。","help"));
-      }else if(i===3)await policyStats.detail(body,r);
+      });
+      else if(i===3)zonePage.detailBlock(body,(content,signal)=>policyStats.detail(content,r,signal));
       else historyBody(body,r);
-    }
-    ["基本信息","生效范围","关联配置","命中统计","变更历史"].forEach((name,i)=>tabs.append(button(name,()=>show(i))));
-    show(initial).catch(error);
+    });
   }
   return {match,filter,check,details,history};
 })();

@@ -162,6 +162,7 @@ const nodeCommands=(()=>{
     body.append(el("p","本控制器的操作记录，节点本地审计可在「操作审计」核对。","help"),alert,area,nav);
     (host||recordModal("节点操作历史",false,"wide")).append(body);
     const dialog=body.closest("dialog");
+    ui.detailLoading(area,"读取节点操作历史");
     const controller=new AbortController();
     dialog.addEventListener("close",()=>controller.abort(),{once:true});
     async function load(target=page){
@@ -192,9 +193,10 @@ const nodeCommands=(()=>{
         }
       }catch(e){
         if(!body.isConnected||controller.signal.aborted||e.name==="AbortError")return;
+        if($(".detail-pending",area))area.replaceChildren();
         retryPage=target;alert.hidden=false;
         message.textContent="节点操作历史读取失败"+(area.firstChild?"，已保留第 "+page+" 页":"")+"。"+e.message;
-        notice(message.textContent);
+
       }finally{
         pending=retry.disabled=false;
         area.removeAttribute("aria-busy");

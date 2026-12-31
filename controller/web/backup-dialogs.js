@@ -127,9 +127,12 @@ function backupDialogs(optionsAPI){
     let timer,serial=0,search="",action="",pending;
     const error=el("div",undefined,"list-read-error");
     const stop=()=>{clearTimeout(timer);pending?.abort();serial++;};
-    const hold=()=>{stop();area.inert=true;pager.busy(true);};
+    const hold=()=>{
+      stop();area.inert=true;pager.busy(true);
+      area.setAttribute("aria-busy","true");
+    };
     const reset=()=>{list.page=1;render();};
-    tools.append(searchBox("搜索名称、记录值或备注","",v=>{search=v;hold();timer=setTimeout(reset,260);}));
+    tools.append(searchBox("搜索名称、记录值或备注","",v=>{search=v;list.page=1;hold();timer=setTimeout(render,260);}));
     if(module!==null)tools.append(drop("全部模块",modules,module,v=>{module=v;reset();}));
     if(op==="diff")tools.append(drop("全部动作",ops,"",v=>{action=v;reset();}));
     host.append(tools,error,area,pager.element);
@@ -137,6 +140,7 @@ function backupDialogs(optionsAPI){
     async function render(){
       if(!area.isConnected)return;
       hold();const id=serial;pending=new AbortController();
+      if(!area.firstChild){ui.detailLoading(area);pager.element.hidden=true;}
       try{
         const result=await call(op,{...args,search,module:module||"",action,page:list.page,size:list.size},false,pending.signal);
         if(!area.isConnected||id!==serial)return;
@@ -146,10 +150,17 @@ function backupDialogs(optionsAPI){
         else paint(result.items||[],content,result);
         for(const item of content.querySelectorAll("details[data-key]"))item.open=open.has(item.dataset.key);
         error.replaceChildren();area.replaceChildren(content);area.inert=false;
-        const pages=Math.max(1,Math.ceil(total/list.size));list.page=Math.min(list.page,pages);pager.update(pages);
-      }catch(e){if(area.isConnected&&id===serial)listReadError(error,e.message,render);}
+        const pages=Math.max(1,Math.ceil(total/list.size));list.page=Math.min(list.page,pages);
+        pager.element.hidden=false;pager.update(pages);
+      }catch(e){
+        if(!area.isConnected||id!==serial)return;
+        if(pager.element.hidden||e.status===403){
+          area.inert=false;pager.element.hidden=true;ui.detailError(area,e.message,render);
+        }else listReadError(error,e.message,render);
+      }finally{if(id===serial)area.removeAttribute("aria-busy");}
     }
     render();
+    return {stop,resume:()=>{if(area.getAttribute("aria-busy")==="true")render();}};
   }
   function itemRows(items,area,selected,refresh){
     for(const x of items){
@@ -164,29 +175,77 @@ function backupDialogs(optionsAPI){
       if(x.rank)title.append(el("small","顺序 "+x.rank));
       d.append(title);d.ontoggle=()=>{if(d.open&&d.childElementCount===1){
         if(x.field==="block_batches"){d.append(el("pre",JSON.stringify(x.data,null,2)));return;}
-        d.append(auditDetails.diff(null,x.data,true,["","备份内容"]));
+        d.append(auditDetails.diff(null,x.data,true,["备份内容"]));
       }};area.append(d);
     }
   }
-  async function inspect(f){
-    const {body,alive}=modal("备份详情","wide");
+  function inspect(f){
+    const {d,body,alive,signal}=modal("备份详情","wide");
     body.append(titleLine(f.name));
-    const nav=el("div",undefined,"record-tabs zone-tabs ui-segments"),area=el("div");body.append(nav,area);
-    const load=async(i,module="")=>{
-      area.replaceChildren();[...nav.children].forEach((b,k)=>b.setAttribute("aria-current",k===i?"page":"false"));
-      if(i===2){browse(area,"inspect",{name:f.name},module,(rows,host)=>itemRows(rows,host));return;}
-      const holder=el("div");area.append(holder);
-      let v;
-      try{v=await call("inspect",{name:f.name,size:1});}
-      catch(e){if(holder.isConnected)holder.append(el("p",e.message,"zone-warning"),button("重新校验",()=>operate("verify",[f.name])));return;}
-      if(!alive()||!holder.isConnected)return;
-      const meta=v.meta||{};
-      if(i===0)holder.append(detailFacts([["类型",kinds[f.kind]],["时间",recordTime(f.created)],["大小",bytes(f.size)],["操作人",f.actor],["来源管理对象",meta.label||"来源未知"],["来源节点",meta.backend],["后端版本",meta.backend_version],["控制器版本",meta.controller_version],["业务版本",String(v.revision)],["解析版本",String(v.dns_revision)],["保护状态",f.protected?"受保护":"未保护"],["最近登记校验",recordTime(f.verified)],["文件 SHA-256",v.sha256,true],["备注",f.note,true]]));
-      if(i===1)holder.append(table(["数据类别","数量"],Object.entries(v.counts).map(([key,n])=>[fields[key]||key,nodeLink(String(n),()=>load(2,({groups:"routing",forwards:"routing",sources:"policies"})[key]||key))])));
-      if(i===3)holder.append(detailFacts([["文件与登记摘要",flag("ok")],["数据格式",v.format],["数据校验",flag("ok")],["来源",meta.label||"历史格式，来源未知"],["内容摘要",v.content,true]]),el("p","当前文件已通过完整性与业务格式校验。目标关联、权限和容量在恢复预览时再次核验。","help"));
-    };
+    const nav=el("div",undefined,"record-tabs zone-tabs ui-segments"),area=el("div",undefined,"bk-inspect");
+    body.append(nav,area);
+    const positions=new Map(),panes=new Map();
+    let tab,request,browser,checking=false;
+    const current=task=>alive()&&task===request&&!task.signal.aborted;
+    signal.addEventListener("abort",()=>request?.abort(),{once:true});
+    function load(i,module){
+      if(i===tab)return;
+      if(tab!==undefined)positions.set(tab,{top:d.scrollTop,restore:ui.rememberPane(area)});
+      request?.abort();
+      if(tab===2)browser?.stop();
+      tab=i;
+      [...nav.children].forEach((b,k)=>b.setAttribute("aria-current",k===i?"page":"false"));
+      // 点概览里的数量代表新查询。切换页签则保留原模块、搜索、分页和展开项。
+      if(module!==undefined){
+        positions.delete(i);panes.delete(i);
+      }
+      const pane=panes.get(i)||el("div");
+      panes.set(i,pane);
+      area.replaceChildren(pane);
+      if(i===2){
+        if(!pane.firstChild)browser=browse(pane,"inspect",{name:f.name},module||"",(rows,host)=>itemRows(rows,host));
+        else browser.resume();
+      }else read(i,pane);
+      d.scrollTop=positions.get(i)?.top||0;positions.get(i)?.restore();
+    }
+    async function read(i,pane){
+      request?.abort();
+      const task=request=new AbortController();
+      pane.setAttribute("aria-busy","true");
+      pane.inert=true;
+      if(!pane.firstChild||pane.querySelector(".detail-retry"))ui.detailLoading(pane);
+      const holder=document.createDocumentFragment();
+      try{
+        const v=await call("inspect",{name:f.name,size:1},false,task.signal);
+        if(!current(task))return;
+        const meta=v.meta||{};
+        const entry=get()?.files?.find(x=>x.name===f.name)||f;
+        if(i===0)holder.append(detailFacts([["类型",kinds[entry.kind]],["时间",recordTime(entry.created)],["大小",bytes(entry.size)],["操作人",entry.actor],["来源管理对象",meta.label||"来源未知"],["来源节点",meta.backend],["后端版本",meta.backend_version],["控制器版本",meta.controller_version],["业务版本",String(v.revision)],["解析版本",String(v.dns_revision)],["保护状态",entry.protected?"受保护":"未保护"],["最近登记校验",recordTime(entry.verified)],["文件 SHA-256",v.sha256,true],["备注",entry.note,true]]));
+        if(i===1)holder.append(table(["数据类别","数量"],Object.entries(v.counts).map(([key,n])=>[fields[key]||key,nodeLink(String(n),()=>load(2,({groups:"routing",forwards:"routing",sources:"policies"})[key]||key))])));
+        if(i===3)holder.append(detailFacts([["文件与登记摘要",flag("ok")],["数据格式",v.format],["数据校验",flag("ok")],["来源",meta.label||"历史格式，来源未知"],["内容摘要",v.content,true]]),el("p","当前文件已通过完整性与业务格式校验。目标关联、权限和容量在恢复预览时再次核验。","help"));
+        pane.replaceChildren(holder);
+      }catch(e){
+        if(!current(task))return;
+        const error=ui.detailError(pane,e.message,()=>read(i,pane));
+        const verify=button("重新校验",async()=>{
+          if(checking||!current(task))return;
+          checking=verify.disabled=true;
+          try{
+            error.inert=true;
+            await operate("verify",[f.name]);
+            if(current(task))await read(i,pane);
+          }finally{error.inert=checking=verify.disabled=false;}
+        });
+        error.append(verify);
+      }finally{
+        if(current(task)){
+          pane.inert=false;
+          pane.removeAttribute("aria-busy");
+        }
+      }
+    }
     for(const [i,t] of ["基本信息","数据概览","数据内容","校验信息"].entries())nav.append(button(t,()=>load(i)));
-    await load(0);
+    load(0);
   }
   function diffView(host,id,info){
     const stats=info.summary.stats||{};

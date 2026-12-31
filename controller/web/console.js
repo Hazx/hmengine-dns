@@ -208,35 +208,48 @@ const workspace=(()=>{
   function restore(){
    abort.abort();
    d.classList.remove("related-active");if(!body.isConnected)return;
-   body.remove();toolbar.remove();d.scrollTop=top;
+   body.remove();toolbar.remove();d.scrollTop=top;placeMessage();
    if(d.open)interactions.fade(...[...d.children].filter(c=>!c.matches(".dialog-heading,#message")));
    if(d.open&&previous?.isConnected)previous.focus({preventScroll:true});
   }
   const back=button("← 返回"+name,restore,"plain");
   toolbar.append(back,el("h2","关联信息"),dialogCloseButton(d));
+  const source=d.querySelector(":scope > [data-detail-section]:not([hidden])");
+  if(source)source.dataset.visit=String(1+Number(source.dataset.visit||0));
   d.classList.add("related-active");d.append(toolbar,body);d.scrollTop=0;interactions.fade(body);back.focus({preventScroll:true});
+  placeMessage();
   d.addEventListener("cancel",e=>{e.preventDefault();restore()},{signal});
   d.addEventListener("close",()=>{abort.abort();motion.afterExit(d,restore)},{once:true,signal});
   const valid=()=>d.open&&user===owner&&group===managementKey&&!signal.aborted&&body.isConnected;
-  let res;
-  try{res=await call("links",{kind,id,limit:10},signal)}catch(e){if(valid())body.append(el("p","无法读取关联信息 · "+e.message,"help"));return}
-  if(!valid())return;
-  const v=res.subject;
-  const buttons=[copy(res.object.value||res.object.name||v.title),button("操作审计",()=>{closeAll();auditPage.go("",v.id,true)})];
-  if(kind==="records")buttons.push(button("解析诊断",()=>{diagnosisDraft={...res.object,node:activeGroup()?.read_node||current,source:""};jump({page:"diagnose"})}));
-  body.append(row(v.title,"业务版本 "+res.revision+" · "+(v.subtitle||label(v.page)),...buttons));
-  body.append(el("p","按配置引用和当前名称、视图、类型匹配。实际解析还取决于客户端来源、策略和转发优先级。","help"));
-  if(!res.items.length)body.append(el("p","没有直接关联对象","help"));
-  for(const [k,n] of Object.entries(res.counts)){
-   const part=el("section"),title=el("h3",label(k)+" · "+n);body.append(title,part);
-   async function show(data,start){
-    part.replaceChildren();
-    for(const item of data.items.filter(x=>x.page===k))part.append(row(item.title,item.subtitle,button("查看"+label(k),()=>jump({...item,from:{page:page,id,title:name}}))));
-    if(start>0)part.append(button("上一页",()=>read(start-10)));
-    if(start+10<n)part.append(button("下一页",()=>read(start+10)));
+  async function loadLinks(){
+   if(!valid())return;
+   if(body.contains(document.activeElement))back.focus({preventScroll:true});
+   ui.detailLoading(body,"读取关联信息");
+   try{
+    const result=await call("links",{kind,id,limit:10},signal);
+    if(valid())renderLinks(result);
+   }catch(e){if(valid())ui.detailError(body,"无法读取关联信息 · "+e.message,loadLinks);}
+  }
+  return loadLinks();
+  function renderLinks(res){
+   body.replaceChildren();
+   const v=res.subject;
+   const buttons=[copy(res.object.value||res.object.name||v.title),button("操作审计",()=>{closeAll();auditPage.go("",v.id,true)})];
+   if(kind==="records")buttons.push(button("解析诊断",()=>{diagnosisDraft={...res.object,node:activeGroup()?.read_node||current,source:""};jump({page:"diagnose"})}));
+   body.append(row(v.title,"业务版本 "+res.revision+" · "+(v.subtitle||label(v.page)),...buttons));
+   body.append(el("p","按配置引用和当前名称、视图、类型匹配。实际解析还取决于客户端来源、策略和转发优先级。","help"));
+   if(!res.items.length)body.append(el("p","没有直接关联对象","help"));
+   for(const [k,n] of Object.entries(res.counts)){
+    const part=el("section"),title=el("h3",label(k)+" · "+n);body.append(title,part);
+    async function show(data,start){
+     part.replaceChildren();
+     for(const item of data.items.filter(x=>x.page===k))part.append(row(item.title,item.subtitle,button("查看"+label(k),()=>jump({...item,from:{page:page,id,title:name}}))));
+     if(start>0)part.append(button("上一页",()=>read(start-10)));
+     if(start+10<n)part.append(button("下一页",()=>read(start+10)));
+    }
+    async function read(start){const data=await call("links",{kind,id,limit:10,page:k,offset:start,revision:res.revision},signal);if(valid())show(data,start)}
+    show(res,0)
    }
-   async function read(start){const data=await call("links",{kind,id,limit:10,page:k,offset:start,revision:res.revision},signal);if(valid())show(data,start)}
-   show(res,0)
   }
  }
  function about(){document.querySelector(".sidebar-bottom .about-entry button").click()}

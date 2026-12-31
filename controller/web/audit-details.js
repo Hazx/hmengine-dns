@@ -23,7 +23,10 @@ const auditDetails=(()=>{
         const box=el("div",undefined,"au-value"+(changed&&value!=null?" "+cls:"")),text=el("span",format(value,k));
         box.append(text);if(value!=null)box.append(nodeLink("复制",()=>copyNodeField(text)));return box;
       };
-      rows.push([fields[k]||k,cell(left[k],"au-before"),cell(right[k],"au-after")]);
+      const pair=[fields[k]||k];
+      if(names.length>1)pair.push(cell(left[k],"au-before"));
+      pair.push(cell(right[k],"au-after"));
+      rows.push(pair);
     }
     if(!rows.length)return el("p","未发现不同字段","help");
     const box=table(["字段",...names],rows);box.classList.add("au-diff");return box;
@@ -31,32 +34,63 @@ const auditDetails=(()=>{
   function open(row,api){
     const d=recordModal("操作审计详情",false,"wide"),tabs=el("div",undefined,"record-tabs zone-tabs ui-segments"),body=el("div",undefined,"au-body");
     const lifetime=new AbortController(),selected=new Map();
-    d.addEventListener("close",()=>{clearTimeout(timer);lifetime.abort();},{once:true});
+    d.addEventListener("close",()=>{clearTimeout(timer);request?.abort();lifetime.abort();panes.clear();},{once:true});
     d.append(el("p",api.title(row)+" · "+(row.object||row.node||row.id),"zone-subtitle"),tabs,body);
-    let section=0,seq=0,request,originalRevision,showAll=false,compare=false,term="",kind="",op="",timer;
-    const list={key:"audit-changes",prefix:"hmengine-dns.audit.items.",page:1,size:readRecordPageSize("hmengine-dns.audit.items.")};
+    let section,seq=0,request,originalRevision,timer;
+    const panes=new Map();
     const buttons=["基本信息","变更详情","影响范围","原始数据"].map((label,i)=>button(label,()=>select(i)));
     tabs.append(...buttons);
     const call=(mode,values,signal)=>api.call(mode,{...values,key:row.key},signal);
     const act=()=>d.open&&body.isConnected&&!lifetime.signal.aborted;
+    // 每个页签只保留本次查看的内容，搜索、页码、对比模式和展开项互相独立。
     function select(i){
-      section=i;buttons.forEach((b,k)=>b.setAttribute("aria-current",i===k?"page":"false"));
-      list.page=1;term=kind=op="";clearTimeout(timer);request?.abort();body.replaceChildren();
+      if(section===i)return;
+      const previous=panes.get(section);
+      if(previous){
+        clearTimeout(timer);request?.abort();
+        previous.top=d.scrollTop;previous.restore=ui.rememberPane(body);
+        previous.content.replaceChildren(...body.childNodes);
+      }
+      section=i;
+      buttons.forEach((b,k)=>b.setAttribute("aria-current",i===k?"page":"false"));
+      const existing=panes.get(i);
+      if(existing){
+        body.append(existing.content);
+        d.scrollTop=existing.top;existing.restore();
+        existing.resume?.();
+        return;
+      }
+      d.scrollTop=0;
+      const pane={content:document.createDocumentFragment()};
+      panes.set(i,pane);
       if(i===0){
         const copies=(row.copies||[]).map(c=>c.name+" · "+(c.pending?"等待转存":"已归档"));
         if(row.conflict)copies.push("审计内容或回执冲突，需分别核对节点");
         else if(row.partial)copies.push("当前仅有部分节点证据，请检查同步、连接和保留范围");
         const id=el("span",row.id),line=el("div",undefined,"au-value");line.append(id,nodeLink("复制",()=>copyNodeField(id)));
         body.append(detailFacts([["操作时间",api.time(row)],["操作人",row.actor],["操作分类",api.categories[row.category]],["执行结果",api.result(row)],["风险等级",api.risk(row)],["执行节点",row.node],["操作来源",api.sources[row.source]],["来源 IP",editable()?row.ip:"仅管理员可见"],["操作耗时",row.duration==null?"—":row.duration+" ms"],["影响数量",api.count(row)||"—"],["业务版本",row.revision||"—"],["解析版本",row.dns??"—"],["操作 ID",line,true],["关联操作",row.related?nodeLink(row.related,()=>auditPage.go("",row.related,false,api.group)):"—",true],["保存情况",copies.join("\n")||(row.legacy?"旧版摘要":"当前控制器已记录"),true]]));
-        const note=el("p",undefined,"help");body.append(note);
-        if(!row.legacy)call("detail",{page:1,size:1},lifetime.signal).then(v=>{
-          const detail=v.detail;
-          note.textContent=[detail.note,detail.result&&detail.result!==row.result?detail.result:""].filter(Boolean).join(" · ");
-        }).catch(e=>{if(act()&&note.isConnected)note.textContent=e.message;});
+        const note=el("div",undefined,"help");body.append(note);
         if(row.legacy)note.textContent="旧版节点只提供摘要。";
+        else{
+          const readNote=async()=>{
+            request?.abort();
+            const handle=request=new AbortController();
+            try{
+              const {detail}=await call("detail",{page:1,size:1},handle.signal);
+              if(!act()||handle.signal.aborted||section!==i)return;
+              note.textContent=[detail.note,detail.result&&detail.result!==row.result?detail.result:""].filter(Boolean).join(" · ");
+              pane.resume=null;
+            }catch(e){
+              if(act()&&!handle.signal.aborted&&section===i)ui.detailError(note,e.message,readNote);
+            }
+          };
+          pane.resume=readNote;readNote();
+        }
         return;
       }
       if(row.legacy){body.append(el("p","旧版节点仅提供摘要。","help"));return;}
+      let showAll=false,compare=false,term="",kind="",op="";
+      const list={key:"audit-changes",prefix:"hmengine-dns.audit.items.",page:1,size:readRecordPageSize("hmengine-dns.audit.items.")};
       const bar=el("div",undefined,"au-tools"),area=el("div",undefined,"au-changes"),foot=el("div");
       const pager=recordPager(load,list);
       pager.element.setAttribute("aria-label","变更明细分页");
@@ -66,7 +100,7 @@ const auditDetails=(()=>{
         area.inert=foot.inert=true;pager.busy(true);area.setAttribute("aria-busy","true");
       };
       const refresh=()=>{list.page=1;load();};
-      const search=searchBox("搜索域名、IP 或变更内容","",v=>{term=v;hold();timer=setTimeout(refresh,240);});
+      const search=searchBox("搜索域名、IP 或变更内容","",v=>{term=v;list.page=1;hold();timer=setTimeout(load,240);});
       function filter(label,dict,change){
         const sel=el("select");sel.add(new Option(label,""));sel.setAttribute("aria-label",label);
         for(const [value,title] of Object.entries(dict))sel.add(new Option(title,value));
@@ -97,12 +131,14 @@ const auditDetails=(()=>{
         hold();
         const serial=++seq;request=new AbortController();
         const handle=request;
-        lifetime.signal.addEventListener("abort",()=>handle.abort(),{once:true,signal:handle.signal});
-        if(!area.firstChild){area.append(el("div",undefined,"dx-shimmer dx-wait"));pager.element.hidden=true;}
+        const initial=!area.firstChild||!!area.querySelector(".detail-retry,.detail-pending");
+        if(initial){ui.detailLoading(area);pager.element.hidden=true;}
         try{
           const res=await call("detail",{page:list.page,size:list.size,search:term,kind,change:op},handle.signal);
-          if(!act()||serial!==seq||section!==i)return;
+          if(handle.signal.aborted||!act()||serial!==seq||section!==i)return;
           const detail=res.detail,items=detail.changes||[];
+          const pages=Math.max(1,Math.ceil(detail.total/list.size));
+          if(list.page>pages){list.page=pages;return load();}
           if(originalRevision!=null&&detail.revision!==originalRevision){selected.clear();notice("当前业务版本已变化，请重新核对恢复项。");}
           originalRevision=detail.revision;
           // 同一操作里的 index 是原变更序号。只复用仍在当前结果中的展开状态。
@@ -138,7 +174,7 @@ const auditDetails=(()=>{
               const kind=({record:"records",common_record:"common_records",block:"blocks",zone:"zones",view:"views",source_rule:"source_rules",policy:"policies",group:"groups",forward:"forwards"})[x.kind];
               if(kind&&x.id&&x.current!=null)controls.append(button("定位当前对象",()=>workspace.jump({scope:api.group,kind,id:x.id,title:x.current.name||x.object,page:kind==="source_rules"?"policies":["groups","forwards"].includes(kind)?"routing":kind})));
               if(x.current!=null)controls.append(button("查看当前配置",()=>{
-                const current=recordModal("当前配置",true);current.append(diff(null,x.current,true,["","当前配置"]));
+                const current=recordModal("当前配置",true);current.append(diff(null,x.current,true,["当前配置"]));
               }));
               if(x.can_before)controls.append(button("恢复到操作前",()=>restore([x],true)));
               if(x.can_after)controls.append(button("恢复到操作后",()=>restore([x],false)));
@@ -151,13 +187,18 @@ const auditDetails=(()=>{
           error.replaceChildren();area.replaceChildren(content);area.removeAttribute("aria-busy");
           area.inert=foot.inert=false;
           pager.element.hidden=pager.element.hidden&&detail.total<=list.size&&list.page===1&&list.size===25;
-          pager.update(Math.max(1,Math.ceil(detail.total/list.size)));update();
+          pager.update(pages);update();
         }catch(e){
           if(handle.signal.aborted||!act()||serial!==seq||section!==i)return;
           area.removeAttribute("aria-busy");
-          listReadError(error,e.message,load);
+          if(initial||e.status===403){
+            if(e.status===403)selected.clear();
+            error.replaceChildren();area.inert=false;pager.element.hidden=true;
+            ui.detailError(area,e.message,load);
+          }else listReadError(error,e.message,load);
         }
       }
+      pane.resume=load;
       load();
     }
     let preparing=false;
@@ -202,7 +243,7 @@ const auditDetails=(()=>{
       }finally{preparing=false;}
     }
     d.classList.add("audit-dialog");d.addEventListener("close",()=>d.classList.remove("audit-dialog"),{once:true});
-    d.append(tabs,body);select(0);
+    select(0);
   }
   return {open,diff};
 })();

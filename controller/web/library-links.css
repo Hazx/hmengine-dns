@@ -232,3 +232,64 @@
 .library-references .record-status {white-space:normal;overflow-wrap:anywhere}
 .library-references .record-status .badge {white-space:nowrap}
 .library-result.library-matches table {min-width:840px}
+
+/* 将筛选与底部操作收进当前抽屉，关联域名在窄屏逐条展示。 */
+.library-ref-filter {display:none}
+.library-references .ref-facets {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;min-width:0;flex:2}
+#common-window .library-references .ref-facets select {width:100%}
+@media(min-width:851px) and (min-height:641px) {
+  #common-window .library-references > .library-search {display:grid;grid-template-columns:minmax(176px,1fr) minmax(0,2fr)}
+  #common-window .library-references > .library-search .search-box:first-child {width:100%;min-width:0}
+}
+.library-references .ref-facets select {min-width:0;flex:1 1 88px;text-overflow:ellipsis}
+#common-window .library-references > .library-search .search-box {width:min(35%,245px);flex:1 1 186px}
+#common-window .library-references > .library-result > .table-wrap > table {min-width:0}
+#common-window .library-references .library-result > .table-wrap th {padding-inline:4px;width:auto}
+#common-window .library-references.can-select .library-result > .table-wrap th:first-child {width:34px}
+#common-window .library-references .library-result > .table-wrap th:last-child {width:62px}
+#common-window .library-references.can-select .library-result > .table-wrap th:last-child {width:122px}
+#common-window .library-references .library-result .record-sort-button {padding:12px 2px;gap:2px}
+#common-window .library-references .library-result > .table-wrap th:nth-last-child(8) {width:22%}
+#common-window .library-references .library-result > .table-wrap th:nth-last-child(2) {width:107px}
+#common-window .library-references .library-result > .table-wrap th:nth-last-child(6) {width:60px}
+#common-window .library-references .library-result > .table-wrap td {padding-inline:5px;white-space:normal;overflow-wrap:anywhere}
+#common-window .library-references .library-result .record-row-actions {justify-content:flex-end;gap:4px}
+#common-window .library-references .library-result .record-row-actions button {padding-inline:5px;white-space:nowrap}
+#common-window .library-references .library-result .library-link {max-width:100%;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:850px),(max-height:640px) {
+  #common-window .library-ref-filter {display:inline-flex;align-items:center;justify-content:center;min-width:78px;height:40px;font-size:12px}
+  #common-window .library-references > .library-search .search-box {min-width:0;flex:1}
+  #common-window .library-references .ref-facets {flex:1 0 100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  #common-window .library-references .ref-facets select {width:100%}
+  #common-window .library-references .library-ref-filter[aria-expanded=false] + .ref-facets {display:none}
+  #common-window .library-references > .library-ref-summary {flex-wrap:wrap;white-space:nowrap;gap:3px 12px}
+  #common-window .library-references > .library-result table,
+  #common-window .library-references > .library-result tbody {display:block;min-width:0}
+  #common-window .library-references > .library-result thead {display:block}
+  #common-window .library-references > .library-result thead tr {display:flex;flex-wrap:wrap}
+  #common-window .library-references > .library-result thead tr th:nth-child(n) {width:auto;position:static;flex:auto;padding:0}
+  #common-window .library-references > .library-result .record-sort-button {gap:0;font-size:12px;justify-content:center;padding:7px 3px}
+  #common-window .library-references > .library-result thead th:not(.record-sort-header) {display:none}
+  #common-window .library-references > .library-result tbody tr {display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 8px;align-items:center;padding:12px 0;border-bottom:1px solid var(--border)}
+  #common-window .library-references > .library-result tbody td:nth-child(n) {width:auto;max-width:none;border:none;min-width:0;padding:2px 0;white-space:normal;overflow:visible;grid-column:1/-1}
+  #common-window .library-references.can-select > .library-result tbody td:first-child {grid-area:1/1}
+  #common-window .library-references > .library-result tbody td[data-label=域名] {grid-area:1/1/auto/3}
+  #common-window .library-references.can-select > .library-result tbody td[data-label=域名] {grid-column:2/3}
+  #common-window .library-references > .library-result .library-link {white-space:normal;overflow-wrap:anywhere}
+  #common-window .library-references > .library-result tbody td[data-label]:not([data-label=域名]) {display:grid;grid-template-columns:70px minmax(0,1fr);align-items:start}
+  #common-window .library-references td[data-label]:not([data-label=域名])::before {content:attr(data-label);color:var(--muted);font-size:12px}
+  #common-window .library-references > .library-result tbody td:last-child {grid-area:1/3}
+  #common-window .library-references > .library-result .record-row-actions {flex-wrap:wrap;max-width:112px}
+  #common-window .library-references > .library-result .library-cell {white-space:normal;overflow-wrap:anywhere}
+}
+@media(max-height:640px) {
+  #common-window.common-library[data-tab=links] .library-context {display:none}
+  #common-window .library-references .library-ref-actions.drawer-footer {position:static;flex-wrap:wrap;padding:9px 0}
+  #common-window .library-references > .library-result {flex:none}
+  #common-window .library-references > .library-ref-summary {display:none}
+  #common-window .library-pane.library-references {gap:8px}
+}
+@media(max-height:440px) {
+  #common-window.common-library > .record-tabs {display:flex;flex-wrap:nowrap;overflow-x:auto;max-width:100%}
+  #common-window.common-library > .record-tabs button {flex:none;white-space:nowrap}
+}

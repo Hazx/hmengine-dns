@@ -913,7 +913,8 @@ async function libraryChange(change, {
   const signal = pageController.signal;
   const target = current, group = managementKey, ticket = ++libraryPreviewSerial;
   const origin = parent?.id === "editor" ? $("#edit-fields .form-grid", parent) : parent?.firstElementChild;
-  const valid = () => !signal.aborted && ticket === libraryPreviewSerial && target === current &&
+  const section=ui.detailGuard(parent);
+  const valid = () => section() && !signal.aborted && ticket === libraryPreviewSerial && target === current &&
     group === managementKey && (!parent || (parent.open && origin?.isConnected));
   const listRevision = state?.revision;
   const checkRevision = () => {

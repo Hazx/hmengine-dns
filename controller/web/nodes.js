@@ -360,4 +360,4 @@ function updateNodeStatuses(){
   for(const x of nodeGrids)x.draw();
   haUI.update();nodeTools.update();
 }
-function openNodeDetails(name,backend,tab){nodeTools.open(name,backend,tab);}
+function openNodeDetails(name,backend,tab,parent){nodeTools.open(name,backend,tab,parent);}

@@ -127,6 +127,8 @@ const interactions = (() => {
     if (nav.matches(".job-tabs")) return body.querySelector(".job-list");
     if (nav.matches(".us-detail-tabs")) return body.querySelector(".us-detail-content");
     if (nav.matches(".insight-kinds:not(.record-tabs)")) return body.querySelector(".change-preview,.insight-rows");
+    const active=body.querySelector(":scope > [data-detail-section]:not([hidden])");
+    if(active)return active;
     const pane = nav.nextElementSibling;
     return pane?.matches(".library-context") ? pane.nextElementSibling : pane;
   }

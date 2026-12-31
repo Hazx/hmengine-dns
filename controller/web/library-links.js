@@ -147,6 +147,7 @@ function libraryBrowser(host, {key, mode, columns, signal, fields, render, toolb
     const active = request = new AbortController();
     ready = false;
     onLoading?.();
+    if(!result.firstChild)ui.detailLoading(result);
     result.inert = true;
     pager.element.inert = true;
     if (toolbar) toolbar.inert = true;
@@ -244,8 +245,9 @@ function libraryPicker(host, {type, bound, exclude, use, signal, expected}) {
       const actions = el("div", undefined, "record-row-actions");
       actions.append(button("详情", async () => {
         const parent = host.closest("dialog");
-        const data = await libraryQuery("detail", {id:item.id}, signal);
-        if (signal.aborted || !host.isConnected || motion.top() !== parent) return;
+        const active=ui.detailGuard(parent);
+        const data=await ui.readDetail(signal=>libraryQuery("detail",{id:item.id},signal));
+        if (!data || signal.aborted || !active() || !host.isConnected || motion.top() !== parent) return;
         const detail = recordModal("常用记录详情");
         detail.append(libraryInfo(data.record));
       }), action);
@@ -293,62 +295,38 @@ function libraryInfo(item, links = item.references.toLocaleString() + " 条") {
 }
 
 async function libraryDetails(id, initial = "info", saved) {
-  const revision = state.revision;
-  const data = await libraryQuery("detail", {id});
-  if (state?.revision !== revision || data.revision !== revision || $("dialog[open]")) return;
-  const item = data.record;
-  const dialog = commonWindow("常用记录详情", "library");
+  const revision=state.revision;
+  const data=await ui.readDetail(signal=>libraryQuery("detail",{id},signal));
+  if(!data||state?.revision!==revision||data.revision!==revision||data.record.id!==id||$("dialog[open]"))return;
+  const item=data.record, dialog=commonWindow("常用记录详情","library");
   workspace.addLinks(dialog,"common_records",id);
-  dialog.dataset.libraryId = item.id;
-  const lifetime = libraryLifetime(dialog);
-  const tabs = el("div", undefined, "record-tabs ui-segments");
-  const header = el("div", undefined, "library-context");
-  const body = el("div", undefined, "library-pane");
-  const footer = el("div", undefined, "dialog-actions");
-  const title = item.name ? item.name + " · " + item.value : item.value;
-  const caption = el("span", title);
-  caption.title = title;
-  header.append(badge(item.type), caption);
-  let section;
-  function switchTab(key) {
-    section?.abort();
-    section = new AbortController();
-    body.replaceChildren();
-    body.className = "library-pane";
-    dialog.dataset.tab = key;
-    dialog.scrollTop = 0;
-    body.scrollTop = 0;
-    footer.hidden = key !== "info" || !businessEditable();
-    for (const tab of tabs.children) {
-      const currentTab = tab.dataset.key === key;
-      tab.classList.toggle("primary", currentTab);
-      tab.setAttribute("aria-pressed", String(currentTab));
-    }
-    header.hidden = key === "info";
-    if (key === "links") return libraryReferences(body, dialog, item, data.stats, revision, section.signal, saved);
-    if (key === "candidates" || key === "relations") {
-      const load = key === "candidates" ? showCommonCandidates : showCommonRelations;
-      const active = section.signal;
-      Promise.resolve(load(body,dialog,item,revision,active)).catch(err=>{
-        if (!active.aborted)body.replaceChildren(el("p",err.message,"empty"),button("重新查询",()=>switchTab(key)));
-      });
-      return;
-    }
-    if (key === "history") return libraryHistory(body, dialog, item, revision, section.signal);
-    const links = button(item.references.toLocaleString() + " 条", () => switchTab("links"), "plain fact-links");
-    links.setAttribute("aria-label", "查看关联域名 " + item.references + " 条");
+  dialog.dataset.libraryId=item.id;
+  const tabs=el("div",undefined,"record-tabs ui-segments");
+  const header=el("div",undefined,"library-context"),footer=el("div",undefined,"dialog-actions");
+  const title=item.name ? item.name+" · "+item.value : item.value;
+  const caption=el("span",title);caption.title=title;
+  header.append(badge(item.type),caption);
+  footer.append(button("编辑",()=>editLibrary(id,false,footer),"primary"));
+  dialog.append(tabs,header,footer);
+  const sections=recordSections(dialog,tabs,footer,key=>{
+    footer.hidden=key!=="info"||!businessEditable();
+    header.hidden=key==="info";
+  });
+  sections.add("info","基本信息","library-pane",body=>{
+    const links=button(item.references.toLocaleString()+" 条",()=>sections.select("links"),"plain fact-links");
+    links.setAttribute("aria-label","查看关联域名 "+item.references+" 条");
     body.append(libraryInfo(item,links));
-    if (item.disabled) body.append(el("p",libraryDisabledHint,"help library-disabled"));
-  }
-  footer.append(button("编辑", () => editLibrary(id,false,footer), "primary"));
-  for (const [key, label] of [["info","基本信息"],["links","关联域名 " + item.references],...(businessEditable()?[["candidates","可关联域名"]]:[]),["relations","解析关系"],["history","变更历史"]]) {
-    const tab = button(label, () => switchTab(key));
-    tab.dataset.key = key;
-    tabs.append(tab);
-  }
-  lifetime.addEventListener("abort", () => section?.abort(), {once:true});
-  dialog.append(tabs, header, body, footer);
-  switchTab(initial);
+    if(item.disabled)body.append(el("p",libraryDisabledHint,"help library-disabled"));
+  });
+  sections.add("links","关联域名 "+item.references,"library-pane",(body,signal)=>
+    libraryReferences(body,dialog,item,data.stats,revision,signal,saved));
+  if(businessEditable())sections.add("candidates","可关联域名","library-pane",(body,signal)=>
+    showCommonCandidates(body,dialog,item,revision,signal));
+  sections.add("relations","解析关系","library-pane",(body,signal)=>
+    showCommonRelations(body,dialog,item,revision,signal));
+  sections.add("history","变更历史","library-pane",(body,signal)=>
+    libraryHistory(body,dialog,item,revision,signal));
+  sections.select(initial==="candidates"&&!businessEditable()?"info":initial);
   showCommon(dialog);
 }
 
@@ -467,9 +445,9 @@ function libraryReferences(host,dialog,item,stats,revision,signal,saved) {
   count.setAttribute("aria-live","polite");
   const cancel=button("取消选择",()=>{selected.clear();updateSelection();},"plain");
   const showPicked=button("查看已选记录",async()=>{
-    const ticket=version;
+    const ticket=version,active=ui.detailGuard(dialog);
     const result=await libraryQuery("link_selection",{...selectionQuery(),ids:[...selected]},signal);
-    if (!currentChoice(ticket)) return;
+    if (!active()||!currentChoice(ticket)) return;
     outside=new Set(result.outside||[]);
     librarySelection(result.records,selected,outside,updateSelection,true);
   },"plain");
@@ -479,9 +457,9 @@ function libraryReferences(host,dialog,item,stats,revision,signal,saved) {
   },"plain");
   const matches=el("div",undefined,"library-match-actions");
   async function selectMatches(append){
-    const ticket=version;
+    const ticket=version,active=ui.detailGuard(dialog);
     const result=await libraryQuery("link_ids",selectionQuery(),signal);
-    if (!currentChoice(ticket)) return;
+    if (!active()||!currentChoice(ticket)) return;
     if (result.ids.length!==matched) {browser.load();throw Error("匹配记录已发生变化，请重新筛选。");}
     if(!append)selected.clear();
     for (const id of result.ids) selected.add(id);
@@ -522,19 +500,20 @@ function libraryReferences(host,dialog,item,stats,revision,signal,saved) {
   const remove=button("批量解除关联",()=>unlink([...selected]));
   const download=button("导出关联记录",async()=>{
     if (!browser.ready || download.disabled) return;
-    const ticket=version;
+    const ticket=version,active=ui.detailGuard(dialog);
     const scope=selected.size?"selected":browser.list.search.trim()||Object.keys(fields().filter).length?"filtered":"all";
     download.disabled=true;
     try {
       const result=await libraryQuery("link_export",{...selectionQuery(),scope,ids:[...selected]},signal);
-      if (!currentChoice(ticket)) return;
+      if (!active()||!currentChoice(ticket)) return;
       const records=(result.records||[]).map(({common_record_id,...r})=>r);
       if (records.length!==(selected.size||matched) || (selected.size && records.some(r=>!selected.has(r.id)))) {
         browser.load();
         throw Error("导出范围已变化，请核对后重试。");
       }
       DNSForms.download("hmengine-dns-records.json",{format:"hmengine-dns-records/2",records});
-    } finally { if(currentChoice(ticket))download.disabled=!selected.size&&!matched; }
+    } catch(e){if(active())throw e;}
+    finally { if(!signal.aborted&&ticket===version)download.disabled=!selected.size&&!matched; }
   });
   actions.append(count);
   if (canWrite)actions.append(matches,showPicked,trim,cancel,move,remove);
@@ -553,7 +532,7 @@ function libraryReferences(host,dialog,item,stats,revision,signal,saved) {
     return {...fields(),search:browser.list.search,sort:browser.list.sort.key,direction:browser.list.sort.direction};
   }
   function currentChoice(ticket){
-    return !signal.aborted && browser.ready && version===ticket && host.isConnected;
+    return !signal.aborted && browser.ready && version===ticket && host.isConnected && !host.hidden;
   }
   function updateSelection(){
     version++;
@@ -607,7 +586,11 @@ function libraryReferences(host,dialog,item,stats,revision,signal,saved) {
       return row;
     });
     updateSelection();
-    return table([...header,"操作"],rows);
+    const tableBox=table([...header,"操作"],rows);
+    for(const tr of $("tbody",tableBox).rows){
+      columns.forEach(({label},i)=>tr.cells[i+Number(canWrite)].dataset.label=label);
+    }
+    return tableBox;
   }
   const browser=libraryBrowser(host,{key:"links",mode:"links",columns,signal,fields:()=>({...fields(),ids:[...selected]}),
     render,toolbar:actions,onLoading(){
@@ -626,7 +609,20 @@ function libraryReferences(host,dialog,item,stats,revision,signal,saved) {
   };
   if(!canWrite)browser.pager.selectAll.closest("label").hidden=true;
   if(saved)Object.assign(browser.list,saved.list);
-  bar.append(browser.search("搜索域名、负责人、项目或备注"),status);
+  const facets=el("div",undefined,"ref-facets");
+  facets.id="facets-"+newID();
+  facets.append(status);
+  const filterButton=button("筛选",()=>{
+    filterButton.setAttribute("aria-expanded",String(filterButton.getAttribute("aria-expanded")!=="true"));
+  },"library-ref-filter");
+  filterButton.setAttribute("aria-controls",facets.id);
+  filterButton.setAttribute("aria-expanded","false");
+  function filterCount(){
+    const n=Object.keys(fields().filter).length;
+    filterButton.textContent=n?"筛选 ("+n+")":"筛选";
+  }
+  facets.addEventListener("change",filterCount);
+  bar.append(browser.search("搜索域名、负责人、项目或备注"),filterButton,facets);
   host.classList.add("library-references","records-panel");
   host.classList.toggle("can-select",canWrite);
   host.append(summary,bar,browser.result,browser.pager.element,actions);
@@ -648,21 +644,12 @@ function libraryReferences(host,dialog,item,stats,revision,signal,saved) {
     if (saved)for(const [key,field] of Object.entries({view,owner,project})) {
       if (key in saved.filter) field.value=JSON.stringify(saved.filter[key]);
     }
-    bar.append(view,owner,project);
+    facets.append(view,owner,project);filterCount();
     if (saved) browser.load();
-  }).catch(err=>{if(!signal.aborted){notice(err.message);if(saved)browser.load();}});
+  }).catch(err=>{if(!signal.aborted){if(!host.hidden)notice(err.message);if(saved)browser.load();}});
 }
 
 function libraryHistory(host, dialog, item, revision, signal, archived=false) {
-  const records = el("div", undefined, "library-result library-history");
-  const hint = el("p", archived?"按当前节点的审计保留范围查看历史。恢复原项请返回回收站。":"恢复时保留当前关联关系，记录值变更将同步到当前关联的域名。", "help");
-  const controls = el("div", undefined, "library-ref-actions");
-  const previous = button("上一页", () => show(pageNumber - 1));
-  const next = button("下一页", () => show(pageNumber + 1));
-  const location = el("span", "", "help");
-  let pageNumber = 1;
-  controls.append(location, previous, next);
-  host.append(hint,records,controls);
   const labels = {
     "common.bind":"建立关联","common.replace":"替换记录值","common.recycle_restore":"从回收站恢复",
     "common.create":"创建", "common.edit":"修改", "common.disable":"停用", "common.enable":"启用",
@@ -689,15 +676,17 @@ function libraryHistory(host, dialog, item, revision, signal, archived=false) {
     if (affected || !impact.childElementCount) impact.append(el("span", "影响 " + (affected || 0) + " 条"));
     const association = el("div",undefined,"library-audit-info");
     const comparison = button("查看关联变化",async()=>{
+      const active=ui.detailGuard(dialog);
       comparison.disabled=true;
       try {
         const {detail}=await libraryQuery("history_detail",{id:item.id,event:version.id,expected:revision},signal);
-        if (signal.aborted || !association.isConnected || association.closest("dialog")!==motion.top()) return;
+        if (signal.aborted || !active() || !association.isConnected || association.closest("dialog")!==motion.top()) return;
         // 加载期间临时禁用的按钮不会被原生 dialog 记录为焦点返回位置。
         comparison.disabled=false;
         comparison.focus({preventScroll:true});
         showHistoryComparison(association,detail,true,item.id);
-      } finally {comparison.disabled=false;}
+      } catch(e){if(active())throw e;}
+      finally {comparison.disabled=false;}
     },"plain");
     association.append(comparison);
     details.append(association);
@@ -715,28 +704,11 @@ function libraryHistory(host, dialog, item, revision, signal, archived=false) {
     }
     return cells;
   }
-  async function show(number) {
-    const oldNext = next.disabled;
-    previous.disabled = next.disabled = true;
-    try {
-      const {history} = await libraryQuery("history",{id:item.id,page:number,expected:revision},signal);
-      if (signal.aborted) return;
-      pageNumber = number;
-      const columns = ["时间","操作员","变更内容","关联影响"];
-      if (!archived && businessEditable()) columns.push("操作");
-      const grid = table(columns, (history || []).slice(0,25).map(row));
-      if (!history?.length) $(".empty",grid).textContent = "当前后端没有保留此记录的审计历史";
-      listMotion.replace(records,grid,{page:number});
-      records.scrollTop = 0;
-      location.textContent = "第 " + number + " 页";
-      previous.disabled = number === 1;
-      next.disabled = (history?.length || 0) <= 25;
-    } catch (err) {
-      if (signal.aborted) return;
-      previous.disabled = pageNumber === 1;
-      next.disabled = oldNext;
-      notice(err.message);
-    }
-  }
-  show(1);
+  const columns=["时间","操作员","变更内容","关联影响"];
+  if(!archived&&businessEditable())columns.push("操作");
+  recordHistory(host,signal,{
+    hint:archived?"按当前节点的审计保留范围查看历史。恢复原项请返回回收站。":"恢复时保留当前关联关系，记录值变更将同步到当前关联的域名。",
+    empty:"当前后端没有保留此记录的审计历史",
+    columns,row,query:page=>libraryQuery("history",{id:item.id,page,expected:revision},signal)
+  });
 }

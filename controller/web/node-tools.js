@@ -29,13 +29,32 @@ const nodeTools=(()=>{
     const metric=recordSelect("指标","stat",Object.entries(options).map(([key,[title]])=>[key,title]),"heap_bytes");
     const minutes=recordSelect("统计范围","period",[[15,"15 分钟"],[30,"30 分钟"],[60,"1 小时"],[180,"3 小时"],[360,"6 小时"],[720,"12 小时"],[1440,"24 小时"]],"60");
     const note=el("p","进程 CPU 以一个逻辑核为 100%。容器上限仅在可读取限额时显示。","help");
-    nav.append(metric,minutes);host.append(facts,nav,plot,note);
+    const status=el("span",undefined,"help"),retry=button("重新读取",()=>draw());
+    status.setAttribute("role","status");retry.hidden=true;
+    const feedback=el("div",undefined,"node-read-feedback");
+    feedback.append(status,retry);feedback.hidden=true;
+    nav.append(metric,minutes);
+    plot.className="node-trend";facts.className="node-resource-facts";
+    host.append(nav,feedback,facts,plot,note);
+    ui.detailLoading(facts,"读取运行指标");
+    function resetChart(){
+      chart?.destroy();chart=null;plot.replaceChildren();
+    }
     let chart,chartKey,timer,request,serial=0;
-    function stop(){clearTimeout(timer);request?.abort();chart?.destroy();observer.disconnect();}
+    function pause(){clearTimeout(timer);request?.abort();serial++;}
+    function stop(){pause();chart?.destroy();observer.disconnect();}
     const observer=new MutationObserver(()=>{if(!host.isConnected)stop();});observer.observe(document.body,{subtree:true,childList:true});
     async function draw(){
-      clearTimeout(timer);if(!host.isConnected)return stop();if(document.hidden){timer=setTimeout(draw,10000);return;}
+      clearTimeout(timer);if(!host.isConnected)return stop();if(host.hidden)return;if(document.hidden){timer=setTimeout(draw,10000);return;}
       const id=++serial,k=$("select",metric).value,m=Number($("select",minutes).value);
+      const key=k+":"+m,changed=chartKey!==key;
+      if(changed){
+        feedback.hidden=true;
+        resetChart();chartKey=key;
+        plot.append(el("div",undefined,"dx-shimmer"));
+      }
+      plot.setAttribute("aria-busy","true");
+      retry.disabled=true;
       try{
         request?.abort();request=new AbortController();
         const data=await api("/api/node-resources?node="+encodeURIComponent(name)+"&minutes="+m,{signal:request.signal});
@@ -47,20 +66,35 @@ const nodeTools=(()=>{
           ["文件描述符",r.fd_count==null?"—":fmt(r.fd_count)+" / "+fmt(r.fd_limit)],["Go 并行度",fmt(r.gomaxprocs)],["容器 CPU 限额",r.cgroup_cpu_cores?fmt(r.cgroup_cpu_cores)+" 核":"—"],["容器内存限额",cap(r.cgroup_memory_bytes)]];
         if(v)fields.push(["正在处理的请求",fmt(v.inflight)],["并发占用 · "+(nodes.backends.some(x=>x.name===name)?"上游请求":"转发与预刷新"),v.slots_limit?fmt(v.slots_used)+" / "+fmt(v.slots_limit)+" · "+usagePercent(v.slots_used/v.slots_limit):"—"]);
         if(!name)fields.push(["程序版本",data.version],["构建标识",cut(data.build_id)]);
-        facts.replaceChildren(detailFacts(fields));
+        engineUI.liveFacts(facts,fields);
+        feedback.hidden=retry.hidden=true;
         const title=name||"控制器",[caption,unit]=options[k];
         const points=samples.map(p=>({t:p.time,v:p.values?.[k]/(unit==="MB"?1048576:1),missing:!Number.isFinite(p.values?.[k])}));
-        if(chartKey!==k){chart?.destroy();plot.replaceChildren();chart=null;chartKey=k;}
         const available=points.filter(x=>!x.missing);
-        if(!available.length){chart?.destroy();chart=null;plot.replaceChildren(el("p","当前时段没有此指标的有效样本","help"));return;}
+        if(!available.length){
+          if(chart||!$(".help",plot)){resetChart();plot.append(el("p","当前时段没有此指标的有效样本","help"));}
+          return;
+        }
         const peak=available.reduce((x,y)=>x.v>=y.v?x:y);
         const series={points,peak:peak.v,peak_time:peak.t,current:available.at(-1).v,average:available.reduce((n,x)=>n+x.v,0)/available.length};
         if(!chart){chart=createTrendChart([{name:title,colorIndex:0}],"node-"+k,caption,unit);plot.replaceChildren(chart.panel);}
         chart.update({start:points[0].t,end:points.at(-1).t,interval_ms:Math.max(data.interval_ms,(points.at(-1).t-points[0].t)/Math.max(points.length-1,1)),charts:{["node-"+k]:{[title]:series}}});
-      }catch(e){if(id===serial&&host.isConnected&&e.name!=="AbortError")notice(e.message);}
-      finally{if(id===serial&&host.isConnected)timer=setTimeout(draw,10000);}
+      }catch(e){
+        if(id!==serial||!host.isConnected||e.name==="AbortError")return;
+        if(e.status===403){resetChart();delete facts.dataset.fields;}
+        if(e.status===403||$(".detail-pending",facts))facts.replaceChildren();
+        status.textContent=chart?"读取失败，保留上次采样。":"读取失败";
+        if(!chart)plot.replaceChildren(el("p",e.message,"zone-warning"));
+        feedback.hidden=retry.hidden=false;
+      }finally{
+        if(id===serial&&host.isConnected){
+          plot.removeAttribute("aria-busy");retry.disabled=false;
+          timer=setTimeout(draw,10000);
+        }
+      }
     }
     minutes.onchange=metric.onchange=draw;draw();
+    return {pause,resume:draw};
   }
   function controller(){
     const d=recordModal("控制器运行指标"),host=el("div");d.append(host);resources(host,"");
@@ -148,20 +182,41 @@ const nodeTools=(()=>{
     }
     facts(host,rows);
   }
-  function open(name,backend,initial="basic"){
+  function open(name,backend,initial="basic",parent){
     const d=box(),tabs=$("#node-tabs"),body=$("#node-details-body"),program=$("#node-program");
     $("#node-details-title").textContent=name+(backend?" · 后端详情":" · 网关详情");
     const labels=[["basic","基本信息"],...(backend?[["ha","集群与同步"],["dns","解析状态"],...(control()?[["storage","数据存储"]]:[])]:[["peers","后端连接"],["rules","规则同步"],["cache","缓存状态"]]),["communication","组件通信"],["engine","解析引擎"],["metrics","运行指标"],["history","操作历史"]];
+    // 仅在本次打开的节点内复用页签，后台请求随可见页签暂停和恢复。
+    const panels=new Map();
+    body.replaceChildren();
     function select(key){
-      const host=el("div",undefined,"nm-data");body.replaceChildren(host);program.hidden=key!=="basic";
-      current={key,host,name,backend};
+      if(current&&panels.get(current.key)===current){
+        current.top=d.scrollTop;
+        current.pause?.();
+        current.host.hidden=current.nav.hidden=true;
+      }
+      program.hidden=key!=="basic";
       [...tabs.children].forEach((b,i)=>b.setAttribute("aria-current",labels[i][0]===key?"page":"false"));
+      if(panels.has(key)){
+        current=panels.get(key);
+        current.host.hidden=current.nav.hidden=false;
+        update();
+        current.resume?.();
+        d.scrollTop=current.top;
+        interactions.fade(current.host);
+        return;
+      }
+      const host=el("div",undefined,"nm-data"),nav=el("div",undefined,"nm-toolbar nm-node-jumps");
+      body.append(host,nav);
+      current={key,host,name,backend,nav};
+      panels.set(key,current);
       if(key==="history")nodeCommands.history(name,host);
-      else if(key==="metrics")resources(host,name);
-      else if(key==="storage"){storageUI.attach(host,name,initial==="queue"?"queue":initial==="db-backups"?"backups":"");initial="";}
-      else if(key==="communication")communicationUI.attach(host,name);
+      else if(key==="metrics")Object.assign(current,resources(host,name));
+      else if(key==="storage"){current.resume=storageUI.attach(host,name,initial==="queue"?"queue":initial==="db-backups"?"backups":"");initial="";}
+      else if(key==="communication")Object.assign(current,communicationUI.attach(host,name));
       else update();
-      const nav=el("div",undefined,"nm-toolbar nm-node-jumps");
+      d.scrollTop=0;
+      if(panels.size>1)interactions.fade(host);
       function jump(to){
         if(to==="diagnose")diagnosisDraft={node:name,mode:backend?"query":"gateway"};
         if(to==="audit")return auditPage.go(name);
@@ -170,7 +225,7 @@ const nodeTools=(()=>{
           if(groups.length===1){desk.select(groups[0]);}
           else if(!backend&&managementGroups.length>1){notice("该网关对应多个管理对象或归属不明确，请在访问策略中选择管理对象。");}
         }
-        d.close();navigate(to);
+        d.close();parent?.close();navigate(to);
       }
       if(key==="basic"){
         if(backend&&control()){const b=button("维护模式",()=>nodeCommands.maintenance([name]));b.disabled=nodeInfo(name,true).unsafe||!!nodeReport?.running;nav.append(b);}
@@ -186,18 +241,21 @@ const nodeTools=(()=>{
         const metrics=button("运行详情",async()=>{
           const minutes=Number(period.value);
           const report=await nodeOp("cache_stats",{node:name,minutes});
-          if(host.isConnected&&d.open&&Number(period.value)===minutes)nodeCache.stats(name,report.cache,minutes*60000);
+          if(host.isConnected&&!host.hidden&&d.open&&Number(period.value)===minutes)nodeCache.stats(name,report.cache,minutes*60000);
         });
         nav.append(period,metrics,button("查看缓存",()=>nodeCache.open(name)));
       }
-      body.append(nav);
     }
     tabs.classList.add("ui-segments");
     tabs.replaceChildren(...labels.map(([k,title])=>button(title,()=>{if(current?.key!==k)select(k)})));
     ui.drawer(d,"wide");d.dataset.name=name;motion.open(d);syncMessageSurface();
     const requested=["queue","db-backups"].includes(initial)?"storage":initial;
     select(labels.some(([key])=>key===requested)?requested:"basic");programInfo.showNode(name,backend);
-    d.addEventListener("close",()=>{if(!d.open){current=null;motion.afterExit(d,()=>body.replaceChildren());}},{once:true});
+    d.addEventListener("close",()=>{
+      if(d.open)return;
+      current?.pause?.();current=null;panels.clear();
+      motion.afterExit(d,()=>{body.replaceChildren();tabs.replaceChildren();});
+    },{once:true});
   }
   return {open,update,versions,controller};
 })();

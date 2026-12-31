@@ -281,9 +281,41 @@ function pauseMessage() {
   clearMessageTimers();
   messagePopup.classList.remove("leaving");
 }
+// 消息随最上层窗口切换，按实际标题和页签高度避开关闭入口。
+let messageOwner;
+const messageBounds=new ResizeObserver(placeMessage);
+function placeMessage() {
+  if(messagePopup.hidden||!messageOwner?.open)return;
+  const title=messageOwner.querySelector(".related-head")||messageOwner.querySelector(".dialog-heading");
+  const tabs=messageOwner.querySelector(":scope > .record-tabs,:scope > .ui-segments,:scope > .ui-tabs,:scope > .help-tools,:scope > #about-tabs");
+  const edge=title?.getBoundingClientRect().bottom||0;
+  const below=tabs?.getBoundingClientRect().bottom||0;
+  const drawer=messageOwner.classList.contains("ui-drawer");
+  const top=drawer?Math.max(edge,Math.min(innerHeight*.45,below)):edge;
+  let offset=drawer||top>0&&top<innerHeight*.55 ? top+10 : 24;
+  // 标题下一行有指标选择器时，也不要让提示压住正在切换的选项。
+  if(drawer){
+    for(const bar of messageOwner.querySelectorAll(".nm-toolbar,.rpc-controls")){
+      const rect=bar.getBoundingClientRect();
+      if(rect.height&&rect.top<=offset+24&&rect.bottom>offset&&rect.bottom<innerHeight*.55)
+        offset=rect.bottom+8;
+    }
+  }
+  messagePopup.style.setProperty("--message-offset",Math.round(offset)+"px");
+}
 function syncMessageSurface() {
-  const parent = motion.top() || document.body;
-  if (messagePopup.parentElement !== parent) parent.append(messagePopup);
+  const dialog=motion.top(),parent=dialog||document.body;
+  if(messagePopup.parentElement!==parent)parent.append(messagePopup);
+  if(messageOwner!==dialog){
+    messageBounds.disconnect();
+    messageOwner=dialog;
+    messagePopup.style.removeProperty("--message-offset");
+    if(dialog){
+      for(const el of dialog.querySelectorAll(":scope > .dialog-heading,:scope > .record-tabs,:scope > .ui-segments,:scope > .ui-tabs,:scope > .help-tools,:scope > #about-tabs"))
+        messageBounds.observe(el);
+      placeMessage();
+    }
+  }
 }
 function notice(text, success = false) {
   if(!success&&/^(?:signal is aborted without reason|the operation was aborted[.]?|this operation was aborted)$/i.test(text||""))return;
@@ -292,6 +324,7 @@ function notice(text, success = false) {
   messageText.textContent = text;
   messagePopup.className = success ? "success" : "";
   messagePopup.hidden = false;
+  placeMessage();
   messageRemaining = 5000;
   if (!matchMedia("(any-hover: hover)").matches || !messagePopup.matches(":hover")) {
     resumeMessage();

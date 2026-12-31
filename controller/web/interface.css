@@ -421,3 +421,15 @@ button.dialog-close:enabled:hover{background:#f0f3f9;color:var(--ui-ink)}
 #app .record-pager[aria-busy=true] .record-page-buttons {cursor:progress}
 #app .record-pager[aria-busy=true] .record-page-jump input {pointer-events:auto}
 body dialog#editor.ui-drawer[data-layer] {scrollbar-gutter:auto}
+
+/* 占位保持在正文内，标题和操作区继续可用。 */
+.detail-pending {display:grid;gap:14px;padding-block:12px;min-width:0;align-content:start}
+.detail-pending .skeleton-surface {height:clamp(36px,6vh,58px)}
+.detail-pending .skeleton-surface:nth-child(2){width:87%}
+.detail-pending .skeleton-surface:last-child{width:66%}
+.detail-retry {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;border:1px solid #f0d6ae;background:#fff8ee;color:#805222;font-size:13px;border-radius:8px;overflow-wrap:anywhere}
+.detail-retry > span{flex:1 1 160px}
+.detail-retry button {flex:none}
+body dialog[data-layer] > #message {top:var(--message-offset,78px);max-width:min(480px,calc(100vw - 32px))}
+body dialog[data-layer] > #message #message-text {max-height:max(52px,calc(100dvh - var(--message-offset,78px) - 62px))}
+@media(prefers-reduced-motion:reduce){.detail-pending .skeleton-surface::after{animation:none}}

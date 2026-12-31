@@ -187,6 +187,8 @@ const diagnosticReport=(()=>{
       raw.append(el("summary","原始 DNS 报文"),tools,pre);host.append(raw);
     }
   }
+  // 只记住本份诊断结果各条目的展开选择，不把报文内容复制进偏好设置。
+  const sections=new WeakMap();
   function show(out,item,prev){
     const {form,rows}=item;
     const tools=[button("复制摘要",()=>copyNodeField(el("span",rows.map(summary).join("\n")))),
@@ -199,10 +201,16 @@ const diagnosticReport=(()=>{
     if(prev?.rows?.length)tools.unshift(button("对比上一次",()=>compare(item,prev)));
     const title={query:"真实查询结果",gateway:"网关诊断结果",preview:"配置推演结果"}[form.mode];
     const box=panel(title+" · "+nodeTime(item.time),tools),host=el("div",undefined,"dx-detail");
+    let active=-1;
     const pick=i=>{
-      item.index=i;
+      if(active===i)return;
+      if(active>=0)sections.set(rows[active],[...host.querySelectorAll(".dx-part")].map(part=>part.open));
+      active=item.index=i;
       box.querySelectorAll(".dx-matrix tbody tr").forEach((tr,j)=>tr.classList.toggle("dx-active",i===j));
       detail(host,rows[i],form.mode);
+      const saved=sections.get(rows[i]);
+      if(saved)host.querySelectorAll(".dx-part").forEach((part,n)=>part.open=saved[n]);
+      interactions.fade(host);
     };
     const source={remote:"控制器连接 IP",ip:"指定客户端 IP",view:"指定视图",sample:"视图示例 IP"}[form.sourceMode];
     const scope=form.mode==="gateway"?"仅检查当前网关规则和缓存，未转发请求。":form.mode==="preview"?"根据后端配置推演，未访问上游。":"由所选后端直接查询，未经过网关。";

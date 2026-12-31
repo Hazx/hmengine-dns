@@ -153,3 +153,30 @@ button.zone-link { padding:0; color:var(--accent); font-size:inherit; overflow-w
   .ap-rank .rule-grid colgroup {display:none}
 }
 .zone-panel .rule-total {font-variant-numeric:tabular-nums;white-space:nowrap}
+
+/* 详情仅固定标题、页签和当前适用的操作区。历史列表仍随抽屉滚动。 */
+dialog.ui-drawer > .zone-tabs:has(+ .rule-tabs-content) {
+  position:sticky;top:var(--detail-heading,69px);z-index:5;
+  box-shadow:0 -6px #fff,0 6px #fff;
+}
+dialog.ui-drawer:has(> .rule-tabs-content) {scroll-padding-top:145px}
+.rule-tab-pane[hidden],.rule-tab-pane .dialog-actions[hidden],dialog.ui-drawer:has(> .rule-tabs-content) > .drawer-footer[hidden] {display:none!important}
+.rule-tab-pane {min-width:0;overflow-wrap:anywhere}
+.rule-tabs-content {min-width:0;padding-bottom:12px}
+.zone-authority {min-height:158px}
+.zone-authority .detail-pending .skeleton-surface {height:34px}
+.rule-tab-pane .rule-detail-list[aria-busy=true]:has(.detail-pending) {min-height:180px}
+.rule-tab-pane .dialog-actions {flex-wrap:wrap;align-items:center}
+.rule-tab-pane [aria-busy=true][inert] {opacity:.72}
+.rule-tab-pane .dialog-actions > span {font-variant-numeric:tabular-nums}
+@media(max-width:640px) {
+  body :is(#app,dialog).ui-drawer > .zone-tabs:has(+ .rule-tabs-content) {
+    display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%;
+  }
+  body :is(#app,dialog).ui-drawer > .zone-tabs:has(+ .rule-tabs-content) button {white-space:nowrap;padding-inline:4px}
+  .zone-authority {min-height:236px}
+  body dialog.ui-drawer:has(> .rule-tabs-content) > .drawer-footer {
+    display:flex;flex-wrap:wrap;gap:7px;
+  }
+  body dialog.ui-drawer:has(> .rule-tabs-content) > .drawer-footer button {padding-inline:9px;flex:1 1 auto}
+}

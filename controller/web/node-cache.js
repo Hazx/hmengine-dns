@@ -102,9 +102,13 @@ const nodeCache=(()=>{
     d.append(body);
     const request=new AbortController();
     d.addEventListener("close",()=>request.abort(),{once:true});
-    try{
+    async function load(){
+     if(!d.open||!body.isConnected||request.signal.aborted)return;
+     ui.detailLoading(body,"读取缓存详情");
+     try{
       const result=await nodeOp("cache",{node:name,filter:{id:x.id},size:1,page:1},request.signal);
-      if(!body.isConnected)return;
+      if(!d.open||!body.isConnected||request.signal.aborted)return;
+      body.replaceChildren();
       const row=result.items?.find(v=>v.id===x.id);
       if(!row){body.append(el("p","该缓存已被替换或清除，请刷新列表。","help"));return}
       const group=row.group==="*"?"多个上游组":row.group;
@@ -114,7 +118,10 @@ const nodeCache=(()=>{
         [["原始 TTL",row.original_ttl==null?"—":row.original_ttl+" 秒"],["剩余 TTL",row.ttl+" 秒"],["写入时间",recordTime(row.created)],["到期时间",recordTime(row.expires)],["业务截止时间",row.hard_until===0?"无":recordTime(row.hard_until)],["故障时可用",row.usable==null?"—":row.usable?"是":"否"],["实际命中",fmt(row.hits)+" 次"],["过期命中",fmt(row.stale_hits)+" 次"],["最近命中",row.hits?recordTime(row.last):"—"],["当前状态",badgeFor(row)]]);
       body.append(section);
       if(result.schema!==2)body.append(el("p","当前网关仅提供摘要及基础字段。","help"));
-    }catch(e){if(!request.signal.aborted&&body.isConnected)body.append(el("p",e.message,"zone-warning"))}
+      interactions.fade(body);
+     }catch(e){if(!request.signal.aborted&&body.isConnected&&d.open)ui.detailError(body,e.message,load)}
+    }
+    await load();
   }
   function open(name,initial={}){
     const dialog=recordModal(name+" · 缓存管理",false,"wide"),host=el("div",undefined,"nm-cache");

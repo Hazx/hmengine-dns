@@ -120,16 +120,23 @@ const communicationUI=(()=>{
   const targets=select("组件节点",[]),kind=select("趋势指标",Object.entries(measures).map(([k,[label]])=>[k,label]));
   const period=select("趋势时段",overviewRanges.map(ms=>[ms/60000,overviewRangeLabel(ms)]));period.value=60;
   if(!fixed)bar.append(targets);
-  bar.append(kind,period,stamp);
+  const retry=button("重新读取",()=>load(true));
+  const feedback=el("div",undefined,"rpc-feedback");
+  retry.hidden=true;stamp.setAttribute("role","status");
+  feedback.append(stamp,retry);bar.append(kind,period,feedback);
   if(!fixed)overviewLoad=()=>load(true);
   main.append(el("div",undefined,"dx-shimmer"));host.append(bar,plot,main);
   const valid=id=>id===serial&&host.isConnected&&who===user;
-  const cleanup=()=>{clearTimeout(timer);guard?.abort();chart?.destroy();watch.disconnect()};
+  const pause=()=>{clearTimeout(timer);guard?.abort();serial++;};
+  const cleanup=()=>{pause();chart?.destroy();watch.disconnect()};
+  const reset=()=>{chart?.destroy();chart=null;chartKey="";plot.replaceChildren()};
+  let selection="";
   const watch=new MutationObserver(()=>{if(!host.isConnected||who!==user)cleanup()});
   watch.observe(document.body,{childList:true,subtree:true});
   async function load(force=false){
    if(!host.isConnected||who!==user){cleanup();return}
    clearTimeout(timer);
+   if(host.hidden)return;
    if(document.hidden){timer=setTimeout(load,10000);return}
    if(!force&&(ui.reading(main)||ui.reading(plot)||plot.matches(":hover"))){
      if(latest)stamp.textContent="采样于 "+beijingClock.format(latest.at)+" · 阅读时暂停刷新";
@@ -138,6 +145,16 @@ const communicationUI=(()=>{
    const id=++serial;guard?.abort();
    guard=new AbortController();
    const signal=guard.signal;
+   const keyOf=()=>JSON.stringify([fixed||targets.value,kind.value,period.value]);
+   if(selection!==keyOf()){
+    retry.hidden=true;stamp.textContent="";
+    reset();plot.append(el("div",undefined,"dx-shimmer"));
+    if(latest&&latest.name!==(fixed||targets.value)){
+     latest=null;stamp.textContent="";
+     main.replaceChildren(el("div",undefined,"dx-shimmer"));
+    }
+   }
+   retry.disabled=true;plot.setAttribute("aria-busy","true");
    try{
     if(!fixed){
      const all=await api("/api/communication",{signal});
@@ -160,14 +177,16 @@ const communicationUI=(()=>{
     }
     const data=await api("/api/communication?"+new URLSearchParams({node:target,minutes:period.value}),{signal});
     if(!valid(id))return;
+    if(!force&&(ui.reading(main)||ui.reading(plot)||plot.matches(":hover")))return;
     const frame=data.nodes[0];
-    const reset=()=>{chart?.destroy();chart=null;chartKey="";plot.replaceChildren()};
+    retry.hidden=true;
     if(!frame){reset();latest=null;stamp.textContent="";main.replaceChildren(el("p","等待该节点的首轮采样。","help"));return;}
     stamp.textContent="采样于 "+beijingClock.format(frame.at);
     for(const item of kind.options){
      item.hidden=item.value==="rejected"&&frame.component==="controller"||item.value==="retries"&&!frame.pair&&!frame.forward;
     }
     if(kind.selectedOptions[0]?.hidden)kind.value="rate";
+    selection=keyOf();
     if(force||latest?.at!==frame.at||latest?.name!==frame.name||latest?.error!==frame.error){
      const positions=[...main.querySelectorAll(".table-wrap")].map(x=>x.scrollLeft);
      main.replaceChildren(view(frame));
@@ -185,10 +204,22 @@ const communicationUI=(()=>{
      chart=createTrendChart([{name:title,colorIndex:0}],tag,label,unit);plot.append(chart.panel);
     }
     chart.update({start:points[0].t,end:points.at(-1).t,interval_ms:Math.max(data.interval_ms,(points.at(-1).t-points[0].t)/Math.max(points.length-1,1)),charts:{[tag]:{[title]:series}}});
-   }catch(e){if(valid(id)&&!signal.aborted){stamp.textContent="读取失败"+(latest?" · 上次采样 "+beijingClock.format(latest.at):"");if(!latest)main.replaceChildren(el("p",e.message,"zone-warning"));if(force)notice(e.message)}}
-   finally{if(valid(id))timer=setTimeout(load,10000)}
+   }catch(e){
+    if(!valid(id)||signal.aborted)return;
+    if(e.status===403){reset();latest=null;selection="";}
+    stamp.textContent="读取失败"+(latest?" · 上次采样 "+beijingClock.format(latest.at):"");
+    if(!latest)main.replaceChildren();
+    if(!chart)plot.replaceChildren(el("p",e.message,"zone-warning"));
+    retry.hidden=false;
+   }finally{
+    if(valid(id)){
+     plot.removeAttribute("aria-busy");retry.disabled=false;
+     timer=setTimeout(load,10000);
+    }
+   }
   }
   load(true);
+  return {pause,resume:()=>load(true)};
  }
  function tabs(){
   const root=$("#content"),nav=el("nav",undefined,"rpc-tabs ui-tabs"),body=el("div",undefined,"rpc-host panel");

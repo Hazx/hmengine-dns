@@ -154,7 +154,7 @@ const zoneDialogs=(()=>{
         const steps=el("ol");
         for(const text of info.steps||[])steps.append(el("li",text));
         result.replaceChildren(el("strong",info.result),el("p",info.group?"预计转发至上游组 "+info.group:"无需转发至上游","help"),steps);
-      }catch(err){if(form.isConnected&&n===seq)notice(err.message);}
+      }catch(err){if(form.isConnected&&!form.closest("[hidden]")&&n===seq)notice(err.message);}
       finally{if(seq===n)action.disabled=false;}
     };
   }
@@ -164,34 +164,23 @@ const zoneDialogs=(()=>{
     dialog.append(body);historyBody(body,z);
   }
   function historyBody(body,z){
-    let seq=0;
-    async function load(page){
-      const n=++seq;
-      try{
-        const data=await query("history",{target:z?.id||"@deleted",page});
-        if(!body.isConnected||n!==seq)return;
-        body.replaceChildren();
-        if(!data.items.length)body.append(el("p","审计保留期内没有相关记录","help"));
-        for(const ev of data.items){
-          const row=el("section");
-          row.append(el("strong",recordTime(ev.time)+" · "+ev.actor+" · 版本 "+ev.revision));
-          const items=z?[[true,ev.before],[false,ev.after]]:(ev.deleted||[]).map(item=>[true,item]);
-          for(const [before,item] of items){
-            if(!item)continue;
-            const entry=el("div");
-            entry.append(el("small",z?before?"变更前":"变更后":"已删除"),el("span",represent(item)));
-            if(businessEditable())entry.append(button("恢复此版本",()=>save({action:"restore",event:ev.id,target:item.id,before})));
-            row.append(entry);
-          }
-          body.append(row);
+    zonePage.historyPager(body,(page,signal)=>query("history",{target:z?.id||"@deleted",page},signal),(body,data)=>{
+      body.className="zone-history";
+      if(!data.items.length)body.append(el("p","审计保留期内没有相关记录","help"));
+      for(const ev of data.items){
+        const row=el("section");
+        row.append(el("strong",recordTime(ev.time)+" · "+ev.actor+" · 版本 "+ev.revision));
+        const items=z?[[true,ev.before],[false,ev.after]]:(ev.deleted||[]).map(item=>[true,item]);
+        for(const [before,item] of items){
+          if(!item)continue;
+          const entry=el("div");
+          entry.append(el("small",z?before?"变更前":"变更后":"已删除"),el("span",represent(item)));
+          if(businessEditable())entry.append(button("恢复此版本",()=>save({action:"restore",event:ev.id,target:item.id,before})));
+          row.append(entry);
         }
-        const bar=el("div",undefined,"dialog-actions");
-        const prev=button("上一页",()=>load(page-1)),next=button("下一页",()=>load(page+1));
-        prev.disabled=page===1;next.disabled=!data.more;
-        bar.append(prev,el("span","第 "+page+" 页"),next);body.append(bar);
-      }catch(e){if(body.isConnected)notice(e.message);}
-    }
-    load(1);
+        body.append(row);
+      }
+    });
   }
   function jumpRecords(z,id="",add=false){
     ui.closeDrawers();
@@ -208,8 +197,8 @@ const zoneDialogs=(()=>{
       else if(id)await domainDetails(id);
     })().catch(e=>{if(!signal.aborted)notice(e.message);});
   }
-  async function relations(body,z){
-    const result=await query("relations",{target:z.id});
+  async function relations(body,z,signal){
+    const result=await query("relations",{target:z.id},signal);
     if(!body.isConnected)return;
     const rows=result.items||[],tree=el("div",undefined,"zone-tree");
     const showLink=ref=>zonePage.related(ref,{page:"zones",id:z.id,title:z.name,detailTab:2});
@@ -254,32 +243,28 @@ const zoneDialogs=(()=>{
     const d=recordModal("区域详情"),tabs=el("div",undefined,"ui-segments zone-tabs"),area=el("div",undefined,"zone-details");
     workspace.addLinks(d,"zones",z.id);
     d.append(el("p",z.name+" · "+(z.view||"所有视图"),"zone-subtitle"),tabs,area);
-    function show(index){
-      for(const [i,b] of [...tabs.children].entries())b.setAttribute("aria-pressed",String(i===index));
-      const body=el("div");area.replaceChildren(body);
+    zonePage.detailTabs(d,tabs,area,["基本信息","区域记录","区域关系","匹配推演","变更历史"],initial,(index,body,actions)=>{
       if(index===0){
         const authority=el("div");
         body.append(detailFacts([["区域名称",z.name],["类型",types[z.kind]],["解析视图",z.view||"所有视图"],["状态",z.disabled?"停用":"启用"],["生效范围",z.disabled?"区域停用，域名记录仍保留":(z.network||z.name)+" · 本域及子域，优先匹配更具体的区域",true]],
           [["负责人",z.owner],["项目",z.project],["备注",z.remark,true],["操作员",z.created_by],["直属记录",z.direct],["创建时间",recordTime(z.created_at)],["修改时间",recordTime(z.updated_at)]]),authority);
-        query("authority",{target:z.id}).then(v=>{
-          if(!authority.isConnected)return;
-          authority.append(detailFacts([
+        authority.classList.add("zone-authority");
+        zonePage.detailBlock(authority,async(content,signal)=>{
+          const v=await query("authority",{target:z.id},signal);
+          if(!content.isConnected||signal.aborted)return;
+          content.append(detailFacts([
             ["SOA",v.manual?"沿用手动记录":z.soa?"指定参数":"自动生成"],["负缓存",v.negative+" 秒"],
             ["主服务器",v.server],["序列号",v.serial],["管理员邮箱",v.mailbox],["刷新 / 重试 / 过期",[v.refresh,v.retry,v.expire].join(" / ")+" 秒"],
             ["NS 记录",v.ns?.join("、")||"未配置",true]
           ]));
-        }).catch(e=>{if(authority.isConnected)notice(e.message);});
-        const actions=el("div",undefined,"dialog-actions");
+        });
         actions.append(dnsDiagnostic.buttonTo(d,{name:z.name,view:z.view||undefined,type:"SOA"}),button("查看域名记录",()=>jumpRecords(z)));
         if(businessEditable())actions.append(button("编辑",()=>editor(z),"primary"));
-        body.append(actions);
       }else if(index===1)records(body,z);
-      else if(index===2)relations(body,z).catch(e=>notice(e.message));
+      else if(index===2)zonePage.detailBlock(body,(content,signal)=>relations(content,z,signal));
       else if(index===3)matcher(body,null,z);
       else historyBody(body,z);
-    }
-    ["基本信息","区域记录","区域关系","匹配推演","变更历史"].forEach((text,i)=>tabs.append(button(text,()=>show(i))));
-    show(initial);
+    });
   }
   async function check(){
     const s=state,report=await call("check",{expected:s.revision});

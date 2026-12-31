@@ -31,13 +31,15 @@ const motion = (() => {
   function prepareScrollLock() {
     const root = document.documentElement;
     if (getComputedStyle(root).overflowY === "hidden") return;
-    const width = Math.max(0, window.innerWidth - root.clientWidth);
+    // 短页也会由 scrollbar-gutter 预留空间，clientWidth 可能仍是完整视口宽。
+    const width = Math.max(0, window.innerWidth - root.getBoundingClientRect().width);
     // 只给背景内容预留宽度。根元素的 stable gutter 会让固定抽屉也离开右边缘。
     root.style.setProperty("--locked-inset", width + "px");
   }
 
   function open(d) {
     if (d.open) return;
+    ui.cancelOpening();
     const resuming = d.hasAttribute("data-layer");
     const pending = cleanups.get(d);
     if (pending) {

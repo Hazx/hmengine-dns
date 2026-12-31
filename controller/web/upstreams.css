@@ -273,3 +273,8 @@
   .us-rows table.rule-grid {min-width:0}
   .us-rows .rule-grid colgroup {display:none}
 }
+
+#upstream-details .us-detail-content .detail-pending {min-height:240px}
+#upstream-details .us-detail-content .table-wrap table {table-layout:fixed}
+#upstream-details .us-detail-content .table-wrap :is(th,td) {white-space:normal;overflow-wrap:anywhere}
+#upstream-details #upstream-endpoint {overflow-wrap:anywhere}

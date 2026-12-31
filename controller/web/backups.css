@@ -187,3 +187,9 @@
  .bk .bk-log-grid td::before{content:attr(data-label);font-size:12px;color:var(--muted)}
  .bk .bk-files .record-row-actions {flex-wrap:wrap}
 }
+.bk-inspect {min-width:0;overflow-wrap:anywhere}
+.bk-inspect .common-facts {margin-top:0}
+.bk-inspect .bk-results[aria-busy=true] {cursor:progress}
+.bk-inspect .bk-tools {margin-bottom:12px}
+.bk-inspect .bk-tools select {max-width:100%}
+.bk-content pre {white-space:pre-wrap;overflow-wrap:anywhere}

@@ -9,11 +9,12 @@ function commonIdentity(item) {
 }
 
 async function showCommonRelations(host,dialog,item,revision,signal) {
+  ui.detailLoading(host,"读取解析关系");
   try {
     const result=await libraryQuery("relations",{id:item.id,expected:revision},signal);
     if (!signal.aborted && dialog.open) showLibraryRelations(host,result.relations);
   } catch(error) {
-    if (!signal.aborted) host.replaceChildren(el("p",error.message,"help"));
+    if(!signal.aborted)ui.detailError(host,error.message,()=>showCommonRelations(host,dialog,item,revision,signal));
   }
 }
 
@@ -56,9 +57,9 @@ function showCommonCandidates(host,dialog,item,revision,signal,source,origin) {
   const matches=el("div",undefined,"library-match-actions");
   let choiceVersion=0;
   async function selectMatches(append){
-    const ticket=serial,version=choiceVersion;
+    const ticket=serial,version=choiceVersion,active=ui.detailGuard(dialog);
     const result=await libraryQuery("candidate_ids",filter(),signal);
-    if(signal.aborted||ticket!==serial||version!==choiceVersion||!data)return;
+    if(signal.aborted||ticket!==serial||version!==choiceVersion||!data||host.hidden||!active())return;
     if (result.ids.length!==data.matched){load();return notice("候选范围已发生变化，请重新核对。");}
     if(!append){selected.clear();if(source)selected.add(source.id);}
     result.ids.forEach(id=>selected.add(id));draw();

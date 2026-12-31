@@ -277,3 +277,55 @@
 .list-query-notice button {flex:none;padding:5px 9px;font-size:12px}
 .list-query-notice:not([hidden]) + .record-table {opacity:.52}
 .domain-panel .record-table:empty {min-height:125px}
+
+/* 历史摘要与全宽差异分行，展开内容不参与上方列宽分配。 */
+dialog [data-detail-section][hidden],#common-window [data-detail-section][hidden] {display:none!important}
+dialog [data-detail-section] {scrollbar-gutter:stable}
+dialog .record-history-view {display:flex;flex-direction:column;gap:12px}
+.record-history-view > .help {margin:0}
+.record-history-view > .record-timeline {min-height:0;overflow:auto;flex:1 1 auto;scrollbar-gutter:stable}
+.record-history-view .record-timeline > .table-wrap {overflow:visible}
+.record-history-view .record-timeline > .table-wrap > table {table-layout:fixed;min-width:0;width:100%}
+.record-history-view .record-timeline > .table-wrap > table > thead th {position:sticky;top:0;z-index:1}
+.record-timeline > .table-wrap > table > thead th:first-child {width:161px}
+.record-timeline > .table-wrap > table > thead th:nth-child(2) {width:82px}
+.record-timeline > .table-wrap > table > thead th:nth-child(4):not(:last-child) {width:116px}
+.record-history-view .record-timeline > .table-wrap > table > thead th:last-child {width:218px}
+.record-timeline > .table-wrap > table > tbody > tr:not(.history-expansion) > td {min-width:0;max-width:none;white-space:normal;overflow-wrap:anywhere;text-align:left}
+.record-history-view > .history-controls {padding-bottom:8px}
+.record-timeline .record-history-actions {display:flex;flex-wrap:wrap;justify-content:flex-end}
+.record-timeline .record-history-actions button {margin:0}
+.record-timeline .history-expansion > td:only-child {width:auto;text-align:left;white-space:normal;padding:0;border:0;max-width:none}
+.record-timeline .history-diff {background:#f6f8fc;padding:10px 14px 14px;overflow-wrap:anywhere}
+.record-timeline .history-diff .table-wrap {margin:0}
+.record-timeline .history-diff table {width:100%;min-width:0;table-layout:fixed;background:white}
+.record-timeline .history-diff :is(th,td):first-child {width:18%}
+.record-timeline .history-diff :is(th,td):nth-child(n) {text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;vertical-align:top}
+.record-timeline .history-diff :is(th,td):last-child {width:41%}
+.record-timeline .history-diff .help {margin:0 0 6px}
+.record-timeline .history-diff .library-audit-info {margin-top:8px}
+.record-timeline summary {cursor:pointer;color:var(--accent)}
+.history-controls {display:flex;gap:12px;align-items:center;justify-content:flex-end}
+.history-controls button {padding:6px 11px;font-size:12px}
+@media(max-width:740px) {
+  .record-history-view .record-timeline > .table-wrap > table {display:block}
+  .record-timeline > .table-wrap > table > thead {display:none}
+  .record-timeline > .table-wrap > table > tbody {display:block}
+  .record-timeline > .table-wrap > table > tbody > tr:not(.history-expansion) {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px 10px;padding:12px 0;border-top:1px solid var(--border)}
+  .record-timeline > .table-wrap > table > tbody > tr:not(.history-expansion) > td:nth-child(n) {display:block;width:auto;padding:0;border:0;overflow:visible;text-align:left}
+  .record-timeline > .table-wrap > table > tbody > tr > td:nth-child(n+3) {grid-column:1/-1}
+  .record-timeline :is(.history-expansion,.history-expansion > td:only-child) {display:block}
+  .record-timeline .history-diff {padding:10px}
+  .record-timeline .history-diff :is(table,tbody,tr,td) {display:block}
+  .record-timeline .history-diff thead {display:none}
+  .record-timeline .history-diff tr {padding:8px 10px;border-bottom:1px solid var(--border)}
+  .record-timeline .history-diff tbody tr td:nth-child(n) {width:100%;border:none;padding:4px 0;font-size:13px}
+  .record-timeline .history-diff td:first-child {font-weight:600}
+  .record-timeline .history-diff td:nth-child(2)::before {content:"变更前　";color:var(--muted)}
+  .record-timeline .history-diff td:nth-child(3)::before {content:"变更后　";color:var(--muted)}
+}
+@media(max-height:580px) {
+ .record-tools .record-tabs,.common-library .record-tabs {margin-bottom:5px}
+ .record-history-view > .help {font-size:11px}
+ .record-history-view > .record-timeline,#common-window .record-history-view > .record-timeline {flex:1 1 auto;min-height:100px}
+}

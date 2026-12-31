@@ -141,8 +141,8 @@ const policyStats=(()=>{
       }
     };
   }
-  async function detail(host,r){
-    const m=minutes(),data=await call("stats",{id:r.id,minutes:m});if(!host.isConnected)return;
+  async function detail(host,r,signal){
+    const m=minutes(),data=await call("stats",{id:r.id,minutes:m},signal);if(!host.isConnected||signal.aborted)return;
     const gateways=valid(data),items=[];
     for(const g of gateways){
       for(const row of g.rows||[])items.push([g.gateway,row.generation===(r.generation||0)?"当前":"历史 · "+row.generation,row.hits.toLocaleString(),recordTime(row.last)]);

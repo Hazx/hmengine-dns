@@ -695,72 +695,167 @@ function domainFacts(record, common) {
   ], ownershipFields(record), auditFields(record));
 }
 
+// 每次打开详情只创建一组页签，按对象保留已读内容和表单，不跨窗口保存。
+function recordSections(dialog,tabs,anchor,activate) {
+  const lifetime=libraryLifetime(dialog), sections=new Map();
+  let current;
+  function select(key) {
+    const next=sections.get(key);
+    if(lifetime.aborted||!next||next===current)return;
+    if(current){
+      current.restore=ui.rememberPane(current.pane);
+      current.pane.hidden=true;
+      current.control.classList.remove("primary");
+      current.control.setAttribute("aria-pressed","false");
+    }
+    current=next;
+    next.control.classList.add("primary");
+    next.control.setAttribute("aria-pressed","true");
+    next.pane.dataset.visit=String(1+Number(next.pane.dataset.visit||0));
+    next.pane.hidden=false;
+    dialog.dataset.tab=key;
+    activate?.(key);
+    if(next.started)next.restore?.();
+    else {
+      next.started=true;
+      next.draw(next.pane,lifetime);
+    }
+  }
+  function add(key,title,css,draw) {
+    const control=button(title,()=>select(key)),pane=el("div",undefined,css);
+    pane.dataset.detailSection=control.dataset.key=key;
+    pane.hidden=true;pane.id="section-"+newID();
+    control.setAttribute("aria-pressed","false");control.setAttribute("aria-controls",pane.id);
+    sections.set(key,{control,pane,draw});
+    tabs.append(control);anchor.before(pane);
+  }
+  return {add,select};
+}
+
+// 只在目标页成功后提交页码，历史明细不参与摘要行的列宽分配。
+function recordHistory(host,signal,{hint,columns,query,row,empty="没有可显示的历史记录"}) {
+  const area=el("div",undefined,"library-result library-history record-timeline");
+  const controls=el("div",undefined,"history-controls");
+  const label=el("span",undefined,"help"),error=el("div");
+  const prev=button("上一页",()=>load(number-1)),next=button("下一页",()=>load(number+1));
+  let number=0,more=false,busy=false;
+  controls.append(prev,label,next);controls.hidden=error.hidden=true;
+  host.classList.add("record-history-view");
+  host.append(el("p",hint,"help"),area,error,controls);
+  function draw(data,page) {
+    const content=[];
+    const rows=data.map(entry=>{
+      const cells=row(entry);
+      const detail=cells[2],summary=$("summary",detail);
+      const panel=el("div",undefined,"history-diff");
+      panel.id="diff-"+newID();
+      panel.append(...Array.from(detail.children).filter(x=>x!==summary));
+      panel.hidden=true;
+      summary.setAttribute("aria-controls",panel.id);
+      content.push({panel,detail});
+      return cells;
+    });
+    const grid=table(columns,rows);
+    if(!rows.length)$(".empty",grid).textContent=empty;
+    const body=$("tbody",grid);
+    Array.from(body.rows).forEach((tr,index)=>{
+      const {panel,detail}=content[index];
+      for(let j=0;j<tr.cells.length;j++)tr.cells[j].dataset.label=columns[j];
+      const expanded=el("tr",undefined,"history-expansion");
+      const cell=el("td");cell.colSpan=columns.length;cell.append(panel);expanded.append(cell);
+      detail.ontoggle=()=>{
+        if(detail.open)tr.after(expanded);
+        interactions.show(panel,detail.open);
+      };
+    });
+    listMotion.replace(area,grid,{page});
+    area.scrollTop=0;
+  }
+  async function load(to) {
+    if(busy||signal.aborted||to<1)return;
+    const focus=document.activeElement,fromControls=controls.contains(focus)||error.contains(focus);
+    busy=true;error.hidden=true;
+    prev.disabled=next.disabled=area.inert=true;
+    if(!number)ui.detailLoading(area,"读取变更历史");
+    try{
+      const result=await query(to);
+      if(signal.aborted||!area.isConnected)return;
+      const versions=result.history||[];
+      if(to>1&&!versions.length){
+        more=false;
+        throw Error("该页已无记录，保留当前页。");
+      }
+      draw(versions.slice(0,25),to);
+      number=to;more=versions.length>25;
+      controls.hidden=false;label.textContent="第 "+number+" 页";
+    }catch(e){
+      if(signal.aborted||e.name==="AbortError")return;
+      if(!number)area.replaceChildren();
+      error.hidden=false;
+      ui.detailError(error,e.message,()=>load(to));
+    }finally{
+      busy=area.inert=false;
+      prev.disabled=number<=1;next.disabled=!more;
+      if(fromControls&&host.getClientRects().length&&document.activeElement===document.body){
+        const control=error.hidden?(focus===prev&&!prev.disabled||next.disabled?prev:next):$("button",error);
+        if(control&&!control.disabled)control.focus({preventScroll:true});
+      }
+    }
+  }
+  load(1);
+}
+
 async function domainDetails(id){
-  const data=await recordQuery("detail",{id});
-  if(page!=="records"||state.revision!==data.revision)return;
+  const data=await ui.readDetail(signal=>recordQuery("detail",{id},signal));
+  if(!data||page!=="records"||state?.revision!==data.revision||data.record.id!==id)return;
   const r=data.record;
   const dialog=recordModal("记录详情");
-    workspace.addLinks(dialog,"records",id);
+  workspace.addLinks(dialog,"records",id);
   const tabs=el("div",undefined,"record-tabs ui-segments");
-  const body=el("div",undefined,"domain-details");
-  let pageNumber=1,request=0;
-  const showInfo=()=>{
-    request++;
-    info.classList.add("primary");history.classList.remove("primary");relations.classList.remove("primary");
-    body.replaceChildren(domainFacts(r, data.common));
-    body.scrollTop = 0;
-  };
-  async function loadHistory(){
-    const serial=++request;
-    const {history:versions}=await recordQuery("history",{id,page:pageNumber});
-    if(!dialog.open||!tabs.isConnected||request!==serial)return;
-    history.classList.add("primary");info.classList.remove("primary");relations.classList.remove("primary");
-    body.scrollTop = 0;
-    const rows=versions.slice(0,25).map(v=>{
-      const details=el("details");
-      const keys=domainFields.filter(([k])=>domainText(v.before,k)!==domainText(v.after,k)).map(([,label])=>label);
-      details.append(el("summary",!v.before?"创建记录":!v.after?"删除记录":keys.join("、")||"管理信息"),changedFields(v.before,v.after));
-      const action=el("div",undefined,"record-history-actions");
-      if(businessEditable()){
-        for(const [record,label] of [[v.before,"恢复变更前"],[v.after,"恢复到此版本"]]){
-          if(!record||record.id!==r.id)continue;
-          action.append(button(label,()=>planRecordChange({action:"restore",record:{id:r.id},event:v.id,before:record===v.before},{parent:dialog,revision:data.revision})));
+  const actions=el("div",undefined,"dialog-actions");
+  dialog.append(tabs,actions);
+  const sections=recordSections(dialog,tabs,actions);
+  sections.add("info","基本信息","domain-details",body=>body.append(domainFacts(r,data.common)));
+  function remote(key,title,mode,render) {
+    sections.add(key,title,"domain-details",(body,signal)=>{
+      async function load() {
+        ui.detailLoading(body,title);
+        try{
+          const result=await recordQuery(mode,{id,expected:data.revision},signal);
+          if(signal.aborted||!dialog.open||!body.isConnected)return;
+          body.replaceChildren();
+          render(body,result);
+        }catch(e){
+          if(!signal.aborted&&e.name!=="AbortError")ui.detailError(body,e.message,load);
         }
       }
-      return [recordTime(v.time),v.actor,details,action];
+      load();
     });
-    const prev=button("上一页",()=>{pageNumber--;return loadHistory();});
-    const next=button("下一页",()=>{pageNumber++;return loadHistory();});
-    prev.disabled=pageNumber===1;next.disabled=versions.length<=25;
-    const footer=el("div",undefined,"dialog-actions");
-    footer.append(prev,el("span","第 "+pageNumber+" 页"),next);
-    body.replaceChildren(el("p","按记录 ID 查询当前后端保留的审计历史。","help"),table(["时间","操作员","变更内容","操作"],rows),footer);
   }
-  const info=button("基本信息",showInfo);
-  const history=button("变更历史",loadHistory);
-  const relations=button("解析关系",async()=>{
-    const serial=++request;
-    const result=await recordQuery("relations",{id});
-    if(!dialog.open||!tabs.isConnected||request!==serial)return;
-    relations.classList.add("primary");info.classList.remove("primary");history.classList.remove("primary");
-    body.replaceChildren();
-    body.scrollTop=0;
-    showRecordRelations(body,result.relations);
+  remote("relations","解析关系","relations",(body,result)=>showRecordRelations(body,result.relations));
+  sections.add("history","变更历史","domain-details",(body,signal)=>{
+    recordHistory(body,signal,{
+      hint:"按记录 ID 查询当前后端保留的审计历史。",
+      columns:["时间","操作员","变更内容","操作"],
+      query:page=>recordQuery("history",{id,page,expected:data.revision},signal),
+      row(v){
+        const details=el("details");
+        const keys=domainFields.filter(([k])=>domainText(v.before,k)!==domainText(v.after,k)).map(([,label])=>label);
+        details.append(el("summary",!v.before?"创建记录":!v.after?"删除记录":keys.join("、")||"管理信息"),changedFields(v.before,v.after));
+        const action=el("div",undefined,"record-history-actions");
+        if(businessEditable()){
+          for(const [record,label] of [[v.before,"恢复变更前"],[v.after,"恢复到此版本"]]){
+            if(record?.id===r.id)action.append(button(label,()=>planRecordChange({action:"restore",record:{id:r.id},event:v.id,before:record===v.before},{parent:dialog,revision:data.revision})));
+          }
+        }
+        return [recordTime(v.time),v.actor,details,action];
+      }
+    });
   });
-  tabs.append(info,relations,history);
-  if(data.members){
-   const config=button("记录集设置",async()=>{
-     const serial=++request;
-     const latest=await recordQuery("detail",{id});
-     if(!dialog.open||!tabs.isConnected||request!==serial)return;
-     for(const child of tabs.children)child.classList.toggle("primary",child===config);
-     engineUI.members(body,latest);
-     if(businessEditable())body.append(button("编辑记录集",()=>engineUI.edit(latest,body),"primary"));
-   });
-   tabs.append(config);
-   for(const b of [info,history,relations])b.addEventListener("click",()=>config.classList.remove("primary"));
-  }
-  const actions=el("div",undefined,"dialog-actions");
+  if(data.members)remote("settings","记录集设置","detail",(body,latest)=>{
+    engineUI.members(body,latest);
+    if(businessEditable())body.append(button("编辑记录集",()=>engineUI.edit(latest,body),"primary"));
+  });
   if (businessEditable() && !r.common_record_id) {
     actions.append(button("创建常用记录",()=>commonFromDomain(r,dialog,data.revision)));
   }
@@ -769,7 +864,7 @@ async function domainDetails(id){
     dialog.close();navigate("diagnose");
   }));
   if(businessEditable())actions.append(button("编辑",()=>editDomain(id,false,actions),"primary"));
-  dialog.append(tabs,body,actions);showInfo();
+  sections.select("info");
 }
 
 const recordActions={rrset:"修改记录集设置",recover:"恢复已删除记录",retention:"修改回收站期限",create:"添加记录",edit:"编辑记录",restore:"恢复历史版本",enable:"启用",disable:"停用",delete:"删除",owner:"修改负责人",project:"修改项目",ttl:"修改 TTL",expiry:"修改有效期",replace:"替换记录值",import:"导入记录"};
@@ -855,8 +950,11 @@ async function planRecordChange(change,{revision=state.revision,parent,detail,di
   requireBusinessWrite();
   const signal=pageController.signal;
   const command={...change,id:newID(),expected:revision};
-  const preview=await recordCall("preview",command,signal);
-  if(signal.aborted||parent&&!parent.open)return;
+  const active=ui.detailGuard(parent);
+  let preview;
+  try{preview=await recordCall("preview",command,signal);}
+  catch(e){if(active())throw e;return;}
+  if(signal.aborted||parent&&!parent.open||!active())return;
   if(preview.expired_conflicts?.length){
     if(onExpired)return onExpired(preview.expired_conflicts);
     throw Error(preview.warnings[0]);
@@ -864,7 +962,7 @@ async function planRecordChange(change,{revision=state.revision,parent,detail,di
   command.token=preview.token;
   let pending=false;
   const commit=async dialog=>{
-    if(pending||signal.aborted||parent&&!parent.open)return;
+    if(pending||signal.aborted||parent&&!parent.open||!active())return;
     requireBusinessWrite();
     pending=true;
     try{

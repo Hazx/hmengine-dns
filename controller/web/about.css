@@ -239,3 +239,13 @@
 @media (max-height: 470px) {
   .about-reader, .about-results .table-wrap { overscroll-behavior: auto; }
 }
+
+/* 页签在相同高度，正文独立滚动。 */
+#about-dialog {height:min(625px,90dvh)}
+#about-content {flex:1;scrollbar-gutter:stable}
+#about-content .about-reader,#about-content .about-results .table-wrap {scrollbar-gutter:stable}
+@media(max-height:470px) {
+  #about-dialog {height:96dvh;padding-block:12px}
+  #about-tabs {gap:8px}
+  #about-content {margin-top:10px}
+}

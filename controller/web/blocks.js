@@ -977,94 +977,127 @@ function blockCheck() {
 
 function blockDetails(id,tab="facts") {
   const dialog=recordModal("屏蔽规则详情",false,"wide");
-    workspace.addLinks(dialog,"blocks",id);
-  const signal=libraryLifetime(dialog), tabs=el("div",undefined,"record-tabs ui-segments");
+  workspace.addLinks(dialog,"blocks",id);
+  const signal=libraryLifetime(dialog),tabs=el("div",undefined,"record-tabs ui-segments");
   const body=el("div",undefined,"block-detail");
-  const revision=state.revision;
-  let data, request;
+  const revision=state.revision,panes=new Map();
+  let data,request,active;
   const available=()=>!signal.aborted && body.isConnected && dialog.open;
   signal.addEventListener("abort",()=>request?.abort(),{once:true});
   const choices=[["facts","基本信息"],["impact","影响域名"],["coverage","覆盖关系"],["stats","命中统计"],["history","变更历史"]];
-  for (const [section,label] of choices) {
-    const b=button(label,()=>load(section));
+  for(const [section,label] of choices){
+    const b=button(label,()=>select(section));
     b.dataset.key=section;
     tabs.append(b);
   }
   dialog.append(tabs,body);
-  async function load(section,page=1) {
-    request?.abort();
-    const current=request=new AbortController();
-    for (const b of tabs.children) {
+  function select(section){
+    if(section===active)return;
+    if(active){
+      request?.abort();
+      const previous=panes.get(active);
+      previous.top=dialog.scrollTop;
+      previous.restore=ui.rememberPane(body);
+      previous.content.replaceChildren(...body.childNodes);
+    }
+    active=body.dataset.tab=section;
+    for(const b of tabs.children){
       b.classList.toggle("primary",b.dataset.key===section);
       b.setAttribute("aria-pressed",String(b.dataset.key===section));
     }
-    body.dataset.tab=section;
-    body.replaceChildren();
+    if(!panes.has(section))panes.set(section,{content:document.createDocumentFragment(),page:1});
+    const pane=panes.get(section);
+    body.inert=false;
+    body.removeAttribute("aria-busy");
+    body.append(pane.content);
+    dialog.scrollTop=pane.top||0;
+    pane.restore?.();
+    if(!pane.ready||section==="stats")load(section,pane.page);
+  }
+  async function load(section,page){
+    if(!available()||active!==section)return;
+    request?.abort();
+    const task=request=new AbortController(),pane=panes.get(section);
+    const current=()=>available()&&request===task&&!task.signal.aborted&&section===active;
+    const result=document.createDocumentFragment();
+    if(!pane.ready)ui.detailLoading(body);
     body.setAttribute("aria-busy","true");
-    try {
-      if (section==="history") {
-        const history=await blockQuery("history",{id,page,size:25,expected:revision},current.signal);
-        if (!current.signal.aborted && available()) showHistory(history,page);
-        return;
-      }
-      if (!data || section==="stats") {
-        const result=await blockQuery("detail",{id,expected:revision},current.signal);
-        if (current.signal.aborted || !available()) return;
-        data=result;
-      }
-      if (section==="facts") {
-        body.append(blockFacts(data.rule),dnsDiagnostic.buttonTo(dialog,{name:data.rule.name,view:data.rule.view||undefined}));
-        if (businessEditable()) {
-          const actions=el("div",undefined,"dialog-actions");
-          actions.append(button("编辑",()=>blockEditor(data.rule),"primary"));
-          body.append(actions);
+    body.inert=true;
+    try{
+      if(section==="history"){
+        const history=await blockQuery("history",{id,page,size:25,expected:revision},task.signal);
+        if(!current())return;
+        showHistory(result,history,page);
+        if(page!==pane.page)dialog.scrollTop=0;
+        pane.page=page;
+      }else{
+        if(!data||section==="stats"){
+          const info=await blockQuery("detail",{id,expected:revision},task.signal);
+          if(!current())return;
+          data=info;
         }
+        if(section==="facts"){
+          result.append(blockFacts(data.rule),dnsDiagnostic.buttonTo(dialog,{name:data.rule.name,view:data.rule.view||undefined}));
+          if(businessEditable()){
+            const actions=el("div",undefined,"dialog-actions");
+            actions.append(button("编辑",()=>blockEditor(data.rule),"primary"));
+            result.append(actions);
+          }
+        }
+        if(section==="impact")blockImpact(result,data);
+        if(section==="coverage"){
+          if(data.rule.coverage==="orphan")result.append(el("p","此例外目前没有对应的有效屏蔽范围。","insight-result caution"));
+          blockCoverage(result,data);
+          if(businessEditable()&&!data.rule.disabled)
+            result.append(button("预览停用影响",()=>blockChange({action:"disable",ids:[id]},{parent:dialog})));
+        }
+        if(section==="stats")blockStats(result,data,pane);
       }
-      if (section==="impact") blockImpact(body,data);
-      if (section==="coverage") {
-        if (data.rule.coverage==="orphan") body.append(el("p","此例外目前没有对应的有效屏蔽范围。","insight-result caution"));
-        blockCoverage(body,data);
-        if (businessEditable() && !data.rule.disabled)
-          body.append(button("预览停用影响",()=>blockChange({action:"disable",ids:[id]},{parent:dialog})));
-      }
-      if (section==="stats") blockStats(body,data);
-    } catch(err) {
-      if (available() && !current.signal.aborted) body.replaceChildren(el("p",err.message,"domain-warnings"),button("重新查询",()=>load(section,page)));
-    } finally {
-      if (!current.signal.aborted) body.removeAttribute("aria-busy");
+      pane.ready=true;
+      body.replaceChildren(result);
+    }catch(err){
+      if(!current())return;
+      pane.ready=false;
+      ui.detailError(body,err.message,()=>load(section,page));
+    }finally{
+      if(current()){body.removeAttribute("aria-busy");body.inert=false;}
     }
   }
-  function showHistory(result,page) {
-    const rows=result.rows || [];
-    if (!rows.length) return body.append(el("p","无可用的历史变更记录。","help"));
-    body.append(el("p","影响数量按整次变更统计。恢复时将与当前版本比较，保留原规则标识和创建信息。","help"));
-    body.append(table(["时间 / 版本","操作员","操作","影响","变更明细"],rows.map(row=>{
-      const detail=el("details");
-      detail.append(el("summary","查看变化"),table(["字段","原值","新值"],blockDiff(row.before,row.after)));
-      if (businessEditable()) {
+  function showHistory(host,result,page){
+    const rows=result.rows||[];
+    if(!rows.length)return host.append(el("p","无可用的历史变更记录。","help"));
+    host.append(el("p","影响数量按整次变更统计。恢复时将与当前版本比较，保留原规则标识和创建信息。","help"));
+    const title=el("div",undefined,"block-history-head");
+    for(const text of ["时间 / 版本","操作员","操作","影响","变更明细"])title.append(el("span",text));
+    host.append(title);
+    for(const row of rows){
+      const detail=el("details",undefined,"block-history-row"),summary=el("summary");
+      const action=blockLabels[row.action?.replace(/^block[.]/,"")]||row.action;
+      summary.append(el("span",recordTime(row.time)+" · "+row.revision),el("span",row.actor),el("span",action),
+        el("span",row.affected),el("span","查看变化"));
+      detail.append(summary,table(["字段","原值","新值"],blockDiff(row.before,row.after)));
+      if(businessEditable()){
         const controls=el("div",undefined,"record-history-actions");
-        for (const [before,title] of [[true,"恢复至变更前"],[false,"恢复至变更后"]]) {
-          if (before?!row.before:!row.after) continue;
+        for(const [before,title] of [[true,"恢复至变更前"],[false,"恢复至变更后"]]){
+          if(before?!row.before:!row.after)continue;
           controls.append(button(title,()=>blockChange({action:"restore",event:row.id,before,rule:{id}},
             {parent:dialog,revision,hold:true})));
         }
-        detail.append(controls);
+        if(controls.childElementCount)detail.append(controls);
       }
-      return [recordTime(row.time)+" · "+row.revision,row.actor,blockLabels[row.action?.replace(/^block[.]/,"")] || row.action,row.affected,detail];
-    })));
+      host.append(detail);
+    }
     const actions=el("div",undefined,"dialog-actions");
-    const back=button("上一页",()=>load("history",page-1));
-    const next=button("下一页",()=>load("history",page+1));
+    const back=button("上一页",()=>load("history",page-1)),next=button("下一页",()=>load("history",page+1));
     back.disabled=page===1;
     next.disabled=!result.more;
     actions.append(el("span","第 "+page+" 页","help"),back,next);
-    body.append(actions);
+    host.append(actions);
   }
-  load(tab);
+  select(tab);
 }
-
 // 使用网关统计窗口内的整点分组。首尾通常只覆盖部分小时，重启前的柱留空。
-function blockStats(body,{stats,sync,rule,now}) {
+function blockStats(body,{stats,sync,rule,now},pane) {
   const p=el("div",undefined,"block-stats");
   body.append(p);
   if (!sync?.available) {
@@ -1139,7 +1172,10 @@ function blockStats(body,{stats,sync,rule,now}) {
       else chart.append(el("p","暂无子域名样本。","help"));
     }
   };
-  $("select",choose).onchange=draw;
+  const select=$("select",choose);
+  const chosen=nodes.findIndex(n=>n.name===pane.gateway);
+  select.value=chosen<0?"":String(chosen);
+  select.onchange=()=>{pane.gateway=select.value===""?"":nodes[Number(select.value)].name;draw();};
   draw();
   p.append(table(["网关","总次数","直接","CNAME","最近命中","统计起点","覆盖"],nodes.map(n=>[
     n.name,...(n.unavailable?["—","—","—","—","—","不可用"]:[

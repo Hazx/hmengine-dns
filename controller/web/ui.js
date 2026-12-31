@@ -111,6 +111,68 @@ const ui = (() => {
   document.addEventListener("input",e=>{
     if(e.target?.dataset?.errorId && !e.target.hasAttribute("data-keep-error"))valid(e.target);
   },true);
+  // 详情请求只有最后一次主动查看可以打开窗口。切换页面、重新选择和取消都令旧请求失效。
+  let opening;
+  function cancelOpening() {
+    opening?.abort();
+    opening=undefined;
+  }
+  document.addEventListener("keydown",event=>{if(event.key==="Escape")cancelOpening();},true);
+  document.addEventListener("click",cancelOpening,true);
+  async function readDetail(read) {
+    cancelOpening();
+    const request=opening=new AbortController(),life=pageController.signal;
+    const parent=motion.top(),group=managementKey,account=user,target=current,section=page;
+    const stop=()=>request.abort();
+    life.addEventListener("abort",stop,{once:true});
+    const active=()=>opening===request&&!request.signal.aborted&&!life.aborted&&
+      parent===motion.top()&&account===user&&section===page&&target===current&&group===managementKey;
+    try {
+      const result=await read(request.signal);
+      if(active())return result;
+    } catch(error) {
+      if(active()&&error.name!=="AbortError")throw error;
+    } finally {
+      life.removeEventListener("abort",stop);
+      if(opening===request)opening=undefined;
+    }
+  }
+
+  // 缓存页签仍在 DOM 中。子操作只归属于发起时的那一次访问。
+  function detailGuard(dialog) {
+    const pane=dialog?.querySelector(":scope > [data-detail-section]:not([hidden])");
+    const visit=pane?.dataset.visit;
+    return ()=>!pane||dialog.open&&!dialog.classList.contains("related-active")&&pane.isConnected&&!pane.hidden&&pane.dataset.visit===visit;
+  }
+  function detailLoading(host,label="读取详情") {
+    const skeleton=el("div",undefined,"detail-pending");
+    skeleton.setAttribute("role","status");
+    skeleton.setAttribute("aria-label",label);
+    for(let i=0;i<3;i++)skeleton.append(el("div",undefined,"skeleton-surface"));
+    host.replaceChildren(skeleton);
+    return skeleton;
+  }
+  function detailError(host,message,retry) {
+    const error=el("div",undefined,"detail-retry");
+    const text=el("span",message);
+    text.setAttribute("role","alert");
+    error.append(text);
+    if(retry)error.append(button("重新读取",retry));
+    host.replaceChildren(error);
+    return error;
+  }
+  // 保存本窗口内各页签的实际内容。只在重新挂载后恢复内层滚动，不跨对象复用。
+  function rememberPane(host) {
+    const nodes=[host,...host.querySelectorAll("*")].filter(n=>n.scrollTop||n.scrollLeft);
+    const positions=nodes.map(n=>[n,n.scrollTop,n.scrollLeft]);
+    return ()=>{
+      for(const [node,top,left] of positions){
+        if(!node.isConnected)continue;
+        node.scrollTop=top;node.scrollLeft=left;
+      }
+    };
+  }
+
   function empty(root,title,action) {
     const area=root.matches(".empty")?root:root.querySelector(".empty");
     if(!area)return root;
@@ -362,7 +424,7 @@ const ui = (() => {
     if(activeMenu){e.preventDefault();e.stopImmediatePropagation();closeMenu(true)}
     else if(document.body.classList.contains("nav-open")&&!document.querySelector("dialog[open]")){e.preventDefault();showNav(false,true)}
   },true);
-  return {icon,group,hint,previewTask,invalid,valid,empty,chips,filterSummary,batchRegion,batch,more,menu,closeMenu,drawer,drawerForm,closeDrawers,
+  return {detailGuard,detailLoading,detailError,rememberPane,readDetail,cancelOpening,icon,group,hint,previewTask,invalid,valid,empty,chips,filterSummary,batchRegion,batch,more,menu,closeMenu,drawer,drawerForm,closeDrawers,
     drawerDraft,drawerDirty,drawerValues,drawerBusy,drawerPending,reading,showNav,init};
 })();
 document.addEventListener("DOMContentLoaded",ui.init);

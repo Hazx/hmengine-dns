@@ -65,7 +65,7 @@ const viewTools=(()=>{
           out.append(candidates);
           if(info.trace)out.append(traceBox(info.trace));
         }else pageRows(out,["客户端 IP","来源权限","命中视图","匹配网段"],results,x=>[x.ip,x.allowed?"允许":"拒绝",x.allowed?nameOf(x.view):"—",x.network||"—"],"ipmatches");
-      }catch(err){if(body.isConnected&&ticket===current)notice(err.message);}
+      }catch(err){if(body.isConnected&&!body.closest("[hidden]")&&ticket===current)notice(err.message);}
       finally{if(current===ticket)check.disabled=false;}
     };
   }
@@ -165,12 +165,8 @@ const viewTools=(()=>{
     d.append(body);historyBody(body,v);
   }
   function historyBody(body,v){
-    let ticket=0;
-    async function load(page){
-      const n=++ticket;
-      const result=await query("history",{target:v?.id||"@deleted",page});
-      if(n!==ticket||!body.isConnected)return;
-      body.replaceChildren();body.classList.add("zone-history");
+    zonePage.historyPager(body,(page,signal)=>query("history",{target:v?.id||"@deleted",page},signal),(body,result)=>{
+      body.className="zone-history";
       if(!result.items.length)body.append(el("p","审计保留期内没有相关历史","help"));
       for(const ev of result.items){
         const row=el("section");
@@ -184,14 +180,11 @@ const viewTools=(()=>{
         }
         body.append(row);
       }
-      const bar=el("div",undefined,"dialog-actions"),prev=button("上一页",()=>load(page-1)),next=button("下一页",()=>load(page+1));
-      prev.disabled=page===1;next.disabled=!result.more;bar.append(prev,el("span","第 "+page+" 页"),next);body.append(bar);
-    }
-    load(1).catch(err=>{if(body.isConnected)notice(err.message);});
+    });
   }
-  async function networks(body,v) {
+  async function networks(body,v,signal) {
     if(!v.name){body.append(el("p","默认视图仅在查询来源被允许、且没有命中任何已启用的自定义视图时生效。","vp-note"));return;}
-    const data=await query("networks",{target:v.id});
+    const data=await query("networks",{target:v.id},signal);
     if(!body.isConnected)return;
     const area=el("div"),selected=el("div");
     function inspect(n){
@@ -230,8 +223,8 @@ const viewTools=(()=>{
     });
     origin.onchange=type.onchange=changed;
   }
-  async function links(body,v){
-    const data=await query("links",{target:v.id});
+  async function links(body,v,signal){
+    const data=await query("links",{target:v.id},signal);
     if(!body.isConnected)return;
     const tabs=el("div",undefined,"zone-buttons"),area=el("div");
     body.append(el("p","单独列出关联配置与所有视图共用的配置。点击名称定位到对应栏目。","help"),tabs,area);
@@ -251,29 +244,23 @@ const viewTools=(()=>{
     const d=recordModal("视图详情"),tabs=el("div",undefined,"ui-segments zone-tabs"),panel=el("div",undefined,"view-details");
     workspace.addLinks(d,"views",system?"":v.id);
     d.append(el("p",label(v)+(system?" · 系统内置":" · 优先级 "+v.priority),"zone-subtitle"),tabs,panel);
-    function show(i){
-      [...tabs.children].forEach((b,n)=>b.setAttribute("aria-pressed",String(n===i)));
-      const body=el("div");panel.replaceChildren(body);
-      const error=e=>{if(body.isConnected)notice(e.message);};
+    const labels=["基本信息","来源网段","域名记录","关联配置","匹配推演"];
+    if(!system)labels.push("变更历史");
+    zonePage.detailTabs(d,tabs,panel,labels,initial,(i,body,actions,show)=>{
       if(i===0){
         const facts=[["视图名称",nameOf(v.name)],["优先级",system?"最后回退":v.priority],["状态",system?"系统内置":status(v)],["网段数量",system?"无需配置":v.cidrs?.length||0]];
         body.append(detailFacts(facts,[
           ["域名记录",link(String(v.records),()=>show(2))],["解析区域",link(String(v.zones),()=>show(3))],
           ["负责人",v.owner],["项目",v.project],["备注",v.remark,true]
         ],[["操作员",v.created_by],["创建时间",recordTime(v.created_at)],["修改时间",recordTime(v.updated_at)]]));
-        const actions=el("div",undefined,"dialog-actions");
         actions.append(dnsDiagnostic.buttonTo(d,{view:v.name,mode:"preview"}),button("视图对比",()=>compare()));
         if(businessEditable()&&!system)actions.append(button("迁移关联",()=>viewPage.migrate(v)),button("编辑",()=>viewPage.editor(v),"primary"));
-        body.append(actions);
-      }else if(i===1)networks(body,v).catch(error);
+      }else if(i===1)zonePage.detailBlock(body,(content,signal)=>networks(content,v,signal));
       else if(i===2)records(body,v);
-      else if(i===3)links(body,v).catch(error);
+      else if(i===3)zonePage.detailBlock(body,(content,signal)=>links(content,v,signal));
       else if(i===4)matchBody(body,null,v);
       else historyBody(body,v);
-    }
-    const labels=["基本信息","来源网段","域名记录","关联配置","匹配推演"];
-    if(!system)labels.push("变更历史");
-    labels.forEach((name,i)=>tabs.append(button(name,()=>show(i))));show(initial);
+    });
   }
   return {match,compare,check,details,history};
 })();

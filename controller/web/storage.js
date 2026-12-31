@@ -104,6 +104,11 @@ const storageUI=(()=>{
     });
     observer.observe($("#node-details-body"),{childList:true});
     host.classList.add("storage-panel");
+    const heading=el("div",undefined,"storage-heading"),stamp=el("span",undefined,"help");
+    const refresh=button("刷新存储状态",()=>{if(!host.hasAttribute("aria-busy"))return load();}),rows=el("div"),message=el("span",undefined,"storage-error");
+    message.setAttribute("role","status");message.hidden=true;
+    heading.append(stamp,message,refresh);
+    host.append(heading,rows);
     function op(action,db,id){
       return button(actions[action],()=>preview(node,action,db,load,id));
     }
@@ -168,12 +173,12 @@ const storageUI=(()=>{
       ])steps.append(el("li",step));
       pane.append(steps);
     }
-    function draw(data){
+    function draw(data,host){
       const opened=new Map([...host.querySelectorAll("details")].map(d=>[d.dataset.key,d.open]));
       const disk=data.disk||{},q=data.queue,r=data.receipts;
-      const title=el("div",undefined,"storage-heading"),cards=el("div",undefined,"storage-cards");
-      title.append(el("span","SQLite "+(data.sqlite_version||"—")+" · 采样于 "+nodeTime(data.at),"help"),button("刷新存储状态",load));
-      host.replaceChildren(title,el("p","磁盘可用 "+bytes(disk.free)+" / "+bytes(disk.total)+" · 使用率 "+fmt(disk.used_percent,"%"),"help"));
+      const cards=el("div",undefined,"storage-cards");
+      stamp.textContent="SQLite "+(data.sqlite_version||"—")+" · 采样于 "+nodeTime(data.at);
+      host.replaceChildren(el("p","磁盘可用 "+bytes(disk.free)+" / "+bytes(disk.total)+" · 使用率 "+fmt(disk.used_percent,"%"),"help"));
       for(const a of data.alerts||[]){
         const tag=a.severity==="critical"?"严重":"提醒";
         const warning=el("p",undefined,"storage-note");
@@ -229,17 +234,33 @@ const storageUI=(()=>{
       if(!live())return;
       inflight?.abort();const req=inflight=new AbortController();
       host.setAttribute("aria-busy","true");
-      if(!host.firstChild)host.append(el("div",undefined,"dx-shimmer"));
+      refresh.setAttribute("aria-disabled","true");
+      rows.inert=true;
+      if(!rows.firstChild)ui.detailLoading(rows,"读取存储状态");
       try{
         const data=await nodeAPI("/api/storage",{signal:req.signal},node);
         if(!live()||req!==inflight)return;
         if(data?.schema!==1)throw Error("当前节点不支持存储详情。");
-        draw(data);
+        message.hidden=true;
+        refresh.textContent="刷新存储状态";
+        const positions=[...rows.querySelectorAll(".table-wrap")].map(n=>n.scrollLeft);
+        const top=dialog.scrollTop,locate=!!focus;
+        draw(data,rows);
+        rows.querySelectorAll(".table-wrap").forEach((n,i)=>n.scrollLeft=positions[i]||0);
+        rows.inert=false;
+        if(!locate&&!host.hidden)dialog.scrollTop=top;
       }catch(e){
-        if(live()&&req===inflight&&!req.signal.aborted)host.replaceChildren(el("p",e.message,"zone-warning"),button("重新读取",load));
-      }finally{if(req===inflight)host.removeAttribute("aria-busy");}
+        if(!live()||req!==inflight||req.signal.aborted)return;
+        if(e.status===403||$(".detail-pending",rows)){rows.replaceChildren();stamp.textContent="";}
+        message.textContent=(rows.firstChild?"上次采样仅供参考。":"")+e.message;
+        message.title=message.textContent;message.hidden=false;
+        refresh.textContent="重新读取";
+      }finally{
+        if(req===inflight){host.removeAttribute("aria-busy");refresh.removeAttribute("aria-disabled");}
+      }
     }
     load();
+    return load;
   }
   return {attach,event,queueFields,names};
 })();

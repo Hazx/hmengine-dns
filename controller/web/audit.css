@@ -105,3 +105,6 @@ dialog .list-read-error{top:66px}
  .au .au-data tbody td:has(.record-selection){grid-column:1/-1}
  .au .au-data tbody td>.node-link{white-space:normal;text-align:left;overflow-wrap:anywhere}
 }
+.au-change summary > strong {min-width:0;overflow-wrap:anywhere}
+.au-diff table:has(th:nth-child(2):last-child) th:first-child {width:25%}
+.au-body .au-changes[aria-busy=true] {cursor:progress}
