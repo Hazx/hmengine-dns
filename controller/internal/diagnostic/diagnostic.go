@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Hazx
+// Copyright (c) 2026-2027 Hazx
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Package diagnostic 定义签名诊断请求与结果。各组件独立交付。

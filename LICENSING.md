@@ -1,6 +1,6 @@
 # HMengine-DNS 授权说明 / Licensing
 
-Copyright (c) 2026 Hazx · [项目仓库 / Repository](https://github.com/Hazx/hmengine-dns)
+Copyright (c) 2026-2027 Hazx · [项目仓库 / Repository](https://github.com/Hazx/hmengine-dns)
 
 ## 中文
 

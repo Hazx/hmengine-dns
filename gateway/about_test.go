@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Hazx
+// Copyright (c) 2026-2027 Hazx
 // SPDX-License-Identifier: AGPL-3.0-only
 
 package main
@@ -20,6 +20,14 @@ func TestPublicLicenseFilesAndModules(t *testing.T) {
 	bundle, err := loadNotices()
 	if err != nil {
 		t.Fatal(err)
+	}
+	credit := programAbout().Copyright
+	if credit == "" || !strings.Contains(bundle.Files["COPYRIGHT"], credit) || !strings.Contains(bundle.Files["LICENSING.md"], credit) {
+		t.Fatalf("程序与随附授权文件的版权署名不一致 %q", credit)
+	}
+	dockerfile, err := os.ReadFile("Dockerfile")
+	if err != nil || !strings.Contains(string(dockerfile), `io.hmengine.dns.copyright="`+credit+`"`) {
+		t.Fatalf("镜像标签缺少程序版权署名 %q: %v", credit, err)
 	}
 	expected := []string{"COPYRIGHT", "LICENSE", "LICENSING.md", "THIRD-PARTY-NOTICES.md"}
 	if componentName == "controller" {

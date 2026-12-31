@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Hazx
+// Copyright (c) 2026-2027 Hazx
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Package audit 定义审计摘要、过滤条件和分段明细协议。

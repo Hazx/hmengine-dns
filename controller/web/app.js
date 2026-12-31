@@ -1,5 +1,5 @@
 /*
-  HMengine-DNS original portions: Copyright (c) 2026 Hazx, AGPL-3.0-only.
+  HMengine-DNS original portions: Copyright (c) 2026-2027 Hazx, AGPL-3.0-only.
   For the floating message component, see ../WEB-NOTICES.md.
 */
 "use strict";

@@ -1,4 +1,4 @@
-/* Copyright (c) 2026 Hazx
+/* Copyright (c) 2026-2027 Hazx
    SPDX-License-Identifier: AGPL-3.0-only */
 .dx {container-type:inline-size; min-width:0}
 .dx-grid {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.8fr) minmax(0,.7fr) minmax(0,1.2fr);gap:16px;align-items:start}

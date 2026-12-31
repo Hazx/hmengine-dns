@@ -432,7 +432,7 @@ go build -o /tmp/hmengine-dns-controller .
 
 # 开源协议 / License
 
-Copyright © 2026 Hazx
+Copyright © 2026-2027 Hazx
 
 本组件的原创部分采用 [AGPL-3.0-only](LICENSE)。第三方材料保留各自许可。
 

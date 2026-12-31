@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Hazx
+// Copyright (c) 2026-2027 Hazx
 // SPDX-License-Identifier: AGPL-3.0-only
 
 "use strict";
@@ -9,6 +9,11 @@ const programInfo = (() => {
   const tabs = Array.from($("#about-tabs").children);
   const labels = {controller: "控制器", gateway: "网关", backend: "后端服务"};
   let currentView, nodeRequest;
+
+  // 年份来自各组件自身的署名，保留旧节点报告的实际年份。
+  function copyrightLabel(value) {
+    return typeof value === "string" ? value.replace(/^Copyright \(c\) /, "© ") : "";
+  }
 
   // 节点提供的地址只在用户主动点击时打开，始终按文本呈现许可内容。
   function link(value, caption) {
@@ -53,7 +58,7 @@ const programInfo = (() => {
     const repo = link(info.repository, info.repository?.replace(/^https?:\/\//, "") + " ↗");
     const facts = fields([
       [labels[info.component] + "版本", info.version],
-      ["版权所有", info.copyright],
+      ["版权所有", copyrightLabel(info.copyright)],
       ["开源协议", el("span", info.license, "badge")],
       ["项目主页", repo],
     ]);
@@ -272,7 +277,7 @@ const programInfo = (() => {
         ["Go 版本", info.go_version],
         ["构建时间", nodeTime(info.build_time)],
         ["开源协议", info.license],
-        ["版权所有", info.copyright],
+        ["版权所有", copyrightLabel(info.copyright)],
       ]);
       const show = section => open(section, name, info);
       nodeBox.append(details, actions(button("查看开源协议", () => show("license")),

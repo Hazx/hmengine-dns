@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Hazx
+// Copyright (c) 2026-2027 Hazx
 // SPDX-License-Identifier: AGPL-3.0-only
 
 package main
@@ -24,7 +24,7 @@ import (
 const (
 	componentName     = "gateway"
 	projectName       = "HMengine-DNS"
-	projectCopyright  = "Copyright (c) 2026 Hazx"
+	projectCopyright  = "Copyright (c) 2026-2027 Hazx"
 	projectLicense    = "AGPL-3.0-only"
 	projectRepository = "https://github.com/Hazx/hmengine-dns"
 	projectContact    = "hazx632823367@gmail.com"

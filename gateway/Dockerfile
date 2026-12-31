@@ -1,4 +1,4 @@
-# Copyright (c) 2026 Hazx
+# Copyright (c) 2026-2027 Hazx
 # SPDX-License-Identifier: AGPL-3.0-only
 
 ARG BASE_IMAGE=ubuntu:resolute-20261123
@@ -54,7 +54,7 @@ LABEL org.opencontainers.image.title="HMengine-DNS Gateway" \
     org.opencontainers.image.created="${BUILD_TIME}" \
     io.hmengine.dns.component="gateway" \
     io.hmengine.dns.project-license="AGPL-3.0-only" \
-    io.hmengine.dns.copyright="Copyright (c) 2026 Hazx" \
+    io.hmengine.dns.copyright="Copyright (c) 2026-2027 Hazx" \
     io.hmengine.dns.source-digest="${SOURCE_DIGEST}"
 COPY --from=build /src/LICENSE /src/COPYRIGHT /src/LICENSING.md /src/THIRD-PARTY-NOTICES.md /out/BUILD-INFO.json /usr/share/doc/hmengine-dns/
 COPY --from=build /src/licenses/ /usr/share/doc/hmengine-dns/licenses/

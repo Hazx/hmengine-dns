@@ -46,7 +46,7 @@ controller | `hazx/hmengine-dns:controller-1.55-r0`
 
 # 开源协议 / License
 
-Copyright © 2026 Hazx
+Copyright © 2026-2027 Hazx
 
 HMengine-DNS 的原创部分采用 [GNU AGPL 第 3 版（仅限第 3 版）](LICENSE)。如需其他许可条款，请联系 [hazx632823367@gmail.com](mailto:hazx632823367@gmail.com)。
 
