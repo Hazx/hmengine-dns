@@ -158,7 +158,10 @@ const backupCenter=(()=>{
         data=result;cardsView();access();draw?.();markUpdated();
       }catch(e){
         if(!active()||seq!==id)return;
-        list.selected.clear();$(".bk-files",root)?.replaceChildren();
+        list.selected.clear();
+        const dock=$(".ui-batch-dock",root);
+        if(dock)interactions.clear(dock);
+        $(".bk-files",root)?.replaceChildren();
         warning.replaceChildren(el("p",e.message,"zone-warning"),button("重新读取",load));data=null;access();
       }finally{if(active()&&id===seq){
         const tick=()=>{if(!active())return;if(!document.hidden&&!pending&&!$("dialog[open]")&&!ui.reading(body))load();else timer=setTimeout(tick,10000);};
@@ -195,7 +198,8 @@ const backupCenter=(()=>{
         }
       };
       tools.append(summary,search,filter,columnButton(()=>draw(),list));
-      p.append(tools,chips,bulk,area,pager.element);body.append(p);
+      p.append(tools,chips,area,pager.element);
+      body.append(ui.batchRegion(p,bulk));
       pager.element.prepend($(".record-select-all",pager.element)||(()=>{const l=el("label",undefined,"record-select-all");l.append(pager.selectAll,el("span","全选本页"));return l;})());
       function selected(){
         if(!data)return;

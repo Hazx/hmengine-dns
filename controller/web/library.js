@@ -265,8 +265,8 @@ function libraryPage() {
   toolbar.prepend(heading);
   const rows=el("div",undefined,"record-table");
   const pager=recordPager(()=>load(),list);
-  box.append(chips,selection,rows,pager.element);
-  $("#content").append(box);
+  box.append(chips,rows,pager.element);
+  $("#content").append(ui.batchRegion(box,selection));
   signal.addEventListener("abort",()=>{
     clearTimeout(timer); pending?.abort();
   },{once:true});
@@ -356,7 +356,7 @@ function libraryPage() {
     download.hidden=!!selected.size&&businessEditable();
     if(!download.hidden)return interactions.bar(selection);
     const extra=state.outside.length, inside=selected.size-extra;
-    const commands=[batch,button(download.textContent,()=>download.click())];
+    const commands=[batch,button(download.textContent,()=>download.click())],choices=[];
     const view=async()=>{
       const result=await libraryQuery("selection",selectionQuery());
       if(!valid())return;
@@ -368,7 +368,7 @@ function libraryPage() {
       updateSelection();
     };
     if(inside<state.matched) {
-      commands.push(...recordMatchActions(state.matched,extra,async append=>{
+      choices.push(...recordMatchActions(state.matched,extra,async append=>{
         const result=await libraryQuery("ids",{search:list.search,filter:list.filters});
         if(!valid())return;
         if(result.ids.length!==state.matched){load();throw Error("匹配结果已变化，请重新选择。");}
@@ -377,7 +377,7 @@ function libraryPage() {
         updateSelection();
       }));
     }
-    interactions.bar(selection,ui.batch({count:selected.size,offPage:selected.size-checked,outside:extra,actions:commands,view,removeOutside,clear:()=>{selected.clear();updateSelection();}}));
+    interactions.bar(selection,ui.batch({count:selected.size,offPage:selected.size-checked,outside:extra,actions:commands,choices,view,removeOutside,clear:()=>{selected.clear();updateSelection();}}));
   }
 
   pager.selectAll.onchange=()=>{

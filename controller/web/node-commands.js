@@ -113,7 +113,7 @@ const nodeCommands=(()=>{
   }
   function results(expanding=false){
     const host=$("#node-results"),rep=nodeReport;if(!host||!rep||rep.owner!==user)return;
-    for(const b of document.querySelectorAll(".node-panel [data-batch]"))b.disabled=rep.running;
+    for(const b of document.querySelectorAll(".ui-batch-dock [data-batch]"))b.disabled=rep.running;
     const done=rep.rows.filter(x=>x.result&&x.result!=="running").length;
     const box=panel(label(rep.action)+"结果 · "+done+"/"+rep.rows.length);
     const actions=$(".actions",box),failures=rep.rows.filter(x=>x.result==="failed");

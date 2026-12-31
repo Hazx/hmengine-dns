@@ -27,8 +27,8 @@ button.zone-link { padding:0; color:var(--accent); font-size:inherit; overflow-w
 .zone-hint strong {color:#405277;font-weight:500}
 .zone-hint summary {color:var(--accent)}
 .zone-panel button.zone-link {white-space:normal}
-.zone-selection[hidden],.zone-filters:has(.ui-chips[hidden]) {display:none}
-.zone-selection,.zone-filters {min-width:0}
+.zone-filters:has(.ui-chips[hidden]) {display:none}
+.zone-filters {min-width:0}
 .zone-panel .toolbar .ui-more>button {height:40px}
 .zone-panel .record-table td:last-child {width:1%;max-width:none}
 .zone-panel .record-table td:last-child .record-row-actions {flex-wrap:nowrap}

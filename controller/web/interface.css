@@ -126,14 +126,84 @@ body .ui-menu:not([hidden]){display:grid;gap:2px}
 .ui-menu button:focus-visible{outline-offset:-2px}
 .ui-menu hr{height:1px;border:0;margin:4px 8px;background:var(--border)}
 .ui-menu button:not(.danger){color:#2e3b57}
-.ui-chips,.ui-batch,.ui-chosen,.ui-commands{display:flex;gap:8px;align-items:center;flex-wrap:wrap;min-width:0}
+.ui-chips,.ui-commands{display:flex;gap:8px;align-items:center;flex-wrap:wrap;min-width:0}
 .ui-chips{margin:0 0 14px;max-width:100%}
 #app .ui-chip,dialog .ui-chip{display:inline-flex;align-items:center;gap:5px;min-height:30px;padding:4px 9px;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left;background:#f4f6fc;color:#354c91;border-color:#dee5fb;font-size:12px}
 .ui-chip .ui-icon{width:13px;height:13px}
-.ui-batch{justify-content:space-between;border:1px solid #d6e1ff;border-radius:8px;background:#f1f5ff;color:#334b98;margin:0 0 15px;padding:11px 14px;gap:10px 18px;font-size:13px}
-.ui-batch button{min-height:32px;padding:5px 11px;font-size:13px}
-.ui-chosen{gap:6px 16px}
-.ui-chosen span{font-size:12px}
+/* 吸附边界是各自的列表。浮栏在分页后停靠，不进入表格的横向滚动区域。 */
+.ui-batch-region {
+  container: batch-list / inline-size;
+  display: flow-root;
+  min-width: 0;
+  margin-bottom: 20px;
+}
+.ui-batch-region > .panel { margin-bottom: 0; }
+.ui-batch-dock, .ui-batch-region::after {
+  --batch-height: 58px;
+  margin: 14px auto 0;
+}
+/* 末页取消勾选时保持可滚动范围，避免浏览器自动把滚动位置往回拉。 */
+.ui-batch-region:has(> .ui-batch-dock[hidden]):has(tbody .record-selection:enabled)::after {
+  content:"";
+  display:block;
+  height:max(var(--batch-height),var(--last-batch-height,0px));
+}
+.ui-batch-dock {
+  position: sticky;
+  bottom: max(24px, env(safe-area-inset-bottom));
+  z-index: 12;
+  width: fit-content;
+  max-width: 100%;
+  overflow-anchor: none;
+}
+.ui-batch-dock[hidden] { display:none; }
+.ui-batch {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: var(--batch-height);
+  padding: 8px 12px 8px 18px;
+  border: 1px solid #dce2f1;
+  border-radius: 13px;
+  background: #fff;
+  box-shadow: 0 3px 8px #2334650a, 0 10px 30px #24375b1f;
+  color: var(--ui-ink);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.ui-chosen { margin-right: 6px; padding-right: 18px; border-right: 1px solid var(--border); }
+.ui-chosen strong { display:block; color:var(--ui-link); line-height:24px; }
+.ui-chosen-note { display:flex; gap:2px 10px; flex-wrap:wrap; color:var(--ui-subtle); font-size:12px; line-height:16px; }
+.ui-chosen-note span,.ui-batch button { white-space:nowrap; }
+.ui-batch button { min-height:34px; font-size:13px; }
+.ui-commands > button { padding:5px 11px; }
+.ui-commands > button:first-child { background:var(--accent); color:#fff; border-color:var(--accent); }
+.ui-commands > button:first-child:hover:not(:disabled) { background:#4253c7; }
+.ui-commands > .ui-more > button { padding-block:5px; }
+.ui-batch-view { order:1; }
+.ui-batch-clear { order:2; }
+.ui-batch-region :is(.record-selection,.record-pager button):focus-visible { scroll-margin-bottom:100px; }
+@container batch-list (max-width: 820px) {
+  .ui-batch-dock, .ui-batch-region::after { --batch-height:104px; }
+  .ui-batch { display:grid; grid-template-columns:minmax(0,1fr) auto auto; padding:9px 12px; gap:6px 8px; }
+  .ui-batch-dock { width:min(100%, 470px); }
+  .ui-chosen { border:0; padding:0; margin:0; }
+  .ui-batch-view,.ui-batch-clear { order:0; padding-inline:4px; }
+  .ui-commands { order:1; grid-column:1/-1; justify-content:center; gap:6px; }
+  .ui-commands > button,.ui-commands > .ui-more { flex:1 1 auto; }
+  .ui-commands > .ui-more > button { width:100%; }
+  .ui-commands:empty { display:none; }
+  .ui-batch-region :is(.record-selection,.record-pager button):focus-visible { scroll-margin-bottom:160px; }
+}
+@container batch-list (max-width: 420px) {
+  .ui-batch { gap:5px; padding:8px 9px; }
+  .ui-batch button { font-size:12px; padding-inline:6px; }
+  .ui-batch:has(.ui-chosen-note) { row-gap:0; padding-block:5px; }
+  .ui-chosen { display:contents; }
+  .ui-chosen-note { grid-column:1/-1; grid-row:2; font-size:11px; }
+  .ui-commands > .ui-more > button { gap:6px; }
+}
 .ui-empty,.empty.ui-empty{display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;text-align:center;min-height:130px;font-size:13px;padding:26px 14px;color:var(--ui-subtle)}
 .ui-empty button{font-size:13px}
 .ui-form-title,.form-grid>.ui-form-title{grid-column:1/-1;margin:4px 0 -3px;padding-top:15px;border-top:1px solid #edf0f6;color:var(--ui-ink);font-weight:600;font-size:14px}
@@ -294,7 +364,6 @@ body dialog#editor.ui-drawer[data-layer] { overflow:hidden; padding:0 !important
  body dialog.ui-drawer .dialog-heading h2{font-size:16px}
  #app .ui-tabs{gap:4px 16px;min-width:0;max-width:100%}
  #app .ui-tabs button{font-size:13px;padding-block:7px 9px}
- .ui-batch{padding:11px}
  .ui-batch button,.ui-menu button,.ui-chip,.record-row-actions button{min-height:38px}
  .record-selection{width:18px;height:18px}
  body #app .panel{padding:16px}

@@ -61,6 +61,13 @@ const interactions = (() => {
       if (!open && clear && host.firstChild) host.replaceChildren();
       return;
     }
+    const dock = host.classList.contains("ui-batch-dock");
+    // 极窄屏或选项过多时，收起后仍保留换行所占的高度，避免在页尾取消选择时回跳。
+    if (dock && !open && host.isConnected && !host.hidden) {
+      const height = host.offsetHeight;
+      const base = parseFloat(getComputedStyle(host).getPropertyValue("--batch-height"));
+      host.parentElement.style.setProperty("--last-batch-height",height>base ? height+"px" : "");
+    }
     const finish = () => {
       host.hidden = !open;
       if (!open) host.inert = false;
@@ -70,6 +77,16 @@ const interactions = (() => {
     if (!enabled() || !host.isConnected) {
       stop(host);
       return finish();
+    }
+    if (dock) {
+      const enter = {opacity:0,transform:"translateY(8px)"};
+      const shown = {opacity:1,transform:"translateY(0)"};
+      const css = getComputedStyle(host);
+      const from = host.hidden ? enter : {opacity:css.opacity,transform:css.transform};
+      host.hidden = false;
+      if (!open) host.inert = true;
+      play(host,[from,open ? shown : enter],open ? 170 : 130,finish,!open);
+      return;
     }
     const zero = {height:"0px",opacity:0,marginBottom:"0px",paddingTop:"0px",paddingBottom:"0px",overflow:"clip"};
     const from = host.hidden ? zero : size(host);

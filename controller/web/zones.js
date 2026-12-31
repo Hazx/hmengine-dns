@@ -65,7 +65,7 @@ const zonePage = (() => {
   }
   // 四类配置列表共用全量匹配结果。分页、筛选和已选集合的范围彼此独立。
   function listControls({list,rows,pager,search,filter,draw,criteria,clear,subject,describe,batchActions,download,defaults=[]}){
-    const chips=el("div",undefined,"zone-filters"),bulk=el("div",undefined,"zone-selection");
+    const chips=el("div",undefined,"zone-filters"),bulk=el("div");
     const {selected}=list;
     let matched=[],visible=[],inside=new Set(),active=false;
     const reset=()=>{list.page=1;draw();};
@@ -119,19 +119,19 @@ const zonePage = (() => {
       }
       if(!count)return interactions.bar(bulk);
       const beyond=[...selected].filter(id=>!inside.has(id));
-      const actions=batchActions([...selected],beyond.length);
+      const actions=batchActions([...selected],beyond.length),choices=[];
       const extra=inside.size-(count-beyond.length);
       if(inside.size&&(beyond.length||extra)){
-        const choices=recordMatchActions(inside.size,beyond.length,append=>{
+        const matchActions=recordMatchActions(inside.size,beyond.length,append=>{
           if(!append)selected.clear();
           for(const id of inside)selected.add(id);
           draw();
         });
         // 匹配项已经全部勾选时，只需提供移除筛选外项目的选项。
-        actions.push(...(extra?choices:choices.slice(0,1)));
+        choices.push(...(extra?matchActions:matchActions.slice(0,1)));
       }
       if(editable())actions.push(button("导出已选 · "+count+" 条",()=>exportItems(rows.filter(v=>selected.has(v.id)))));
-      interactions.bar(bulk,ui.batch({count,offPage:count-here,outside:beyond.length,actions,view:review,
+      interactions.bar(bulk,ui.batch({count,noun:subject,offPage:count-here,outside:beyond.length,actions,choices,view:review,
         removeOutside:()=>{for(const id of beyond)selected.delete(id);draw();},
         clear:()=>{selected.clear();draw();}
       }));
@@ -359,7 +359,8 @@ const zonePage = (() => {
     const dir=button("",()=>sort(list.sort.key));
     order.onchange=()=>sort($("select",order).value);
     compact.append(order,dir);
-    box.append(hint,shared.chips,shared.bulk,compact,area,pager.element);$("#content").append(box);
+    box.append(hint,shared.chips,compact,area,pager.element);
+    $("#content").append(ui.batchRegion(box,shared.bulk));
     const collator=new Intl.Collator("zh-CN",{numeric:true,sensitivity:"base"});
     function resetPage(){list.page=1;draw();}
     function sort(key){

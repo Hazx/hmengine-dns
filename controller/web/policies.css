@@ -10,7 +10,7 @@
 .ap-expiry-title {font-weight:600}
 .ap-sync,.ap-context,.ap-period {font-size:12px; color:#526680}
 .ap-body {display:grid;gap:18px;grid-template-columns:minmax(0,1fr)}
-.ap-body>.panel {margin:0;min-width:0}
+.ap-body>.panel,.ap-body>.ui-batch-region {margin:0;min-width:0}
 .ap-body .ap-context>:first-child {margin-right:0}
 .ap-context .help {margin-right:auto}
 .ap-period {flex-wrap:nowrap; gap:8px; white-space:nowrap}

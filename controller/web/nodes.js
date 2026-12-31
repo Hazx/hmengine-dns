@@ -222,7 +222,7 @@ function nodePage(){
 function nodeSection(backend){
   const key=backend?"backend":"gateway",members=backend?nodes.backends:nodes.gateways,columns=backend?backendColumns:gatewayColumns;
   const title=backend?"后端节点":"网关节点";
-  const box=panel(title),actions=$(".actions",box),area=el("div",undefined,"node-table"),bulk=el("div",undefined,"zone-bulk");
+  const box=panel(title),actions=$(".actions",box),area=el("div",undefined,"node-table"),bulk=el("div");
   box.classList.add("node-panel");
   const sortable=columns.slice(0,-1).map(([key,label])=>({key,label,initial:true}));
   if(!nodeLists[key]){
@@ -245,7 +245,8 @@ function nodeSection(backend){
   actions.append(search,filter);
   const batch=button("批量操作",()=>nodeCommands.batch([...list.selected],backend));
   batch.dataset.batch=key;
-  box.append(chips,bulk,area,pager.element);$("#content").append(box);
+  box.append(chips,area,pager.element);
+  $("#content").append(ui.batchRegion(box,bulk));
   const clearAll=()=>{
     list.search="";list.filters={};$("input",search).value="";$("input",search).dispatchEvent(new Event("input"));
     if(nodeFaults)$(".nm-summary>button").click();else reset();

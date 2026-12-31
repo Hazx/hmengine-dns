@@ -546,9 +546,6 @@
  #backend-status-table :is(th.node-version,th.node-role) {width:8%}
  #backend-status-table .record-sort-button {white-space:normal}
 }
-.node-panel .zone-bulk:has(.ui-batch) {display:block;padding:0;background:transparent}
-.node-panel .zone-bulk[hidden] {display:none}
-.node-panel .ui-batch {margin:10px 0}
 .rpc-facts h3 + .help {margin:0 0 8px}
 .overview-notice>.node-link {margin-left:auto;white-space:nowrap;padding:3px 8px;color:inherit;text-decoration:underline;text-underline-offset:3px}
 @media (max-width:740px){

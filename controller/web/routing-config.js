@@ -887,8 +887,8 @@ const routingConfig = (() => {
     const all = el("label",undefined,"record-select-all");
     all.append(pager.selectAll,"全选本页");
     pager.element.prepend(all);
-    box.append(shared.chips,shared.bulk,area,pager.element);
-    container.append(box);
+    box.append(shared.chips,area,pager.element);
+    container.append(ui.batchRegion(box,shared.bulk));
     let visible = [], pageItems = [];
     const compare = new Intl.Collator("zh-CN",{numeric:true,sensitivity:"base"});
     function textOf(f,key) {

@@ -198,8 +198,8 @@ const policyPage=(()=>{
     const orderBy=recordSelect("排序","sort",columns.map(c=>[c.key,c.label]),list.sort.key);
     const dir=button("",()=>sort(list.sort.key));
     orderBy.onchange=()=>sort($("select",orderBy).value);compact.append(orderBy,dir);
-    box.append(lead,shared.chips,shared.bulk,compact,area,pager.element);
-    host.append(box);
+    box.append(lead,shared.chips,compact,area,pager.element);
+    host.append(ui.batchRegion(box,shared.bulk));
     let matched=[],visible=[];
     const collator=new Intl.Collator("zh-CN",{numeric:true,sensitivity:"base"});
     function value(v,k){

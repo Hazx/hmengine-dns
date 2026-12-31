@@ -150,8 +150,8 @@ function blockPage() {
   selection.setAttribute("aria-live","polite");
   const rows=el("div",undefined,"record-table");
   const pager=recordPager(()=>load(),list);
-  box.append(chips,coverage,selection,rows,pager.element);
-  $("#content").append(box);
+  box.append(chips,coverage,rows,pager.element);
+  $("#content").append(ui.batchRegion(box,selection));
   let timer, nextUpdate, pending, serial=0, stamp=0, ready=false, deferred=false;
   let inside=new Set();
   function active(ticket, change=stamp) {
@@ -288,8 +288,8 @@ function blockPage() {
     const outside=[...selected].filter(id=>!inside.has(id));
     state.outside=outside;
     const n=selected.size-outside.length;
-    const commands=[batch,button(download.textContent,()=>download.click())];
-    if (n<state.total)commands.push(...recordMatchActions(state.total,outside.length,async append=>{
+    const commands=[batch,button(download.textContent,()=>download.click())],choices=[];
+    if (n<state.total)choices.push(...recordMatchActions(state.total,outside.length,async append=>{
       const {ids}=await blockQuery("ids",blockScope());
       if (!active(ticket,choice)) return;
       if (ids?.length!==state.total) {load();throw Error("匹配结果已变化，请重新选择。");}
@@ -299,7 +299,7 @@ function blockPage() {
       updateSelection();
     }));
     interactions.bar(selection,ui.batch({count:selected.size,offPage:selected.size-checked,outside:outside.length,
-      actions:commands,view:()=>getSelected(false),
+      actions:commands,choices,noun:"规则",view:()=>getSelected(false),
       removeOutside:()=>{outside.forEach(id=>selected.delete(id));updateSelection();},
       clear:()=>{selected.clear();updateSelection();}
     }));

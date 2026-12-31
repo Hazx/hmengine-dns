@@ -462,7 +462,7 @@ function libraryReferences(host,dialog,item,stats,revision,signal,saved) {
     if (Number.isFinite(count)) summary.append(el("span",label+" "+count.toLocaleString()+" 条"));
   }
   const bar=el("div",undefined,"library-search");
-  const actions=el("div",undefined,"library-ref-actions");
+  const actions=el("div",undefined,"library-ref-actions drawer-footer");
   const count=el("span","","help");
   count.setAttribute("aria-live","polite");
   const cancel=button("取消选择",()=>{selected.clear();updateSelection();},"plain");
@@ -629,7 +629,7 @@ function libraryReferences(host,dialog,item,stats,revision,signal,saved) {
   bar.append(browser.search("搜索域名、负责人、项目或备注"),status);
   host.classList.add("library-references","records-panel");
   host.classList.toggle("can-select",canWrite);
-  host.append(summary,bar,actions,browser.result,browser.pager.element);
+  host.append(summary,bar,browser.result,browser.pager.element,actions);
   updateSelection();
   function remember(){
     return {selected:[...selected],list:{...browser.list},filter:fields().filter};

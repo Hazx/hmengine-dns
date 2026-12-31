@@ -346,8 +346,8 @@ function domainRecords() {
   const rows=el("div",undefined,"record-table");
   const pager=recordPager(()=>load(),list);
   appendLibraryReturn(panelEl);
-  panelEl.append(chips,selection,rows,pager.element);
-  $("#content").append(panelEl);
+  panelEl.append(chips,rows,pager.element);
+  $("#content").append(ui.batchRegion(panelEl,selection));
 
   function isCurrent(ticket, picked = selectionSerial) {
     return !signal.aborted && panelEl.isConnected && ticket===serial && picked===selectionSerial;
@@ -451,7 +451,7 @@ function domainRecords() {
     if(!download.hidden)return interactions.bar(selection);
     state.outside=(state.outside||[]).filter(id=>selected.has(id));
     const outside=state.outside.length, inside=selected.size-outside;
-    const commands=[batch,button(download.textContent,()=>download.click())];
+    const commands=[batch,button(download.textContent,()=>download.click())],choices=[];
     const view=async()=>{
       const ticket=serial;
       const result=await recordQuery("selection",{ids:[...selected],search:list.search,filter:list.filters,
@@ -466,7 +466,7 @@ function domainRecords() {
       selectState();
     };
     if(inside<state.matched){
-      commands.push(...recordMatchActions(state.matched,outside,async append=>{
+      choices.push(...recordMatchActions(state.matched,outside,async append=>{
         const ticket=serial;
         const result=await recordQuery("ids",{search:list.search,filter:list.filters});
         if (!isCurrent(ticket,picked) || !ready) return;
@@ -476,7 +476,7 @@ function domainRecords() {
         selectState();
       }));
     }
-    interactions.bar(selection,ui.batch({count:selected.size,offPage:selected.size-checked,outside,actions:commands,view,removeOutside,clear:()=>{selected.clear();selectState();}}));
+    interactions.bar(selection,ui.batch({count:selected.size,offPage:selected.size-checked,outside,actions:commands,choices,view,removeOutside,clear:()=>{selected.clear();selectState();}}));
   }
   pager.selectAll.onchange=()=>{
     if (!ready) return;

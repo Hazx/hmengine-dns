@@ -83,19 +83,37 @@ const ui = (() => {
     if(active.length&&clear)box.append(button("清空筛选",clear,"plain ui-link"));
     return box;
   }
-  function batch({count,offPage,outside,actions=[],view,removeOutside,clear,unit="条",noun="记录"}) {
+  // 浮栏与卡片共用定位范围，避免表格的横向滚动容器截断吸附效果。
+  function batchRegion(panel, dock) {
+    const region=el("div",undefined,"ui-batch-region");
+    dock.classList.add("ui-batch-dock");
+    dock.hidden=true;
+    region.append(panel,dock);
+    return region;
+  }
+  function batch({count,offPage,outside,actions=[],choices=[],view,removeOutside,clear,unit="条",noun="记录"}) {
     const box=el("div",undefined,"ui-batch");box.hidden=!count;
     box.setAttribute("role","group");box.setAttribute("aria-label","已选项目操作");
     if(!count)return box;
     const summary=el("div",undefined,"ui-chosen"),bar=el("div",undefined,"ui-commands");
     const total=el("strong","已选择 "+count+" "+unit);total.setAttribute("aria-live","polite");summary.append(total);
-    if(offPage)summary.append(el("span",offPage+" "+unit+"不在本页"));
-    if(outside)summary.append(el("span",outside+" "+unit+"在筛选范围外","ui-warn"));
+    if(offPage||outside){
+      const note=el("div",undefined,"ui-chosen-note");
+      if(offPage)note.append(el("span",offPage+" "+unit+"不在本页"));
+      if(outside)note.append(el("span",outside+" "+unit+"在筛选范围外","ui-warn"));
+      summary.append(note);
+    }
     box.append(summary,bar);
     bar.append(...actions.filter(Boolean));
-    if(view)bar.append(button("查看已选",view,"plain ui-link"));
-    if(outside&&removeOutside)bar.append(button("移除筛选外"+noun,removeOutside,"plain ui-warn"));
-    if(clear)bar.append(button("取消选择",clear,"plain ui-link"));
+    if(view)box.append(button("查看已选",view,"plain ui-link ui-batch-view"));
+    const extra=[...choices];
+    if(outside&&removeOutside)extra.push(button("移除筛选外"+noun,removeOutside,"plain ui-warn"));
+    if(extra.length){
+      const menu=more(extra);
+      menu.firstElementChild.setAttribute("aria-label","更多批量操作");
+      bar.append(menu);
+    }
+    if(clear)box.append(button("取消选择",clear,"plain ui-link ui-batch-clear"));
     return box;
   }
   let activeMenu;
@@ -275,7 +293,7 @@ const ui = (() => {
     if(activeMenu){e.preventDefault();e.stopImmediatePropagation();closeMenu(true)}
     else if(document.body.classList.contains("nav-open")&&!document.querySelector("dialog[open]")){e.preventDefault();showNav(false,true)}
   },true);
-  return {icon,group,invalid,valid,empty,chips,batch,more,menu,closeMenu,drawer,drawerForm,closeDrawers,
+  return {icon,group,invalid,valid,empty,chips,batchRegion,batch,more,menu,closeMenu,drawer,drawerForm,closeDrawers,
     drawerDraft,drawerDirty,drawerValues,drawerBusy,drawerPending,reading,showNav,init};
 })();
 document.addEventListener("DOMContentLoaded",ui.init);
