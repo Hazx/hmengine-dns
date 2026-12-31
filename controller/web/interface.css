@@ -138,17 +138,9 @@ body .ui-menu:not([hidden]){display:grid;gap:2px}
   margin-bottom: 20px;
 }
 .ui-batch-region > .panel { margin-bottom: 0; }
-.ui-batch-dock, .ui-batch-region::after {
+.ui-batch-dock {
   --batch-height: 58px;
   margin: 14px auto 0;
-}
-/* 末页取消勾选时保持可滚动范围，避免浏览器自动把滚动位置往回拉。 */
-.ui-batch-region:has(> .ui-batch-dock[hidden]):has(tbody .record-selection:enabled)::after {
-  content:"";
-  display:block;
-  height:max(var(--batch-height),var(--last-batch-height,0px));
-}
-.ui-batch-dock {
   position: sticky;
   bottom: max(24px, env(safe-area-inset-bottom));
   z-index: 12;
@@ -185,9 +177,8 @@ body .ui-menu:not([hidden]){display:grid;gap:2px}
 .ui-batch-clear { order:2; }
 .ui-batch-region :is(.record-selection,.record-pager button):focus-visible { scroll-margin-bottom:100px; }
 @container batch-list (max-width: 820px) {
-  .ui-batch-dock, .ui-batch-region::after { --batch-height:104px; }
   .ui-batch { display:grid; grid-template-columns:minmax(0,1fr) auto auto; padding:9px 12px; gap:6px 8px; }
-  .ui-batch-dock { width:min(100%, 470px); }
+  .ui-batch-dock { --batch-height:104px; width:min(100%, 470px); }
   .ui-chosen { border:0; padding:0; margin:0; }
   .ui-batch-view,.ui-batch-clear { order:0; padding-inline:4px; }
   .ui-commands { order:1; grid-column:1/-1; justify-content:center; gap:6px; }

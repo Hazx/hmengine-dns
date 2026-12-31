@@ -53,6 +53,44 @@ const interactions = (() => {
     const to = size(host);
     if (from.height !== to.height) play(host,[from,to],150);
   }
+
+  // 收起末页的批量栏可能使页面高度小于当前视口底部，浏览器会强制回滚。
+  // 只在这种情况下托住页尾，列表之间不保留空栏。正文恢复高度或向上滚动后释放。
+  let endGuard;
+  function keepBatchEnd(dock) {
+    if (!scrollY || dock.hidden || !dock.isConnected) return;
+    const main = dock.closest("#app > main");
+    if (!main || !dock.offsetHeight) return;
+    const root = document.documentElement;
+    const lost = dock.offsetHeight + parseFloat(getComputedStyle(dock).marginTop);
+    if (main.getBoundingClientRect().bottom - root.clientHeight >= lost) return;
+    const app = main.parentElement;
+    const floor = Math.ceil(scrollY + root.clientHeight);
+    endGuard?.abort();
+    const controller = endGuard = new AbortController();
+    const {signal} = controller;
+    const release = () => controller.abort();
+    function trim() {
+      if (signal.aborted) return;
+      if (!scrollY || !dock.isConnected || main.getBoundingClientRect().bottom >= root.clientHeight) {
+        release();
+        return;
+      }
+      app.style.minHeight = Math.ceil(scrollY + root.clientHeight) + "px";
+    }
+    const observer = new ResizeObserver(trim);
+    signal.addEventListener("abort",()=>{
+      observer.disconnect();
+      app.style.removeProperty("min-height");
+      endGuard = undefined;
+    },{once:true});
+    pageController.signal.addEventListener("abort",release,{once:true,signal});
+    window.addEventListener("scroll",trim,{passive:true,signal});
+    window.addEventListener("resize",release,{once:true,signal});
+    app.style.minHeight = floor + "px";
+    observer.observe(main);
+  }
+
   function show(host, visible, clear = false) {
     const open = !!visible, job = running.get(host);
     if (job?.closing === !open) return;
@@ -62,13 +100,8 @@ const interactions = (() => {
       return;
     }
     const dock = host.classList.contains("ui-batch-dock");
-    // 极窄屏或选项过多时，收起后仍保留换行所占的高度，避免在页尾取消选择时回跳。
-    if (dock && !open && host.isConnected && !host.hidden) {
-      const height = host.offsetHeight;
-      const base = parseFloat(getComputedStyle(host).getPropertyValue("--batch-height"));
-      host.parentElement.style.setProperty("--last-batch-height",height>base ? height+"px" : "");
-    }
     const finish = () => {
+      if (dock && !open) keepBatchEnd(host);
       host.hidden = !open;
       if (!open) host.inert = false;
       if (!open && clear) host.replaceChildren();
@@ -100,6 +133,7 @@ const interactions = (() => {
     if (!host.firstChild) host.hidden = true;
     if (!child || child.hidden) return show(host,false,true);
     host.classList.add("ix-bar");
+    if (host.classList.contains("ui-batch-dock")) keepBatchEnd(host);
     host.replaceChildren(child);
     show(host,true);
   }

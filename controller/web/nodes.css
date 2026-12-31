@@ -323,9 +323,16 @@
   .node-panel .node-table th.node-state,.node-panel .node-table th.node-sync,.node-panel .node-table th.node-rules {width:12%}
 }
 @container (max-width:780px){
+  /* 卡片首行单列放置复选框，名称和状态分别占用其余空间。
+     其余字段每项跨两列，维持原有的左右等宽布局。 */
+  .node-panel .node-table tr:has(> .node-select) {
+    grid-template-columns:20px minmax(0,1fr) minmax(0,1fr) 20px;
+  }
   .node-panel .node-table td.node-select {width:auto;grid-row:1;grid-column:1;justify-self:start;align-self:center;padding:0}
   .node-panel .node-table td.node-select::before {display:none}
-  .node-panel .node-table tr:has(.node-select) .node-name {padding-left:26px;grid-row:1;grid-column:1}
+  .node-panel .node-table tr:has(> .node-select) > .node-name {grid-row:1;grid-column:2;align-self:center}
+  .node-panel .node-table tr:has(> .node-select) > .node-state {grid-column:3/-1}
+  .node-panel .node-table tr:has(> .node-select) > td:not(.node-select,.node-name,.node-state,.node-actions) {grid-column:span 2}
   .node-panel .node-table .node-name {min-width:0}
   .node-panel .node-table .nm-group {display:block;padding:0}
   .node-panel .node-table .nm-group td::before {display:none}
