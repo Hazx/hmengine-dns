@@ -252,15 +252,26 @@ const ui = (() => {
     const m=activeMenu;if(!m)return;
     activeMenu=null;m.control.setAttribute("aria-expanded","false");
     motion.floatOut(m.list);
-    if(focus)m.control.focus();
+    if(focus)m.control.focus({preventScroll:true});
   }
-  function positionMenu(m) {
-    const rect=m.control.getBoundingClientRect();
-    // 侧栏尚在滑入时，使用最终位置定位账号菜单。
-    const shift=m.control.closest("#sidebar")?.getBoundingClientRect().left || 0;
-    const list=m.list,width=list.offsetWidth,height=list.offsetHeight;
-    list.style.left=Math.max(8,Math.min(innerWidth-width-8,rect.right-shift-width))+"px";
-    list.style.top=Math.max(8,Math.min(innerHeight-height-8,rect.bottom+height+12>innerHeight?rect.top-height-5:rect.bottom+5))+"px";
+  // 弹层与触发器之间始终留出间距。滚动时优先保留展开方向，
+  // 仅在原侧放不下基本操作区时才翻转。
+  function placePopup(control,panel,ideal,side,minimum=80) {
+    const rect=control.getBoundingClientRect(),edge=10,gap=6;
+    const width=document.documentElement.clientWidth, height=innerHeight;
+    if(!control.isConnected||!rect.width||rect.bottom<=0||rect.top>=height)return;
+    const above=rect.top-gap-edge,below=height-rect.bottom-gap-edge;
+    if(!side)side=below>=ideal||below>=above?"below":"above";
+    if(side==="above"&&above<minimum&&below>above)side="below";
+    else if(side==="below"&&below<minimum&&above>below)side="above";
+    const up=side==="above";
+    panel.style.maxHeight=Math.max(0,Math.floor(up?above:below))+"px";
+    // 侧栏滑入期间按其到达后的横向位置对齐。
+    const shift=control.closest("#sidebar")?.getBoundingClientRect().left || 0;
+    const x=Math.min(rect.right-shift,width-edge)-panel.offsetWidth;
+    panel.style.left=Math.max(edge,Math.floor(x))+"px";
+    panel.style.top=(up?Math.floor(rect.top-gap-panel.offsetHeight):Math.ceil(rect.bottom+gap))+"px";
+    return side;
   }
   function menu(control,list) {
     if(list.showPopover)list.setAttribute("popover","manual");
@@ -272,7 +283,9 @@ const ui = (() => {
       closeMenu();activeMenu={control,list};list.hidden=false;
       control.setAttribute("aria-expanded","true");
       if(list.showPopover&&!list.matches(":popover-open"))list.showPopover();
-      positionMenu(activeMenu);
+      list.style.maxHeight="";
+      list.scrollTop=0;
+      if(!placePopup(control,list,list.scrollHeight+2))return closeMenu();
       motion.floatIn(list,control);
       list.querySelector("button:not(:disabled):not([hidden])")?.focus({preventScroll:true});
     };
@@ -293,7 +306,12 @@ const ui = (() => {
     if(activeMenu&&![activeMenu.list,activeMenu.control].some(x=>x.contains(e.target)))closeMenu();
   },true);
   addEventListener("resize",()=>closeMenu());
-  document.addEventListener("scroll",e=>{if(activeMenu&&!activeMenu.list.contains(e.target))closeMenu()},true);
+  document.addEventListener("scroll",e=>{
+    // 定位固定侧栏时，正文或导航列表的滚动不会移动账号按钮。
+    if(!activeMenu || !e.target.contains?.(activeMenu.control))return;
+    if(e.target===document && activeMenu.control.closest("#sidebar"))return;
+    closeMenu();
+  },true);
   // 以本次打开的抽屉为单位保存草稿基准，子层和复用同一节点的新窗口互不影响。
   const drawers = new WeakMap();
   function drawerValues(root, exclude) {
@@ -395,7 +413,8 @@ const ui = (() => {
     const range=getSelection();
     return !!(root&&(root.contains(document.activeElement)||range&&!range.isCollapsed&&root.contains(range.anchorNode)||activeMenu&&root.contains(activeMenu.control)));
   }
-  function showNav(show,restore=false) {
+  let navOpener;
+  function showNav(show,restore=false,opener=$("#mobile-menu")) {
     const aside=document.querySelector("#sidebar");
     const enabled=matchMedia("(max-width:740px)").matches;
     const open=!!show&&enabled;
@@ -404,8 +423,11 @@ const ui = (() => {
     aside.inert=enabled&&!open;
     $("#mobile-menu").setAttribute("aria-expanded",String(open));
     for(const item of document.querySelectorAll("#app > main,#app > .mobile-bar"))item.inert=open;
-    if(open)($("#nav a.active")||$("#nav-close")).focus();
-    if(restore)$("#mobile-menu").focus();
+    if(open){
+      navOpener=opener;
+      if(opener.id==="mobile-account")$("#identity").focus({preventScroll:true});
+      else ($("#nav a.active")||$("#nav-close")).focus();
+    } else if(restore&&enabled)(navOpener||opener).focus({preventScroll:true});
   }
   function init() {
     $(".skip-link").onclick=e=>{e.preventDefault();$("#page-title").focus()};
@@ -414,8 +436,7 @@ const ui = (() => {
     $("#mobile-menu").onclick=()=>showNav(true);
     $("#nav-close").onclick=$("#nav-shade").onclick=()=>showNav(false,true);
     $("#mobile-search").onclick=()=>$("#quick").click();
-    $("#mobile-account").onclick=()=>{showNav(true);$("#identity").click()};
-    $("#quick").addEventListener("click",()=>showNav(false));
+    $("#mobile-account").onclick=()=>{showNav(true,false,$("#mobile-account"));$("#identity").click()};
     const small=matchMedia("(max-width:740px)");
     small.addEventListener("change",()=>showNav(false));showNav(false);
   }
@@ -425,6 +446,6 @@ const ui = (() => {
     else if(document.body.classList.contains("nav-open")&&!document.querySelector("dialog[open]")){e.preventDefault();showNav(false,true)}
   },true);
   return {detailGuard,detailLoading,detailError,rememberPane,readDetail,cancelOpening,icon,group,hint,previewTask,invalid,valid,empty,chips,filterSummary,batchRegion,batch,more,menu,closeMenu,drawer,drawerForm,closeDrawers,
-    drawerDraft,drawerDirty,drawerValues,drawerBusy,drawerPending,reading,showNav,init};
+    drawerDraft,drawerDirty,drawerValues,drawerBusy,drawerPending,reading,showNav,placePopup,init};
 })();
 document.addEventListener("DOMContentLoaded",ui.init);

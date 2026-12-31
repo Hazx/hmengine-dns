@@ -103,41 +103,67 @@ const workspace=(()=>{
   if(!user)return;
   if($(".desk-search[open] input"))return $(".desk-search[open] input").focus();
   if($("dialog[open]"))return notice("请先完成或关闭当前窗口");
-  activeColumns?.close();ui.closeMenu();ui.showNav(false);
+  activeColumns?.close(true);ui.closeMenu(true);
+  if(document.body.classList.contains("nav-open"))ui.showNav(false,true);
   const {d,body,signal,valid}=dialog("全局搜索","desk-search","center");
   const hint=el("small","当前范围 · "+(activeGroup()?.label||"未选择管理对象")+"　↑ ↓ 选择，Enter 进入","help"),result=el("div",undefined,"desk-results");
   let timeout,ctrl,seq=0,index=0;
+  function pending(){
+   input.removeAttribute("aria-activedescendant");
+   result.inert=true;
+   result.setAttribute("aria-busy","true");
+  }
   const box=searchBox("搜索域名、IP、项目、节点、操作 ID 或功能","",text=>{
-    clearTimeout(timeout);++seq;ctrl?.abort();result.replaceChildren();input.removeAttribute("aria-activedescendant");
+    clearTimeout(timeout);++seq;ctrl?.abort();pending();
     if(!text.trim())return run("");
     timeout=setTimeout(()=>run(text.trim()),250);
   });
   const input=$("input",box);body.append(box,hint,result);
   input.setAttribute("role","combobox");input.setAttribute("aria-expanded","true");
-  result.id="search-matches";result.setAttribute("role","listbox");result.setAttribute("aria-label","搜索结果");
+  result.id="search-matches-"+newID();result.setAttribute("role","listbox");result.setAttribute("aria-label","搜索结果");
   input.setAttribute("aria-controls",result.id);input.focus();
-  function add(title,desc,action){
-   const a=button("",action,"plain desk-hit");
-   a.id="match-"+newID();a.setAttribute("role","option");a.tabIndex=-1;
-   a.append(el("strong",title),el("small",desc||""));result.append(a);
-  }
   function highlight(delta,move){
    const all=[...result.querySelectorAll("button")];if(!all.length)return;
    index=(index+delta+all.length)%all.length;
    all.forEach((n,i)=>{n.classList.toggle("focused",i===index);n.setAttribute("aria-selected",String(i===index))});
    input.setAttribute("aria-activedescendant",all[index].id);
-   if(move)all[index].scrollIntoView({block:"nearest"});
+   if(move){
+     const row=all[index].getBoundingClientRect(),bounds=result.getBoundingClientRect();
+     if(row.top<bounds.top)result.scrollTop-=bounds.top-row.top;
+     else if(row.bottom>bounds.bottom)result.scrollTop+=row.bottom-bounds.bottom;
+   }
   }
   d.addEventListener("keydown",e=>{
    if(e.target!==input)return;
    if(["ArrowDown","ArrowUp","Enter"].includes(e.key)&&!e.isComposing){
     e.preventDefault();
+    if(result.inert)return;
     if(e.key==="Enter")result.querySelector(".focused")?.click();else highlight(e.key==="ArrowDown"?1:-1,true);
    }
   });
   signal.addEventListener("abort",()=>{clearTimeout(timeout);ctrl?.abort()},{once:true});
   async function run(text,category="",offset=0){
-   const ticket=++seq;ctrl?.abort();ctrl=new AbortController();index=0;result.replaceChildren();
+   if(!valid())return;
+   const ticket=++seq;
+   ctrl?.abort();ctrl=new AbortController();
+   // 查询期间保留上一屏的高度，禁用旧操作；只提交最后一轮的完整结果。
+   if(result.contains(document.activeElement))input.focus({preventScroll:true});
+   pending();
+   const next=document.createDocumentFragment();
+   function add(title,desc,action){
+    const a=button("",()=>{if(ticket===seq&&valid()&&!result.inert)return action()},"plain desk-hit");
+    a.id="match-"+newID();a.setAttribute("role","option");a.tabIndex=-1;
+    a.append(el("strong",title),el("small",desc||""));next.append(a);
+   }
+   function publish(){
+    if(ticket!==seq||!valid())return;
+    result.replaceChildren(next);
+    result.scrollTop=0;
+    result.inert=false;
+    result.removeAttribute("aria-busy");
+    index=0;
+    highlight(0);
+   }
    const term=text.toLowerCase();
    if(category)add("← 全部结果",label(category),()=>run(text));
    if(!category){
@@ -154,31 +180,31 @@ const workspace=(()=>{
     ].filter(([title,,more])=>term?(title+" "+more).toLowerCase().includes(term):
      ["查看网关缓存","查看上游状态","操作进度","查看同步状态"].includes(title));
     if(!term&&visited.length){
-     result.append(el("h3","最近访问"));for(const p of visited)add(label(p),"栏目",()=>jump({page:p}));
+     next.append(el("h3","最近访问"));for(const p of visited)add(label(p),"栏目",()=>jump({page:p}));
     }
     if(shortcuts.length){
-     result.append(el("h3","常用功能 · "+shortcuts.length));
+     next.append(el("h3","常用功能 · "+shortcuts.length));
      for(const [title,fn] of shortcuts)add(title,fn===inspect||fn===report?activeGroup()?.label:"快捷操作",()=>{d.close();return fn()});
     }
     const matches=pages.filter(([p,,title])=>(p!=="backup"||editable())&&term&&title.includes(term));
     if(matches.length){
-     result.append(el("h3","栏目 · "+matches.length));
+     next.append(el("h3","栏目 · "+matches.length));
      for(const [p,,title] of matches)add(title,label(p)===label(page)?"当前栏目":"前往栏目",()=>jump({page:p}));
     }
    }
-   if(!text){highlight(0);return}
+   if(!text)return publish();
    if(!category)for(const n of [...nodes.backends,...nodes.gateways])if((n.name+" "+(nodes.backends.includes(n)?"后端":"网关")).toLowerCase().includes(term))add(n.name,"节点",()=>jump({page:"nodes",id:n.name}));
    try{
     const data=await call("search",{search:text,page:category,offset,limit:category?25:5},ctrl.signal);
     if(ticket!==seq||!valid())return;
     for(const [key] of pages.filter(([k])=>data.counts[k])){
      const items=data.items.filter(v=>v.page===key);
-     result.append(el("h3",label(key)+" · "+data.counts[key]));
+     next.append(el("h3",label(key)+" · "+data.counts[key]));
      for(const v of items)add(v.title,(v.disabled?"停用 · ":"")+(v.subtitle||label(v.page)),()=>jump(v));
      if(offset>0)add("上一页",label(key),()=>run(text,key,offset-25));
      if(data.counts[key]>items.length+offset)add(category?"下一页":"查看更多",label(key),()=>run(text,key,category?offset+25:0));
     }
-   }catch(e){if(ticket!==seq||ctrl.signal.aborted||!valid())return;result.append(el("p",e.message,"help"))}
+   }catch(e){if(ticket!==seq||ctrl.signal.aborted||!valid())return;next.append(el("p",e.message,"help"))}
    if(!category&&control()){
     add("在操作审计中查找",text,()=>{closeAll();auditPage.go("",text,true)});
     if(/^[0-9a-f-]{16,64}$/i.test(text)){
@@ -187,8 +213,8 @@ const workspace=(()=>{
      for(const v of results?.rows?.slice(0,5)||[])add(taskName(v.action)+" · "+v.object,"审计 · "+v.id,()=>{closeAll();auditPage.go("",v.id)});
     }
    }
-   if(!result.children.length)result.append(el("p","没有匹配的结果","help"));
-   highlight(0);
+   if(!next.children.length)next.append(el("p","没有匹配的结果","help"));
+   publish();
   }
   run("");
  }
@@ -763,7 +789,7 @@ const workspace=(()=>{
   const menu=$("#account-menu");
   if(!menu.children.length){
    for(const [name,fn] of [["账号与会话",account],["重置界面偏好",reset]])
-    menu.append(button(name,()=>{ui.showNav(false);return fn()}));
+    menu.append(button(name,()=>{ui.showNav(false,true);return fn()}));
    ui.menu($("#identity"),menu);
   }
 

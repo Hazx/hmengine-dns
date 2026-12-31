@@ -120,7 +120,7 @@ const routingConfig = (() => {
     form.oninput = () => {
       request++;
       submit.disabled = false;
-      result.replaceChildren();
+      zonePage.invalidateResult(result);
     };
     form.onsubmit = async event => {
       event.preventDefault();
@@ -131,14 +131,13 @@ const routingConfig = (() => {
       data.source = data.source.trim();
       if (!data.name) return ui.invalid($("input",name),"请填写查询域名");
       submit.disabled = true;
-      result.replaceChildren();
       try {
         if (/[^\x00-\x7F]/.test(data.name)) data.name = normalizeSuffix(data.name);
         const info = await routingMatch(config, data);
         if (!active()) return;
         const path = el("ol");
         for (const step of info.steps || []) path.append(el("li",step));
-        result.append(path);
+        result.replaceChildren(path);
         if (info.candidates?.length) {
           result.append(table(["匹配后缀","解析视图","上游组","结果"],info.candidates.map(f => [
             f.suffix, f.view || "所有视图", f.group, f.selected ? el("span","最终命中","badge good") : "—",
@@ -381,11 +380,16 @@ const routingConfig = (() => {
     }
     const stage = limit("primary_timeout","首选阶段",2000);
     const single = limit("server_timeout","首选单次",1000);
+    const inherited = el("label","首选单次（ms）");
+    const inheritedValue = el("input");
+    inheritedValue.type = "text";
+    inheritedValue.disabled = inheritedValue.readOnly = true;
+    inherited.append(inheritedValue,el("small","","ui-field-error rc-limit-error"));
     const backup = limit("fallback_server_timeout","备用单次",300);
     const chart = el("div",undefined,"rc-budget");
     const note = el("p","单次请求还受阶段时限和剩余总时限约束，收到正常空答案或 NXDOMAIN 即结束查询。","help");
     const members = routingMembers(), limits = new Map(), missing = new Set();
-    controls.append(mode,single.container,stage.container,backup.container);
+    controls.append(mode,inherited,single.container,stage.container,backup.container);
     body.append(el("h3","超时策略"),controls,chart,note);
     grid.append(body);
     const enabled = index => grid.querySelectorAll(`[data-tier="${tiers[index].tier}"] .rc-line input[type=checkbox]:checked`).length;
@@ -421,12 +425,15 @@ const routingConfig = (() => {
       setText(selector.options[0],fallbackN ? "默认 1000 ms" : "跟随总超时");
       if (stage.container.hidden !== !fallbackN) stage.container.hidden = backup.container.hidden = !fallbackN;
       if (single.container.hidden !== !selector.value) single.container.hidden = !selector.value;
+      inherited.hidden = !!selector.value;
       const budgets = new Map();
       if (state.query_timeout_ms>0) budgets.set(state.query_timeout_ms,[]);
       for (const [name,ms] of limits) {
         if (!budgets.has(ms)) budgets.set(ms,[]);
         budgets.get(ms).push(name);
       }
+      inheritedValue.value = fallbackN ? "1000" : budgets.size === 1 ? format(budgets.keys().next().value)
+        : budgets.size ? "按节点总超时" : "暂无节点时限";
       for (const [total,names] of budgets) {
         const {title,bar,first,reserve,advice} = rows.get(total) || budgetRow(total);
         const primary = fallbackN ? Math.min(stage.ms(),total*2/3) : total;

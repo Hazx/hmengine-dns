@@ -42,10 +42,15 @@ const viewTools=(()=>{
     const out=el("div",undefined,"vp-results");
     let ticket=0,results=[];
     const download=button("导出推演结果",()=>DNSForms.download("hmengine-dns-ip-matches.json",{items:results}));
-    download.hidden=true;
+    download.hidden=!editable();
+    download.disabled=true;
     bar.append(download,check);form.append(ips,domain,type,bar);
     body.append(el("p","按"+(draft?"编辑草稿":"当前配置")+"检查来源限制和匹配顺序。不会发出 DNS 查询。","help"),form,out);
-    form.oninput=()=>{ticket++;check.disabled=false;download.hidden=true;out.replaceChildren();};
+    form.oninput=()=>{
+      ticket++;check.disabled=false;results=[];
+      download.disabled=true;download.textContent="导出推演结果";
+      zonePage.invalidateResult(out);
+    };
     if(v?.name&&!sample)body.prepend(el("p","此视图没有可用的模拟来源。请检查网段、优先级及来源限制。","zone-warning"));
     form.onsubmit=async e=>{
       e.preventDefault();
@@ -56,7 +61,7 @@ const viewTools=(()=>{
       try{
         const info=await call("match",{...base(),draft,ips:values,name:name.value.trim(),type:$("select",type).value});
         if(current!==ticket||!body.isConnected)return;
-        results=info.items;download.textContent="导出推演结果 · "+results.length+" 条";download.hidden=!editable();out.replaceChildren();
+        results=info.items;download.textContent="导出推演结果 · "+results.length+" 条";download.disabled=false;out.replaceChildren();
         if(results.length===1){
           const x=results[0];
           out.append(el("p",x.allowed?x.ip+" · 允许查询 · 最终命中「"+nameOf(x.view)+"」":x.ip+" · 来源被拒绝（REFUSED）",x.allowed?"vp-note":"zone-warning"));
@@ -99,6 +104,7 @@ const viewTools=(()=>{
     }
     function draw(){
       if(!data)return;
+      if(out.parentNode!==body)body.replaceChildren(out,trace);
       const first=data.results[data.types[0]];
       const compareRow=i=>data.types.map(k=>data.results[k][i]);
       const baseline=compareRow(0).map(key);
@@ -119,7 +125,12 @@ const viewTools=(()=>{
         [...new Set(v.info.map(t=>t.blocked?"已屏蔽":t.group?"转发至 "+t.group:t.policy||[t.origin,t.force?"强制解析":"",t.zone?"权威 "+t.zone:""].filter(Boolean).join(" · ")||"本地响应"))].join(" / "),
         button("查看匹配过程",()=>inspect(v))],"compare");
     }
-    function invalidate(){ticket++;submit.disabled=false;data=null;out.replaceChildren();trace.replaceChildren();}
+    function invalidate(){
+      ticket++;submit.disabled=false;data=null;
+      if(body.firstChild!==out||!out.firstChild)return;
+      zonePage.invalidateResult(body,"开始对比");
+      out.replaceChildren();trace.replaceChildren();
+    }
     form.oninput=e=>{if(e.target!==toggle)invalidate();};toggle.onchange=draw;
     form.onsubmit=async e=>{
       e.preventDefault();const n=++ticket;

@@ -1126,6 +1126,7 @@ function chooseRecordColumns(trigger, draw, list) {
   const ctrl = new AbortController();
   const {signal} = ctrl;
   const observer = new ResizeObserver(place);
+  let side;
   function close(focus = false) {
     if (signal.aborted) return;
     ctrl.abort();
@@ -1137,17 +1138,15 @@ function chooseRecordColumns(trigger, draw, list) {
   }
   function place() {
     if (signal.aborted) return;
-    const r = trigger.getBoundingClientRect();
-    const edge = 10, gap = 6, above = r.top-gap-edge, below = innerHeight-r.bottom-gap-edge;
-    if (!trigger.isConnected || !r.width || r.bottom < 0 || r.top > innerHeight) return close();
     const ideal = choices.scrollHeight + popup.firstElementChild.offsetHeight + 2;
-    const flip = ideal > below && above > below;
-    const height = Math.min(innerHeight - 2*edge, Math.max(110, flip ? above : below));
-    popup.style.maxHeight = height + "px";
-    const left = Math.max(edge, Math.min(r.right - popup.offsetWidth, innerWidth-popup.offsetWidth-edge));
-    const top = flip ? r.top-gap-popup.offsetHeight : r.bottom+gap;
-    popup.style.left = Math.round(left)+"px";
-    popup.style.top = Math.round(Math.max(edge, Math.min(top,innerHeight-popup.offsetHeight-edge)))+"px";
+    side = ui.placePopup(trigger,popup,ideal,side,110);
+    if (!side) return close();
+    const focused = choices.querySelector(":focus");
+    if (focused) {
+      const r = focused.getBoundingClientRect(), frame = choices.getBoundingClientRect();
+      if (r.top < frame.top) choices.scrollTop -= frame.top-r.top;
+      else if (r.bottom > frame.bottom) choices.scrollTop += r.bottom-frame.bottom;
+    }
   }
   choices.replaceChildren(...list.columns.map(column => {
     const label = el("label", undefined, "record-column-choice");
@@ -1190,11 +1189,15 @@ function chooseRecordColumns(trigger, draw, list) {
       e.preventDefault();
       close(true);
     }
-    if (e.key === "Tab" && !e.shiftKey && e.target === [...choices.querySelectorAll("input:enabled")].at(-1)) close(true);
+    if (e.key === "Tab" && e.shiftKey && e.target === exit) {
+      e.preventDefault();
+      close(true);
+    } else if (e.key === "Tab" && !e.shiftKey && e.target === [...choices.querySelectorAll("input:enabled")].at(-1)) close(true);
   }, {signal});
   document.addEventListener("scroll", e => { if (!popup.contains(e.target)) place(); }, {capture:true,signal});
   window.addEventListener("resize", place, {signal});
   (choices.querySelector("input:enabled") || exit).focus({preventScroll:true});
+  place();
 }
 // 关联说明由后端拼接。仅替换系统提供的状态，保留名称和记录值原文。
 function relatedConfigDetail({kind, detail, id}) {
@@ -1243,51 +1246,105 @@ function openEditor(recordLayout = false, identity="", submitLabel="保存变更
   syncMessageSurface();
   if (recordLayout) $("#edit-fields").scrollTop = 0;
 }
+// 同一时间仅允许一个字段提示；文字仍在表单内，供 aria-describedby 和动作切换共用。
+let activeFieldHelp;
 function fieldHelp(grid, input, id, label, text) {
   const hint = el("span", text, "record-force-hint");
+  const anchor = el("span", undefined, "record-help");
+  const help = button("?", () => {
+    if (pinned) return close();
+    pinned = true;
+    show();
+  }, "record-help-button");
   hint.id = id;
   hint.setAttribute("role", "tooltip");
+  if (hint.showPopover) hint.setAttribute("popover", "manual");
   hint.hidden = true;
-  let hintPinned = false;
-  const showHint = (visible) => {
-    motion.visible(hint,visible,"hint");
-    help.setAttribute("aria-expanded", String(visible));
-  };
-  const closeHint = () => {
-    hintPinned = false;
-    showHint(false);
-  };
-  const help = button("?", () => {
-    hintPinned = !hintPinned;
-    showHint(hintPinned);
-  }, "record-help-button");
   help.setAttribute("aria-label", label);
-  help.setAttribute("aria-describedby", hint.id);
-  help.setAttribute("aria-controls", hint.id);
+  help.setAttribute("aria-controls", id);
   help.setAttribute("aria-expanded", "false");
-  input.setAttribute("aria-describedby", hint.id);
-  const helpAnchor = el("span", undefined, "record-help");
-  helpAnchor.append(help, hint);
-  helpAnchor.onpointerenter = (event) => {
-    if (event.pointerType !== "touch") showHint(true);
-  };
-  helpAnchor.onpointerleave = () => {
-    if (!hintPinned && !help.matches(":focus-visible")) showHint(false);
-  };
-  help.onfocus = () => {
-    if (help.matches(":focus-visible")) showHint(true);
-  };
-  help.onblur = closeHint;
-  grid.addEventListener("pointerdown", (event) => {
-    if (help.getAttribute("aria-expanded")==="true" && !helpAnchor.contains(event.target)) closeHint();
-  });
-  grid.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && help.getAttribute("aria-expanded")==="true") {
-      event.preventDefault();
-      closeHint();
+  for (const node of [input,help]) node.setAttribute("aria-describedby", id);
+  anchor.append(help, hint);
+
+  let pinned = false, timer, session;
+  function position() {
+    if (!session) return;
+    const r = help.getBoundingClientRect();
+    const viewport = help.closest("#edit-fields,dialog")?.getBoundingClientRect();
+    const left = Math.max(0, viewport?.left ?? 0) + 10;
+    const right = Math.min(document.documentElement.clientWidth, viewport?.right ?? innerWidth) - 10;
+    const top = Math.max(0, viewport?.top ?? 0);
+    const bottom = Math.min(innerHeight, viewport?.bottom ?? innerHeight);
+    const x = r.left + r.width / 2;
+    if (!r.width || r.bottom <= top || r.top >= bottom || x < left || x > right) return close();
+    hint.style.setProperty("--help-space", Math.max(0,right - left) + "px");
+    const above = r.top - top - 16, below = bottom - r.bottom - 16;
+    const up = above >= hint.scrollHeight || above >= below;
+    const room = Math.max(0,Math.floor(up ? above : below));
+    hint.style.maxHeight = room + "px";
+    hint.classList.toggle("limited", hint.scrollHeight > room);
+    const start = Math.max(left, Math.min(x - hint.offsetWidth / 2, right - hint.offsetWidth));
+    hint.dataset.side = up ? "above" : "below";
+    hint.style.left = start + "px";
+    hint.style.top = (up ? r.top - 8 - hint.offsetHeight : r.bottom + 8) + "px";
+    hint.style.setProperty("--help-x", x - start + "px");
+  }
+  function close(immediate = false) {
+    clearTimeout(timer);
+    pinned = false;
+    if (!session) return;
+    session.abort();
+    session = null;
+    activeFieldHelp = null;
+    help.setAttribute("aria-expanded", "false");
+    function dismiss() {
+      if (hint.hidePopover && hint.matches(":popover-open")) hint.hidePopover();
     }
-  });
-  return helpAnchor;
+    if (immediate) { motion.hide(hint); dismiss(); }
+    else motion.visible(hint,false,"hint",dismiss);
+  }
+  function show() {
+    clearTimeout(timer);
+    if (session || !anchor.isConnected) return;
+    activeFieldHelp?.(true);
+    activeFieldHelp = close;
+    session = new AbortController();
+    const {signal} = session;
+    help.setAttribute("aria-expanded", "true");
+    motion.visible(hint,true,"hint");
+    if (hint.showPopover && !hint.matches(":popover-open")) hint.showPopover();
+    hint.scrollTop=0;
+    position();
+    if (signal.aborted) return;
+    const observer = new ResizeObserver(position);
+    observer.observe(help);
+    observer.observe(hint);
+    signal.addEventListener("abort",()=>observer.disconnect(),{once:true});
+    window.addEventListener("resize",position,{signal});
+    document.addEventListener("scroll",position,{capture:true,signal});
+    document.addEventListener("pointerdown",event=>{
+      if (!anchor.contains(event.target)) close();
+    },{capture:true,signal});
+    document.addEventListener("focusin",event=>{
+      if (!anchor.contains(event.target)) close();
+    },{capture:true,signal});
+    window.addEventListener("keydown",event=>{
+      if (event.key !== "Escape" || event.isComposing) return;
+      // 保留原生选择框和日历对 Esc 的处理。
+      if (CSS.supports("selector(:open)") && event.target.matches?.("select:open,input:open")) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      close();
+    },{capture:true,signal});
+    help.closest("dialog")?.addEventListener("close",()=>close(true),{signal,once:true});
+  }
+  anchor.onpointerenter = event => { if (event.pointerType !== "touch") show(); };
+  anchor.onpointerleave = () => {
+    if (!pinned && !help.matches(":focus-visible")) timer = setTimeout(close,120);
+  };
+  help.onfocus = () => { if (help.matches(":focus-visible")) show(); };
+  help.onblur = () => close();
+  return anchor;
 }
 function appendRecordMetadata(grid, record) {
   for (const [name, title] of [["owner", "负责人"], ["project", "项目"], ["remark", "备注"]]) {

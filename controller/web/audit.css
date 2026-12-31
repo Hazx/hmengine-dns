@@ -1,6 +1,9 @@
 /* Copyright (c) 2026 Hazx
    SPDX-License-Identifier: AGPL-3.0-only */
 .au{container-type:inline-size;min-width:0}
+dialog[open]:has(> .au-export-body){display:flex;flex-direction:column;overflow:hidden}
+.au-export-body{min-height:0;overflow:auto;overscroll-behavior:contain;margin:-4px;padding:4px;scroll-padding-block:8px}
+dialog:has(> .au-export-body)>:is(.dialog-heading,.dialog-actions){flex:none}
 .au-range{display:flex;align-items:center;gap:10px;min-width:0;height:28px;margin:0 0 8px;color:var(--muted);font-size:12px}
 .au-range span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
 .au-range.failed{color:#905d16}

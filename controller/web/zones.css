@@ -45,6 +45,7 @@ button.zone-link { padding:0; color:var(--accent); font-size:inherit; overflow-w
 .zone-editor,.zone-patch {min-width:0;}
 .zone-editor .zone-note,.ptr-control,.zone-advanced {padding:12px 14px;background:#f6f8fd;border:1px solid #eaedf7;border-radius:8px;color:#54647f;font-size:12px;margin:0;}
 .zone-editor .zone-network-name {overflow-wrap:anywhere;line-height:1.6}
+.zone-editor .zone-network-name.zone-previous {color:#687992}
 @media (max-width:640px) {
   .zone-editor .zone-network-name {min-height:calc(26px + 6.4em)}
 }
@@ -57,6 +58,8 @@ button.zone-link { padding:0; color:var(--accent); font-size:inherit; overflow-w
 .zone-match button {justify-self:start;}
 .zone-route ol {padding-left:24px;line-height:2;}
 .zone-route strong {color:#3b50cd;}
+.simulation-stale {display:flow-root}
+.simulation-stale > .help {margin:0;background:#f6f8fd;padding:12px 14px;border-radius:8px;overflow-wrap:anywhere}
 .zone-warning {background:#fff6e8;color:#965509;padding:12px 16px;border-radius:8px;font-size:13px;}
 .zone-tabs {margin-bottom:16px;}
 .zone-subtitle {font-size:13px;color:var(--muted);overflow-wrap:anywhere;margin:0 0 14px}

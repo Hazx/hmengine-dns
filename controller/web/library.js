@@ -59,6 +59,11 @@ function libraryActions(item) {
   return cell;
 }
 
+// 相邻行共用一个浮层。切换行时交接锚点和内容，不必等待上一行的移出动画。
+const libraryStatsPopup = el("dl",undefined,"library-stats-popover");
+libraryStatsPopup.setAttribute("role","tooltip");
+libraryStatsPopup.hidden=true;
+let releaseStatsPopup;
 function libraryStatsTrigger(count, item) {
   const stats = item.stats;
   if (!stats) return;
@@ -71,13 +76,15 @@ function libraryStatsTrigger(count, item) {
   function show(){
     clearTimeout(leave);
     if (!count.isConnected || hide) return;
-    const pop=el("dl",undefined,"library-stats-popover");
-    pop.setAttribute("role","tooltip");
+    releaseStatsPopup?.();
+    const pop=libraryStatsPopup;
+    pop.replaceChildren();
     for (const [label,n] of pairs) pop.append(el("dt",label),el("dd",(n||0).toLocaleString()));
     // 脱离表格的滚动裁剪区域；两侧均放不下时在较宽裕的一侧滚动查看。
-    pop.hidden=true;
-    document.body.append(pop);
+    if(!pop.isConnected)document.body.append(pop);
     motion.visible(pop,true,"hint");
+    pop.style.maxHeight="";
+    pop.scrollTop=0;
     const rect=count.getBoundingClientRect(),height=document.documentElement.clientHeight;
     const above=rect.top-14,below=height-rect.bottom-14;
     const up=above>=pop.offsetHeight||above>below;
@@ -85,10 +92,19 @@ function libraryStatsTrigger(count, item) {
     pop.style.left=Math.max(8,Math.min(rect.left-40,document.documentElement.clientWidth-pop.offsetWidth-8))+"px";
     pop.style.top=Math.max(8,up?rect.top-pop.offsetHeight-6:rect.bottom+6)+"px";
     const scope=new AbortController();
-    hide=()=>{clearTimeout(leave);scope.abort();motion.visible(pop,false,"hint",()=>pop.remove());hide=undefined;};
+    function release(){
+      clearTimeout(leave);
+      scope.abort();
+      hide=releaseStatsPopup=undefined;
+    }
+    releaseStatsPopup=release;
+    hide=()=>{
+      release();
+      motion.visible(pop,false,"hint",()=>pop.remove());
+    };
     const options={capture:true,signal:scope.signal};
-    pop.onpointerenter=()=>clearTimeout(leave);
-    pop.onpointerleave=deferHide;
+    pop.addEventListener("pointerenter",()=>clearTimeout(leave),{signal:scope.signal});
+    pop.addEventListener("pointerleave",deferHide,{signal:scope.signal});
     document.addEventListener("scroll",event=>{if(event.target!==pop)hide?.();},options);
     count.addEventListener("keydown",event=>{
       if(pop.scrollHeight<=pop.clientHeight||!["ArrowUp","ArrowDown"].includes(event.key))return;
@@ -99,7 +115,7 @@ function libraryStatsTrigger(count, item) {
     document.addEventListener("keydown",e=>{ if (e.key==="Escape") hide?.(); },options);
     pageController.signal.addEventListener("abort",hide,{signal:scope.signal});
     const watch = new MutationObserver(()=>{if (!count.isConnected) hide?.();});
-    watch.observe(count.closest(".record-table"), {childList:true});
+    watch.observe($("#content"), {childList:true,subtree:true});
     scope.signal.addEventListener("abort",()=>watch.disconnect(),{once:true});
   }
   count.addEventListener("pointerenter",event=>{if(event.pointerType!=="touch")show();});
@@ -491,7 +507,9 @@ function libraryFilters(data, filterButton, apply) {
   const condition = recordSelect("关联数量", "compare", [
     ["", "全部"], ["equal", "等于"], ["more", "大于"], ["less", "小于"], ["between", "指定范围（含边界）"],
   ], comparison);
+  const group = el("div", undefined, "full library-ref-condition");
   const range = el("div", undefined, "library-limits");
+  const hint = el("span","选择数量条件后填写数值");
   const first = el("input"), last = el("input"), separator = el("span", "至");
   for (const input of [first, last]) {
     input.type = "number";
@@ -504,16 +522,18 @@ function libraryFilters(data, filterButton, apply) {
   else if (comparison === "less") first.value = maximum + 1;
   else first.value = minimum ?? "";
   last.value = maximum ?? "";
-  range.append(first, separator, last);
+  range.append(hint,first,separator,last);
   const select = $("select", condition);
   select.onchange = () => {
-    condition.classList.toggle("full", !select.value);
-    range.hidden = first.disabled = !select.value;
+    hint.hidden = !!select.value;
+    first.hidden = first.disabled = !select.value;
     last.hidden = last.disabled = separator.hidden = select.value !== "between";
+    first.setAttribute("aria-label", select.value==="between" ? "最小关联数量" : "关联数量");
     first.min = select.value === "less" ? 1 : 0;
   };
   select.onchange();
-  form.append(condition, range);
+  group.append(condition,range);
+  form.append(group);
   const times = [["创建时间", "created"], ["修改时间", "updated"]];
   for (const [title, key] of times) {
     form.append(field(title + "起（北京时间）", key + "From", expiryInput(current[key+"From"]), "datetime-local"),

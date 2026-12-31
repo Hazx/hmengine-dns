@@ -36,7 +36,9 @@ function backupDialogs(optionsAPI){
         if(body.isConnected)d.close();
       }finally{ok.disabled=false;}
     },"primary");
-    body.append(detailFacts([["管理对象",g?.label],["当前主节点",g?.master]]),note,protect,bar(button("取消",()=>d.close()),ok));
+    const scroll=el("div",undefined,"bk-manual-body");
+    scroll.append(detailFacts([["管理对象",g?.label],["当前主节点",g?.master]]),note,protect);
+    body.append(scroll,bar(button("取消",()=>d.close()),ok));
   }
   async function operate(op,names,extra={},d){
     const content=d?.firstElementChild;

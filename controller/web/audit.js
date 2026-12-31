@@ -63,8 +63,11 @@ const auditPage=(()=>{
   function filters(reset,custom,trigger){
     const d=recordModal("筛选操作记录"),form=el("form"),grid=el("div",undefined,"form-grid"),tools=el("div",undefined,"dialog-actions");
     ui.filterSummary(d,trigger);
-    for(const [key,text] of Object.entries(labels)){
-      if(key==="ip"&&!editable()||["start","end"].includes(key)&&!custom)continue;
+    const fields=Object.keys(labels).filter(key=>key!=="start"&&key!=="end");
+    if(custom)fields.unshift("start","end");
+    for(const key of fields){
+      if(key==="ip"&&!editable())continue;
+      const text=labels[key];
       const dict=dictionaries[key];
       if(dict)grid.append(recordSelect(text,key,[["","全部"],...Object.entries(dict)],filter[key]||""));
       else{
@@ -77,11 +80,18 @@ const auditPage=(()=>{
     const apply=el("button","应用筛选","primary");apply.type="submit";
     tools.append(button("重置",()=>{filter={};if(period==="custom")period="86400";d.close();reset();}),button("取消",()=>d.close()),apply);
     form.append(grid,tools);d.append(form);
+    if(custom){
+      const {start,end}=form.elements;
+      const clearDates=()=>{ui.valid(start);ui.valid(end);};
+      start.oninput=end.oninput=clearDates;
+      start.focus({preventScroll:true});
+      start.scrollIntoView({block:"nearest"});
+    }
     form.onsubmit=e=>{
       e.preventDefault();const next={};
       for(const [k,v] of new FormData(form))if(v.trim())next[k]=["min","max","low","high"].includes(k)?Number(v):v.trim();
-      if(custom&&!next.start&&!next.end)return notice("请指定开始或结束时间");
-      if(custom&&next.start&&next.end&&next.start>next.end)return notice("开始时间不能晚于结束时间");
+      if(custom&&!next.start&&!next.end)return ui.invalid(form.elements.start,"请指定开始或结束时间");
+      if(custom&&next.start&&next.end&&next.start>next.end)return ui.invalid(form.elements.end,"开始时间不能晚于结束时间");
       if(custom)period="custom";
       filter=next;d.close();reset();
     };
@@ -133,7 +143,9 @@ const auditPage=(()=>{
     bar.append(button("取消",()=>d.close()),start);
     const windowText=period==="custom"?(filter.start?.replace("T"," ")||"不限起点")+" 至 "+(filter.end?.replace("T"," ")||"不限终点")+"（北京时间）":windows[period];
     const target=managementGroups.find(g=>g.key===scope)?.label||"仅本控制器";
-    d.append(el("p",[target,node==="controller"?"当前控制器":node||"全部节点",tabs[tab],windowText].join(" · "),"zone-subtitle"),grid,el("p","CSV 和 HTML 导出摘要。完整 JSON 包含历史变更，脱敏后省略明细和内部标识。","help"),bar);
+    const body=el("div",undefined,"au-export-body");
+    body.append(el("p",[target,node==="controller"?"当前控制器":node||"全部节点",tabs[tab],windowText].join(" · "),"zone-subtitle"),grid,el("p","CSV 和 HTML 导出摘要。完整 JSON 包含历史变更，脱敏后省略明细和内部标识。","help"));
+    d.append(body,bar);
   }
   const at=ms=>ms?beijingTime(new Date(ms)):"—";
   const time=r=>at(r.at);

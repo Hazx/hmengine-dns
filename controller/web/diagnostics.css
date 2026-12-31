@@ -9,13 +9,15 @@
 .dx-node {position:relative}
 .dx-node summary {border:1px solid #d9e0f3;border-radius:7px;list-style:none;justify-content:space-between;padding-inline:var(--dropdown-inset);color:#253044;cursor:pointer}
 .dx-node summary span {overflow:hidden;text-overflow:ellipsis}
-.dx-menu {position:absolute;z-index:8;inset:100% auto auto 0;width:min(320px,calc(100cqw - 48px));background:white;border:1px solid var(--border);border-radius:9px;box-shadow:0 8px 28px #2530441f;padding:13px;max-height: min(380px,55vh);overflow:auto}
+.dx-node summary:not([aria-expanded="true"])+.dx-menu {visibility:hidden}
+.dx-menu {position:absolute;z-index:8;inset:100% auto auto 0;width:min(320px,calc(100cqw - 48px));background:white;border:1px solid var(--border);border-radius:9px;box-shadow:0 8px 28px #2530441f;padding:13px;max-height:min(380px,55vh);overflow:auto;overscroll-behavior:contain}
 .dx .dx-menu label,.dx .dx-views label,.dx-advanced label {display:flex;align-items:center;gap:8px;padding:6px 0;min-width:0;overflow-wrap:anywhere;cursor:pointer}
 .dx-menu label small {margin-left:auto;text-align:right}
 .dx-menu>button {margin-top:10px;width:100%}
 .dx input[type=checkbox] {width:14px;height:14px;flex:none;margin:0;accent-color:var(--accent)}
 .dx-source>div:not(:empty) {margin-top:8px}
-.dx-views {max-height:146px;overflow:auto}
+.dx-view-list {--list-height:146px;min-height:var(--list-height)}
+.dx-view-list :is(.dx-views,.dx-shimmer) {height:var(--list-height);overflow:auto}
 .dx-advanced {width:100%;margin-top:14px}
 .dx summary {cursor:pointer}
 .dx-advanced summary {color:var(--accent);font-size:13px;width:fit-content}

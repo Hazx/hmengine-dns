@@ -328,7 +328,9 @@ const backupCenter=(()=>{
       const every=field("每隔","every",1,"number"),at=field("执行时间（北京时间）","at","02:00","time");
       const month=recordSelect("执行日期","month_day",[[0,"最后一天"],...Array.from({length:31},(_,i)=>[i+1,(i+1)+" 日"])]);
       ui.group(grid,"执行安排");
-      grid.append(recordSelect("备份周期","unit",[["hour","按小时"],["day","按天"],["week","每周"],["month","每月"]]),every,month,at,week);
+      const plan=el("div",undefined,"bk-plan");
+      plan.append(recordSelect("备份周期","unit",[["hour","按小时"],["day","按天"],["week","每周"],["month","每月"]]),every,month,at,week);
+      grid.append(plan);
       for(const [key,title] of [["keep","自动备份保留份数"],["pre_keep","恢复前备份保留份数"],["auto_days","自动备份保留天数"],["manual_days","手动备份保留天数"],["retry_count","失败重试次数"],["retry_minutes","重试间隔（分钟）"]]){
         if(key==="keep")ui.group(grid,"备份留存");
         if(key==="retry_count")ui.group(grid,"失败与补备份");

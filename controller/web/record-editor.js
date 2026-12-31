@@ -159,13 +159,13 @@ const recordEditor = (() => {
       return tokens.length === parts[type.value].length &&
         parts[type.value].every(([, max], i) => !max || /^\d+$/.test(tokens[i]));
     }
-    function configure(preferGuided = true) {
+    function configure(preferGuided = true, savedFields) {
       const kind = type.value;
       const format = parts[kind];
       const linked = !!binding?.id;
       input.placeholder = hints[kind] || "";
       switcher.hidden = linked || (!format && kind !== "TXT");
-      guided = !switcher.hidden && preferGuided && canSplit();
+      guided = !switcher.hidden && preferGuided && (!!savedFields || canSplit());
       switcher.textContent = guided ? "原始值模式" : (kind === "TXT" ? "文本模式" : "分栏输入");
       raw.firstChild.textContent = guided ? "生成的记录值" : "记录值";
       input.readOnly = linked || guided;
@@ -175,6 +175,10 @@ const recordEditor = (() => {
       heading.firstChild.textContent = linked ? "" : kind + " 记录值";
       if (!guided) return;
       columns.dataset.type = kind;
+      if (savedFields) {
+        columns.append(...savedFields);
+        return;
+      }
       if (kind === "TXT") {
         const label = field("文本内容 / 支持换行", "recordText", txtText(input.value), "textarea");
         const text = $("textarea", label);
@@ -213,10 +217,16 @@ const recordEditor = (() => {
     const drafts = new Map();
     function changeType() {
       if (previousType === type.value) return;
-      drafts.set(previousType,input.value);
+      // 分栏未填全时最终记录值为空。保留实际输入控件及其校验状态，
+      // 离开当前类型时从表单移除，避免未选类型参与校验或提交。
+      drafts.set(previousType, {
+        value: input.value, guided, fields: guided ? [...columns.children] : undefined,
+      });
       previousType = type.value;
-      input.value = drafts.get(previousType) || "";
-      configure();
+      const saved = drafts.get(previousType);
+      drafts.delete(previousType);
+      input.value = saved?.value ?? "";
+      configure(saved?.guided, saved?.fields);
       binding?.showBinding();
     }
     // 在冒泡的 input 被预检读取前先切换各类型草稿。

@@ -110,7 +110,7 @@ dialog .dialog-actions .danger:hover:not(:disabled){background:#ad2435}
   text-overflow: ellipsis;
 }
 /* 短筛选项按当前选项收窄，表单与分栏网格仍按原布局对齐。 */
-#overview-window, .us-controls select, .us-filters select, .record-page-size { field-sizing: content; }
+.us-controls select, .record-page-size { field-sizing: content; }
 @media (forced-colors: active) {
   :is(#app, dialog) select:not([multiple]):where(:not([size]), [size="1"], [size="0"]) {
     appearance: auto;
@@ -316,6 +316,7 @@ body dialog#editor.ui-drawer[data-layer] { overflow:hidden; padding:0 !important
 }
 #editor.ui-drawer .dialog-heading { margin-bottom:0; }
 #editor.ui-drawer #edit-fields {
+  scrollbar-gutter: stable;
   flex: 1;
   min-height: 0;
   min-width: 0;
@@ -416,7 +417,7 @@ button.dialog-close:enabled:hover{background:#f0f3f9;color:var(--ui-ink)}
 @media(forced-colors:active){.record-column-choice input{appearance:auto}.record-column-choice input::after{display:none}}
 
 /* 只为登录后的主页面保留传统滚动条。打开抽屉时仍按实测宽度锁定背景。 */
-:root:has(#app:not([hidden])):not(:has(dialog.ui-drawer[data-layer],body.nav-open)) {scrollbar-gutter:stable}
+:root:has(#app:not([hidden])):not(:has(dialog[data-layer],body.nav-open)) {scrollbar-gutter:stable}
 #app .ui-filter-button {min-width:84px;white-space:nowrap}
 #app .record-pager[aria-busy=true] .record-page-buttons {cursor:progress}
 #app .record-pager[aria-busy=true] .record-page-jump input {pointer-events:auto}

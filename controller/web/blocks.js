@@ -434,6 +434,20 @@ function blockFilters(filterButton,apply) {
     }
   }
   time.append(fields);
+  let timeOpen=time.open;
+  time.addEventListener("toggle",async()=>{
+    const reveal = time.open && !timeOpen;
+    timeOpen=time.open;
+    if (!reveal) return;
+    // 等待 details 正文展开到实际高度，再按固定操作栏的可见边界定位。
+    const focus = document.activeElement;
+    await new Promise(requestAnimationFrame);
+    const transitions = time.getAnimations?.({subtree:true}) || [];
+    await Promise.allSettled(transitions.filter(x=>x.transitionProperty==="block-size").map(x=>x.finished));
+    if (time.open && time.isConnected && focus===document.activeElement) {
+      revealFilterDates(dialog,$('[name="created_from"]',fields),$('[name="created_to"]',fields));
+    }
+  });
   const actions=el("div",undefined,"dialog-actions full");
   actions.append(button("重置筛选",()=>{dialog.close();apply({});}),el("button","应用筛选","primary"));
   form.append(time,actions);
@@ -537,6 +551,13 @@ function blockEditor(rule={}) {
   const modes=recordSelect("匹配方式","match",Object.entries(blockModes),blockMode(rule.name));
   const actions=recordSelect("动作","action",Object.entries(blockActions),rule.action || "block");
   const mode=$("select",modes), action=$("select",actions);
+  // 例外不能沿用屏蔽范围。切回同一名称时恢复，避免将旧范围默默应用到另一个域名。
+  const domainKey=()=>input.value.trim().replace(/\.$/,"").toLowerCase();
+  let blockedName=domainKey(), blockedMode=mode.value;
+  const choose=new Option("请重新选择匹配方式","");
+  choose.disabled=choose.hidden=true;
+  mode.prepend(choose);
+  mode.required=true;
   const views=(state.views || []).map(v=>v.name || v);
   if (rule.view && !views.includes(rule.view)) views.push(rule.view);
   const view=recordSelect("视图","view",[["","所有视图"],...views.map(v=>[v,v])],rule.view || "");
@@ -597,6 +618,13 @@ function blockEditor(rule={}) {
   }
   function explain() {
     const prefix=blockMode(input.value.trim());
+    const allow=action.value==="allow";
+    if (allow&&!mode.disabled) {
+      blockedMode=mode.value;
+      blockedName=domainKey();
+    } else if (!allow&&mode.disabled) {
+      mode.value=blockedMode==="exact"||blockedName===domainKey()?blockedMode:"";
+    }
     // 例外只允许具体域名。粘贴通配符时不能把例外悄悄改成屏蔽。
     const invalidException=action.value==="allow" && input.value.includes("*");
     input.setCustomValidity(invalidException?"例外放行只能填写精确域名，请移除通配符。":"");
@@ -604,15 +632,16 @@ function blockEditor(rule={}) {
       mode.value=prefix;
       input.value=input.value.trim().replace(/^\*{1,2}\./,"");
     }
-    if (action.value==="allow") mode.value="exact";
-    mode.disabled=action.value==="allow";
+    if (allow) mode.value="exact";
+    mode.disabled=allow;
+    choose.hidden=!!mode.value;
+    mode.setCustomValidity(mode.value?"":"域名已改变，请重新选择屏蔽范围。");
     const name=input.value.trim().replace(/\.$/,"") || "example.com";
     const examples={exact:"仅匹配 "+name+"，不包括 www."+name,
       sub:"匹配 www."+name+"、a.b."+name+" 等全部子域名，不包括 "+name,
       tree:"匹配 "+name+"、www."+name+"、a.b."+name+" 等本域及全部子域名"};
-    const allow=action.value==="allow";
     const viewName=$("select",view).value||"所有视图";
-    const example=viewName+" · "+examples[mode.value]+"。"+(allow?"例外只解除此名称的屏蔽，仍检查访问策略与别名目标。":"命中后返回域名不存在（NXDOMAIN），本地记录及上游解析均不会继续。");
+    const example=mode.value?viewName+" · "+examples[mode.value]+"。"+(allow?"例外只解除此名称的屏蔽，仍检查访问策略与别名目标。":"命中后返回域名不存在（NXDOMAIN），本地记录及上游解析均不会继续。"):mode.validationMessage;
     if (info.textContent!==example) interactions.resize(info,()=>{info.textContent=example;});
     const label=allow?"预览例外放行":"预览屏蔽规则";
     if (submit.textContent!==label) submit.textContent=label;
@@ -632,6 +661,7 @@ function blockEditor(rule={}) {
     cancel();
     explain();
     if (input.validity.customError) return show("error",input.validationMessage);
+    if (!mode.value) return show();
     if (!input.value.trim()) return show();
     if (!expire.validity.valid) return show("error","请填写有效的到期时间，或留空表示永久。");
     const draft=scope();

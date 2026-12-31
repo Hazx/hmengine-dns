@@ -62,7 +62,12 @@
   font-size: 12px;
 }
 .us-filters .search-box { flex: 1 1 200px; max-width: 350px; }
-.us-filters select { width: auto; max-width: 15%; }
+.us-filters select { text-overflow:ellipsis; }
+@container upstream-runtime (width > 1000px) {
+  .us-filters select { width:102px; }
+  .us-filters select:first-of-type { width:clamp(130px,16%,192px); }
+  .us-filters select:last-of-type { width:126px; }
+}
 .us-filters .us-filter-actions { margin-inline-start: auto; }
 .us-narrow-sort { display: none; margin-top: 10px; }
 .us-narrow-sort select { width: auto; flex: 1 1 auto; }

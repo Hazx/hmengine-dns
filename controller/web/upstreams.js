@@ -290,6 +290,7 @@ function upstreamEndpointList(box, focus, open, test) {
   }
   function draw() {
     const keyword = list.search.trim().toLowerCase();
+    group.title = group.selectedOptions[0]?.textContent || "";
     body.inert=false;
     list.filters={group:group.value,tier:tier.value,protocol:protocol.value,status:status.value,endpoint:selectedEndpoint};
     const filtered=!!keyword||Object.values(list.filters).some(Boolean);

@@ -122,6 +122,9 @@ const motion = (() => {
 
   function floatIn(panel,trigger) {
     const previous=floats.get(panel);
+    // 反向操作从正在显示的这一帧接续，取消旧动画前先读取合成值。
+    const style=previous && getComputedStyle(panel);
+    const current=style && {opacity:style.opacity,transform:style.transform};
     if (previous) {
       previous.animation.cancel();
       floats.delete(panel);
@@ -132,7 +135,7 @@ const motion = (() => {
     const y=above?4:-4;
     panel.style.transformOrigin=above?"right bottom":"right top";
     const animation=panel.animate([
-      {opacity:0,transform:"translateY("+y+"px) scale(.982)"},
+      current || {opacity:0,transform:"translateY("+y+"px) scale(.982)"},
       {opacity:1,transform:"none"}
     ],{duration:panel.id==="record-columns"?140:120,easing:easeOut});
     const finish=()=>{if(floats.get(panel)?.animation===animation)floats.delete(panel)};
@@ -141,7 +144,7 @@ const motion = (() => {
   }
   function floatOut(panel,done) {
     const previous=floats.get(panel);
-    const opacity=getComputedStyle(panel).opacity;
+    const {opacity,transform}=getComputedStyle(panel);
     previous?.animation.cancel();
     panel.inert=true;
     const complete=()=>{
@@ -156,7 +159,7 @@ const motion = (() => {
       return;
     }
     const y=panel.style.transformOrigin.includes("bottom")?3:-3;
-    const animation=panel.animate([{opacity},{opacity:0,transform:"translateY("+y+"px) scale(.99)"}],
+    const animation=panel.animate([{opacity,transform},{opacity:0,transform:"translateY("+y+"px) scale(.99)"}],
       {duration:100,easing:"ease-in",fill:"forwards"});
     const finish=()=>{
       if(floats.get(panel)?.animation!==animation)return;
@@ -178,7 +181,9 @@ const motion = (() => {
   function visible(node,show,kind,done) {
     const old=visibility.get(node);
     if (old ? old.show===show : node.hidden!==show) return;
-    const opacity=old?getComputedStyle(node).opacity:(show?0:1);
+    const current=old && getComputedStyle(node);
+    const opacity=current?current.opacity:(show?0:1);
+    const translate=current?.translate;
     old?.animation.cancel();
     visibility.delete(node);
     if (!enabled() || !node.isConnected) {
@@ -192,7 +197,7 @@ const motion = (() => {
     const y=kind==="hint"?3:-4;
     const duration=kind==="hint"?(show?120:90):(show?160:125);
     const animation=node.animate([
-      {opacity,translate:show?"0 "+y+"px":"none"},
+      {opacity,translate:translate || (show?"0 "+y+"px":"none")},
       {opacity:show?1:0,translate:show?"none":"0 "+y+"px"}
     ],{duration,easing:show?easeOut:"ease-in",fill:"both"});
     const finish=()=>{

@@ -149,8 +149,8 @@ const dnsDiagnostic=(()=>{
     }
     const stop=button("取消",()=>{abort();out.replaceChildren(el("p","本次诊断已取消","help"));});
     stop.hidden=true;
-    dispose=abort;
-    signal.addEventListener("abort",abort,{once:true});
+    dispose=()=>{abort();closePicker();};
+    signal.addEventListener("abort",dispose,{once:true});
     function invalidate(){m.changed=true;abort();last=null;out.replaceChildren();}
     const nodeField=el("div",undefined,"dx-node"),picker=el("details"),summary=el("summary"),menu=el("div",undefined,"dx-menu");
     nodeField.append(el("span","目标节点"),picker);
@@ -189,12 +189,51 @@ const dnsDiagnostic=(()=>{
         line.append(c,el("strong",name),info);menu.append(line);
       }
       if(!choices.length)menu.append(el("p","没有纳管节点","help"));
-      menu.append(button("完成",()=>{picker.open=false;summary.focus();},"primary"));
+      menu.append(button("完成",()=>closePicker(true),"primary"));
       syncSelection();nodeStatus();
     }
-    picker.ontoggle=()=>{if(picker.open)summary.setAttribute("aria-expanded","true");else summary.setAttribute("aria-expanded","false");};
-    picker.onkeydown=e=>{if(e.key==="Escape")picker.open=false;};
-    box.addEventListener("click",e=>{if(!e.composedPath().includes(picker))picker.open=false;});
+    // 只在展开期间监听页面。Tab 正常离开，只有主动收起时才把焦点交回触发器。
+    let pickerEvents,opensUp;
+    function closePicker(restore=false){
+      pickerEvents?.abort();
+      picker.open=false;
+      summary.setAttribute("aria-expanded","false");
+      if(restore)summary.focus({preventScroll:true});
+    }
+    function positionPicker(){
+      const rect=summary.getBoundingClientRect(),view=window.visualViewport;
+      const top=view?.offsetTop||0,bottom=top+(view?.height||innerHeight);
+      if(rect.bottom<=top||rect.top>=bottom)return closePicker();
+      const above=rect.top-top-12,below=bottom-rect.bottom-12;
+      if(opensUp===undefined)opensUp=above>below&&below<Math.min(menu.scrollHeight+2,380);
+      else if((opensUp?above:below)<80)opensUp=above>below;
+      menu.style.maxHeight=Math.max(0,Math.min(380,opensUp?above:below))+"px";
+      menu.style.top=opensUp?"auto":"calc(100% + 4px)";
+      menu.style.bottom=opensUp?rect.height+4+"px":"auto";
+    }
+    picker.ontoggle=()=>{
+      if(!picker.open||!active())return closePicker();
+      pickerEvents?.abort();
+      pickerEvents=new AbortController();
+      const options={signal:pickerEvents.signal,capture:true};
+      opensUp=undefined;
+      positionPicker();
+      if(!picker.open)return;
+      summary.setAttribute("aria-expanded","true");
+      const outside=e=>{if(!e.composedPath().includes(picker))closePicker();};
+      document.addEventListener("pointerdown",outside,options);
+      document.addEventListener("click",outside,options);
+      document.addEventListener("focusin",outside,options);
+      window.addEventListener("resize",positionPicker,options);
+      window.addEventListener("scroll",positionPicker,{signal:pickerEvents.signal});
+      window.visualViewport?.addEventListener("resize",positionPicker,options);
+      window.visualViewport?.addEventListener("scroll",positionPicker,options);
+    };
+    picker.onkeydown=e=>{
+      if(e.key==="Escape"&&picker.open){
+        e.preventDefault();e.stopPropagation();closePicker(true);
+      }
+    };
     const domain=field(preview?"查询域名 · 每行一个":"查询域名","name",m.input,preview?"textarea":"text");
     const input=$("input,textarea",domain);
     input.required=true;input.autocomplete="off";input.spellcheck=false;
@@ -214,6 +253,7 @@ const dnsDiagnostic=(()=>{
     async function loadSources(){
       const ticket=++viewTicket;
       vs=null;sourceBox.replaceChildren();
+      sourceBox.classList.toggle("dx-view-list",m.sourceMode==="view"&&m.nodes.length>0);
       if(m.sourceMode==="remote"){sourceBox.append(el("small","采用目标节点看到的控制器连接 IP"));return;}
       if(m.sourceMode==="ip"){
         const ip=el(preview?"textarea":"input");ip.name="source";ip.value=m.source;ip.required=true;
@@ -223,7 +263,10 @@ const dnsDiagnostic=(()=>{
       }
       if(!m.nodes.length)return;
       const sample=m.sourceMode==="sample";
-      sourceBox.append(el("div",undefined,"dx-shimmer"));
+      const loading=el("div",undefined,"dx-shimmer");
+      const origin=m.nodes.length>1||gateway?el("small",gateway?"正在读取关联后端的视图":"视图列表取自 "+m.nodes[0]):null;
+      sourceBox.append(loading);
+      if(origin)sourceBox.append(origin);
       try{
         let target=m.nodes[0];
         if(gateway){
@@ -256,7 +299,7 @@ const dnsDiagnostic=(()=>{
           }
           sourceBox.append(group);
         }
-        if(m.nodes.length>1||gateway)sourceBox.append(el("small","视图列表取自 "+target));
+        if(origin){origin.textContent="视图列表取自 "+target;sourceBox.append(origin);}
       }catch(e){if(ticket===viewTicket&&active())sourceBox.replaceChildren(el("small",e.message),button("重新读取视图",sources));}
     }
     nodeList();sources();

@@ -77,7 +77,10 @@ const policyEdit=(()=>{
     for(const t of types){const l=el("label",undefined,"vp-flag"),x=el("input",undefined,"record-selection");x.type="checkbox";x.value=t;x.checked=!!v.types?.includes(t);checks.push(x);l.append(x,t);choices.append(l);}
     const addr=field("IPv4 / IPv6 地址，每行一个","addresses",(v.addresses||(v.action==="address"?[v.value]:[])).join("\n"),"textarea",true);
     const other=recordSelect("无对应地址的类型","other",[["nodata","返回空答案"],["allow","正常解析"],["refuse","拒绝"]],v.other||"nodata");
-    const ttl=field("TTL / 秒","ttl",v.ttl??(select.value==="address"?60:30),"number");
+    const ttlDefaults={address:60,nodata:30,nxdomain:30};
+    let currentAction=select.value;
+    const drafts=new Map();
+    const ttl=field("TTL / 秒","ttl",v.ttl??ttlDefaults[currentAction]??"","number");
     const num=$("input",ttl);num.min=0;num.max=86400;
     const group=recordSelect("上游组","group",state.groups.filter(g=>!g.disabled||g.name===v.value).map(g=>[g.name,g.name+(g.disabled?"（停用）":"")]),v.action==="forward"?v.value:"default");
     grid.append(choices,addr,other,ttl,group);
@@ -86,10 +89,17 @@ const policyEdit=(()=>{
       $(".record-force-hint",action).textContent=descriptions[a];
       choices.hidden=src||isDefault||a==="nxdomain";
       addr.hidden=other.hidden=a!=="address";group.hidden=a!=="forward";
-      ttl.hidden=!["address","nodata","nxdomain"].includes(a);
+      ttl.hidden=!Object.hasOwn(ttlDefaults,a);
       num.disabled=ttl.hidden;num.required=!ttl.hidden;
     }
-    select.onchange=()=>{num.value=select.value==="address"?60:30;dynamic();};dynamic();
+    select.onchange=()=>{
+      // 每个动作独立保留原始输入，包括 0 和等待填写的空值。
+      if(!ttl.hidden)drafts.set(currentAction,num.value);
+      currentAction=select.value;
+      num.value=drafts.get(currentAction)??ttlDefaults[currentAction]??"";
+      dynamic();
+    };
+    dynamic();
     const enabled=recordSelect("状态","status",[["on","启用"],["off","停用"]],v.disabled?"off":"on");
     if(!isDefault)grid.append(enabled);
     const expiry=isDefault?()=>0:expiration(grid,v.expires_at);

@@ -620,6 +620,17 @@ const zonePage = (() => {
       if(z)zoneDialogs.details(z,requested.tab||0);
     }
   }
+  // 以旧结果在当前视口内的高度占位，避免清空结果导致滚动位置回退。
+  function invalidateResult(host, action="推演匹配") {
+    if (!host.firstChild || host.firstElementChild?.classList.contains("simulation-stale")) return;
+    const rect=host.getBoundingClientRect();
+    const bottom=host.closest("dialog")?.getBoundingClientRect().bottom??innerHeight;
+    const placeholder=el("div",undefined,"simulation-stale");
+    placeholder.setAttribute("role","status");
+    placeholder.style.minHeight=Math.max(0,Math.min(rect.height,bottom-rect.top))+"px";
+    placeholder.append(el("p","条件已改变，请重新点击【"+action+"】查看结果。","help"));
+    host.replaceChildren(placeholder);
+  }
   function open(args){jump={...args,key:managementKey};navigate("zones");}
-  return {show,open,types,clean,save,query,call,views,pagerFor,pageRows,layout,listLayout,totalLabel,detailTabs,detailBlock,historyPager,detailList,link,related,selectionWarning,represent,listControls,filterItems};
+  return {show,open,types,clean,save,query,call,views,pagerFor,pageRows,layout,listLayout,totalLabel,detailTabs,detailBlock,historyPager,detailList,link,related,selectionWarning,represent,listControls,filterItems,invalidateResult};
 })();

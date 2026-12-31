@@ -207,7 +207,7 @@
 .rc-timeout { display: grid; gap: 11px; }
 .rc-limits {
   display: grid;
-  grid-template-columns: repeat(auto-fit,minmax(150px,1fr));
+  grid-template-columns: repeat(2,minmax(0,1fr));
   gap: 10px 14px;
   align-items: start;
 }
@@ -269,7 +269,6 @@
   .rc-form .rc-tier-head { gap: 5px; }
   .rc-form .rc-tier-head button { padding: 4px 6px; }
   .rc-form input[type=text],.rc-line select { padding-inline: 7px; }
-  .rc-limits { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .rc-match button { justify-self: stretch; }
   .rc-match-result table { white-space: normal; }
   .rc-match-result :is(th,td) { padding: 9px 6px; }

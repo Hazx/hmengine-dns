@@ -74,8 +74,13 @@ function openEventHistory() {
   scope.add(new Option("全部保留期","all"));
   scope.add(new Option("自定义时间","custom"));
   const sep = el("span","至");
+  const interval = el("div",undefined,"event-interval"), caption = el("span");
+  interval.append(caption,from,sep,to);
+  dates.classList.add("event-dates");
   function datesVisible() {
     from.hidden=to.hidden=sep.hidden=scope.value!=="custom";
+    caption.hidden=!from.hidden;
+    caption.textContent=scope.value==="all"?"显示保留期内的全部事件":"";
     if(!from.hidden&&!from.value&&!to.value){
       const end=Date.parse(trend?.to)||Date.now();
       from.value=expiryInput((end-windowMs)/1000);
@@ -98,7 +103,7 @@ function openEventHistory() {
     dir = "desc";
     change();
   });
-  dates.append(el("span", "北京时间"), scope, from, sep, to, only, reset);
+  dates.append(el("span", "北京时间"), scope, interval, only, reset);
   const body = el("div", undefined, "event-results");
   const total = el("span", "", "help");
   const pager = recordPager(() => load(true), list);
@@ -158,6 +163,7 @@ function openEventHistory() {
     if (active.checked) params.set("active", "1");
     if(scope.value==="overview"){
       const end=Date.parse(trend?.to)||Date.now();
+      caption.textContent=beijingTime(new Date(end-windowMs))+" 至 "+beijingTime(new Date(end));
       params.set("from",new Date(end-windowMs).toISOString());
       params.set("to",new Date(end).toISOString());
     }

@@ -48,28 +48,37 @@ const zoneDialogs=(()=>{
     const reverse=()=>$("select",kind).value==="reverse";
     const original=state;
     const active=()=>grid.isConnected&&modal.open&&state===original;
+    let checked=base.network&&base.name?{network:base.network,name:base.name}:null;
+    function networkHint(message,previous=false){
+      output.classList.toggle("zone-previous",previous);
+      ui.hint(output,message);
+    }
     function checkNetwork(){
       const text=address.value.trim();
-      if(!text || !/^.+\/\d+$/.test(text)){
+      if(text===checked?.network){
         lookup.cancel();
-        if(!text || !output.textContent)ui.hint(output,"填写完整网段后显示反向区域名称");
+        networkHint(text+" 的区域名称 · "+checked.name);
         return;
       }
-      if(base.network===text && base.name){
+      const complete=/^.+\/\d+$/.test(text);
+      if(checked&&text)networkHint("上次核对 · "+checked.network+" 的区域名称 · "+checked.name,true);
+      else networkHint(complete?"正在核对反向区域名称":"填写完整网段后显示反向区域名称");
+      if(!complete){
         lookup.cancel();
-        ui.hint(output,text+" 的区域名称 · "+base.name);
         return;
       }
-      // 输入期间保留上一次核对的网段及其结果，避免把旧区域名当成新输入的结果。
       lookup.schedule(text,async(signal,current)=>{
         if(!active())return;
         try{
           const value=await query("network",{network:text},signal);
-          if(current()&&active())ui.hint(output,text+" 的区域名称 · "+value.name);
+          if(current()&&active()){
+            checked={network:text,name:value.name};
+            networkHint(text+" 的区域名称 · "+value.name);
+          }
         }catch(e){
           if(current()&&active()){
             lookup.cancel();
-            ui.hint(output,e.message);
+            networkHint(e.message);
           }
         }
       });
@@ -86,7 +95,7 @@ const zoneDialogs=(()=>{
     address.oninput=checkNetwork;
     address.onblur=()=>{
       if(reverse()&&address.value.trim()&&!/^.+\/\d+$/.test(address.value.trim()))
-        ui.hint(output,"请填写完整的 IP 地址段和前缀长度，例如 192.168.10.0/24。");
+        networkHint("请填写完整的 IP 地址段和前缀长度，例如 192.168.10.0/24。");
     };
     ui.group(grid,"权威范围");grid.append(kind,view,name,network,enabled,output,info);
     ui.group(grid,"归属与备注");
@@ -143,7 +152,7 @@ const zoneDialogs=(()=>{
     form.append(name,type,source,action);
     body.append(el("p",(change?"使用编辑草稿":"使用已保存配置")+"，不发送实际查询。留空 IP 时使用默认视图，指定视图请填写对应客户端 IP。","help"),form,result);
     let seq=0;
-    form.oninput=()=>{seq++;result.replaceChildren();action.disabled=false;};
+    form.oninput=()=>{seq++;zonePage.invalidateResult(result);action.disabled=false;};
     form.onsubmit=async e=>{
       e.preventDefault();
       const n=++seq,data=Object.fromEntries(new FormData(form));

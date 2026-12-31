@@ -568,6 +568,20 @@ function domainRecords() {
   else {ready=true;paint();}
 }
 
+// 只在用户展开时间条件时定位。首尾能同时放下时显示整对输入框，
+// 窗口过矮时先露出起始项，不能滚动抽屉后面的列表。
+function revealFilterDates(dialog, first, last) {
+  if (!dialog.open || !first.getClientRects().length) return;
+  first.focus({preventScroll:true});
+  const start = first.parentElement.getBoundingClientRect();
+  const end = last.parentElement.getBoundingClientRect();
+  const top = $(".dialog-heading",dialog).getBoundingClientRect().bottom + 8;
+  const bottom = $(".dialog-actions",dialog).getBoundingClientRect().top - 8;
+  const target = end.bottom - start.top <= bottom - top ? end : start;
+  if (start.top < top) dialog.scrollTop += start.top - top;
+  else if (target.bottom > bottom) dialog.scrollTop += Math.min(start.top - top, target.bottom - bottom);
+}
+
 function filterDialog(data, filterButton, apply) {
   const dialog=recordModal("筛选域名记录");
   ui.filterSummary(dialog,filterButton);
@@ -595,16 +609,22 @@ function filterDialog(data, filterButton, apply) {
   for(const [label,key,items] of options){
     form.append(recordSelect(label,key,[["","全部"],...items.map(([id,text])=>[JSON.stringify(id),text])],JSON.stringify(current[key])||""));
   }
-  const ranges=[["创建时间","created"],["修改时间","updated"],["到期时间","expires"]];
+  const ranges=[["到期时间","expires"],["创建时间","created"],["修改时间","updated"]];
   for(const [label,key] of ranges){
     form.append(field(label+"起（北京时间）",key+"From",expiryInput(current[key+"From"]),"datetime-local"),
       field(label+"止（北京时间）",key+"To",expiryInput(current[key+"To"]),"datetime-local"));
   }
   const fields=form.elements;
+  fields.expiry.parentElement.classList.add("full");
   const update=()=>{
-    for(const key of ["expiresFrom","expiresTo"])fields[key].parentElement.hidden=fields.expiry.value!==JSON.stringify("range");
+    const hidden=fields.expiry.value!==JSON.stringify("range");
+    for(const key of ["expiresFrom","expiresTo"])fields[key].parentElement.hidden=fields[key].disabled=hidden;
   };
-  fields.expiry.onchange=update;update();
+  fields.expiry.onchange=()=>{
+    update();
+    if(!fields.expiresFrom.disabled)revealFilterDates(dialog,fields.expiresFrom,fields.expiresTo);
+  };
+  update();
   form.append(el("p","精确搜索支持 domain:域名、ip:地址或网段、owner:负责人、project:项目。","help full"));
   const buttons=el("div",undefined,"dialog-actions full");
   const submit=el("button","应用筛选","primary");submit.type="submit";

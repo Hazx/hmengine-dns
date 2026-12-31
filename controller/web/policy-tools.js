@@ -38,7 +38,11 @@ const policyTools=(()=>{
     for(const v of area.querySelectorAll("textarea"))v.rows=3;
     const download=button("导出结果",()=>DNSForms.download("policy-match.json",data));download.disabled=true;
     let data,serial=0;
-    area.oninput=()=>{serial++;body.replaceChildren();download.disabled=true;};
+    area.oninput=()=>{
+      serial++;data=null;
+      download.disabled=true;download.textContent="导出结果";
+      zonePage.invalidateResult(body);
+    };
     const run=button("推演匹配",async()=>{
       const id=++serial,v=$("select",compare).value,t=$("select",typ).value;
       const args={draft,expected:state.revision,ips:lines($("textarea",ips).value),names:lines($("textarea",names).value),types:t==="both"?["A","AAAA"]:[t],views:v==="default"?[""]:v.startsWith("v:")?[v.slice(2)]:[]};
