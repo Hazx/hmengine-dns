@@ -7,8 +7,9 @@ const policyTools=(()=>{
   const {call,query,save,actions,modes,types,label,parts,status,find,pageRows,link,badgeFor,kind}=policyPage;
   const lines=s=>s.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
   const error=e=>{if(e.name!=="AbortError")notice(e.message);};
-  function filter(list,src,draw){
+  function filter(list,src,draw,trigger){
     const d=recordModal("筛选策略"),grid=el("div",undefined,"form-grid"),filters={};
+    ui.filterSummary(d,trigger);
     const add=(label,key,options)=>{
       const control=recordSelect(label,key,[["","全部"],...options],list.filters?.[key]||"");
       filters[key]=$("select",control);grid.append(control);

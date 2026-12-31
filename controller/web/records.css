@@ -234,3 +234,46 @@
   .domain-panel.block-panel .record-row-actions{display:grid;grid-template-columns:repeat(3,1fr);width:100%}
   .domain-panel .record-row-actions:has(>button:nth-child(4)){display:grid;grid-template-columns:1fr 1fr;width:100%}
 }
+
+/* 表头给出稳定的列宽，移动卡片不继承桌面最小宽度。 */
+@container records (min-width:821px) {
+  .domain-panel .record-fixed {table-layout:fixed;min-width:var(--record-min);scroll-margin-block-start:10px}
+  .domain-panel .record-fixed th.record-sort-header {width:var(--field-width,auto)}
+  .domain-panel .record-fixed th:first-child {width:36px}
+  .domain-panel .record-fixed th:last-child {width:var(--action-width)}
+  .domain-panel .record-fixed .record-sort-button {padding-inline:9px;gap:3px;overflow:hidden}
+  .domain-panel .record-fixed td:not(:first-child,:last-child) {padding-inline:10px}
+  .domain-panel .record-fixed .library-link {max-width:100%;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .domain-panel .record-fixed .quick-value {display:flex;width:100%;max-width:none;align-items:center}
+  .domain-panel .record-fixed .quick-value > :first-child {flex:0 1 auto}
+  .domain-panel .record-fixed .common-value > span {min-width:0}
+  .domain-panel .record-fixed .record-status {display:flex;gap:4px;flex-wrap:wrap}
+  .domain-panel .record-fixed .record-status .badge {margin:0}
+  .domain-panel .record-fixed td:last-child {padding-inline:8px 12px}
+  .domain-panel .record-fixed :is(th,td):last-child {z-index:2}
+  .domain-panel .record-fixed:has(th:nth-last-child(2) [data-record-sort=status]) :is(th,td):nth-last-child(2) {
+    position:sticky;right:var(--action-width);z-index:1;box-shadow:-1px 0 #edf0f5;
+  }
+  .domain-panel .record-fixed td[data-label=状态] {background-color:white}
+  .domain-panel .record-fixed tr:hover td[data-label=状态] {background-color:#fafbff}
+}
+@container records (max-width:820px) {
+  .domain-panel .toolbar .domain-heading {display:grid;grid-template-columns:minmax(0,1fr) auto;row-gap:8px}
+  .domain-panel .domain-heading .block-sync {grid-column:2;grid-row:1}
+  .domain-panel .domain-counts {grid-column:1/-1;min-height:30px;gap:9px;flex-wrap:nowrap;min-width:0;overflow-x:auto;white-space:nowrap;scrollbar-width:none}
+  .domain-panel .record-table .library-cell {max-width:none;white-space:normal;overflow-wrap:anywhere}
+  .domain-panel .domain-counts > * {flex:none}
+}
+.record-check-list.list-recycle table {table-layout:fixed;min-width:852px}
+.list-recycle th:first-child {width:20%}
+.list-recycle th:nth-last-child(3) {width:162px}
+.record-check-list.list-recycle th:last-child {width:106px}
+.list-recycle td {white-space:normal;overflow-wrap:anywhere}
+
+.list-query-notice {position:sticky;top:8px;z-index:4}
+.list-query-notice.over-list {height:0;overflow:visible}
+.list-query-notice > div {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 12px;border-radius:8px;border:1px solid #f1ce9d;background:#fff7ea;color:#855214;font-size:13px;overflow-wrap:anywhere}
+.list-query-notice span {flex:1;min-width:0}
+.list-query-notice button {flex:none;padding:5px 9px;font-size:12px}
+.list-query-notice:not([hidden]) + .record-table {opacity:.52}
+.domain-panel .record-table:empty {min-height:125px}

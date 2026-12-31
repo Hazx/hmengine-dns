@@ -151,18 +151,57 @@ const nodeCommands=(()=>{
     try{return nodeCache.describe(JSON.parse(x.details));}catch{return x.details||"—";}
   }
   function history(name="",host){
-    const body=el("div",undefined,"nm-data");
-    (host||recordModal("节点操作历史",false,"wide")).append(body);let page=1;
-    async function load(){
-      const seq=page,r=await nodeOp("history",{node:name,page});if(!body.isConnected||seq!==page)return;
-      const nav=el("div",undefined,"dialog-actions"),prev=button("上一页",()=>{page--;return load();}),next=button("下一页",()=>{page++;return load();});
-      prev.disabled=page===1;next.disabled=!r.more;nav.append(prev,el("span","第 "+page+" 页"),next);
-      body.replaceChildren(el("p","本控制器的操作记录，节点本地审计可在「操作审计」核对。","help"),table(["时间 / 节点","操作员","操作","结果","耗时","明细"],r.items.map(x=>{
-        const d=el("details");d.append(el("summary","展开"),el("p","操作 ID "+x.id),el("p",logDetails(x)),el("p",(x.before||"—")+" → "+(x.after||"—")),el("p",x.message||"—"),checkButton(x,load));
-        return [beijingTime(new Date(x.time))+" · "+x.name,x.actor,label(x.action),mark(x.result),x.duration+" ms",d];
-      })),nav);
+    const body=el("div",undefined,"nm-data nm-history"),area=el("div"),nav=el("div",undefined,"dialog-actions");
+    const alert=el("div",undefined,"zone-warning nm-history-alert"),message=el("span"),pageText=el("span");
+    pageText.tabIndex=-1;
+    let page=1,more=false,pending=false,retryPage=1;
+    const prev=button("上一页",()=>load(page-1)),next=button("下一页",()=>load(page+1));
+    const retry=button("重试",()=>load(retryPage));
+    alert.setAttribute("role","alert");alert.hidden=true;alert.append(message,retry);
+    nav.hidden=true;nav.append(prev,pageText,next);
+    body.append(el("p","本控制器的操作记录，节点本地审计可在「操作审计」核对。","help"),alert,area,nav);
+    (host||recordModal("节点操作历史",false,"wide")).append(body);
+    const dialog=body.closest("dialog");
+    const controller=new AbortController();
+    dialog.addEventListener("close",()=>controller.abort(),{once:true});
+    async function load(target=page){
+      if(pending||!body.isConnected||!dialog.open||target<1||target>page+Number(more))return;
+      pending=retry.disabled=true;
+      area.setAttribute("aria-busy","true");
+      for(const b of [prev,next])b.setAttribute("aria-disabled","true");
+      try{
+        const result=await nodeOp("history",{node:name,page:target},controller.signal);
+        if(!body.isConnected||!dialog.open||controller.signal.aborted)return;
+        const previous=$(".table-wrap",area),left=previous?.scrollLeft||0;
+        const expanded=new Set([...area.querySelectorAll("details[open]")].map(d=>d.dataset.id));
+        const grid=table(["时间 / 节点","操作员","操作","结果","耗时","明细"],(result.items||[]).map(x=>{
+          const d=el("details");d.dataset.id=x.id;d.open=expanded.has(x.id);
+          d.append(el("summary","展开"),el("p","操作 ID "+x.id),el("p",logDetails(x)),el("p",(x.before||"—")+" → "+(x.after||"—")),el("p",x.message||"—"),checkButton(x,()=>load()));
+          return [beijingTime(new Date(x.time))+" · "+x.name,x.actor,label(x.action),mark(x.result),x.duration+" ms",d];
+        }));
+        alert.hidden=true;nav.hidden=false;
+        area.replaceChildren(grid);grid.scrollLeft=left;
+        const moved=target!==page;
+        page=target;more=!!result.more;
+        const focused=nav.contains(document.activeElement)?document.activeElement:null;
+        prev.disabled=page===1;next.disabled=!more;pageText.textContent="第 "+page+" 页";
+        if(moved){
+          if(focused?.disabled)pageText.focus({preventScroll:true});
+          grid.scrollIntoView({block:"start",inline:"nearest"});
+          interactions.fade($("tbody",grid));
+        }
+      }catch(e){
+        if(!body.isConnected||controller.signal.aborted||e.name==="AbortError")return;
+        retryPage=target;alert.hidden=false;
+        message.textContent="节点操作历史读取失败"+(area.firstChild?"，已保留第 "+page+" 页":"")+"。"+e.message;
+        notice(message.textContent);
+      }finally{
+        pending=retry.disabled=false;
+        area.removeAttribute("aria-busy");
+        for(const b of [prev,next])b.removeAttribute("aria-disabled");
+      }
     }
-    load().catch(e=>notice(e.message));
+    load();
   }
   const switchPreview=node=>haUI.transferTo(node);
   return {batch,preview,maintenance,results,history,switchPreview,expand};

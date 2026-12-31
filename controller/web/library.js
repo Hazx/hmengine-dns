@@ -196,7 +196,7 @@ function libraryPage() {
   const filter=button("筛选",async()=>{
     const ticket=serial;
     const data=await libraryQuery("options");
-    if (currentPage(ticket) && ready) libraryFilters(data,applyFilter);
+    if (currentPage(ticket) && ready) libraryFilters(data,filter,applyFilter);
   });
   const reset=button("重置",()=>{
     list.search=$("input",search).value="";
@@ -267,6 +267,7 @@ function libraryPage() {
   const pager=recordPager(()=>load(),list);
   box.append(chips,rows,pager.element);
   $("#content").append(ui.batchRegion(box,selection));
+  const queryNotice=recordQueryNotice(rows,pager,selection,()=>load(),list,()=>reset.click());
   signal.addEventListener("abort",()=>{
     clearTimeout(timer); pending?.abort();
   },{once:true});
@@ -287,23 +288,16 @@ function libraryPage() {
     return {ids:[...list.selected],search:list.search,filter:list.filters,sort:list.sort.key,direction:list.sort.direction};
   }
   function loading() {
+    queryNotice.pending();
     ready=false;ui.closeMenu();more.inert=true;
-    rows.inert=selection.inert=counts.inert=pager.element.inert=true;
+    rows.inert=selection.inert=counts.inert=true;pager.busy(true);
     filter.disabled=batch.disabled=download.disabled=columns.disabled=pager.selectAll.disabled=true;
     add.disabled=recycle.disabled=upload.disabled=true;
     recordFilters(chips,filter,search,list,()=>applyFilter(list.filters),()=>reset.click());
   }
   function failed(message) {
     loading();
-    $("#updated").textContent="";
-    counts.replaceChildren();
-    rows.inert=false;
-    const error=el("div",undefined,"empty");
-    error.setAttribute("role","alert");
-    error.append(el("p",message),button("重新查询",()=>load()));
-    rows.replaceChildren(error);
-    interactions.clear(selection);
-    pager.element.hidden=true;
+    queryNotice.failed(message);
   }
   function load(delay=0) {
     clearTimeout(timer);
@@ -321,7 +315,9 @@ function libraryPage() {
         paint();
         markUpdated();
       } catch(err) {
-        if (err.name!=="AbortError" && currentPage(ticket)) failed(err.message);
+        if(err.name==="AbortError"||!currentPage(ticket))return;
+        if(err.status===403)rows.replaceChildren();
+        failed(err.message);
       }
     },delay);
   }
@@ -436,8 +432,9 @@ function libraryPage() {
     });
     recordTableLayout(grid,list,visible,state.matched,"常用记录",()=>editLibrary(),()=>reset.click(),sort);
     $(".record-select-all",pager.element).hidden=!businessEditable();
+    queryNotice.loaded();
     listMotion.replace(rows,grid,list,state.common_records);
-    rows.inert = selection.inert = counts.inert = pager.element.inert = pager.element.hidden = columns.disabled = filter.disabled = false;
+    rows.inert = selection.inert = counts.inert = pager.element.hidden = columns.disabled = filter.disabled = false;
     batch.disabled = add.disabled = recycle.disabled = upload.disabled = !businessEditable();
     pager.update(Math.max(1, Math.ceil(state.matched / list.size)));
     updateSelection();
@@ -446,8 +443,9 @@ function libraryPage() {
   else {ready=true;paint();resumeLibraryJump();}
 }
 
-function libraryFilters(data, apply) {
+function libraryFilters(data, filterButton, apply) {
   const dialog = recordModal("筛选常用记录");
+  ui.filterSummary(dialog,filterButton);
   const form = el("form", undefined, "form-grid");
   const current = commonList.filters;
   const types = el("div", undefined, "record-types full");
@@ -586,7 +584,8 @@ async function editLibrary(id = "", copy = false, detail) {
     }
     grid.append(value.box);
     const feedback = recordEditor.editorFeedback(grid,draft);
-    let pending, timer, busy = false, blocked = false;
+    let busy = false, blocked = false;
+    const previewTask = ui.previewTask(grid,400);
     const active = () => !signal.aborted && editor.open && grid.isConnected && target === current && group === managementKey;
     function read() {
       const v = Object.fromEntries(new FormData(form));
@@ -595,14 +594,22 @@ async function editLibrary(id = "", copy = false, detail) {
     }
     const command = record => ({action:existing?"edit":"create",record});
     function show(level,...items) {
+      feedback.fieldError();
       blocked = level === "error";
       feedback.preview(level,...items);
       submit.disabled = busy || blocked || !businessEditable();
     }
-    function cancelPreview() {
-      clearTimeout(timer);
-      pending?.abort();
+    function valueError(hint,focus) {
+      blocked = submit.disabled = true;
+      feedback.preview("");
+      feedback.fieldError(value.input,hint,focus);
     }
+    function showError(message,focus=false) {
+      const hint = recordEditor.valueHint(type.value,message);
+      if (hint) valueError(hint,focus);
+      else show("error",message.replace(key,"当前常用记录"));
+    }
+    const cancelPreview = () => previewTask.cancel();
     stop = cancelPreview;
     async function lock(task) {
       if (!active() || busy) return;
@@ -611,8 +618,9 @@ async function editLibrary(id = "", copy = false, detail) {
       try {
         await task();
       } catch (err) {
-        if (!active() || err.name === "AbortError" || feedback.managementError(err)) return;
-        if (err.status === 400) show("error",err.message.replace(key,"当前常用记录"));
+        if (!active() || err.name === "AbortError") return;
+        if (feedback.managementError(err)) return show("");
+        if (err.status === 400) showError(err.message,true);
         else notice(err.message);
       } finally {
         grid.inert = busy = false;
@@ -622,24 +630,24 @@ async function editLibrary(id = "", copy = false, detail) {
     const impact = button("查看影响范围",()=>save(false));
     const conflicts = button("查看冲突与处理",()=>save(false));
     const recheck = button("核对最新数据",()=>lock(()=>rebase(read(),false)));
+    const restoreType = button("采用当前类型和记录值",()=>render(snapshot,{...read(),type:original.type,value:original.value}));
     function preview(event) {
       if (recordEditor.metadata.has(event?.target.name) || event?.target.name === "name") return;
-      cancelPreview();
+      if (!active() || busy) return;
       if (existing && original.references && draft.type!==original.type) {
-        return show("error","当前已有域名使用此记录，无法更改类型。请保留服务器的类型和记录值后重新编辑。",
-          button("采用当前类型和记录值",()=>render(snapshot,{...read(),type:original.type,value:original.value})));
+        cancelPreview();
+        return show("error","当前已有域名使用此记录，无法更改类型。请保留服务器的类型和记录值后重新编辑。",restoreType);
       }
-      if (blocked) show("");
-      timer = setTimeout(async()=>{
+      const fields = [type.value,value.input.value,$("[name=enabled]",grid)?.checked,!!$(":invalid",grid)];
+      const changed = previewTask.schedule(fields,async (signal,current)=>{
         if (!active() || busy) return;
         if ($(":invalid",grid)) return show("");
         const record = read();
         if (!record.value.trim() || (existing && original.type===record.type &&
             original.value===record.value && !!original.disabled===record.disabled)) return show("");
-        const request = pending = new AbortController();
         try {
-          const p = await libraryCall("preview",{...command(record),id:newID(),expected:revision},request.signal);
-          if (!active() || request.signal.aborted) return;
+          const p = await libraryCall("preview",{...command(record),id:newID(),expected:revision},signal);
+          if (!active() || !current()) return;
           const lines = [];
           if (p.affected) lines.push("涉及 "+p.affected+" 条关联记录，启用 "+p.enabled+" 条，停用 "+p.disabled+" 条，已到期 "+p.expired+" 条。");
           if (p.expired_conflicts?.length) lines.push("与 "+p.expired_conflicts.length+" 条已到期的域名记录冲突。");
@@ -651,12 +659,14 @@ async function editLibrary(id = "", copy = false, detail) {
               ...lines.slice(0,3),more);
           } else show("");
         } catch (err) {
-          if (!active() || request.signal.aborted || feedback.managementError(err)) return;
-          if (err.status === 400) show("error",err.message.replace(key,"当前常用记录"));
+          if (!active() || !current()) return;
+          if (feedback.managementError(err)) return show("");
+          if (err.status === 400) showError(err.message);
           else if (err.status === 409) show("warning","记录或关联范围已变化，草稿已保留。",recheck);
           else show("warning","暂时无法预检，保存时将重新校验。");
         }
-      },400);
+      });
+      if (changed && event?.target === type) show("");
     }
     async function rebase(record, retry) {
       const latest = existing ? await libraryQuery("detail",{id,latest:true},signal) :
@@ -683,7 +693,7 @@ async function editLibrary(id = "", copy = false, detail) {
       return lock(async()=>{
         requireBusinessWrite();
         const record = read();
-        if (!record.value.trim()) return show("error","请填写有效的记录值。");
+        if (!record.value.trim()) return valueError("请填写有效的记录值。",true);
         try {
           await libraryChange(command(record),{
             revision,parent:editor,parents:detail ? [detail.closest("dialog")] : [],direct,

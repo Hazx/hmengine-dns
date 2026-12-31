@@ -27,8 +27,31 @@ const recordEditor = (() => {
   const metadata = new Set(["owner", "project", "remark"]);
   const expiredCopy = "新记录的到期时间已过，请续期或选择永久。";
 
+  // 单项编辑直接说明当前字段的格式，批量导入仍保留后端的行号。
+  function valueHint(type, message) {
+    const mismatch = message.trim().match(/^第\s*\d+\s*条常用记录的值不符合\s*([A-Z]+)\s*类型[。.]?$/);
+    if (!mismatch || mismatch[1] !== type) return "";
+    if (["A","AAAA","CNAME","PTR","NS"].includes(type)) return "请输入有效的 " + hints[type] + "。";
+    return "请检查 " + type + " 记录值的格式，例如 " + hints[type] + "。";
+  }
+
   // 属性提示和预检结果独立更新，收起时连同下方间距一起过渡。
   function editorFeedback(grid, draft) {
+    let invalidField;
+    // 新结果替换旧结果；同一字段的连续错误交给 ui.invalid 原位更新。
+    function fieldError(input,message,focus=false) {
+      if (invalidField?.hasAttribute("data-keep-error") && invalidField !== input) ui.valid(invalidField);
+      invalidField = input;
+      if (!input) return;
+      ui.invalid(input,message,false,true);
+      // 保存锁解除后再聚焦，避免 inert 吞掉焦点。
+      if (focus) requestAnimationFrame(()=>{
+        if (input.isConnected && grid.closest("dialog[open]") && !grid.inert && input.hasAttribute("aria-invalid")) {
+          input.focus({preventScroll:true});
+          input.scrollIntoView({block:"nearest"});
+        }
+      });
+    }
     const area = el("div", undefined, "record-notices full");
     grid.append(area);
     function panel() {
@@ -70,7 +93,7 @@ const recordEditor = (() => {
       notice(err.message);
       return true;
     }
-    return {properties, preview, managementError};
+    return {properties, preview, managementError, fieldError};
   }
 
   // 单个 TXT 字符串最多 255 字节，按 Unicode 码点切分，换行和控制字符按 DNS 十进制转义。
@@ -188,13 +211,17 @@ const recordEditor = (() => {
     if(binding)box.addEventListener("input",binding.showBinding);
     let previousType = type.value;
     const drafts = new Map();
-    type.addEventListener("change", () => {
+    function changeType() {
+      if (previousType === type.value) return;
       drafts.set(previousType,input.value);
       previousType = type.value;
       input.value = drafts.get(previousType) || "";
       configure();
       binding?.showBinding();
-    });
+    }
+    // 在冒泡的 input 被预检读取前先切换各类型草稿。
+    type.addEventListener("input", changeType);
+    type.addEventListener("change", changeType);
     input.addEventListener("bindingchange", () => configure());
     configure();
     return {box, input, id: () => binding?.id || ""};
@@ -219,11 +246,11 @@ const recordEditor = (() => {
     function read() { return expirySeconds(input.value, exact); }
     function show() {
       const next = read();
-      comparison.hidden = next === original;
       const shortens = original && next && next < original;
       const fmt = value => value ? recordTime(value) : "永久";
-      comparison.textContent = "原到期时间 " + fmt(original) + "　→　新到期时间 " + fmt(next) +
-        (shortens ? "（将缩短有效期）" : "");
+      ui.hint(comparison,"原到期时间 " + fmt(original) + "　→　新到期时间 " + fmt(next) +
+        (shortens ? "（将缩短有效期）" : ""));
+      interactions.show(comparison,next !== original);
       comparison.classList.toggle("shortens", !!shortens);
     }
     function apply(days) {
@@ -388,20 +415,20 @@ const recordEditor = (() => {
       const ptr=recordPTRControl(grid,options,copy,type,value.input,viewField,hostname);
       const feedback = editorFeedback(grid,draft);
 
-      let timer, pending, busy = false, blocked = false, expiredIDs = [], duplicateHint = "";
-      function stopPreview() {
-        clearTimeout(timer);
-        pending?.abort();
-      }
+      let busy = false, blocked = false, expiredIDs = [], expiredAction, duplicateHint = "", conflictKey = "";
+      const previewTask = ui.previewTask(grid,400);
+      const stopPreview = () => previewTask.cancel();
       stop = stopPreview;
-      function show(kind,...items) {
-        if (duplicateHint) {
-          ui.valid(value.input);
-          duplicateHint = "";
-        }
+      function panel(kind,...items) {
+        expiredAction = null;
         blocked = kind === "error";
         submit.disabled = blocked || busy || !businessEditable();
         feedback.preview(kind,...items);
+      }
+      function show(kind,...items) {
+        duplicateHint = conflictKey = "";
+        feedback.fieldError();
+        panel(kind,...items);
       }
       function read() {
         const data = Object.fromEntries(new FormData(form));
@@ -419,39 +446,45 @@ const recordEditor = (() => {
         if (copy && item.expires_at && item.expires_at <= recordServerNow()) return expiredCopy;
         return "";
       }
+      function conflictIdentity(item) {
+        return JSON.stringify([item.name,item.view,item.type,item.value,item.common_record_id,item.disabled,item.expires_at]);
+      }
       function showFieldError(message,focus=false){
         const item=read();
-        const target=/TTL/i.test(message)?$("input",ttl):/到期|永久/.test(message)&&!message.includes("域名")?$("input[name=expires]",grid):
-          /域名|名称|CNAME/.test(message)&&!message.includes("重复 DNS")?hostname:value.input;
         const duplicate=/重复 DNS|只能有一条 CNAME|CNAME.*共存/.test(message);
-        let hint=message;
-        if(!duplicate&&target===value.input&&item.type==="A"&&/bad A|IPv4|invalid|记录值|地址/.test(message))hint="请输入有效的 IPv4 地址，例如 192.0.2.10。";
-        if(!duplicate&&target===value.input&&item.type==="AAAA"&&/bad AAAA|IPv6|invalid|记录值|地址/.test(message))hint="请输入有效的 IPv6 地址，例如 2001:db8::10。";
+        const target=message.includes("重复 DNS")?value.input:/TTL/i.test(message)?$("input",ttl):/到期|永久/.test(message)&&!message.includes("域名")?$("input[name=expires]",grid):
+          /域名|名称|CNAME/.test(message)?hostname:value.input;
+        const addressError=!duplicate && target===value.input && ["A","AAAA"].includes(item.type) &&
+          /bad A(?:AAA)?\b|IPv[46]|invalid|记录值无效|地址无效/.test(message);
+        const hint=addressError ? "请输入有效的 " + hints[item.type] + "。" : message;
+        feedback.fieldError(target,hint,focus);
         const actions=[];
         if(duplicate){
-          if (duplicateHint === hint && value.input.dataset.errorId && !focus) return;
+          const key = conflictIdentity(item);
+          if (duplicateHint === hint && conflictKey === key) return;
+          duplicateHint = hint;
+          conflictKey = key;
           const existing=button("查看已有记录",async()=>{
+            if(conflictKey!==key)return;
             existing.disabled=true;
             try{
               const data=await recordCall("query",{search:"domain:"+item.name,page:1,size:200},signal);
-              if(!active()||!existing.isConnected)return;
+              if(!active()||!existing.isConnected||conflictKey!==key)return;
               const norm=x=>x.toLowerCase().replace(/\.$/,"");
               const similar=(data.records||[]).filter(x=>norm(x.name)===norm(item.name)&&(x.view||"")===(item.view||""));
               const box=el("div",undefined,"existing-records");
               for(const x of similar)box.append(el("p",[x.name,x.type,x.value,x.view||"默认视图",x.disabled?"停用":"启用"].join(" · ")));
               if(!similar.length)box.append(el("p","当前结果中未查到对应记录，请重新核对域名和视图。"));
-              existing.replaceWith(box);
+              interactions.resize(existing.parentElement,()=>existing.replaceWith(box));
             }finally{existing.disabled=false}
           },"plain");
           actions.push(existing);
-        }
-        show("error",...actions);
-        ui.invalid(target,hint,false);
-        if (duplicate && target === value.input) duplicateHint = hint;
-        if(focus)requestAnimationFrame(()=>{if(active()&&target.hasAttribute("aria-invalid")){target.focus();target.scrollIntoView({block:"nearest"})}});
+        } else duplicateHint = conflictKey = "";
+        panel("error",...actions);
       }
       function reportError(err,focus=false) {
-        if (!active() || err.name === "AbortError" || feedback.managementError(err)) return;
+        if (!active() || err.name === "AbortError") return;
+        if (feedback.managementError(err)) return show("");
         const message = err.message.replace(id,"当前记录");
         if(/域名|视图|重复 DNS|CNAME|TTL|IPv4|IPv6|bad A|记录值|到期时间|地址无效/.test(message))showFieldError(message,focus);
         else show("error",message);
@@ -486,13 +519,14 @@ const recordEditor = (() => {
           list.append(row);
         }
         const resolve = button("停用冲突记录并预览",()=>{
-          if (!active() || busy) return;
+          if (!active() || busy || expiredAction !== resolve) return;
           expiredIDs = expired.map(r=>r.id);
           show("");
           form.requestSubmit();
         });
         show("error",el("strong","与 "+expired.length+" 条已到期记录冲突"),list,resolve,
           button("取消操作",()=>editor.close(),"plain"));
+        expiredAction = resolve;
       }
 
       // 未改动的记录不会进入后端的变更预览，打开窗口和还原原值时也要显示自身属性。
@@ -514,21 +548,19 @@ const recordEditor = (() => {
       const recheck = button("核对最新数据",()=>lock(()=>rebase(read(),false)));
       function schedule(event) {
         if (metadata.has(event?.target.name)) return;
-        stopPreview();
         if (busy || !active()) return;
+        if (!event) stopPreview();
         const end = expiry();
         const expired = end > 0 && end <= recordServerNow();
         const notes = properties(expired);
-        // 到期冲突操作只属于原草稿。修改 TTL 或强制解析时仍可查看同名记录。
-        const keepDuplicate = duplicateHint && ["ttl","force_resolve"].includes(event?.target.name);
-        const reset = blocked || expiredIDs.length;
-        expiredIDs = [];
-        for(const field of grid.querySelectorAll("[data-error-id]")) {
-          if (!keepDuplicate || field !== value.input) ui.valid(field);
+        if (copy && expired) {
+          expiredIDs = [];
+          stopPreview();
+          return show("error",expiredCopy);
         }
-        if (copy && expired) return show("error",expiredCopy);
-        if (!keepDuplicate && reset) show("");
-        timer = setTimeout(async () => {
+        const draftNow = read(), identity = conflictIdentity(draftNow);
+        const key = [identity,draftNow.ttl,draftNow.force_resolve,ptr(),!!$(":invalid",grid)];
+        const changed = previewTask.schedule(key, async (signal,current) => {
           if (!active() || busy) return;
           if ($(":invalid",grid)) return show("");
           const item = read();
@@ -536,22 +568,27 @@ const recordEditor = (() => {
           if (error) return error === expiredCopy ? show("error",error) : show("");
           if (!create && !ptr().ptr_mode && !mergePlan(original,original,item).some(row=>!metadata.has(row.keys[0])))
             return show("");
-          const request = pending = new AbortController();
           try {
             const preview = await recordCall("preview",{
               ...command(item),id:newID(),expected:options.revision,
-            }, request.signal);
-            if (!active() || request.signal.aborted) return;
+            }, signal);
+            if (!active() || !current()) return;
             if (preview.expired_conflicts?.length) return conflicts(preview.expired_conflicts);
             show("warning",...(preview.warnings||[]).filter(text=>!notes.includes(text)));
           } catch (err) {
-            if (request.signal.aborted || !active()) return;
+            if (!current() || !active()) return;
             if (err.status === 409) {
               show("warning","记录或配置已更新，草稿已保留。",recheck);
             } else if (err.status === 400) reportError(err);
             else show("warning","无法提前校验，保存时将再次检查。");
           }
-        },400);
+        });
+        // 不把旧的冲突处理授权带到新草稿。普通字段提示等下一次校验再原位更新。
+        if (changed && (expiredAction || expiredIDs.length || (duplicateHint && conflictKey !== identity) ||
+            event?.target === type || event?.type === "bindingchange")) {
+          expiredIDs = [];
+          show("");
+        }
       }
       // 文本框失焦还会触发 change。此时若清空预检区，会吞掉用户对冲突处理按钮的点击。
       for (const event of ["input","bindingchange"]) grid.addEventListener(event,schedule);
@@ -639,5 +676,5 @@ const recordEditor = (() => {
     }
     render(initial,initialRecord(initial,copy));
   }
-  return Object.assign(openDomainEditor,{valueControl,drawerValues,mergePlan,mergeDialog,editorFeedback,metadata});
+  return Object.assign(openDomainEditor,{valueControl,valueHint,drawerValues,mergePlan,mergeDialog,editorFeedback,metadata});
 })();

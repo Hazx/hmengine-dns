@@ -297,6 +297,7 @@
 .node-panel .node-table .node-select {width:32px;padding-left:6px;padding-right:4px}
 .node-panel .node-table .node-name .node-link {padding:0;font-size:12px;text-align:left;overflow-wrap:anywhere;white-space:normal}
 .node-table .nm-group td {font-weight:600;color:#535f90;background:#f4f7fe;padding:8px 12px}
+.node-panel .node-table .nm-group td.nm-compact-group {display:none}
 .node-panel .node-table th.node-actions {width:216px}
 .node-panel .node-table th.node-links,.node-panel .node-table th.node-entries,.node-panel .node-table th.node-evictions,.node-panel .node-table th.node-rules {width:10%}
 .node-panel .node-table th.node-memory {width:16%}
@@ -316,6 +317,8 @@
 #ha-switch-preview .nm-data {margin:12px 0}
 @container (min-width:781px) and (max-width:1160px) {
   .node-table :is(.node-last,.node-evictions,.node-mode){display:none}
+  .node-panel .node-table .nm-group td:first-child{display:none}
+  .node-panel .node-table .nm-group td.nm-compact-group{display:table-cell}
   .node-panel .node-table :is(td,th) {padding-inline:6px}
   .node-panel .node-table th.node-state,.node-panel .node-table th.node-sync,.node-panel .node-table th.node-rules {width:12%}
 }
@@ -357,7 +360,16 @@
 .nm-cache .nm-actions button{white-space:nowrap;padding-inline:7px}
 .nm-cache-answer span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .nm-cache .badge:last-child {margin:0}
-.nm-cache .nm-data[aria-busy=true]{opacity:.65}
+.nm-cache .nm-data[inert]:not([aria-busy=true]) {color:var(--muted)}
+.nm-cache .nm-cache-error {color:#965112}
+.nm-history table {table-layout:fixed;min-width:680px}
+.nm-history th:first-child {width:24%}
+.nm-history th:nth-child(2),.nm-history th:nth-child(3) {width:12%}
+.nm-history th:nth-child(4),.nm-history th:nth-child(5) {width:11%}
+.nm-history details {min-width:0;overflow-wrap:anywhere}
+.nm-history .dialog-actions {align-items:center}
+.nm-history .dialog-actions button[aria-disabled=true] {opacity:.55;cursor:default}
+.nm-history .nm-history-alert:not([hidden]) {display:flex;align-items:center;justify-content:space-between;gap:12px}
 .nm-cache-form .nm-cache-alias {display:flex;gap:8px;align-items:center;flex-direction:row;min-height:40px;align-self:end}
 .nm-clear-panel .form-grid[hidden]{display:none}
 .nm-cache-alias:has(:disabled){color:var(--muted)}

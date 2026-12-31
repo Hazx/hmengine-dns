@@ -29,6 +29,7 @@
 .ap-edit textarea {min-height:65px; resize:vertical}
 .ap-edit .record-metadata-field textarea {min-height:39px}
 .ap-edit small.help {margin:0}
+.ap-source-hint {min-height:1.65em;overflow-wrap:anywhere}
 .ap-edit .record-help {margin-left:6px}
 .ap-types {font-size:12px;gap:12px}
 .ap-types .vp-flag {display:inline-flex;gap:5px}
@@ -54,6 +55,7 @@
 .ap-edit.form-grid>label {align-content:start}
 
 @media (max-width:660px) {
+  .ap-source-hint {min-height:3.3em}
   .ap-rank table,.ap-rank tbody {display:block;width:100%}
   .ap-rank thead {display:none}
   .ap-rank tbody tr {display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:7px 12px;padding:12px 0;border-bottom:1px solid #e8edf7}
@@ -65,3 +67,6 @@
   .ap-rank .zone-link {text-align:left;overflow-wrap:anywhere;white-space:normal}
   .ap-list .toolbar .actions .search-box {width:100%}
 }
+
+.ap-body>[hidden],.ap-cards[hidden],.ap-rank .record-pager[hidden] {display:none}
+.ap-body .trend-panel {margin:0}

@@ -137,6 +137,51 @@ const listMotion = (() => {
       }
     };
   }
+  // 只定位本次主动翻页所属的列表。页内抽屉不滚动背后的页面。
+  function pageStart(pager) {
+    const dialog=pager.closest("dialog");
+    let region=pager, table;
+    while(region && region!==document.body && !table){
+      for(let sibling=region.previousElementSibling;sibling;sibling=sibling.previousElementSibling){
+        if(sibling.matches(".au-changes,.bk-results")&&sibling.getClientRects().length){table=sibling;break;}
+        const candidates=sibling.matches("table")?[sibling]:sibling.querySelectorAll("table");
+        table=Array.from(candidates).reverse().find(node=>node.getClientRects().length);
+        if(table)break;
+      }
+      if(region===dialog||region.classList.contains("panel"))break;
+      region=region.parentElement;
+    }
+    if(!table)return;
+    const wrap=table.closest(".table-wrap");
+    if(wrap)wrap.scrollTop=0;
+    const scroller=table.closest(".library-result,.event-results");
+    if(scroller)scroller.scrollTop=0;
+    const item=wrap||table;
+    const box=item.getBoundingClientRect();
+    if(dialog){
+      const head=dialog.querySelector(".dialog-heading");
+      const top=Math.max(dialog.getBoundingClientRect().top,head?.getBoundingClientRect().bottom||0)+12;
+      if(box.top<top||box.top>innerHeight*.48)dialog.scrollTop+=box.top-top;
+    }else if(box.top<0||box.top>innerHeight*.55){
+      window.scrollBy({top:box.top-16,behavior:"instant"});
+    }
+  }
+  // 排序前记录按键来源。旧表失去焦点后，仅在用户没有转向其他控件时恢复。
+  const sortFocus=new WeakMap();
+  document.addEventListener("click",event=>{
+    const control=event.target.closest?.("[data-record-sort]");
+    const host=control?.closest(".table-wrap")?.parentElement;
+    if(host&&document.activeElement===control)sortFocus.set(host,control.dataset.recordSort);
+  },true);
+  function restoreSort(host,grid) {
+    const key=sortFocus.get(host);
+    if(!key)return;
+    sortFocus.delete(host);
+    const button=Array.from(grid.querySelectorAll("[data-record-sort]")).find(b=>b.dataset.recordSort===key);
+    if(button)queueMicrotask(()=>{
+      if(button.isConnected&&document.activeElement===document.body)button.focus({preventScroll:true});
+    });
+  }
   function identify(grid, rows) {
     grid.dataset.editableList = "";
     items.set(grid,rows);
@@ -146,6 +191,7 @@ const listMotion = (() => {
     if (rows) identify(grid,rows);
     const left = host.firstElementChild?.scrollLeft || 0;
     host.replaceChildren(grid);
+    restoreSort(host,grid);
     if (left) grid.scrollLeft = left;
     finish?.();
   }
@@ -216,5 +262,5 @@ const listMotion = (() => {
       }
     });
   }
-  return {begin,replace,identify,commit};
+  return {begin,replace,identify,commit,pageStart};
 })();

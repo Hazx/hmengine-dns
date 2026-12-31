@@ -22,15 +22,19 @@
 .vp-lead .help strong {font-weight:500;color:#405277}
 .vp-lead .help button.zone-link {font-size:12px;padding:0 6px}
 .vp-notes:empty {display:none}
-.vp-notes > p {margin:0 0 4px}
+.vp-notes p {margin:10px 0 0;overflow-wrap:anywhere}
+.vp-networks,.vp-prefixes,.vp-prefix {min-width:0}
 .vp-prefixes { display:grid;gap:11px }
 .vp-prefix {display:grid;align-items:center;grid-template-columns:minmax(0,1fr) auto auto;gap:5px 10px;}
 .vp-prefix button {font-size:12px;padding:7px 12px}
-.vp-prefix small {color:var(--muted);grid-column:1/-1;font-size:11px;overflow-wrap:anywhere}
-.vp-prefix small:empty {display:none}
+.vp-prefix small {grid-column:1/-1;overflow-wrap:anywhere}
+.vp-prefix .ui-field-error {grid-row:2}
+.vp-prefix .badge {min-width:46px;text-align:center}
+.vp-prefix small:not(.ui-field-error) {color:var(--muted);font-size:11px;line-height:1.5;min-height:1.5em}
 .vp-editor .vp-tools { margin-bottom:-8px }
 .vp-editor .vp-tools strong {font-size:13px}
 .vp-editor textarea {min-height:38px;resize:vertical;}
+#editor:has(.vp-editor) .dialog-actions button[aria-busy=true] {cursor:progress;opacity:.68}
 .vp-flag {display:flex;gap:7px;align-items:center;margin:10px 0;color:#43516b}
 .vp-actions .vp-flag {margin:0 auto 0 0}
 .vp-choices {margin-top:12px;gap:7px 18px}
@@ -70,7 +74,7 @@
   .vp-default {gap:12px}
   .vp-priority {grid-template-columns:16px 54px minmax(0,1fr) auto;gap:7px}
   .vp-priority .record-row-actions {grid-column:2/-1;justify-self:end;flex-wrap:wrap}
-  .vp-prefix .ui-field-error {grid-column:1/-1;grid-row:2}
+  .vp-prefix small:not(.ui-field-error) {min-height:3em}
   .vp-panel .record-table tbody tr td:nth-child(3){grid-column:1/-1;}
   .vp-actions {gap:7px}
   .vp-panel .record-table tbody tr td:nth-child(3) .zone-link {font-size:14px;font-weight:600}

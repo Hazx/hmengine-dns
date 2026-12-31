@@ -168,13 +168,32 @@ function recordMatchActions(count,outside,select) {
   };
   return outside?[make("仅选择匹配项",false),make("追加匹配项",true)]:[make("选择全部匹配",false)];
 }
+// 固定高频短字段，仅由用户选择的列决定最低表宽。名称、记录值和备注共享剩余空间。
+function recordColumnLayout(grid,list,fields,editable) {
+  const table=$("table",grid);
+  const heads=table.tHead.rows[0].cells;
+  const actionWidth=editable?(list.key==="blocks"?160:210):74;
+  const widths={view:list.key==="blocks"?78:68,type:76,ttl:76,owner:80,project:84,created_by:90,
+    created_at:166,updated_at:166,expires_at:166,references:98,category:72,match:104,
+    action:68,hits:96,last_hit:166,batch:132,coverage:105,source:110,source_id:134,
+    status:list.key==="records"?160:list.key==="blocks"?92:78};
+  let min=actionWidth+(editable?36:0);
+  fields.forEach(({key},i)=>{
+    const width=widths[key];
+    if(width)heads[i+1].style.setProperty("--field-width",width+"px");
+    min+=width||(list.key==="blocks"?103:116);
+  });
+  table.style.setProperty("--record-min",min+"px");
+  table.style.setProperty("--action-width",actionWidth+"px");
+  table.classList.add("record-fixed");
+}
 function recordTableLayout(grid,list,fields,total,subject,add,reset,sort){
   const mobile=el("div",undefined,"record-mobile-sort");
   const by=recordSelect("排序方式","sort",list.columns.map(c=>[c.key,c.label]),list.sort.key);
   const order=button(list.sort.direction==="asc"?"升序 ↑":"降序 ↓",()=>sort(list.sort.key));
   $("select",by).onchange=e=>sort(e.target.value);
   mobile.append(by,order);
-  if(total)grid.prepend(mobile);
+  grid.prepend(mobile);
   const readable=businessEditable();
   const tableHead=grid.querySelectorAll("thead th");
   for(const tr of grid.querySelectorAll("tbody tr")){
@@ -182,6 +201,7 @@ function recordTableLayout(grid,list,fields,total,subject,add,reset,sort){
     if(!readable)tr.cells[0].hidden=true;
   }
   if(!readable&&tableHead.length)tableHead[0].hidden=true;
+  recordColumnLayout(grid,list,fields,readable);
   if(!total){
     const filtered=list.search.trim()||Object.keys(list.filters||{}).length;
     const help={records:"添加记录，让内网域名解析到指定地址。",common_records:"保存可复用的记录值，供域名记录关联。",blocks:"添加屏蔽规则或为指定域名设置例外。"};
@@ -263,6 +283,35 @@ function domainActions(r) {
   return actions;
 }
 
+// 只冻结旧数据的操作，不挪动表头、分页和搜索框。错误和重试入口独立于禁用区。
+function recordQueryNotice(rows,pager,dock,retry,list,clear) {
+  const host=el("div",undefined,"list-query-notice");
+  host.hidden=true;rows.before(host);
+  return {
+    pending(){
+      host.hidden=true;
+      rows.setAttribute("aria-busy","true");
+    },
+    loaded(){
+      host.hidden=true;rows.removeAttribute("aria-busy");
+    },
+    failed(message){
+      $("#updated").textContent="";
+      rows.removeAttribute("aria-busy");
+      const old=!!$("table",rows);
+      rows.inert=true;
+      pager.busy(true);pager.element.hidden=!old;
+      interactions.clear(dock);
+      host.classList.toggle("over-list",old);
+      const bar=el("div");
+      const text=el("span",(old?"查询失败，下方为上次结果。":"查询失败。")+message);
+      text.setAttribute("role","alert");bar.append(text);
+      if(list.search.trim()||Object.keys(list.filters||{}).length)bar.append(button("清空筛选",clear));
+      bar.append(button("重新查询",retry));
+      host.replaceChildren(bar);host.hidden=false;
+    }
+  };
+}
 function domainRecords() {
   const list = recordList;
   list.filters ||= {};
@@ -279,7 +328,7 @@ function domainRecords() {
   const filter = button("筛选", async () => {
     const ticket = serial;
     const settings = await recordQuery("options");
-    if (isCurrent(ticket)) filterDialog(settings, next => { list.filters=next;resetResults(); });
+    if (isCurrent(ticket)) filterDialog(settings, filter, next => { list.filters=next;resetResults(); });
   });
   const reset = button("重置", () => {
     list.search = $("input",search).value = "";
@@ -348,6 +397,7 @@ function domainRecords() {
   appendLibraryReturn(panelEl);
   panelEl.append(chips,rows,pager.element);
   $("#content").append(ui.batchRegion(panelEl,selection));
+  const queryNotice=recordQueryNotice(rows,pager,selection,()=>load(),list,()=>reset.click());
 
   function isCurrent(ticket, picked = selectionSerial) {
     return !signal.aborted && panelEl.isConnected && ticket===serial && picked===selectionSerial;
@@ -365,24 +415,16 @@ function domainRecords() {
     recordFilters(chips,filter,search,list,()=>resetResults(),()=>reset.click());
   }
   function loading() {
+    queryNotice.pending();
     ready=false;ui.closeMenu();more.inert=true;
     updateFilters();
-    rows.inert=counts.inert=pager.element.inert=true;
+    rows.inert=counts.inert=true;pager.busy(true);
     selection.inert=true;
     filter.disabled=columnsButton.disabled=pager.selectAll.disabled=batch.disabled=download.disabled=add.disabled=upload.disabled=bin.disabled=true;
   }
   function failed(message) {
     loading();
-    $("#updated").textContent="";
-    state.queryError=message;
-    rows.inert=false;
-    const retry=el("div",undefined,"empty");
-    retry.setAttribute("role","alert");
-    retry.append(el("p",message),button("重新查询",()=>load()));
-    rows.replaceChildren(retry);
-    interactions.clear(selection);
-    counts.replaceChildren();
-    pager.element.hidden=true;
+    queryNotice.failed(message);
   }
   function load(delay=0){
     clearTimeout(timer);
@@ -403,6 +445,7 @@ function domainRecords() {
         markUpdated();
       }catch(err){
         if (err.name==="AbortError" || !isCurrent(ticket)) return;
+        if(err.status===403)rows.replaceChildren();
         failed(err.message);
       }
     },delay);
@@ -510,8 +553,9 @@ function domainRecords() {
     });
     recordTableLayout(grid,list,columns,state.matched,"域名记录",()=>editDomain(),()=>reset.click(),changeSort);
     more.inert=false;
+    queryNotice.loaded();
     listMotion.replace(rows,grid,list,state.records);
-    rows.inert=selection.inert=counts.inert=pager.element.inert=false;
+    rows.inert=selection.inert=counts.inert=false;
     filter.disabled=columnsButton.disabled=false;
     batch.disabled=add.disabled=upload.disabled=bin.disabled=!businessEditable();
     pager.element.hidden=false;
@@ -524,8 +568,9 @@ function domainRecords() {
   else {ready=true;paint();}
 }
 
-function filterDialog(data, apply) {
+function filterDialog(data, filterButton, apply) {
   const dialog=recordModal("筛选域名记录");
+  ui.filterSummary(dialog,filterButton);
   const form=el("form",undefined,"form-grid");
   const current=recordList.filters;
   const types=el("div",undefined,"record-types full");

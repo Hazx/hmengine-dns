@@ -56,12 +56,9 @@ const policyEdit=(()=>{
     const mode=recordSelect("匹配方式","match",Object.entries(modes).filter(([m])=>m!=="default"),v.match||(v.legacy_order?"suffix":"exact"));
     const view=recordSelect("解析视图","view",viewOptions(),v.view||"");
     if(src){
-      const hint=el("small",undefined,"full help");
-      const show=()=>{
-        const text=lines(input.value)[0];
-        hint.textContent=text?(text.includes("/")?viewPage.addressRange(text)||"请输入有效的 CIDR 网段":"单个地址将保存为 "+text+(text.includes(":")?"/128":"/32")):"支持 IPv4 和 IPv6，可通过批量新增每行填写一个 IP 或 CIDR 网段。";
-      };
-      input.oninput=show;show();grid.append(hint);
+      const hint=el("small",undefined,"full help ap-source-hint");
+      viewPage.addressHint(input,hint,batch?"每行填写一个 IP 或 CIDR 网段，下方仅提示首个非空行的范围。":"支持 IPv4 和 IPv6，可通过批量新增每行填写一个 IP 或 CIDR 网段。");
+      grid.append(hint);
     }else{
       if(!isDefault){
         grid.append(mode,el("small","*.example.com 仅匹配子域名，**.example.com 同时匹配自身与子域名。粘贴通配符时以表达式为准。","full help"));

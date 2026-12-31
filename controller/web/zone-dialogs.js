@@ -17,7 +17,8 @@ const zoneDialogs=(()=>{
     const network=field("IP 地址段 / CIDR","network",base.network||"");
     const info=el("div",undefined,"full zone-note");
     const enabled=recordSelect("状态","status",[["on","启用"],["off","停用"]],base.disabled?"off":"on");
-    const output=el("p",undefined,"full zone-note"),address=$("input",network);
+    const output=el("p",undefined,"full zone-note zone-network-name"),address=$("input",network);
+    output.setAttribute("role","status");
     address.placeholder="192.168.10.0/24";
     const raw=$("input",name);
     raw.placeholder="example.com";
@@ -43,29 +44,50 @@ const zoneDialogs=(()=>{
       def.hidden=!auto;
     }
     $("select",mode).onchange=updateSOA;updateSOA();
-    let timer,seq=0;
+    const lookup=ui.previewTask(grid,350);
     const reverse=()=>$("select",kind).value==="reverse";
     const original=state;
     const active=()=>grid.isConnected&&modal.open&&state===original;
+    function checkNetwork(){
+      const text=address.value.trim();
+      if(!text || !/^.+\/\d+$/.test(text)){
+        lookup.cancel();
+        if(!text || !output.textContent)ui.hint(output,"填写完整网段后显示反向区域名称");
+        return;
+      }
+      if(base.network===text && base.name){
+        lookup.cancel();
+        ui.hint(output,text+" 的区域名称 · "+base.name);
+        return;
+      }
+      // 输入期间保留上一次核对的网段及其结果，避免把旧区域名当成新输入的结果。
+      lookup.schedule(text,async(signal,current)=>{
+        if(!active())return;
+        try{
+          const value=await query("network",{network:text},signal);
+          if(current()&&active())ui.hint(output,text+" 的区域名称 · "+value.name);
+        }catch(e){
+          if(current()&&active()){
+            lookup.cancel();
+            ui.hint(output,e.message);
+          }
+        }
+      });
+    }
     function update(){
-      const back=reverse(),tag=++seq;
+      const back=reverse();
       name.hidden=raw.disabled=back;raw.required=!back;
       network.hidden=address.disabled=output.hidden=!back;address.required=back;
       info.textContent=back?"反向区域接管指定网段的 PTR 查询。IPv4 前缀长度须为 8 的倍数，IPv6 须为 4 的倍数。":
         "启用后，本系统完整接管该域名及子域。未配置的名称将返回不存在，不再向上游查询。只需覆盖个别地址时，请使用「域名与记录」。";
-      clearTimeout(timer);
-      if(back){
-        output.textContent="填写网段后显示反向区域名称";
-        if(address.value.trim())timer=setTimeout(async()=>{
-          if(!active())return;
-          try{
-            const value=await query("network",{network:address.value.trim()});
-            if(active()&&tag===seq)output.textContent="区域名称 · "+value.name;
-          }catch(e){if(active()&&tag===seq)output.textContent=e.message;}
-        },200);
-      }
+      if(back)checkNetwork();else lookup.cancel();
     }
-    $("select",kind).onchange=update;address.oninput=update;
+    $("select",kind).onchange=update;
+    address.oninput=checkNetwork;
+    address.onblur=()=>{
+      if(reverse()&&address.value.trim()&&!/^.+\/\d+$/.test(address.value.trim()))
+        ui.hint(output,"请填写完整的 IP 地址段和前缀长度，例如 192.168.10.0/24。");
+    };
     ui.group(grid,"权威范围");grid.append(kind,view,name,network,enabled,output,info);
     ui.group(grid,"归属与备注");
     appendRecordMetadata(grid,base);
@@ -88,7 +110,7 @@ const zoneDialogs=(()=>{
     }
     const preview=button("推演草稿",()=>{if(active()&&form.reportValidity())matchPopup(read());},"zone-match-btn");
     $(".dialog-actions",form).prepend(preview);
-    modal.addEventListener("close",()=>{clearTimeout(timer);preview.remove();},{once:true});
+    modal.addEventListener("close",()=>{lookup.cancel();preview.remove();},{once:true});
     grid.addEventListener("invalid",ev=>{if(advanced.contains(ev.target))advanced.open=true;},true);
     const submit=$("button[type=submit]",form);
     let busy=false;
@@ -209,32 +231,24 @@ const zoneDialogs=(()=>{
     pageRows(list,["类型","名称","视图","说明"],others,v=>[v.kind,link(v.name,()=>showLink(v)),v.view||(["条件转发","域名屏蔽","访问策略"].includes(v.kind)?"所有视图":"默认"),relatedConfigDetail(v)],"links");
   }
   function records(body,z){
-    const controls=el("div",undefined,"zone-buttons"),counts=el("p",undefined,"help"),data=el("div");
-    const search=searchBox("搜索域名、记录值、负责人或备注","",reset);
+    const controls=el("div",undefined,"zone-buttons"),counts=el("p",undefined,"help");
+    const search=searchBox("搜索域名、记录值、负责人或备注","",()=>reset());
     const type=recordSelect("","type",[["","全部类型"],...recordTypes.map(x=>[x,x])],"");
     const scope=recordSelect("","scope",[["","全部范围"],...["直属","子区域","继承","被覆盖","其他视图","范围内"].map(x=>[x,x])],"");
-    const [pages,pager]=zonePage.pagerFor("records",load);
-    let seq=0,timer;
-    function reset(){pages.page=1;clearTimeout(timer);timer=setTimeout(load,200);}
-    type.onchange=scope.onchange=reset;
     controls.append(search,type,scope,button("域名与记录",()=>jumpRecords(z)));
     if(businessEditable())controls.append(button("添加记录",()=>jumpRecords(z,"",true),"primary"));
-    body.append(counts,controls,data,pager.element);
-    async function load(){
-      if(!body.isConnected)return;
-      const ticket=++seq;
-      try{
-        const r=await query("records",{target:z.id,page:pages.page,size:pages.size,type:$("select",type).value,scope:$("select",scope).value,search:$("input",search).value});
-        if(ticket!==seq||!body.isConnected)return;
-        const s=r.stats;
-        counts.textContent=["全部 "+s.total,...recordTypes.filter(k=>s[k]).map(k=>k+" "+s[k]),"停用 "+(s.disabled||0),"匹配 "+r.total].join(" · ");
-        data.replaceChildren(table(["域名","视图","类型","记录","范围","状态","操作"],r.items.map(v=>[
-          v.name,v.view||"默认",v.type,v.value,v.zone_scope,recordStatusCell(v),button(businessEditable()?"编辑":"查看",()=>jumpRecords(z,v.id)),
-        ])));
-        pager.update(Math.max(1,Math.ceil(r.total/pages.size)));
-      }catch(e){if(body.isConnected)notice(e.message);}
-    }
-    load();
+    body.append(counts,controls);
+    const reset=zonePage.detailList(body,"records",()=>({
+      target:z.id,type:$("select",type).value,scope:$("select",scope).value,search:$("input",search).value
+    }),query,r=>{
+      const s=r.stats;
+      counts.textContent=["全部 "+s.total,...recordTypes.filter(k=>s[k]).map(k=>k+" "+s[k]),"停用 "+(s.disabled||0),"匹配 "+r.total].join(" · ");
+      const grid=table(["域名","视图","类型","记录","范围","状态","操作"],r.items.map(v=>[
+        v.name,v.view||"默认",v.type,v.value,v.zone_scope,recordStatusCell(v),button(businessEditable()?"编辑":"查看",()=>jumpRecords(z,v.id)),
+      ]));
+      return zonePage.layout(grid,[0,84,66,0,82,124,76]);
+    });
+    type.onchange=scope.onchange=reset;
   }
   function details(z,initial=0){
     const d=recordModal("区域详情"),tabs=el("div",undefined,"ui-segments zone-tabs"),area=el("div",undefined,"zone-details");

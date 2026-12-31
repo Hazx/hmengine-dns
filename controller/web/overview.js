@@ -181,9 +181,13 @@ function overviewMessage(group, message) {
 }
 
 function preserveIncidentExpansion(container, content) {
+  const focused=container.contains(document.activeElement)?document.activeElement.closest(".incident-details")?.dataset.incident:null;
   const expanded = new Set([...container.querySelectorAll(".incident-details[open]")].map(d => d.dataset.incident));
   container.replaceChildren(content);
-  for (const d of container.querySelectorAll(".incident-details")) d.open = expanded.has(d.dataset.incident);
+  for (const d of container.querySelectorAll(".incident-details")) {
+    d.open = expanded.has(d.dataset.incident);
+    if(focused&&d.dataset.incident===focused)$("summary",d)?.focus({preventScroll:true});
+  }
 }
 
 // 告警文案、目标、权限和深链接在总览、事件历史和告警处置间保持一致。
@@ -304,6 +308,30 @@ function overviewTable(columns, rows) {
   return wrap;
 }
 
+// 采样刷新只更新变化的单元格。按钮保持在原位，但操作要读取最新的节点或统计快照。
+function refreshOverviewTable(box, view) {
+  const old=$(".table-wrap",box);
+  if(!old)return box.append(view);
+  const key=row=>$("button",row)?.textContent;
+  const rows=Array.from(old.querySelectorAll("tbody tr")), next=Array.from(view.querySelectorAll("tbody tr"));
+  if(rows.length===next.length&&rows.every((row,i)=>key(row)===key(next[i]))){
+    rows.forEach((row,i)=>{
+      const values=Array.from(next[i].cells);
+      for(const [j,cell] of Array.from(row.cells).entries()){
+        const value=values[j];
+        if(!cell.isEqualNode(value))cell.replaceWith(value);
+        else if($("button",cell))$("button",cell).onclick=$("button",value).onclick;
+      }
+    });
+    return;
+  }
+  const left=old.scrollLeft,active=old.contains(document.activeElement)?document.activeElement:null;
+  const row=active?.closest("tr"),index=active?.closest("td")?.cellIndex;
+  old.replaceWith(view);
+  if(row)next.find(r=>key(r)===key(row))?.cells[index]?.querySelector("button")?.focus({preventScroll:true});
+  view.scrollLeft=left;
+}
+
 function overviewUpstreamState(item) {
   const states = Object.values(item.states);
   const bad = states.filter(x => x === "bad").length;
@@ -392,7 +420,8 @@ function overviewRow(row, m) {
   values.forEach((value, i) => {
     const cell = row.cells[i + 1];
     if (i === 2) {
-      cell.replaceChildren(el("span", value, "badge " + m.state[1]));
+      const label=el("span",value,"badge "+m.state[1]);
+      if(!cell.firstElementChild?.isEqualNode(label))cell.replaceChildren(label);
       cell.title = [m.error||m.reason,m.sample?.time?"采样时间 "+beijingTime(new Date(m.sample.time)):""].filter(Boolean).join(" · ");
     } else if (cell.textContent !== value) cell.textContent = value;
   });
@@ -439,6 +468,9 @@ function createOverview() {
   const upstream = section("上游运行概况","查看上游状态",()=>routingFromOverview());
   const cache = section("缓存运行概况","查看网关列表",()=>workspace.jump({page:"nodes",tab:"gateway-list"}));
   const status = section("节点状态","管理节点",()=>navigate("nodes"));
+  upstream.classList.add("overview-upstream-list");
+  cache.classList.add("overview-cache-list");
+  status.classList.add("overview-status-list");
   const columns = ["节点", "版本", "角色", "运行状态", "实时请求（次/秒）", "平均延迟", "P95 延迟", "错误率", "运行时间"];
   const list = table(columns, all.map(node => [
     button(node.name, () => openNodeDetails(node.name, node.backend), "plain overview-node"),
@@ -487,16 +519,8 @@ function createOverview() {
       });
     });
     members.forEach((m, i) => overviewRow(rows[i], m));
-    for (const [box, view] of [[upstream, overviewUpstreams(data.report)], [cache, overviewCache(members, data.report)]]) {
-      const old = box.querySelector(".table-wrap");
-      if (old) {
-        const left = old.scrollLeft;
-        const active=old.contains(document.activeElement)?[...old.querySelectorAll("button")].indexOf(document.activeElement):-1;
-        old.replaceWith(view);
-        if(active>=0)view.querySelectorAll("button")[active]?.focus({preventScroll:true});
-        view.scrollLeft = left;
-      } else box.append(view);
-    }
+    refreshOverviewTable(upstream,overviewUpstreams(data.report));
+    refreshOverviewTable(cache,overviewCache(members,data.report));
     const cutoff = Date.parse(data.from);
     const recent = (summary.events || []).filter(event => Date.parse(event.time) >= cutoff);
     const nextKey = JSON.stringify(recent);

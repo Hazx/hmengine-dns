@@ -142,26 +142,23 @@ const viewPage=(()=>{
     const priority=recordSelect("匹配优先级","priority",options,String(existing?v.priority:options.length));
     priority.classList.add("full");
     const rows=el("div",undefined,"vp-prefixes full"),controls=el("div",undefined,"vp-tools full");
-    const notes=el("div",undefined,"full vp-notes");
+    const networks=el("div",undefined,"full vp-networks"),notes=el("div",undefined,"vp-notes");
+    notes.setAttribute("role","status");networks.append(rows,notes);
+    let checkedKey="",checking;
     function add(value="",focus=false){
-      notes.replaceChildren();
       const item=el("div",undefined,"vp-prefix");
       const ip=el("input");ip.name="cidr";ip.placeholder="IPv4 / IPv6 地址或网段";ip.value=value;
       ip.setAttribute("aria-label","来源网段");
       const type=el("span",undefined,"badge"),detail=el("small");
-      const update=()=>{
-        type.textContent=ip.value.trim()?(ip.value.includes(":")?"IPv6":"IPv4"):"IP";
-        detail.textContent="";
-        const text=ip.value.trim();
-        if(text&&!text.includes("/"))detail.textContent="单个地址将保存为 "+text+(text.includes(":")?"/128":"/32");
-        if(text.includes("/"))detail.textContent=addressRange(text);
-      };
-      ip.oninput=update;
+      const update=()=>ui.hint(type,ip.value.trim()?(ip.value.includes(":")?"IPv6":"IPv4"):"IP");
+      ip.addEventListener("input",update);
+      addressHint(ip,detail);
       ip.onpaste=e=>{
         const values=lines(e.clipboardData.getData("text/plain"));if(values.length<2)return;
-        e.preventDefault();ip.value=values.shift();update();values.forEach(x=>add(x));
+        e.preventDefault();ip.value=values.shift();values.forEach(x=>add(x));
+        ip.dispatchEvent(new Event("input",{bubbles:true}));
       };
-      item.append(ip,type,button("移除",()=>{item.remove();notes.replaceChildren();},"danger"),detail);rows.append(item);update();if(focus)ip.focus();
+      item.append(ip,type,button("移除",()=>{item.remove();invalidate();},"danger"),detail);rows.append(item);update();if(focus)ip.focus();
     }
     const paste=()=> {
       const d=recordModal("批量粘贴网段"),field=el("textarea");
@@ -170,66 +167,125 @@ const viewPage=(()=>{
       actions.append(button("取消",()=>d.close()),button("添加到列表",()=>{
         const values=lines(field.value);if(!values.length)throw Error("请填写来源网段");
         for(const ip of rows.querySelectorAll("input"))if(!ip.value.trim())ip.parentElement.remove();
-        values.forEach(x=>add(x));d.close();
+        values.forEach(x=>add(x));invalidate();d.close();
       },"primary"));d.append(field,actions);
       ui.drawerDraft(d);
     };
     for(const raw of v.cidrs?.length?v.cidrs:[""])add(raw);
-    function read(){
-      const data=new FormData(form);
-      const view={name:data.get("name").trim(),cidrs:data.getAll("cidr").map(x=>x.trim()).filter(Boolean),
-        disabled:data.get("status")==="off",priority:Number(data.get("priority")),
-        owner:data.get("owner"),project:data.get("project"),remark:data.get("remark")};
+    // 异步检查只比较影响匹配的字段，不触发表单校验或移动焦点。
+    function snapshot(){
+      const view={name:input.value.trim(),cidrs:Array.from(rows.querySelectorAll("input"),x=>x.value.trim()).filter(Boolean),
+        disabled:$("select",enabled).value==="off",priority:Number($("select",priority).value)};
+      if(existing)view.id=v.id;
+      return view;
+    }
+    function read(metadata=true){
+      const view=snapshot();
       if(!view.name){ui.invalid(input,"请输入视图名称");throw Error("请输入视图名称");}
       if(!view.disabled&&!view.cidrs.length){if(!$("input",rows))add();ui.invalid($("input",rows),"请填写至少一个来源网段");throw Error("启用视图至少需要一个网段");}
-      if(existing)view.id=v.id;
+      if(metadata){
+        const data=new FormData(form);
+        for(const key of ["owner","project","remark"])view[key]=data.get(key);
+      }
       return {action:"save",views:[view]};
     }
     controls.append(el("strong","来源网段"),button("批量粘贴",paste,"plain"),button("+ 添加",()=>add("",true)));
     const explain=el("p","按照优先级首次命中。没有命中的客户端进入默认视图。","full help");
     ui.group(grid,"视图与匹配顺序");
-    grid.append(name,enabled,priority,explain,controls,rows,notes);
+    grid.append(name,enabled,priority,explain,controls,networks);
     ui.group(grid,"归属与备注");
     appendRecordMetadata(grid,v);
     $("#edit-fields").replaceChildren(grid);
     $("#edit-title").textContent=copy?"复制为新视图":row?"编辑视图":"添加视图";
+    const key=()=>JSON.stringify([managementKey,state?.revision,snapshot()]);
+    function stopCheck(){
+      checking?.abort();checking=null;
+      check.removeAttribute("aria-busy");check.removeAttribute("aria-disabled");
+    }
+    function invalidate(){
+      if(!checkedKey||checkedKey===key())return;
+      checkedKey="";stopCheck();interactions.bar(notes);
+    }
     const check=button("网段检查",async()=>{
-      const draft=read();
-      const data=await call("check",{expected:state.revision,draft});
-      if(!grid.isConnected||!dialog.open||JSON.stringify(read())!==JSON.stringify(draft))return;
-      notes.replaceChildren();
-      for(const msg of data.warnings||[])if(msg.includes("实际覆盖"))notes.append(el("p",msg,"zone-warning"));
-      for(const msg of data.issues.filter(x=>x.view===draft.views[0].name))notes.append(el("p",[msg.cidr,msg.kind,msg.text].filter(Boolean).join(" · "),msg.level==="info"?"help":"zone-warning"));
-      if(!notes.children.length)notes.append(el("p","网段检查通过","help"));
+      if(checking||!grid.isConnected||!dialog.open||grid.inert||pageController.signal.aborted)return;
+      const draft=read(false),task=new AbortController(),signal=pageController.signal;
+      checking=task;checkedKey=key();
+      check.setAttribute("aria-busy","true");check.setAttribute("aria-disabled","true");
+      const current=()=>checking===task&&!signal.aborted&&grid.isConnected&&dialog.open&&checkedKey===key();
+      signal.addEventListener("abort",stopCheck,{once:true,signal:task.signal});
+      try{
+        const data=await call("check",{expected:state.revision,draft},task.signal);
+        if(!current())return;
+        const result=el("div");
+        for(const msg of data.warnings||[])if(msg.includes("实际覆盖"))result.append(el("p",msg,"zone-warning"));
+        for(const msg of data.issues||[])if(msg.view===draft.views[0].name)result.append(el("p",[msg.cidr,msg.kind,msg.text].filter(Boolean).join(" · "),msg.level==="info"?"help":"zone-warning"));
+        if(!result.children.length)result.append(el("p","网段检查通过","help"));
+        if(notes.hidden||notes.inert||!notes.firstElementChild?.isEqualNode(result))interactions.bar(notes,result);
+      }catch(e){
+        if(!current()||e.name==="AbortError")return;
+        checkedKey="";interactions.bar(notes);notice(e.message);
+      }finally{if(checking===task)stopCheck();}
     });
     const test=button("推演草稿",()=>viewTools.match(read()),"vp-space");
     $(".dialog-actions",form).prepend(check,test);
-    dialog.addEventListener("close",()=>{check.remove();test.remove();},{once:true});
-    grid.oninput=()=>notes.replaceChildren();
+    dialog.addEventListener("close",()=>{stopCheck();check.remove();test.remove();},{once:true});
+    grid.oninput=grid.onchange=e=>{
+      if(["name","status","priority","cidr"].includes(e.target.name))invalidate();
+    };
     form.onsubmit=async event=>{
       event.preventDefault();
-      try{const draft=read();grid.inert=submit.disabled=test.disabled=check.disabled=true;await save(draft);}
+      try{const draft=read();stopCheck();grid.inert=submit.disabled=test.disabled=check.disabled=true;await save(draft);}
       catch(e){notice(e.message);}
       finally{grid.inert=test.disabled=check.disabled=false;submit.disabled=!businessEditable();}
     };
     openEditor(true,existing?v.id:"","预览变更");input.focus();if(copy)input.select();
   }
 
+  function addressHint(input,detail,empty=""){
+    const batch=input.type==="textarea";
+    const value=()=>batch?input.value.match(/\S[^\r\n]*/)?.[0].trim()||"":input.value.trim();
+    let timer;
+    function show(){
+      clearTimeout(timer);
+      const text=value();
+      const range=text&&addressRange(text);
+      const message=range||(!text?empty:document.activeElement===input?"请补全 IP 地址或 CIDR 网段。":"请填写有效的 IPv4、IPv6 地址或 CIDR 网段。");
+      ui.hint(detail,batch&&text&&message!==empty?"首行 · "+message:message);
+    }
+    function update(event){
+      clearTimeout(timer);
+      if(event.isComposing)return;
+      if(!value())return ui.hint(detail,empty);
+      timer=setTimeout(()=>{if(input.isConnected&&input.closest("dialog")?.open)show();},350);
+    }
+    input.addEventListener("input",update);
+    input.addEventListener("compositionend",update);
+    input.addEventListener("blur",show);
+    show();
+  }
   function addressRange(text){
-    const [addr,bits]=text.split("/");
-    if(!/^\d+$/.test(bits))return "";
-    const v6=addr.includes(":"),n=Number(bits),width=v6?128:32;
+    const [addr,bits,extra]=text.split("/");
+    const single=bits===undefined;
+    if(extra!==undefined||(!single&&!/^(0|[1-9]\d{0,2})$/.test(bits)))return "";
+    const v6=addr.includes(":"),width=v6?128:32,n=single?width:Number(bits);
     if(n>width)return "";
     try{
       let words;
       if(v6){
+        if(!/^[\da-f:.]+$/i.test(addr))return "";
         const ip=new URL("http://["+addr+"]/").hostname.slice(1,-1);
+        if(ip.startsWith("::ffff:")&&ip.split(":").length===5){
+          if(!single)return "";
+          const [hi,lo]=ip.split(":").slice(-2).map(x=>parseInt(x,16));
+          return "单个地址将保存为 "+[hi>>8,hi&255,lo>>8,lo&255].join(".")+"/32";
+        }
         const [l,r]=ip.split("::"),a=l?l.split(":"):[],b=r?r.split(":"):[];
         words=[...a,...Array(8-a.length-b.length).fill("0"),...b].map(x=>parseInt(x,16));
       }else{
-        if(!/^\d+\.\d+\.\d+\.\d+$/.test(addr))return "";
+        if(!/^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/.test(addr))return "";
         words=addr.split(".").map(Number);if(words.some(x=>x>255))return "";
       }
+      if(single)return "单个地址将保存为 "+addr+"/"+width;
       const shift=v6?16n:8n;
       const ip=words.reduce((acc,x)=>(acc<<shift)|BigInt(x),0n);
       const size=1n<<BigInt(width-n),lo=ip/size*size;
@@ -247,9 +303,12 @@ const viewPage=(()=>{
     let ids=[...original],drag="";
     const draft=()=>({action:"reorder",ids:[...ids]});
     const note=el("p","先匹配上方的启用视图。拖动左侧手柄或输入目标序号调整位置。","help");
-    function move(i,j){
+    function move(i,j,buttonIndex){
       if(i<0||j<0||i===j||j>=ids.length)return;
       const [v]=ids.splice(i,1);ids.splice(j,0,v);draw();
+      const row=rows.children[j],control=row.querySelectorAll("button")[buttonIndex];
+      const target=control&&!control.disabled?control:$("input",row);
+      target.focus({preventScroll:true});target.scrollIntoView({block:"nearest"});
     }
     const byID=new Map(state.views.map(v=>[v.id,v]));
     function draw(){
@@ -263,12 +322,19 @@ const viewPage=(()=>{
         row.ondragleave=()=>row.classList.remove("vp-over");
         row.ondrop=e=>{e.preventDefault();row.classList.remove("vp-over");move(ids.indexOf(drag),i);drag="";};
         const seq=el("input");seq.type="number";seq.min=1;seq.max=ids.length;seq.value=i+1;seq.setAttribute("aria-label",v.name+" 目标优先级");
-        seq.onchange=()=>{const pos=Number(seq.value);if(!Number.isInteger(pos)||pos<1||pos>ids.length){seq.value=i+1;notice("请输入有效优先级");return;}move(i,pos-1);};
-        seq.onkeydown=e=>{if(e.key==="Enter")seq.blur();};
+        const commit=()=>{
+          if(!seq.isConnected||ids[i]!==id)return;
+          const pos=Number(seq.value);
+          if(!Number.isInteger(pos)||pos<1||pos>ids.length){seq.value=i+1;notice("请输入有效优先级");return;}
+          move(i,pos-1);
+        };
+        seq.onchange=commit;
+        seq.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();commit();}};
         const title=el("div");title.append(el("strong",v.name),el("small",(v.cidrs||[]).join("、")||"未配置网段"));
         const actions=el("div",undefined,"record-row-actions");
         for(const [text,to] of [["置顶",0],["上移",i-1],["下移",i+1],["置底",ids.length-1]]){
-          const control=button(text,()=>move(i,to));control.disabled=to<0||to>=ids.length||to===i;actions.append(control);
+          const index=actions.children.length;
+          const control=button(text,()=>move(i,to,index));control.disabled=to<0||to>=ids.length||to===i;actions.append(control);
         }
         row.append(grip,seq,title,status(v),actions);rows.append(row);
       });
@@ -370,6 +436,7 @@ const viewPage=(()=>{
     const search=searchBox("搜索视图、网段、负责人、项目或备注",list.search,text=>{list.search=text;reset();});
     const filter=button("筛选",()=>{
       const d=recordModal("筛选视图");
+      ui.filterSummary(d,filter);
       const fields=el("div",undefined,"form-grid");
       const flags=recordSelect("状态","status",[["","全部"],["on","启用"],["off","停用"],["issue","需核对"]],list.status||"");
       const family=recordSelect("网段类型","family",[["","全部"],["4","IPv4"],["6","IPv6"]],list.family||"");
@@ -465,11 +532,10 @@ const viewPage=(()=>{
         reset();
       }
       const off=rows.filter(v=>v.disabled).length,issues=rows.filter(v=>v.conflicts).length;
-      counts.replaceChildren(el("span","共 "+rows.length+" 个"));
+      counts.replaceChildren(zonePage.totalLabel(rows.length,matched.length,list.status||list.family||term));
       for(const [label,flag] of [["启用 "+(rows.length-off),"on"],["停用 "+off,"off"],["需核对 "+issues,"issue"]]){
         counts.append(link(label,()=>{list.status=flag;reset();}));
       }
-      if(list.status||list.family||term)counts.append(el("span","匹配 "+matched.length+" 个"));
       const pages=Math.max(1,Math.ceil(matched.length/list.size));
       list.page=Math.min(list.page,pages);
       visible=matched.slice((list.page-1)*list.size,list.page*list.size);
@@ -487,9 +553,10 @@ const viewPage=(()=>{
       }));
       for(const th of grid.querySelectorAll("th:has(.record-sort-button)"))th.classList.add("record-sort-header");
       for(const tr of grid.querySelectorAll("tbody tr"))fields.forEach((c,i)=>tr.cells[i+1].dataset.label=c.label);
+      zonePage.listLayout(grid,fields,can);
       listMotion.replace(area,grid,list,visible,[list.status,list.family]);pager.update(pages);shared.display(grid,matched,visible);
     }
     draw();
   }
-  return {show,editor,migrate,query,call,save,parts,defaultRow,nameOf,lines,status,backup,addressRange};
+  return {show,editor,migrate,query,call,save,parts,defaultRow,nameOf,lines,status,backup,addressRange,addressHint};
 })();

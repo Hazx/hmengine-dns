@@ -125,8 +125,14 @@ const nodeCache=(()=>{
     advanced.open=!!Object.keys(initial).length;
     pager.element.setAttribute("aria-label","缓存分页");
     const info=nodeInfo(name,false),modern=v2(name),read=filters(grid,initial,info.peers.map(x=>x.name),modern,false);
-    let revision=0,delay,request;
-    const restart=()=>{revision++;area.inert=pager.element.inert=true;request?.abort();list.page=1;clearTimeout(delay);delay=setTimeout(load,310);};
+    let revision=0,delay,request,criteriaKey="";
+    const clearEntries=button("清理缓存",()=>clear([name],read(),view));
+    function pending(){
+      area.inert=clearEntries.disabled=true;
+      area.setAttribute("aria-busy","true");
+      pager.busy(true);
+    }
+    const restart=()=>{revision++;pending();request?.abort();list.page=1;clearTimeout(delay);delay=setTimeout(load,310);};
     const search=searchBox("搜索域名、应答地址或来源 IP","",restart);
     grid.oninput=restart;
     const sort=el("select");sort.setAttribute("aria-label","缓存排序");sort.name="sort";
@@ -140,7 +146,7 @@ const nodeCache=(()=>{
     bar.append(search);
     if(modern)bar.append(sort);
     bar.append(button("刷新缓存列表",load));
-    if(control())bar.append(button("清理缓存",()=>clear([name],read(),view)));
+    if(control())bar.append(clearEntries);
     const note=el("p",undefined,"help"),chips=el("div");
     function removeFilter(key){
       for(const field of grid.querySelectorAll("input,select")){
@@ -157,10 +163,12 @@ const nodeCache=(()=>{
       const seq=++revision;
       request?.abort();request=new AbortController();clearTimeout(delay);
       const criteria=read(),f={...criteria,search:view.search.value.trim()};
-      interactions.bar(chips,ui.chips(null,Object.entries(criteria).map(([k,v])=>({label:describe({[k]:v}),remove:()=>removeFilter(k)})),()=>removeFilter()));
+      if(criteriaKey!==JSON.stringify(criteria)){
+        criteriaKey=JSON.stringify(criteria);
+        interactions.bar(chips,ui.chips(null,Object.entries(criteria).map(([k,v])=>({label:describe({[k]:v}),remove:()=>removeFilter(k)})),()=>removeFilter()));
+      }
       const [key,order]=sort.value.split("-");
-      area.setAttribute("aria-busy","true");
-      area.inert=pager.element.inert=true;
+      pending();
       try{
         const result=await nodeOp("cache",{node:name,filter:f,page:list.page,size:list.size,sort:key,desc:order==="desc"},request.signal);
         if(!host.isConnected||seq!==revision)return;
@@ -171,10 +179,12 @@ const nodeCache=(()=>{
           [["缓存总条数",fmt(result.entries)],["有效",fmt(result.fresh)],["普通过期",fmt(result.stale)],["业务已到期",fmt(result.hard_expired)],["负缓存",fmt(result.negative)],["故障时可用",fmt(result.usable)]]:
           [["缓存总条数",fmt(result.entries)],["TTL 有效",fmt(result.total)],["TTL 已过期",fmt(result.expired)]];
         fields.push(["缓存用量 / 预算",nodeCapacity(result.used)+" / "+nodeCapacity(result.budget)],["最近采样命中率",node.error||node.expired||!Number.isFinite(percent)?"—":percent.toFixed(1)+"%"]);
-        cards.replaceChildren();
+        const fragment=document.createDocumentFragment();
         for(const [k,v] of fields){
-          const item=el("div");item.append(el("small",k),el("strong",String(v)));cards.append(item);
+          const item=el("div");item.append(el("small",k),el("strong",String(v)));fragment.append(item);
         }
+        if(cards.textContent!==fragment.textContent)cards.replaceChildren(fragment);
+        note.className="help";
         note.textContent="匹配 "+fmt(result.matched)+" 条 · "+nodeTime(new Date())+" · 按查询上下文分别计数，搜索词不作为清理条件"+(result.schema===2?"":" · 当前网关仅支持基础字段");
         const rows=(result.items||[]).map(x=>{
           const nameBox=el("div"),ttl=el("div"),source=el("div"),hit=el("div"),time=el("div"),answer=el("div",undefined,"nm-cache-answer");
@@ -195,9 +205,17 @@ const nodeCache=(()=>{
         const columns=["域名 / 来源","解析结果","客户端 / 视图","剩余 TTL","命中","最近命中 / 占用","操作"];
         const wrap=overviewTable(columns,rows);
         if(!rows.length)ui.empty(wrap,result.entries?"没有符合条件的缓存":"该网关暂无缓存",view.search.value||Object.keys(criteria).length?button("清空筛选",()=>removeFilter()):null);
-        listMotion.replace(area,wrap,{...list,search:f.search,filters:criteria,sort:sort.value});pager.update(pages);
-      }catch(e){if(host.isConnected&&seq===revision&&e.name!=="AbortError"){area.replaceChildren();note.textContent="检索未完成，请调整条件或重新刷新。";notice(e.message)}}
-      finally{if(seq===revision){area.removeAttribute("aria-busy");area.inert=pager.element.inert=false;}}
+        // 新缓存条目的显示内容可能相同，详情和清理操作仍必须绑定本次查询返回的条目 ID。
+        listMotion.replace(area,wrap,{...list,search:f.search,filters:criteria,sort:sort.value});
+        area.inert=clearEntries.disabled=false;
+        pager.update(pages);
+      }catch(e){
+        if(host.isConnected&&seq===revision&&e.name!=="AbortError"){
+          note.className="help nm-cache-error";
+          note.textContent="缓存读取失败，"+(area.firstChild?"当前显示的是上次读取结果，已暂停操作。":"")+"请点击「刷新缓存列表」重试。";
+          notice(e.message);
+        }
+      }finally{if(seq===revision)area.removeAttribute("aria-busy");}
     }
     load();
   }

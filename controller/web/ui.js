@@ -32,6 +32,50 @@ const ui = (() => {
   function group(grid,title) {
     const h=el("h3",title,"ui-form-title full");grid.append(h);return h;
   }
+  // 仅更新提示文字，保留节点、焦点和已有的无障碍关联。
+  function hint(node, text) {
+    if (node.textContent === text) return;
+    interactions.resize(node, () => { node.textContent = text; });
+  }
+  // 每份草稿独立去抖。key 只包含影响结果的字段，正式提交不复用这里的结果。
+  function previewTask(root, delay, lifetime = pageController.signal) {
+    let timer, request, lastKey;
+    function cancel() {
+      clearTimeout(timer);
+      request?.abort();
+      request = lastKey = undefined;
+    }
+    function schedule(key, run) {
+      const next = JSON.stringify(key);
+      if (lifetime.aborted || (request && lastKey === next)) return false;
+      cancel();
+      lastKey = next;
+      const task = request = new AbortController();
+      const dialog = root.closest("dialog");
+      const current = () => request === task && !task.signal.aborted && !lifetime.aborted &&
+        root.isConnected && (!dialog || dialog.open);
+      const onClose = () => { if (!dialog.open) cancel(); };
+      const onAbort = () => cancel();
+      dialog?.addEventListener("close",onClose,{signal:task.signal});
+      lifetime.addEventListener("abort",onAbort,{once:true,signal:task.signal});
+      timer = setTimeout(async () => {
+        if (!current()) { if (request === task) cancel(); return; }
+        try {
+          await run(task.signal,current);
+        } catch (error) {
+          if (current()) {
+            cancel();
+            if (error.name !== "AbortError") notice(error.message);
+          }
+        } finally {
+          dialog?.removeEventListener("close",onClose);
+          lifetime.removeEventListener("abort",onAbort);
+        }
+      },delay);
+      return true;
+    }
+    return {schedule,cancel};
+  }
   function valid(input) {
     const extra=input.dataset.errorId;
     if(!extra)return;
@@ -43,23 +87,30 @@ const ui = (() => {
     }
     const ids=(input.getAttribute("aria-describedby")||"").split(/\s+/).filter(id=>id&&id!==extra);
     if(ids.length)input.setAttribute("aria-describedby",ids.join(" "));else input.removeAttribute("aria-describedby");
-    delete input.dataset.errorId;input.removeAttribute("aria-invalid");
+    delete input.dataset.errorId;delete input.dataset.keepError;input.removeAttribute("aria-invalid");
   }
-  function invalid(input,message,focus=true) {
+  function invalid(input,message,focus=true,keepUntilChecked=false) {
     if(!input)return;
-    valid(input);
-    if(!message)return input;
-    const text=el("small",message,"ui-field-error");text.id="field-error-"+newID();text.setAttribute("role","alert");
-    input.dataset.errorId=text.id;
-    input.setAttribute("aria-invalid","true");
-    input.setAttribute("aria-describedby",[input.getAttribute("aria-describedby"),text.id].filter(Boolean).join(" "));
-    const wrap=input.closest("label");
-    if(wrap)wrap.append(text);else input.after(text);
-    motion.field(text,true);
+    if(!message){valid(input);return input;}
+    const current=input.dataset.errorId && document.getElementById(input.dataset.errorId);
+    if(current)hint(current,message);
+    else {
+      valid(input);
+      const text=el("small",message,"ui-field-error");text.id="field-error-"+newID();text.setAttribute("role","alert");
+      input.dataset.errorId=text.id;
+      input.setAttribute("aria-invalid","true");
+      input.setAttribute("aria-describedby",[input.getAttribute("aria-describedby"),text.id].filter(Boolean).join(" "));
+      const wrap=input.closest("label");
+      if(wrap)wrap.append(text);else input.after(text);
+      motion.field(text,true);
+    }
+    input.toggleAttribute("data-keep-error",keepUntilChecked);
     if(focus){input.focus({preventScroll:true});input.scrollIntoView({block:"nearest"})}return input;
   }
   // 文本框失焦会触发 change，保留已有提示直到真正输入，避免下方操作按钮移位。
-  document.addEventListener("input",e=>{if(e.target?.dataset?.errorId)valid(e.target)},true);
+  document.addEventListener("input",e=>{
+    if(e.target?.dataset?.errorId && !e.target.hasAttribute("data-keep-error"))valid(e.target);
+  },true);
   function empty(root,title,action) {
     const area=root.matches(".empty")?root:root.querySelector(".empty");
     if(!area)return root;
@@ -67,12 +118,30 @@ const ui = (() => {
     if(action)area.append(action);
     return root;
   }
+  // 在筛选抽屉中提供逐项移除和清空操作，主表只保留固定位置的条件计数。
+  const summaries=new WeakMap();
+  function filterSummary(dialog,filter) {
+    const state=summaries.get(filter);
+    if(!state?.items.length)return;
+    const box=chips(null,state.items,state.clear);
+    box.addEventListener("click",e=>{
+      if(e.target.closest("button"))dialog.close();
+    },true);
+    dialog.append(box);
+  }
   function chips(filter,items,clear) {
     const active=items.filter(x=>x&&x.label);
     const box=el("div",undefined,"ui-chips");box.setAttribute("aria-label","已生效的筛选条件");
     if(filter){
-      filter.textContent=active.length?"筛选 ("+active.length+")":"筛选";
-      filter.classList.toggle("ui-filter-on",!!active.length);
+      const criteria=active.filter(x=>!/^搜索\s*·/.test(x.label));
+      summaries.set(filter,{items:active,clear});
+      const label=criteria.length?"筛选 ("+criteria.length+")":"筛选";
+      if(filter.textContent!==label)filter.textContent=label;
+      filter.classList.toggle("ui-filter-on",!!criteria.length);
+      filter.classList.add("ui-filter-button");
+      filter.title=criteria.map(x=>x.label).join("\n");
+      box.hidden=true;
+      return box;
     }
     box.hidden=!active.length;
     for(const x of active){
@@ -293,7 +362,7 @@ const ui = (() => {
     if(activeMenu){e.preventDefault();e.stopImmediatePropagation();closeMenu(true)}
     else if(document.body.classList.contains("nav-open")&&!document.querySelector("dialog[open]")){e.preventDefault();showNav(false,true)}
   },true);
-  return {icon,group,invalid,valid,empty,chips,batchRegion,batch,more,menu,closeMenu,drawer,drawerForm,closeDrawers,
+  return {icon,group,hint,previewTask,invalid,valid,empty,chips,filterSummary,batchRegion,batch,more,menu,closeMenu,drawer,drawerForm,closeDrawers,
     drawerDraft,drawerDirty,drawerValues,drawerBusy,drawerPending,reading,showNav,init};
 })();
 document.addEventListener("DOMContentLoaded",ui.init);

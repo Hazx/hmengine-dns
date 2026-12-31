@@ -221,6 +221,7 @@ body :is(#app,dialog) .ui-segments button:is([aria-current=page],[aria-pressed=t
 }
 /* 抽屉按内容类型选宽度。标题与最后的提交栏常驻，列表内的工具栏和翻页随正文滚动。 */
 body dialog.ui-drawer[data-layer] {
+  scrollbar-gutter:stable;
   --drawer-width: 820px;
   --drawer-pad: 26px;
   position: fixed;
@@ -413,3 +414,10 @@ button.dialog-close:enabled:hover{background:#f0f3f9;color:var(--ui-ink)}
 .record-column-choice input:disabled{background:#a6b7d1;border-color:#a6b7d1}
 @media(pointer:coarse){.record-column-choice{min-height:42px}}
 @media(forced-colors:active){.record-column-choice input{appearance:auto}.record-column-choice input::after{display:none}}
+
+/* 只为登录后的主页面保留传统滚动条。打开抽屉时仍按实测宽度锁定背景。 */
+:root:has(#app:not([hidden])):not(:has(dialog.ui-drawer[data-layer],body.nav-open)) {scrollbar-gutter:stable}
+#app .ui-filter-button {min-width:84px;white-space:nowrap}
+#app .record-pager[aria-busy=true] .record-page-buttons {cursor:progress}
+#app .record-pager[aria-busy=true] .record-page-jump input {pointer-events:auto}
+body dialog#editor.ui-drawer[data-layer] {scrollbar-gutter:auto}

@@ -4,7 +4,7 @@
 "use strict";
 
 const viewTools=(()=>{
-  const {link,pageRows,pagerFor}=zonePage;
+  const {link,pageRows}=zonePage;
   const {call,query,save,nameOf,status}=viewPage;
   const names=()=>[viewPage.defaultRow(),...state.views];
   const label=v=>nameOf(v.name)+(v.disabled?"（停用）":"");
@@ -208,36 +208,27 @@ const viewTools=(()=>{
   }
 
   function records(body,v){
-    const bar=el("div",undefined,"zone-buttons"),stats=el("div",undefined,"zone-buttons"),area=el("div");
+    const bar=el("div",undefined,"zone-buttons"),stats=el("div",undefined,"zone-buttons");
     const options=v.name?["专属记录","继承默认","被专属记录覆盖","默认未生效"]:["默认记录"];
     const origin=recordSelect("","origin",[["","全部来源"],...options.map(k=>[k,k])],"");
     const type=recordSelect("","type",[["","全部类型"],...typeOptions()],"");
-    const search=searchBox("搜索域名、记录值或备注","",changed);
-    const [pages,pager]=pagerFor("view-records",load);
-    let timer,ticket=0;
-    function changed(){pages.page=1;clearTimeout(timer);timer=setTimeout(load,180);}
-    origin.onchange=type.onchange=changed;
+    const search=searchBox("搜索域名、记录值或备注","",()=>changed());
     bar.append(search,origin,type,button("域名与记录",()=>{
       recordList.filters={view:v.name};recordList.page=1;recordList.search="";recordList.selected.clear();
       workspace.jump({page:"records",from:originOf(v,2)});
     }));
-    body.append(el("p","按名称选择有效记录集合。存在同名专属记录时，不再按类型补入默认记录。通配及别名的最终结果请用匹配诊断核对。","help"),bar,stats,area,pager.element);
-    async function load(){
-      if(!body.isConnected)return;
-      const n=++ticket;
-      try{
-        const data=await query("records",{target:v.id,page:pages.page,size:pages.size,search:$("input",search).value,
-          scope:$("select",origin).value,type:$("select",type).value});
-        if(n!==ticket||!body.isConnected)return;
-        stats.replaceChildren(...options.map(k=>link(k+" "+(data.counts[k]||0),()=>{$("select",origin).value=k;changed();})));
-        area.replaceChildren(table(["域名","类型","记录","来源","状态","操作"],data.items.map(r=>[
-          link(r.name,()=>workspace.jump({page:"records",id:r.id,from:originOf(v,2)})),r.type,r.value,r.origin+(r.force_resolve?" · 强制解析":""),recordStatusCell(r),
-          button("对比",()=>compare(r.name)),
-        ])));
-        pager.update(Math.max(1,Math.ceil(data.total/pages.size)));
-      }catch(err){if(body.isConnected)notice(err.message);}
-    }
-    load();
+    body.append(el("p","按名称选择有效记录集合。存在同名专属记录时，不再按类型补入默认记录。通配及别名的最终结果请用匹配诊断核对。","help"),bar,stats);
+    const changed=zonePage.detailList(body,"view-records",()=>({
+      target:v.id,search:$("input",search).value,scope:$("select",origin).value,type:$("select",type).value
+    }),query,data=>{
+      stats.replaceChildren(...options.map(k=>link(k+" "+(data.counts[k]||0),()=>{$("select",origin).value=k;changed();})));
+      const grid=table(["域名","类型","记录","来源","状态","操作"],data.items.map(r=>[
+        link(r.name,()=>workspace.jump({page:"records",id:r.id,from:originOf(v,2)})),r.type,r.value,r.origin+(r.force_resolve?" · 强制解析":""),recordStatusCell(r),
+        button("对比",()=>compare(r.name)),
+      ]));
+      return zonePage.layout(grid,[0,66,0,132,124,76]);
+    });
+    origin.onchange=type.onchange=changed;
   }
   async function links(body,v){
     const data=await query("links",{target:v.id});

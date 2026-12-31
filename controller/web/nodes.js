@@ -235,6 +235,7 @@ function nodeSection(backend){
   const chips=el("div"),filterLabels={cluster:"管理对象",version:"程序版本",state:"运行状态",role:"角色"};
   const filter=button("筛选",()=>{
     const d=recordModal("筛选"+title),grid=el("div",undefined,"form-grid");
+    ui.filterSummary(d,filter);
     for(const [k,label] of [["cluster","管理对象"],["version","程序版本"],["state","运行状态"],...(backend?[["role","角色"]]:[])]){
       const opts=[...new Set(members.map(x=>value(nodeInfo(x.name,backend),k)))];
       grid.append(recordSelect(label,k,[["","全部"],...opts.map(t=>[t,t])],list.filters?.[k]||""));
@@ -320,11 +321,24 @@ function nodeSection(backend){
         let last;
         [...grid.querySelectorAll("tbody tr")].forEach((tr,i)=>{
           const x=current[i];if(last===x.cluster)return;last=x.cluster;
-          const header=el("tr",undefined,"nm-group"),cell=el("td",last);cell.colSpan=fields.length;header.append(cell);tr.before(header);
+          // 紧凑表格隐藏了后端的模式、最后同步和网关的淘汰次数，分组标题不可额外撑出空列。
+          const header=el("tr",undefined,"nm-group");
+          const standard=el("td",last),compact=el("td",last,"nm-compact-group");
+          standard.colSpan=fields.length;compact.colSpan=fields.length-(backend?2:1);
+          header.append(standard,compact);tr.before(header);
         });
       }
       if(!current.length)ui.empty(grid,!members.length?"没有纳管"+title:"没有符合条件的"+title,members.length?button("清空筛选",clearAll):null);
+      const old=area.contains(document.activeElement)?document.activeElement:null;
+      const name=old?.closest("tr")?.dataset.node;
       listMotion.replace(area,grid,list,null,[list.filters,nodeFaults]);selection();
+      if(old){
+        const row=[...grid.querySelectorAll("tr[data-node]")].find(tr=>tr.dataset.node===name);
+        const next=old.dataset.recordSort?grid.querySelector('[data-record-sort="'+old.dataset.recordSort+'"]'):
+          old.closest("thead")?select:old.dataset.op?row?.querySelector('[data-op="'+old.dataset.op+'"]'):
+          row?.querySelector(old.matches("input")?"input":".node-name button");
+        if(next?.isConnected)next.focus({preventScroll:true});
+      }
     }
     const rows=area.querySelectorAll("tr[data-node]");current.forEach((v,i)=>updateNodeRow(rows[i],v));
   }

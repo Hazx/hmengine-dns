@@ -4,7 +4,7 @@
 "use strict";
 
 const policyStats=(()=>{
-  const {link,pageRows,label,call,minutes}=policyPage;
+  const {link,label,call,minutes}=policyPage;
   const actions={total:"查询总数",source_refuse:"来源拒绝",refuse:"域名拒绝",nxdomain:"域名不存在",address:"指定地址",nodata:"空答案"};
   const periods=[[15,"15 分钟"],[30,"30 分钟"],[60,"1 小时"],[180,"3 小时"],[360,"6 小时"],[720,"12 小时"],[1440,"24 小时"]];
   const valid=data=>(data?.gateways||[]).filter(g=>g.matched&&!g.unavailable&&g.totals);
@@ -43,9 +43,9 @@ const policyStats=(()=>{
     const good=ok===rows.length&&data.ready;
     host.append(el("span",(good?"策略同步正常 ":"策略待核对 ")+ok+"/"+rows.length,"badge "+(good?"good":"warn")),link("查看同步",view));
   }
-  function plot(host,gateways,series,m,detail=false){
+  function plot(host,gateways,series,m,detail=false,previous){
     const kind=detail?"policy-rule":"policy-total";
-    const chart=createTrendChart(series.map(([name],colorIndex)=>({name,colorIndex})),kind,detail?"按网关统计":"访问策略趋势","次");
+    const chart=previous||createTrendChart(series.map(([name],colorIndex)=>({name,colorIndex})),kind,detail?"按网关统计":"访问策略趋势","次");
     const step=Math.max(1,Math.floor(m/60))*60;
     const end=Math.floor(Math.max(...gateways.map(g=>g.now))/step)*step;
     const first=Math.floor(Math.max(end-(m-1)*60,Math.min(...gateways.map(g=>g.since)))/step)*step;
@@ -61,35 +61,85 @@ const policyStats=(()=>{
       }
       stats[name]={points,peak,peak_time,current:points.at(-1)?.v,average:sum/Math.max(1,points.filter(p=>!p.missing).length)};
     }
-    host.append(chart.panel);chart.update({start:start*1000,end:end*1000,interval_ms:step*1000,charts:{[kind]:stats}});
+    if(!previous)host.append(chart.panel);
+    chart.update({start:start*1000,end:end*1000,interval_ms:step*1000,charts:{[kind]:stats}});
+    if(previous)return chart;
     const watch=new MutationObserver(()=>{if(!chart.panel.isConnected){watch.disconnect();chart.destroy();}});
     watch.observe(document.body,{childList:true,subtree:true});
+    return chart;
   }
-  function show(host,data,m,change){
-    if(!host.isConnected)return;
-    const rows=valid(data),top=panel("运行统计",[range(m,change)]);
-    host.replaceChildren(top);
-    if(!rows.length){top.append(el("p",data?"当前没有可用的网关统计":"正在汇总网关指标","help"));return;}
-    const cards=el("div",undefined,"ap-cards");
-    for(const [k,name] of Object.entries(actions)){
-      const card=el("div"),v=rows.reduce((n,g)=>n+(g.totals?.[k]||0),0);
-      card.append(el("span",name),el("strong",v.toLocaleString()));cards.append(card);
+  function rankList(rank){
+    const area=el("div"),[pages,pager]=zonePage.pagerFor("policy-rank",draw,true);
+    rank.classList.add("ap-rank");rank.append(area,pager.element);
+    let all=[],previous;
+    function draw(){
+      const count=Math.max(1,Math.ceil(all.length/pages.size));
+      pages.page=Math.min(pages.page,count);
+      const start=(pages.page-1)*pages.size,rows=all.slice(start,start+pages.size);
+      const signature=JSON.stringify([pages.page,pages.size,rows.map(x=>[x.r.id,x.hits,x.last])]);
+      if(previous!==signature){
+        previous=signature;
+        const grid=table(["规则","类别","动作","命中次数","最后命中"],rows.map(x=>[
+          link(label(x.r),()=>policyTools.details(x.r,3)),x.r.cidr?"来源":"域名",policyPage.badgeFor(x.r),x.text,recordTime(x.last)]));
+        if(!rows.length)ui.empty(grid,"所选时间内未采集到当前版本规则的命中记录。");
+        [...$("tbody",grid).rows].forEach((tr,i)=>tr.dataset.ruleId=rows[i].r.id);
+        zonePage.layout(grid,[0,74,104,104,164],132);
+        listMotion.replace(area,grid,pages);
+      }
+      pager.element.hidden=all.length<=25;
+      pager.update(count);
     }
-    top.append(cards,el("p","来源与域名规则可同时命中。动作汇总计入历史版本，排行只计当前规则版本。每 "+Math.max(1,Math.floor(m/60))+" 分钟一个时间点。","help"));
-    if(!complete(data,m)){
-      const warnings=[];
-      if(!data.ready||rows.some(g=>!g.online))warnings.push("部分节点状态不可用");
-      if(data.backends.some(b=>b.version!==state.version)||rows.some(g=>g.pending||g.version!==state.version))warnings.push("策略版本尚未同步");
-      if(rows.some(g=>g.limited))warnings.push("部分规则明细达到统计容量");
-      const since=Math.max(...rows.map(g=>g.since));
-      if(rows.some(g=>g.now-g.since<(m-1)*60))warnings.push("最短统计覆盖从 "+recordTime(since)+" 开始");
-      top.append(el("p",warnings.join(" · "),warnings.length===1&&warnings[0].startsWith("最短")?"help":"zone-warning"));
-    }
-    plot(host,rows,Object.entries(actions).map(([k,name])=>[name,k]),m);
-    const rank=panel("命中排行"),area=el("div"),all=policyPage.all().map(r=>({r,...hits(data,r)})).filter(v=>v.hits).sort((x,y)=>y.hits-x.hits);
-    rank.classList.add("ap-rank");rank.append(area);host.append(rank);
-    if(!all.length){area.append(el("p","所选时间内未采集到当前版本规则的命中记录。","help"));return;}
-    pageRows(area,["规则","类别","动作","命中次数","最后命中"],all,x=>[link(label(x.r),()=>policyTools.details(x.r,3)),x.r.cidr?"来源":"域名",policyPage.badgeFor(x.r),x.text,recordTime(x.last)],"policy-rank");
+    return data=>{
+      all=policyPage.all().map(r=>({r,...hits(data,r)})).filter(v=>v.hits).sort((x,y)=>y.hits-x.hits);
+      draw();
+    };
+  }
+
+  // 定时刷新复用图表、分页器和已显示的规则行。保留同一条规则在视口中的位置。
+  function show(host,m,change){
+    const top=panel("运行统计",[range(m,change)]);
+    const cards=el("div",undefined,"ap-cards"),note=el("p",undefined,"help"),warning=el("p");
+    const fields=Object.entries(actions).map(([key,name])=>{
+      const card=el("div"),value=el("strong");
+      card.append(el("span",name),value);cards.append(card);
+      return {key,value};
+    });
+    const rank=panel("命中排行"),update=rankList(rank);
+    const graph=el("div");
+    let chart;
+    top.append(cards,note,warning);
+    host.append(top,graph,rank);
+    const series=Object.entries(actions).map(([k,name])=>[name,k]);
+    return data=>{
+      if(!host.isConnected)return;
+      const rows=valid(data);
+      const visible=[...rank.querySelectorAll("tr[data-rule-id]")].find(tr=>{
+        const rect=tr.getBoundingClientRect();
+        return rect.bottom>0&&rect.top<innerHeight;
+      });
+      const y=visible?.getBoundingClientRect().top;
+      cards.hidden=graph.hidden=rank.hidden=!rows.length;
+      warning.hidden=true;
+      if(!rows.length){ui.hint(note,data?"当前没有可用的网关统计":"正在汇总网关指标");return;}
+      for(const {key,value} of fields)ui.hint(value,rows.reduce((n,g)=>n+(g.totals?.[key]||0),0).toLocaleString());
+      ui.hint(note,"来源与域名规则可同时命中。动作汇总计入历史版本，排行只计当前规则版本。每 "+Math.max(1,Math.floor(m/60))+" 分钟一个时间点。");
+      if(!complete(data,m)){
+        const warnings=[];
+        if(!data.ready||rows.some(g=>!g.online))warnings.push("部分节点状态不可用");
+        if(data.backends.some(b=>b.version!==state.version)||rows.some(g=>g.pending||g.version!==state.version))warnings.push("策略版本尚未同步");
+        if(rows.some(g=>g.limited))warnings.push("部分规则明细达到统计容量");
+        const since=Math.max(...rows.map(g=>g.since));
+        if(rows.some(g=>g.now-g.since<(m-1)*60))warnings.push("最短统计覆盖从 "+recordTime(since)+" 开始");
+        warning.className=warnings.length===1&&warnings[0].startsWith("最短")?"help":"zone-warning";
+        ui.hint(warning,warnings.join(" · "));warning.hidden=!warnings.length;
+      }
+      chart=plot(graph,rows,series,m,false,chart);
+      update(data);
+      if(visible){
+        const target=[...rank.querySelectorAll("tr[data-rule-id]")].find(tr=>tr.dataset.ruleId===visible.dataset.ruleId);
+        if(target)window.scrollBy(0,target.getBoundingClientRect().top-y);
+      }
+    };
   }
   async function detail(host,r){
     const m=minutes(),data=await call("stats",{id:r.id,minutes:m});if(!host.isConnected)return;

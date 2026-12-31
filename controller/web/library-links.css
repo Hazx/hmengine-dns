@@ -217,3 +217,18 @@
     grid-column:span 2;
   }
 }
+
+/* 关联记录与选择窗的列宽不随命中数和长域名改变。 */
+.library-result {scrollbar-gutter:stable}
+.library-result > .table-wrap > table {table-layout:fixed;width:100%;min-width:730px}
+.library-result > .table-wrap > table > thead th:last-child {width:90px}
+.library-result .library-link {max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.library-references .library-result > .table-wrap > table {min-width:910px}
+.library-references.can-select .library-result th:last-child {width:146px}
+.library-references .library-result th:nth-last-child(2) {width:166px}
+.library-references .library-result th:nth-last-child(3) {width:160px}
+.library-references .library-result th:nth-last-child(6),
+.library-references .library-result th:nth-last-child(7) {width:75px}
+.library-references .record-status {white-space:normal;overflow-wrap:anywhere}
+.library-references .record-status .badge {white-space:nowrap}
+.library-result.library-matches table {min-width:840px}

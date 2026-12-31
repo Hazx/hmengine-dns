@@ -252,6 +252,7 @@ const routingConfig = (() => {
       rows.push([name, ...end, count ? link(String(count),() => routingTab("forwards",{group:g.name})) : "0",status(g.disabled),ops]);
     }
     const grid = displayTable(["组名称","首选上游","备用上游","转发规则","状态","操作"], rows);
+    zonePage.layout(grid,[0,0,0,84,72,businessEditable()?414:editable()?210:130]);
     listMotion.identify(grid,groups);
     if(!groups.length)ui.empty(grid,"尚未配置上游组");
     grid.classList.add("rc-table");
@@ -328,11 +329,48 @@ const routingConfig = (() => {
       const container = field(label+"（ms）",key,value);
       const input = $("input",container);
       input.inputMode = "decimal";
+      const error = el("small","","ui-field-error rc-limit-error");
+      error.id = "rc-error-"+key;
+      error.setAttribute("aria-live","polite");
+      input.setAttribute("aria-describedby",error.id);
+      container.append(error);
+      // 输入未完成时仅图表沿用最近的有效值，推演和提交始终重新读取原文。
+      let last = Number(value), timer;
+      function validate(immediate) {
+        clearTimeout(timer);
+        const ms = toMS(input.value);
+        if (Number.isFinite(ms) && ms>0) {
+          last = ms;
+          if (error.textContent) {
+            error.textContent = "";
+            input.removeAttribute("aria-invalid");
+          }
+          return true;
+        }
+        if (immediate) {
+          if (!error.textContent) {
+            error.textContent = "请填写正时长";
+            input.setAttribute("aria-invalid","true");
+          }
+        } else {
+          timer = setTimeout(() => {
+            if (!signal.aborted && input.isConnected && !container.hidden) validate(true);
+          },350);
+        }
+        return false;
+      }
+      function changed(event) {
+        if (!event.isComposing && validate(false)) update();
+      }
+      input.addEventListener("input",changed);
+      input.addEventListener("compositionstart",()=>clearTimeout(timer));
+      input.addEventListener("compositionend",changed);
+      input.addEventListener("blur",()=>validate(true));
+      signal.addEventListener("abort",()=>clearTimeout(timer),{once:true});
       return {
-        container, input, ms:() => toMS(input.value),
+        container, ms:() => last,
         read() {
-          const ms = toMS(input.value);
-          if (!Number.isFinite(ms) || ms<=0) {
+          if (!validate(true)) {
             input.focus();
             throw Error(label+"必须大于 0。可填写毫秒数或 1s、300ms 等时长。");
           }
@@ -352,17 +390,37 @@ const routingConfig = (() => {
     grid.append(body);
     const enabled = index => grid.querySelectorAll(`[data-tier="${tiers[index].tier}"] .rc-line input[type=checkbox]:checked`).length;
     const format = ms => ms.toLocaleString("zh-CN",{maximumFractionDigits:3,useGrouping:false});
+    const rows = new Map();
+    const empty = el("p","","help");
+    const unavailable = el("small");
+    chart.append(empty,unavailable);
+    function budgetRow(total) {
+      const row = el("div"), title = el("div"), bar = el("progress");
+      bar.max = total;
+      bar.setAttribute("aria-label","首选阶段最多可用时间（ms）");
+      const legend = el("div",undefined,"rc-legend");
+      const first = el("span"), reserve = el("span");
+      const advice = el("p",undefined,"rc-advice");
+      legend.append(first,reserve);
+      row.append(title,bar,legend,advice);
+      chart.insertBefore(row,empty);
+      const item = {title,bar,first,reserve,advice};
+      rows.set(total,item);
+      return item;
+    }
+    function setText(node,text) {
+      if (node.textContent!==text) node.textContent = text;
+    }
+    let previous;
     function update() {
       const primaryN = enabled(0), fallbackN = enabled(1);
-      selector.options[0].text = fallbackN ? "默认 1000 ms" : "跟随总超时";
-      stage.container.hidden = backup.container.hidden = !fallbackN;
-      single.container.hidden = !selector.value;
-      chart.replaceChildren();
-      const valid = n => Number.isFinite(n) && n>0;
-      if ((fallbackN && (!valid(stage.ms()) || !valid(backup.ms()))) || (selector.value && !valid(single.ms()))) {
-        chart.append(el("span","请填写有效的正数时长。","muted"));
-        return;
-      }
+      const key = JSON.stringify([primaryN,fallbackN,selector.value && single.ms(),fallbackN && stage.ms(),
+        fallbackN && backup.ms(),state.query_timeout_ms,[...limits],[...missing]]);
+      if (key===previous) return;
+      previous = key;
+      setText(selector.options[0],fallbackN ? "默认 1000 ms" : "跟随总超时");
+      if (stage.container.hidden !== !fallbackN) stage.container.hidden = backup.container.hidden = !fallbackN;
+      if (single.container.hidden !== !selector.value) single.container.hidden = !selector.value;
       const budgets = new Map();
       if (state.query_timeout_ms>0) budgets.set(state.query_timeout_ms,[]);
       for (const [name,ms] of limits) {
@@ -370,19 +428,14 @@ const routingConfig = (() => {
         budgets.get(ms).push(name);
       }
       for (const [total,names] of budgets) {
-        const row = el("div");
+        const {title,bar,first,reserve,advice} = rows.get(total) || budgetRow(total);
         const primary = fallbackN ? Math.min(stage.ms(),total*2/3) : total;
         const attempt = selector.value ? single.ms() : fallbackN ? 1000 : total;
-        const bar = el("progress");
-        bar.max = total;
-        bar.value = primary;
+        if (bar.value!==primary) bar.value = primary;
         bar.classList.toggle("rc-split",!!fallbackN);
-        bar.setAttribute("aria-label","首选阶段最多可用时间（ms）");
-        row.append(el("div",`${names.join("、") || "配置读取节点"} · 总查询超时 ${format(total)} ms`),bar);
-        const legend = el("div",undefined,"rc-legend");
-        legend.append(el("span","首选最多 "+format(primary)+" ms"));
-        if (fallbackN) legend.append(el("span","备用至少预留 "+format(total-primary)+" ms"));
-        row.append(legend);
+        setText(title,`${names.join("、") || "配置读取节点"} · 总查询超时 ${format(total)} ms`);
+        setText(first,"首选最多 "+format(primary)+" ms");
+        setText(reserve,fallbackN ? "备用至少预留 "+format(total-primary)+" ms" : "");
         const warnings = [];
         if (fallbackN && stage.ms()>primary) warnings.push("首选阶段最多使用剩余时间的三分之二");
         if (primaryN*attempt>primary && primaryN>1) {
@@ -390,11 +443,10 @@ const routingConfig = (() => {
           warnings.push(count<primaryN ? "连续超时时，首选 "+primaryN+" 台中最多尝试 "+count+" 台" : "最后一台首选服务器的可用时间可能短于单次超时");
         }
         if (fallbackN && fallbackN*backup.ms()>total-primary) warnings.push("备用预留时间不足以完整尝试每台服务器");
-        if (warnings.length) row.append(el("p",warnings.join("。")+"。","rc-advice"));
-        chart.append(row);
+        ui.hint(advice,warnings.length ? warnings.join("。")+"。" : "");
       }
-      if (!budgets.size) chart.append(el("p","未取得总查询超时。","help"));
-      if (missing.size) chart.append(el("small","未取得节点时限 · "+[...missing].join("、")));
+      setText(empty,budgets.size ? "" : "未取得总查询超时。");
+      setText(unavailable,missing.size ? "未取得节点时限 · "+[...missing].join("、") : "");
     }
     let cursor = 0;
     async function worker() {
@@ -409,7 +461,7 @@ const routingConfig = (() => {
       }
     }
     for (let i=0;i<Math.min(4,members.length);i++) worker();
-    grid.addEventListener("input", update);
+    selector.addEventListener("input",update);
     return {update, save(edited) {
       if (enabled(1)) {
         edited.primary_timeout = stage.read();
@@ -505,9 +557,20 @@ const routingConfig = (() => {
       }
       fill(raw);
       select.onchange = () => {addr.placeholder=examples[select.value];};
-      addr.oninput = () => {
-        if (Object.hasOwn(protocols,protocol(addr.value.trim()))) fill(addr.value.trim());
-      };
+      let composing = false;
+      function splitProtocol(event) {
+        if (composing || event.isComposing) return;
+        const prefix = /^\s*([a-z]+):\/\/\s*/i.exec(addr.value);
+        const scheme = prefix?.[1].toLowerCase();
+        if (!Object.hasOwn(protocols,scheme)) return;
+        select.value = scheme;
+        addr.placeholder = examples[scheme];
+        // 只移除光标前的协议，保留原地址内的插入点或选区。
+        addr.setRangeText("",0,prefix[0].length,"preserve");
+      }
+      addr.addEventListener("input",splitProtocol);
+      addr.addEventListener("compositionstart",()=>{composing=true;});
+      addr.addEventListener("compositionend",event=>{composing=false;splitProtocol(event);});
       const level = () => pools.indexOf(row.parentElement);
       addr.onpaste = event => {
         const data = lines(event.clipboardData.getData("text/plain"));
@@ -668,22 +731,26 @@ const routingConfig = (() => {
     const disabled = $("select",enabled);
     const memo = remarkField(before.remark);
     const notes = el("div",undefined,"full rc-explain");
+    notes.setAttribute("aria-live","polite");
     const preference = el("label",undefined,"full rc-priority");
     const priority = el("input",undefined,"record-selection");
     priority.type = "checkbox";
     priority.name = "view_first";
     preference.append(priority,"本视图优先");
     const replace = index>=0 && !copy;
-    function explain() {
+    function groupOptions() {
+      for (let i=0;i<target.options.length;i++) {
+        target.options[i].disabled = disabled.value==="0" && !!state.groups[i].disabled;
+      }
+    }
+    function explain(event) {
+      if (event?.isComposing) return;
       let suffix;
       try {suffix = normalizeSuffix(input.value);} catch {}
       const special = !!view.value;
       const legacy = special && replace && !before.view_first && view.value===before.view &&
         suffix===before.suffix;
-      preference.hidden = !legacy;
-      for (let i=0;i<target.options.length;i++) {
-        target.options[i].disabled = disabled.value==="0" && !!state.groups[i].disabled;
-      }
+      if (preference.hidden===legacy) preference.hidden = !legacy;
       const help = [];
       const global = suffix===".";
       if (global) help.push("根域规则会匹配该范围内所有未命中更长后缀的查询。");
@@ -692,14 +759,18 @@ const routingConfig = (() => {
         help.push(legacy && !priority.checked ? "此规则沿用原有顺序。勾选「本视图优先」后，同后缀的所有视图规则将让位于本规则。" :
           "相同后缀优先使用本视图规则。");
       }
-      if (state.forwards?.some((f,j)=>(!replace || j!==index) && f.suffix===suffix && (f.view || "")===view.value)) {
+      const duplicate = state.forwards?.some((f,j)=>(!replace || j!==index) && f.suffix===suffix && (f.view || "")===view.value);
+      if (duplicate) {
         help.push("相同视图和后缀已有规则，请修改原规则或更换后缀。");
       }
-      notes.classList.toggle("rc-caution",global || help.length>(special?2:1));
-      notes.textContent = help.join("");
+      notes.classList.toggle("rc-caution",global || !!duplicate);
+      ui.hint(notes,help.join(""));
     }
     ui.group(grid,"匹配范围与转发目标");grid.append(suffix,views,group,enabled,preference,notes,memo);
-    grid.addEventListener("input",explain);
+    for (const control of [input,view,priority]) control.addEventListener("input",explain);
+    input.addEventListener("compositionend",explain);
+    disabled.addEventListener("input",groupOptions);
+    groupOptions();
     explain();
     function read() {
       const next = draft();
@@ -740,8 +811,9 @@ const routingConfig = (() => {
     if (businessEditable()) actions.append(button("编辑",()=>editForward(index),"primary"));
     dialog.append(body,actions);
   }
-  function filterDialogForwards(apply) {
+  function filterDialogForwards(trigger,apply) {
     const dialog = recordModal("筛选条件转发");
+    ui.filterSummary(dialog,trigger);
     const grid = el("form",undefined,"form-grid rc-filter");
     const filter = list.filters;
     const view = recordSelect("解析视图","view",[["","不限"],...viewOptions().map(([v,label])=>["v:"+v,label])],filter.view || "");
@@ -856,7 +928,7 @@ const routingConfig = (() => {
       list.page = 1;
       draw();
     });
-    const filter = button("筛选",()=>filterDialogForwards(value=>{
+    const filter = button("筛选",()=>filterDialogForwards(filter,value=>{
       list.filters=value;
       list.page=1;
       draw();
@@ -958,6 +1030,7 @@ const routingConfig = (() => {
       const headers = ["",...fields.map(c=>recordSortHeader(c,sort,list.sort)),"操作"];
       const grid = displayTable(headers,pageItems.map(f=>row(f,fields)));
       for (const th of grid.querySelectorAll("th:has(.record-sort-button)")) th.classList.add("record-sort-header");
+      zonePage.listLayout(grid,fields,canEdit);
       listMotion.replace(area,grid,list,pageItems);
       pager.update(total);
       shared.display(grid,visible,pageItems);

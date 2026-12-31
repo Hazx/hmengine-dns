@@ -188,7 +188,7 @@ function openCommonRecycle() {
   let timer,serial=0,searchText="",data;
   const toolbar=el("div",undefined,"record-check-toolbar");
   const total=el("p",undefined,"help");
-  const results=el("div",undefined,"record-check-list");
+  const results=el("div",undefined,"record-check-list list-recycle");
   const pager=recordPager(()=>load(),list);
   const search=searchBox("搜索名称、记录、项目或删除人","",value=>{searchText=value;list.page=1;load(300);});
   const days=field("保留天数","days",30,"number");

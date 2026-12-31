@@ -45,12 +45,80 @@ const zonePage = (() => {
     label.append(select);
     return [label,select];
   }
-  function pagerFor(key,draw) {
+  function pagerFor(key,draw,remember=false) {
     const prefix="hmengine-dns.zone."+key+".";
-    const pages={key:"detail-"+key,page:1,prefix,size:readRecordPageSize(prefix)};
+    const init=()=>({key:"detail-"+key,page:1,prefix,size:readRecordPageSize(prefix)});
+    const pages=remember?desk.scopedList("detail-"+key,init):init();
     const pager=recordPager(draw,pages);
     pager.element.setAttribute("aria-label","明细分页");
     return [pages,pager];
+  }
+  // 固定窄列宽度，未指定宽度的文本列平分余量。列配置不变时翻页不重算。
+  function layout(grid,widths,minText=104){
+    const table=$("table",grid),group=el("colgroup");
+    let min=0;
+    for(const width of widths){
+      const col=el("col");
+      if(width)col.style.width=width+"px";
+      group.append(col);min+=width||minText;
+    }
+    table.classList.add("rule-grid");
+    table.style.setProperty("--rule-min",min+"px");
+    table.prepend(group);
+    return grid;
+  }
+  function totalLabel(total,matched,active,unit="个"){
+    const label=el("span",active?"匹配 "+matched+"/"+total:"共 "+total+" "+unit,"rule-total");
+    // 将命中数放在原总数位置，按最大位数留宽，避免窄屏多出一行统计。
+    label.style.minWidth="calc(3em + "+(2*String(total).length)+"ch)";
+    return label;
+  }
+  function listLayout(grid,fields,edit){
+    const widths={kind:84,view:80,direct:80,children:72,priority:68,records:80,zones:80,group:106,
+      owner:96,project:100,created_by:80,disabled:76,created_at:146,updated_at:146,expires_at:146,
+      family:70,action:102,types:80,hits:82,last:146,target:132};
+    return layout(grid,[36,...fields.map(f=>widths[f.key]),edit?248:74]);
+  }
+  // 区域与视图共用记录明细。输入立即作废旧请求，延迟只用于合并新条件。
+  function detailList(body,key,criteria,query,paint){
+    const area=el("div",undefined,"rule-detail-list"),message=el("div",undefined,"rule-result-message");
+    const [pages,pager]=pagerFor(key,()=>request());
+    const owner=managementKey,dialog=body.closest("dialog"),life=pageController.signal;
+    const error=el("span"),retry=button("重新读取",()=>request());
+    message.setAttribute("role","status");message.hidden=true;
+    message.append(error,retry);body.append(message,area,pager.element);
+    let task,timer;
+    function cancel(){clearTimeout(timer);task?.abort();}
+    dialog.addEventListener("close",cancel,{once:true});
+    function request(wait=0){
+      cancel();
+      const ctrl=task=new AbortController();
+      const current=()=>ctrl===task&&!ctrl.signal.aborted&&!life.aborted&&managementKey===owner&&body.isConnected&&dialog.open;
+      const args={...criteria(),page:pages.page,size:pages.size};
+      message.hidden=true;
+      area.inert=true;area.setAttribute("aria-busy","true");
+      pager.busy(true);
+      timer=setTimeout(async()=>{
+        if(!current())return;
+        try{
+          const data=await query("records",args,ctrl.signal);
+          if(!current())return;
+          const n=Math.max(1,Math.ceil(data.total/pages.size));
+          if(pages.page>n){pages.page=n;request();return;}
+          const grid=paint(data);
+          listMotion.replace(area,grid,pages,undefined,args);
+          pager.element.hidden=false;pager.update(n);area.inert=false;
+        }catch(e){
+          if(!current())return;
+          error.textContent="读取失败，以下内容不可操作。"+e.message;
+          message.hidden=false;pager.element.hidden=true;
+        }finally{
+          if(current())area.removeAttribute("aria-busy");
+        }
+      },wait);
+    }
+    request();
+    return ()=>{pager.busy(false);pages.page=1;request(200);};
   }
   function pageRows(host,headers,items,render,key="detail") {
     const [pages,pager]=pagerFor(key,draw);
@@ -247,8 +315,9 @@ const zonePage = (() => {
     } finally { if(pending===signal)pending=undefined; }
   }
 
-  function filter(draw){
+  function filter(draw,trigger){
     const dialog=recordModal("筛选区域"),form=el("form",undefined,"form-grid");
+    ui.filterSummary(dialog,trigger);
     for(const [key,title,options] of [
       ["kind","区域类型",[...Object.entries(types),["reverse","全部反向区域"]]],["view","解析视图",views().map(([v,t])=>["v:"+v,t])],
       ["status","状态",[["on","启用"],["off","停用"]]],["project","项目",[...new Set(state.zones.map(z=>z.project).filter(Boolean))].sort().map(v=>[v,v])],
@@ -329,7 +398,7 @@ const zonePage = (() => {
     const counts=el("div",undefined,"domain-counts"),heading=el("div",undefined,"domain-heading");
     heading.append($("h2",bar),counts);bar.prepend(heading);
     const search=searchBox("搜索区域、网段、负责人、项目或备注",list.search,v=>{list.search=v;resetPage();});
-    const filterButton=button("筛选",()=>filter(resetPage));
+    const filterButton=button("筛选",()=>filter(resetPage,filterButton));
     controls.append(search,filterButton);
     if(can)controls.append(button("添加区域",()=>zoneDialogs.editor(),"primary"));
     controls.append(columnButton(draw,list),button("区域检查",()=>zoneDialogs.check()));
@@ -398,11 +467,10 @@ const zonePage = (() => {
         return (direction==="asc"?1:-1)*(typeof x==="number"?x-y:collator.compare(x,y))||collator.compare(a.name,b.name);
       });
       const forward=rows.filter(z=>z.kind==="forward").length;
-      counts.replaceChildren(el("span","共 "+rows.length+" 个"));
+      counts.replaceChildren(totalLabel(rows.length,filtered.length,term||Object.keys(f).length));
       for(const [label,n,criteria] of [["正向",forward,{kind:"forward"}],["反向",rows.length-forward,{kind:"reverse"}],["停用",rows.filter(z=>z.disabled).length,{status:"off"}]]){
         counts.append(link(label+" "+n,()=>{list.filters={...list.filters,...criteria};resetPage();}));
       }
-      if(term||Object.keys(f).length)counts.append(el("span","匹配 "+filtered.length+" 个"));
       const total=Math.max(1,Math.ceil(filtered.length/list.size));
       list.page=Math.min(list.page,total);
       current=filtered.slice((list.page-1)*list.size,list.page*list.size);
@@ -422,6 +490,7 @@ const zonePage = (() => {
       for(const row of grid.querySelectorAll("tbody tr")){
         fields.forEach((c,i)=>row.cells[i+1].dataset.label=c.label);
       }
+      listLayout(grid,fields,can);
       listMotion.replace(area,grid,list,current);pager.update(total);shared.display(grid,filtered,current);
     }
     draw();
@@ -433,5 +502,5 @@ const zonePage = (() => {
     }
   }
   function open(args){jump={...args,key:managementKey};navigate("zones");}
-  return {show,open,types,clean,save,query,call,views,pagerFor,pageRows,link,related,selectionWarning,represent,listControls,filterItems};
+  return {show,open,types,clean,save,query,call,views,pagerFor,pageRows,layout,listLayout,totalLabel,detailList,link,related,selectionWarning,represent,listControls,filterItems};
 })();

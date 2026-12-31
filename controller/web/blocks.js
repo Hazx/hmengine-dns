@@ -120,7 +120,7 @@ function blockPage() {
     load(300);
   });
   $("input",search).title="支持 domain:、match:、source:、category:、owner: 和 batch: 查询";
-  const filter=button("筛选",()=>blockFilters(applyFilter));
+  const filter=button("筛选",()=>blockFilters(filter,applyFilter));
   const clear=()=>applyFilter({},true),chips=el("div");
   const batch=button("批量操作",blockBatch);
   const download=button("导出规则",()=>getSelected(true));
@@ -152,6 +152,7 @@ function blockPage() {
   const pager=recordPager(()=>load(),list);
   box.append(chips,coverage,rows,pager.element);
   $("#content").append(ui.batchRegion(box,selection));
+  const queryNotice=recordQueryNotice(rows,pager,selection,()=>load(),list,clear);
   let timer, nextUpdate, pending, serial=0, stamp=0, ready=false, deferred=false;
   let inside=new Set();
   function active(ticket, change=stamp) {
@@ -169,24 +170,17 @@ function blockPage() {
     load();
   }
   function disable() {
+    queryNotice.pending();
     ui.closeMenu();more.inert=true;
     ready=false;
-    selection.inert=rows.inert=pager.element.inert=counts.inert=sync.disabled=true;
+    selection.inert=rows.inert=counts.inert=sync.disabled=pager.selectAll.disabled=true;pager.busy(true);
     for (const b of actions) if (b.tagName==="BUTTON") b.disabled=true;
     recordFilters(chips,filter,search,list,()=>applyFilter(list.filters),clear);
     clearTimeout(nextUpdate);
   }
   function failed(message) {
     disable();
-    $("#updated").textContent="";
-    const error=el("div",undefined,"empty");
-    error.setAttribute("role","alert");
-    error.append(el("p",message),button("重新查询",()=>refresh()));
-    rows.inert=false;
-    counts.replaceChildren();
-    coverage.hidden=sync.hidden=pager.element.hidden=true;
-    rows.replaceChildren(error);
-    interactions.clear(selection);
+    queryNotice.failed(message);
   }
   function load(delay=0) {
     clearTimeout(timer);
@@ -204,7 +198,10 @@ function blockPage() {
         accept();
         markUpdated();
       } catch(e) {
-        if (active(ticket) && e.name!=="AbortError") failed(e.message);
+        if (active(ticket) && e.name!=="AbortError") {
+          if(e.status===403)rows.replaceChildren();
+          failed(e.message);
+        }
       }
     },delay);
   }
@@ -353,8 +350,9 @@ function blockPage() {
     });
     recordTableLayout(grid,list,visible,state.total,"屏蔽规则",()=>blockEditor(),clear,sort);
     $(".record-select-all",pager.element).hidden=!businessEditable();
+    queryNotice.loaded();
     listMotion.replace(rows,grid,list,state.rows || []);
-    rows.inert=selection.inert=pager.element.inert=counts.inert=sync.disabled=sync.hidden=pager.element.hidden=false;
+    rows.inert=selection.inert=counts.inert=sync.disabled=sync.hidden=pager.element.hidden=false;
     pager.update(Math.max(1,Math.ceil(state.total/list.size)));
     updateSelection();
   }
@@ -388,8 +386,9 @@ function blockSelection(rows,inside,redraw) {
   draw();
 }
 
-function blockFilters(apply) {
+function blockFilters(filterButton,apply) {
   const dialog=recordModal("筛选屏蔽规则");
+  ui.filterSummary(dialog,filterButton);
   const form=el("form",undefined,"form-grid block-filter");
   const filters=blockList.filters;
   const missing=!state.sync?.available,partial=missing||state.sync.partial;

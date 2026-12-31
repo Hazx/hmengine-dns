@@ -121,7 +121,10 @@ const policyPage=(()=>{
     const signal=pageController.signal;
     let redraw;
     if(tab==="match")policyTools.match(body);
-    else if(tab==="stats")redraw=()=>policyStats.show(body,report,minutes,setMinutes);
+    else if(tab==="stats"){
+      const updateStats=policyStats.show(body,minutes,setMinutes);
+      redraw=()=>updateStats(report);
+    }
     else redraw=showList(body,tab);
     const current=()=>!signal.aborted&&sync.isConnected&&page==="policies"&&account===user&&scope===managementKey;
     function update(){
@@ -140,7 +143,7 @@ const policyPage=(()=>{
         if(!ui.reading(sync)){
           sync.replaceChildren();policyStats.sync(sync,data,state.version);
         }
-        if(tab!=="match"&&!$("dialog[open]")&&!ui.reading(body)&&!body.querySelector("details[open],.record-selection:checked"))redraw?.();
+        if(tab!=="match"&&!$("dialog[open]")&&!ui.reading(body)&&!body.querySelector("details[open],.record-selection:checked"))redraw?.(true);
       }catch(e){if(current())sync.replaceChildren(el("span","策略状态不可用","help"));}
       if(current())timer=setTimeout(poll,10000);
     }
@@ -159,7 +162,7 @@ const policyPage=(()=>{
     const head=el("div",undefined,"domain-heading"),bar=$(".toolbar",box),tools=$(".actions",bar);
     head.append($("h2",bar),counts);bar.prepend(head);
     const search=searchBox(src?"搜索网段、负责人、项目或备注":"搜索域名、视图、地址或备注",list.search,text=>{list.search=text;reset();});
-    const filter=button("筛选",()=>policyTools.filter(list,src,reset));
+    const filter=button("筛选",()=>policyTools.filter(list,src,reset,filter));
     tools.append(search,filter);
     if(can)tools.append(button(src?"添加来源":"添加策略",()=>policyEdit.editor(kind),"primary"));
     tools.append(columnButton(draw,list),button("检查冲突",()=>policyTools.check()));
@@ -233,7 +236,18 @@ const policyPage=(()=>{
       if(k==="hits")return link(report?policyStats.hits(report,v).text:"—",()=>policyTools.details(v,3));
       const val=value(v,k);return k.endsWith("_at")||k==="last"?recordTime(val):val||"—";
     }
-    function draw(){
+    let lastSample;
+    function draw(poll=false){
+      // 仅在采样变化时核对统计和到期状态，搜索输入不重复扫描所有命中数。
+      if(poll===true||!lastSample){
+        const sample=rows.map(r=>{
+          const h=policyStats.hits(report,r);
+          return status(r)+"|"+(list.visible.has("hits")||list.sort.key==="hits"?h.text:"")+
+            "|"+(list.visible.has("last")||list.sort.key==="last"?h.last:"");
+        });
+        if(poll===true&&lastSample&&sample.every((v,i)=>v===lastSample[i]))return;
+        lastSample=sample;
+      }
       const term=list.search.trim().toLowerCase(),{key,direction}=list.sort;
       matched=rows.filter(v=>(!term||[label(v),v.owner,v.project,v.remark,v.created_by,v.view,v.value,target(v),actions[v.action]].some(x=>x?.toLowerCase().includes(term)))&&
         Object.entries(list.filters||{}).every(([k,t])=>!t||(k==="disabled"?status(v)===t:k==="types"?(!v.types?.length||v.types.includes(t)):k==="view"?(v.view||"*")===t:k==="action"?v.action===t:value(v,k)===t)));
@@ -243,12 +257,11 @@ const policyPage=(()=>{
         return (direction==="asc"?1:-1)*(typeof x==="number"?x-y:collator.compare(x,y))||label(a).localeCompare(label(b));
       });
       const filtered=Object.values(list.filters||{}).some(Boolean);
-      counts.replaceChildren(el("span","共 "+rows.length+" 条"));
+      counts.replaceChildren(zonePage.totalLabel(rows.length,matched.length,filtered||term,"条"));
       for(const text of ["启用","停用","即将到期","已到期"]){
         const count=rows.filter(v=>status(v)===text).length;
         if(count)counts.append(link(text+" "+count,()=>{list.filters={...list.filters,disabled:text};reset();}));
       }
-      if(filtered||term)counts.append(el("span","匹配 "+matched.length+" 条"));
       const pages=Math.max(1,Math.ceil(matched.length/list.size));
       list.page=Math.min(list.page,pages);
       visible=matched.slice((list.page-1)*list.size,list.page*list.size);
@@ -266,6 +279,7 @@ const policyPage=(()=>{
       }));
       for(const th of grid.querySelectorAll("th:has(.record-sort-button)"))th.classList.add("record-sort-header");
       for(const tr of grid.querySelectorAll("tbody tr"))fields.forEach((c,i)=>tr.cells[i+1].dataset.label=c.label);
+      zonePage.listLayout(grid,fields,can);
       listMotion.replace(area,grid,list,visible);pager.update(pages);shared.display(grid,matched,visible);
     }
     return draw;

@@ -76,6 +76,12 @@
 .bk .toolbar .actions {width:auto;max-width:100%}
 .bk .toolbar .backup-switch {flex-direction:row}
 .bk .schedule-fields label {min-width:0}
+.bk .bk-number {grid-template-columns:minmax(0,1fr) auto;align-items:start}
+.bk .bk-number input {grid-column:1/-1}
+.bk-range {font-size:11px;line-height:1.75;color:var(--ui-subtle);font-variant-numeric:tabular-nums}
+.bk-number:has(input:user-invalid) .bk-range,.bk-timing {color:#aa3745}
+.bk-number input:user-invalid {border-color:#db6c79}
+.bk-timing {font-size:12px;min-height:1.6em;margin:0}
 .bk .schedule-fields input:not([type=checkbox]),.bk .schedule-fields select {margin-top:6px;width:100%;min-width:0}
 .bk .bk-week{grid-column:1/-1;gap:10px 18px}
 .bk .bk-week label,.bk-tick {flex-direction:row;color:#43516a;cursor:pointer;padding:8px 0}
@@ -86,19 +92,27 @@
 .bk-warning p{overflow-wrap:anywhere}
 .bk-pending{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;overflow-wrap:anywhere}
 .bk-pending span:first-of-type{margin-right:auto}
-.bk .bk-files table {min-width:100%}
+.bk :is(.bk-files,.bk-log-grid) table {table-layout:fixed;min-width:var(--backup-min)}
+.bk :is(.bk-files,.bk-log-grid) :is(td,th) {padding-inline:8px}
+.bk .bk-files th.record-sort-header button {padding-inline:6px}
+.bk .bk-files td>.node-link,.bk .bk-files td[data-field="备注"] span {max-width:100%}
+.bk .bk-log-grid td:last-child button {white-space:nowrap}
+.bk .bk-log-grid td:last-child,.bk .bk-log-grid th:last-child {text-align:right}
+.bk :is(.bk-files,.bk-log-area)[aria-busy=true] {cursor:progress}
+.bk-dialog .bk-results table:not(.au-diff table) {table-layout:fixed}
+.bk-dialog .bk-results > .table-wrap > table :is(th,td):last-child {width:100px}
 .bk-files th.record-sort-header {padding:0}
 .bk-files .record-sort-button {font:inherit}
 .bk-files td,.bk .table-wrap td,.bk-results td {overflow-wrap:anywhere;white-space:normal;min-width:78px}
 .bk .bk-files :is(td,th):last-child {width:1%;text-align:right;position:sticky;right:0;background:white;padding-inline:9px}
 .bk .bk-files th:last-child{background:#f7f8fb}
 .bk .bk-files td:first-child {width:36px;min-width:36px;padding-inline:10px}
-.bk .bk-files td[data-field="文件名"] {min-width:195px;max-width:375px}
+.bk .bk-files td[data-field="文件名"] {min-width:0}
 .bk .bk-files td[data-field="备注"] {max-width:220px}
-.bk .bk-files td[data-field="备份时间"] {min-width:139px}
+.bk .bk-files td[data-field="备份时间"] {min-width:0}
 .bk .bk-files td>.node-link {white-space:normal;text-align:left;padding:0;overflow-wrap:anywhere}
 .bk .record-row-actions{flex-wrap:nowrap;justify-content:flex-end}
-.bk .record-row-actions button{font-size:12px;padding:4px 9px;white-space:nowrap}
+.bk .record-row-actions button{font-size:12px;padding:4px 7px;white-space:nowrap}
 .bk .record-select-all{white-space:nowrap;flex:none}
 .bk .record-pager,.bk-dialog .record-pager{flex-wrap:wrap;gap:14px}
 .bk :is(.node-good),.bk-dialog .node-good{background:#e7f7f0;color:#16745b}
@@ -129,7 +143,8 @@
  .bk-cards .bk-stat strong {font-size:18px}
  .bk .bk-tools .search-box{order:-1;flex:1 1 100%}
 }
-@container(max-width:710px){
+@container(max-width:940px){
+ .bk .bk-files colgroup{display:none}
  .bk .bk-files table,.bk .bk-files tbody{display:block;width:100%;min-width:0}
  .bk .bk-files thead{display:none}
  .bk .bk-files tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;padding:12px 0;border-top:1px solid var(--border)}
@@ -163,7 +178,8 @@
 
 .bk .backup-panel>.node-link {padding-inline:0;margin:12px 0 0}
 .bk-tools .help {overflow-wrap:anywhere;min-width:0}
-@media(max-width:740px){
+@container(max-width:940px){
+ .bk .bk-log-grid colgroup{display:none}
  .bk .bk-log-grid :is(table,tbody,tr){display:block;width:100%;min-width:0}
  .bk .bk-log-grid thead{display:none}
  .bk .bk-log-grid tr{border-top:1px solid var(--border);padding:12px 0}

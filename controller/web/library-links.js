@@ -80,9 +80,9 @@ function commonBinding(label, type, record, {revision:expected,associations,orig
         "保存后建立关联，后续跟随常用记录更新。";
       notes.push("记录值相同。"+action);
     }
-    identity.hidden=!notes.length;
-    identity.textContent=notes.join("\n");
-    identity.title=binding.id;
+    if(notes.length)ui.hint(identity,notes.join("\n"));
+    interactions.show(identity,notes.length>0,true);
+    if(identity.title!==binding.id)identity.title=binding.id;
   }
   function update() {
     input.dataset.draftIdentity=binding.id;

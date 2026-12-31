@@ -117,35 +117,44 @@ function backupDialogs(optionsAPI){
   function chooseOther(f){
     const {body}=modal("选择目标备份","wide");
     body.append(titleLine("基准备份 · "+f.name));
-    browse(body,"list",{},null,async(items,area,result)=>{
+    browse(body,"list",{},null,(items,area,result)=>{
       area.append(table(["目标文件","备份时间","操作"],(result.files||[]).filter(x=>x.name!==f.name).map(x=>[x.name,recordTime(x.created),button("对比",()=>compare(f.name,x.name,true))])));
     });
   }
   function browse(host,op,args,module,paint){
     const list={key:"backup-detail",page:1,prefix:"hmengine-dns.backup-detail.",size:readRecordPageSize("hmengine-dns.backup-detail.")};
     const tools=el("div",undefined,"bk-tools"),area=el("div",undefined,"bk-results"),pager=recordPager(render,list);
-    let timer,serial=0,search="",action="";
+    let timer,serial=0,search="",action="",pending;
+    const error=el("div",undefined,"list-read-error");
+    const stop=()=>{clearTimeout(timer);pending?.abort();serial++;};
+    const hold=()=>{stop();area.inert=true;pager.busy(true);};
     const reset=()=>{list.page=1;render();};
-    tools.append(searchBox("搜索名称、记录值或备注","",v=>{search=v;clearTimeout(timer);timer=setTimeout(reset,260);}));
+    tools.append(searchBox("搜索名称、记录值或备注","",v=>{search=v;hold();timer=setTimeout(reset,260);}));
     if(module!==null)tools.append(drop("全部模块",modules,module,v=>{module=v;reset();}));
     if(op==="diff")tools.append(drop("全部动作",ops,"",v=>{action=v;reset();}));
-    host.append(tools,area,pager.element);
+    host.append(tools,error,area,pager.element);
+    host.closest("dialog")?.addEventListener("close",stop,{once:true});
     async function render(){
-      const id=++serial;
+      if(!area.isConnected)return;
+      hold();const id=serial;pending=new AbortController();
       try{
-        const result=await call(op,{...args,search,module:module||"",action,page:list.page,size:list.size});
+        const result=await call(op,{...args,search,module:module||"",action,page:list.page,size:list.size},false,pending.signal);
         if(!area.isConnected||id!==serial)return;
-        area.replaceChildren();const total=result.matched??result.total;
-        if(!total)area.append(el("p","没有匹配的内容","empty"));
-        else paint(result.items||[],area,result);
-        pager.update(Math.max(1,Math.ceil(total/list.size)));
-      }catch(e){if(area.isConnected&&id===serial)area.replaceChildren(el("p",e.message,"zone-warning"));}
+        const total=result.matched??result.total,content=document.createDocumentFragment();
+        const open=new Set([...area.querySelectorAll("details[open][data-key]")].map(x=>x.dataset.key));
+        if(!total)content.append(el("p","没有匹配的内容","empty"));
+        else paint(result.items||[],content,result);
+        for(const item of content.querySelectorAll("details[data-key]"))item.open=open.has(item.dataset.key);
+        error.replaceChildren();area.replaceChildren(content);area.inert=false;
+        const pages=Math.max(1,Math.ceil(total/list.size));list.page=Math.min(list.page,pages);pager.update(pages);
+      }catch(e){if(area.isConnected&&id===serial)listReadError(error,e.message,render);}
     }
     render();
   }
   function itemRows(items,area,selected,refresh){
     for(const x of items){
       const d=el("details",undefined,"au-change"),title=el("summary");
+      if(x.key)d.dataset.key=x.key;
       if(selected){
         const box=el("input",undefined,"record-selection");box.type="checkbox";box.checked=selected.has(x.key);
         box.onclick=e=>e.stopPropagation();box.onchange=()=>{box.checked?selected.add(x.key):selected.delete(x.key);refresh();};
@@ -185,6 +194,7 @@ function backupDialogs(optionsAPI){
     browse(host,"diff",{id},"",(rows,area)=>{
       for(const x of rows){
         const d=el("details",undefined,"au-change"),heading=el("summary");
+        if(x.key)d.dataset.key=x.key;
         heading.append(nodeFlag(ops[x.op],x.op==="delete"?"bad":x.op==="create"?"good":"normal"),el("span",fields[x.field]||x.field),el("strong",description(x)));
         if(x.old_rank!==x.new_rank)heading.append(el("span","顺序 "+(x.old_rank||"—")+" → "+(x.new_rank||"—")));
         d.append(heading);
@@ -356,7 +366,7 @@ function backupDialogs(optionsAPI){
       hold.addEventListener("pointerdown",armStart);hold.addEventListener("keydown",armStart);
       const refresh=()=>{
         const remaining=Math.max(0,info.expires-Math.floor(Date.now()/1000));
-        left.textContent=remaining?"预览有效期 "+remaining+" 秒":"预览已过期";
+        ui.hint(left,remaining?"预览有效期 "+remaining+" 秒":"预览已过期");
         hold.disabled=busy||!remaining||!businessEditable()||!confirm.hidden&&input.value!==info.target;
       };
       input.oninput=refresh;refresh();previewTimer=setInterval(refresh,1000);

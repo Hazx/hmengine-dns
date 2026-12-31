@@ -13,17 +13,28 @@
 .au-bar{margin:0 0 12px}.au-bar .help{margin:0 auto 0 0}
 .au-bar .au-export-selected {visibility:hidden}
 .au .au-bar .search-box{width:min(310px,100%)}
-.au-meta{margin-bottom:12px}.au-meta p{width:100%;margin:0}.au-meta small{margin-left:auto;color:var(--muted)}
+.au-meta{margin-bottom:12px;min-height:34px}.au-meta p{width:100%;margin:0}.au-meta small{margin-left:auto;color:var(--muted)}
 .au-meta .au-chip{font-size:12px;background:#f0f3ff;border:none;color:#475bc4;overflow-wrap:anywhere;white-space:normal;padding:4px 9px}
 .au .panel{min-width:0}.au-data .table-wrap{max-width:100%;overflow:auto}
 .au-context {display:contents}
-.au-waiting :is(.au-cards,.au-meta,.au-data,.record-pager) {opacity:.52}
-.au-waiting .au-bar .help::after {content:" · 正在读取…"}
+.au-waiting :is(.au-cards,.au-meta,.au-data,.record-pager) {opacity:.82}
+/* 旧记录保持只读，重试条浮在结果区上方，不推移表头和分页。 */
+.list-read-error:empty{display:none}
+.list-read-error{position:sticky;top:12px;z-index:4;height:0;overflow:visible}
+dialog .list-read-error{top:66px}
+.list-read-error>div{display:flex;align-items:center;gap:12px;padding:8px 12px;border:1px solid #f0d4b7;border-radius:8px;background:#fff8ee;box-shadow:0 3px 12px #33436712}
+.list-read-error span{flex:1;min-width:0;overflow-wrap:anywhere;color:#905d16;font-size:13px}
+.list-read-error button{flex:none;font-size:12px;padding:5px 9px}
+.au-data table{table-layout:fixed;min-width:var(--au-min)}
+.au-data td[data-field="执行结果"]{white-space:normal}
+.au-data .record-sort-button{padding-inline:9px}
+.au-data .au-result{gap:3px}
 .au[aria-busy=true] .au-data {cursor:progress}
 @media (prefers-reduced-motion:no-preference) {
  html:not(.ix-hidden) .au :is(.au-cards,.au-meta,.au-data,.record-pager) {transition:opacity 140ms ease-out}
 }
-.au .au-data td{max-width:250px;text-overflow:ellipsis}
+.au .au-data td{max-width:250px;text-overflow:ellipsis;padding-inline:9px}
+.au-data td[data-field="操作内容"],.au-data td[data-field="操作分类"]{white-space:normal;overflow-wrap:anywhere}
 .au-data td>.node-link{max-width:100%;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
 .au-data :is(th,td):last-child{position:sticky;right:0;text-align:right;background:white;width:1%;padding-left:9px;padding-right:10px}
 .au-data th:last-child{background:#f7f8fc}
@@ -81,7 +92,8 @@
 .au .au-bar .help{font-size:12px}
 .au-storage{max-width:100%}
 #record-tools.audit-dialog .record-tabs{flex-wrap:wrap}
-@container(max-width:700px){
+@container(max-width:910px){
+ .au-data colgroup{display:none}
  .au .record-pager{flex-wrap:wrap;gap:14px}
  .au .record-page-controls{justify-content:flex-start}
  .au .au-data table,.au .au-data tbody{display:block;width:100%;min-width:0}

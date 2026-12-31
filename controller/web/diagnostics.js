@@ -155,30 +155,42 @@ const dnsDiagnostic=(()=>{
     const nodeField=el("div",undefined,"dx-node"),picker=el("details"),summary=el("summary"),menu=el("div",undefined,"dx-menu");
     nodeField.append(el("span","目标节点"),picker);
     picker.append(summary,menu);
+    const labels=new Map();
+    function nodeStatus(){
+      for(const [name,label] of labels){
+        const st=status[name];
+        const role=gateway?"网关":st?.mode==="standalone"?"单节点":st?.master===name?"主节点":st?.master?(st.mode==="pair"?"备节点":"副本"):"后端";
+        const state=st===null?"不可达":!st?"状态未知":st.paused?"已暂停":st.storage_healthy===false?"存储异常":"在线";
+        ui.hint(label,role+" · "+state);
+      }
+    }
     function nodeList(){
       const choices=targets(mode);
-      const selected=m.nodes.length>1?"已选 "+m.nodes.length+" 个节点":m.nodes[0]||"请选择节点";
-      summary.replaceChildren(el("span",selected));
-      summary.title=selected;
-      menu.replaceChildren();
+      summary.append(el("span"));
+      function syncSelection(){
+        const selected=m.nodes.length>1?"已选 "+m.nodes.length+" 个节点":m.nodes[0]||"请选择节点";
+        ui.hint(summary.firstChild,selected);
+        summary.title=selected;
+        for(const check of menu.querySelectorAll("input"))check.checked=m.nodes.includes(check.value);
+      }
       const set=names=>{
-        if(names.length>8)return notice("最多选择 8 个节点");
-        invalidate();m.nodes=names;nodeList();sources();
+        if(names.length>8){syncSelection();return notice("最多选择 8 个节点");}
+        invalidate();m.nodes=names;syncSelection();sources();
       };
       const batch=el("div",undefined,"dx-actions");
       if(gateway)batch.append(button("全部网关",()=>set(choices.map(x=>x.name))));
       else for(const g of managementGroups)if(g.members.length>1)batch.append(button(managementGroups.length===1?"同组全部":g.label+" 全部",()=>set([...g.members])));
       batch.append(button("清空",()=>set([]),"plain"));menu.append(batch);
       for(const {name} of choices){
-        const line=el("label"),c=el("input"),st=status[name];
+        const line=el("label"),c=el("input"),info=el("small");
         c.type="checkbox";c.checked=m.nodes.includes(name);c.value=name;
-        c.onchange=()=>{set(c.checked?[...m.nodes,name]:m.nodes.filter(n=>n!==name));nodeList();};
-        let role=gateway?"网关":st?.mode==="standalone"?"单节点":st?.master===name?"主节点":st?.master?(st.mode==="pair"?"备节点":"副本"):"后端";
-        let state=st===null?"不可达":!st?"状态未知":st.paused?"已暂停":st.storage_healthy===false?"存储异常":"在线";
-        line.append(c,el("strong",name),el("small",role+" · "+state));menu.append(line);
+        c.onchange=()=>set(c.checked?[...m.nodes,name]:m.nodes.filter(n=>n!==name));
+        labels.set(name,info);
+        line.append(c,el("strong",name),info);menu.append(line);
       }
       if(!choices.length)menu.append(el("p","没有纳管节点","help"));
       menu.append(button("完成",()=>{picker.open=false;summary.focus();},"primary"));
+      syncSelection();nodeStatus();
     }
     picker.ontoggle=()=>{if(picker.open)summary.setAttribute("aria-expanded","true");else summary.setAttribute("aria-expanded","false");};
     picker.onkeydown=e=>{if(e.key==="Escape")picker.open=false;};
@@ -248,7 +260,18 @@ const dnsDiagnostic=(()=>{
       }catch(e){if(ticket===viewTicket&&active())sourceBox.replaceChildren(el("small",e.message),button("重新读取视图",sources));}
     }
     nodeList();sources();
-    api("/api/node-status?fresh=1",{signal}).then(v=>{if(active()){status=v.live||{};nodeList();}}).catch(()=>{});
+    // 刷新节点采样不重复诊断，也不重建报告或收起已展开的应答。
+    let statusTicket=0;
+    async function refreshStatus(){
+      const ticket=++statusTicket;
+      const data=await api("/api/node-status?fresh=1",{signal});
+      if(!active()||ticket!==statusTicket)return;
+      status=data.live||{};
+      nodeStatus();
+    }
+    box.dataset.listRefresh="";
+    box.listRefresh=refreshStatus;
+    refreshStatus().catch(()=>{});
     grid.append(nodeField,domain,type,sourceArea);
     if(m.note)p.append(el("p",m.note,"zone-warning"));
     if(m.expected!==undefined)p.append(el("p","预期视图 · "+(m.expected||"默认")+"，实际视图由来源决定。","help"));

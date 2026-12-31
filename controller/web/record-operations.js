@@ -51,7 +51,7 @@ function showRecycleBin() {
   const list = {key:"recycle",prefix,size:readRecordPageSize(prefix),page:1};
   const pane=el("div",undefined,"record-bin");
   const toolbar=el("div",undefined,"record-check-toolbar");
-  const body=el("div",undefined,"record-check-list");
+  const body=el("div",undefined,"record-check-list list-recycle");
   const pager=recordPager(load,list);
   const total=el("p","","help");
   let query="",data,timer,serial=0,restoreChanged=()=>false;
@@ -72,7 +72,7 @@ function showRecycleBin() {
   function load(delay=0) {
     const ticket=++serial;
     clearTimeout(timer);
-    body.inert=true;save.disabled=true;
+    body.inert=true;pager.busy(true);save.disabled=true;
     timer=setTimeout(async()=>{
       try {
         const result=await recordQuery("recycle",{search:query,page:list.page,size:list.size});

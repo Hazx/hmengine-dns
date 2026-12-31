@@ -7,12 +7,12 @@
 .zone-panel .toolbar .actions { max-width:none; margin-left:auto; }
 .zone-panel .toolbar { margin-bottom:12px; row-gap:14px; }
 .zone-panel .toolbar .actions .search-box { width:265px; }
-.zone-panel .toolbar .domain-heading { flex:1 1 auto; }
+.zone-panel .toolbar .domain-heading { flex:1 1 345px; }
 .zone-panel .domain-counts { gap:9px; }
 .zone-panel .domain-counts .zone-link { font-size:12px; color:var(--muted); }
 button.zone-link { padding:0; color:var(--accent); font-size:inherit; overflow-wrap:anywhere; white-space:normal; text-align:left; }
 .zone-link:hover, .zone-panel .domain-counts .zone-link:hover{color:#3145c8;text-decoration:underline}
-.zone-panel .zone-name { min-width:120px; }
+.zone-panel .zone-name { min-width:0; }
 .zone-name small, .zone-tree small, .zone-history small {display:block; color:var(--muted); font-size:11px;}
 .zone-name .zone-link {max-width:340px;}
 .zone-reverse { background:#eaf6f5; color:#18786b }
@@ -44,6 +44,10 @@ button.zone-link { padding:0; color:var(--accent); font-size:inherit; overflow-w
 .zone-editor [hidden],.ptr-control[hidden],.ptr-control [hidden] {display:none!important}
 .zone-editor,.zone-patch {min-width:0;}
 .zone-editor .zone-note,.ptr-control,.zone-advanced {padding:12px 14px;background:#f6f8fd;border:1px solid #eaedf7;border-radius:8px;color:#54647f;font-size:12px;margin:0;}
+.zone-editor .zone-network-name {overflow-wrap:anywhere;line-height:1.6}
+@media (max-width:640px) {
+  .zone-editor .zone-network-name {min-height:calc(26px + 6.4em)}
+}
 .zone-advanced {background:#fff;}
 .zone-advanced summary {color:#334563;font-weight:600}
 .zone-advanced .form-grid {margin-top:14px;}
@@ -115,3 +119,37 @@ button.zone-link { padding:0; color:var(--accent); font-size:inherit; overflow-w
   .zone-panel .toolbar .actions>.ui-more {min-width:0}
   .zone-panel .record-table tbody tr:has(.record-selection:checked){background:#f6f8ff}
 }
+
+/* 名称和备注按可用空间换行，表格变成卡片后取消列宽限制。 */
+.rule-grid {table-layout:fixed;min-width:var(--rule-min)}
+.rule-grid td {white-space:normal;overflow-wrap:anywhere}
+.rule-grid td :is(.zone-link,.rc-link) {max-width:100%;margin-right:0}
+.rule-grid .record-status {flex-wrap:wrap}
+.rule-grid td:last-child:has(.record-row-actions) {text-overflow:clip}
+.rule-grid .record-row-actions button {padding-inline:6px}
+.rule-detail-list {position:relative}
+.rule-detail-list[inert] td,.rule-detail-list[inert] td button {color:var(--muted)}
+.rule-detail-list[aria-busy=true]::before {
+  content:"";position:absolute;inset:0 0 auto;height:2px;
+  background:linear-gradient(90deg,#edf0ff,#8d9bfa,#edf0ff);
+}
+.rule-grid .record-sort-button {padding-inline:7px;gap:4px}
+.rule-grid .record-sort-icon {width:10px}
+.rule-grid :is(th,td):not(:first-child,:last-child) {padding-inline:7px}
+.rule-grid th.record-sort-header:not(:first-child,:last-child) {padding-inline:0}
+.zone-panel .vp-address span {min-width:0}
+.rule-result-message {display:flex;align-items:center;gap:12px;margin:12px 0;color:#9e4613}
+.rule-result-message[hidden],:is(.zone-details,.view-details) .record-pager[hidden] {display:none}
+@container records (max-width:1050px) {
+  .zone-panel .toolbar .actions {flex:1 1 100%;justify-content:flex-start}
+  .zone-panel .toolbar .domain-heading {flex-basis:100%}
+}
+@media (max-width:800px) {
+  .zone-panel table.rule-grid {min-width:0}
+  .zone-panel .rule-grid colgroup {display:none}
+}
+@media (max-width:660px) {
+  .ap-rank .rule-grid {min-width:0}
+  .ap-rank .rule-grid colgroup {display:none}
+}
+.zone-panel .rule-total {font-variant-numeric:tabular-nums;white-space:nowrap}

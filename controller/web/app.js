@@ -438,10 +438,11 @@ function showLogin(message = "") {
   if(typeof dnsDiagnostic!=="undefined")dnsDiagnostic.clear();
   if(typeof auditPage!=="undefined")auditPage.clear();auditNode="";
   ++refreshSerial;
+  pageRequest?.abort();
   pageController?.abort();
   disposeTrend();
   cancelPageReveal();
-  releasePage();displayedGroup=undefined;
+  releasePage();displayedGroup=displayedPage=undefined;
   summary = { latest: {}, events: [] }; trend = undefined;
   ui.closeMenu();ui.showNav(false);webUpdate.signedOut();desk.logout();
   managementGroups = []; managementKey = ""; current = ""; state = null;
@@ -553,16 +554,56 @@ async function start() {
   $("#app").hidden = false;
   await refresh();
 }
-async function refresh({background = false, force = false, afterWrite = false} = {}) {
+// 请求和当前页面分别持有取消信号。后台取数被用户输入打断时，原列表仍能继续查询。
+let pageRequest,displayedPage;
+function keepListPosition(content) {
+  const offsets=Array.from(content.querySelectorAll(".table-wrap"),box=>box.scrollLeft);
+  const open=new Set(Array.from(content.querySelectorAll("details[open] > summary"),s=>s.textContent));
+  const y=window.scrollY;
+  return ()=>{
+    for(const summary of content.querySelectorAll("details > summary")){
+      if(open.has(summary.textContent))summary.parentElement.open=true;
+    }
+    content.querySelectorAll(".table-wrap").forEach((box,i)=>{if(offsets[i])box.scrollLeft=offsets[i];});
+    if(window.scrollY!==y)window.scrollTo({top:y,behavior:"instant"});
+  };
+}
+async function reloadCurrent() {
+  if(refreshPending)return;
+  const content=$("#content"), local=content.querySelector("[data-list-refresh]");
+  if(displayedPage===page&&displayedGroup===managementKey&&local?.listRefresh){
+    if(local.dataset.refreshing)return;
+    local.dataset.refreshing="true";
+    try{await local.listRefresh();}finally{delete local.dataset.refreshing;}
+    return;
+  }
+  const dashboard=page==="nodes"||page==="overview";
+  return refresh({background:dashboard,force:dashboard,manual:true});
+}
+async function refresh({background = false, force = false, afterWrite = false, manual = false} = {}) {
   if (background && refreshPending && !force) return;
-  pageController?.abort();
-  const controller = new AbortController();
-  pageController = controller;
+  const content=$("#content");
+  const retain=(manual||background)&&displayedPage===page&&displayedGroup===managementKey&&
+    content.childElementCount&&!content.querySelector(":scope > .page-skeleton,:scope > [role=alert]");
+  pageRequest?.abort();
+  const controller=pageRequest=new AbortController();
+  function adopt(){
+    if(pageController===controller)return;
+    pageController?.abort();
+    pageController=controller;
+  }
+  if(!retain)adopt();
+  // 同页刷新期间如果操作了当前列表，丢弃原条件的回包，即使响应前输入框已经失焦。
+  const supersede=()=>controller.abort();
+  const watch=retain&&managementPages.has(page);
+  const priorAccess=managementReadOnly;
+  if(watch)for(const type of ["input","change","click"])content.addEventListener(type,supersede,true);
   refreshPending = true;
   const serial = ++refreshSerial, activePage = page, target = current, account = user,groupID=managementKey;
   const valid = () => !controller.signal.aborted && serial === refreshSerial && activePage === page && target === current && groupID===managementKey && account === user;
   if (!background) activeColumns?.close();
-  if (!afterWrite && !background && !$("dialog[open]")) beginPage(valid);
+  if(manual&&retain)content.setAttribute("aria-busy","true");
+  if (!retain && !afterWrite && !background && !$("dialog[open]")) beginPage(valid);
   try {
     await desk.load(activePage);
     if(!valid())return;
@@ -575,10 +616,15 @@ async function refresh({background = false, force = false, afterWrite = false} =
           : activePage === "common_records" ? await requestLibraryPage(controller.signal)
           : await nodeAPI("/api/state", {signal: controller.signal}, target);
         if (!valid()) return;
-        if (background && desk.busyReading()) return;
+        if (retain && (background&&desk.busyReading()||$("dialog[open]")||desk.dirty()||ui.reading(content))) return;
         state = next;desk.clearChange(background);
       } catch (err) {
         if (!valid()) return;
+        if(err.status===403)throw err;
+        if (retain) {
+          if(!background)notice("刷新失败，保留原列表。"+err.message);
+          return;
+        }
         if (["records","common_records","blocks","routing","zones","views","policies"].includes(activePage)) {
           $("#updated").textContent = "";
           state = {queryError:err.message};
@@ -602,17 +648,35 @@ async function refresh({background = false, force = false, afterWrite = false} =
     if(background&&managementPages.has(activePage)&&($("dialog[open]")||desk.dirty()))return;
     if (background && activePage === "nodes" && $(".nm-summary")) {updateNodeStatuses();if(force&&$(".rpc-host"))communicationUI.refresh()}
     else if (background && activePage === "overview" && !$("dialog[open]") && trendChart) overview();
-    else if (!background || !$("dialog[open]")) {await render();if(valid())workspace.entered(activePage,background);}
+    else if (!background || !$("dialog[open]")) {
+      const restore=retain?keepListPosition(content):null;
+      adopt();
+      await render();
+      if(valid()){
+        if(restore)restore();
+        else workspace.entered(activePage,background);
+      }
+    }
   } catch (err) {
     if (!valid() || err.name === "AbortError") return;
     if(activePage==="nodes"&&background)updateNodeStatuses();
-    if (!background && !$("dialog[open]")) showPageLoading(err.status===403?"当前账号没有查看权限，请在账号与会话中核对权限。":(err.message||"无法读取数据，请检查节点连接。"));
+    if(err.status===403){
+      pageController?.abort();state=null;displayedPage=undefined;
+      showPageLoading("当前账号没有查看权限，请在账号与会话中核对权限。");
+      return;
+    }
+    if(!retain&&!background&&!$("dialog[open]"))showPageLoading(err.message||"无法读取数据，请检查节点连接。");
     throw err;
   } finally {
+    if(watch)for(const type of ["input","change","click"])content.removeEventListener(type,supersede,true);
+    if(pageRequest===controller)pageRequest=undefined;
     if (serial === refreshSerial) {
       refreshPending = false;
       releasePage();
       $("#content").removeAttribute("aria-busy");
+      if(watch&&priorAccess!==managementReadOnly&&state&&activePage===page&&!desk.dirty()&&!desk.pending()&&!$("dialog[open]")){
+        render();
+      }
     }
   }
 }
@@ -765,7 +829,7 @@ function render() {
 
   const fast = !!pendingPage;
   releasePage();
-  displayedGroup=managementKey;
+  displayedGroup=managementKey;displayedPage=page;
   const skeleton = replacePageContent();
   switch (page) {
     case "overview":
@@ -888,17 +952,6 @@ function recordPager(draw, list) {
   size.setAttribute("aria-label", "每页条数");
   for (const count of recordPageSizes) size.add(new Option(`每页 ${count} 条`, count));
   size.value = String(list.size);
-  size.onchange = () => {
-    list.size = Number(size.value);
-    list.page = 1;
-    try {
-      desk.prefs.setItem(list.prefix + "pageSize", size.value);
-    } catch {
-      // 浏览器禁用存储时仍可调整当前的每页条数。
-    }
-    draw();
-  };
-
   const jump = el("form", undefined, "record-page-jump");
   const jumpLabel = el("label");
   const target = el("input");
@@ -912,43 +965,79 @@ function recordPager(draw, list) {
   const currentPage = el("span", "", "record-current-page");
   const totalPages = el("span", "", "record-total-pages");
   pageStatus.append(currentPage, " ", totalPages);
-  const previous = button("上一页", () => {
-    list.page--;
-    draw();
-  });
-  const next = button("下一页", () => {
-    list.page++;
-    draw();
-  });
-  let lastPage = 1;
-  jump.onsubmit = (event) => {
-    event.preventDefault();
-    const value = target.value.trim();
-    const number = Number(value);
-    if (!/^\d+$/.test(value) || number < 1 || number > lastPage) {
-      notice(`请输入 1 至 ${lastPage} 之间的页码。`);
-      return;
+  const previous = button("上一页", () => move(list.page-1,previous));
+  const next = button("下一页", () => move(list.page+1,next));
+  let lastPage=1, waiting=false, navigation, renderID=0;
+  const locked=()=>waiting||pager.inert||!pager.isConnected;
+  function busy(value) {
+    waiting=!!value;
+    pager.setAttribute("aria-busy",String(waiting));
+    previous.disabled=waiting||list.page<=1;
+    next.disabled=waiting||list.page>=lastPage;
+    size.disabled=waiting;
+    // 输入框保持可编辑，自动刷新不能丢掉待跳转的数字或焦点。
+    target.setAttribute("aria-busy",String(waiting));
+    if(!waiting && navigation) {
+      list.page=navigation.page;
+      list.size=navigation.size;
+      size.value=String(list.size);
+      navigation=null;
+      previous.disabled=list.page<=1;
+      next.disabled=list.page>=lastPage;
     }
-    list.page = number;
-    draw();
+  }
+  function move(number,control,newSize=list.size) {
+    if(locked()||number<1||number>lastPage)return;
+    if(number===list.page&&newSize===list.size)return;
+    const op=navigation={page:list.page,size:list.size,control};
+    list.page=number;list.size=newSize;
+    busy(true);
+    // 同步列表在 draw 内调用 update，远程列表在请求完成后调用。
+    const fail=err=>{
+      if(navigation===op)busy(false);
+      if(err?.name!=="AbortError")notice(err.message);
+    };
+    try{Promise.resolve(draw()).catch(fail);}catch(err){fail(err);}
+  }
+  size.onchange=()=>move(1,size,Number(size.value));
+  jump.onsubmit=event=>{
+    event.preventDefault();
+    if(locked())return;
+    const value=target.value.trim(), number=Number(value);
+    if(!/^\d+$/.test(value)||number<1||number>lastPage){
+      notice(`请输入 1 至 ${lastPage} 之间的页码。`);return;
+    }
+    move(number,target);
   };
   const pageButtons = el("div", undefined, "record-page-buttons");
   pageButtons.append(previous, next);
   controls.append(size, jump, pageStatus, pageButtons);
   if (["records","blocks","common_records","links","zones","views","policy-source","policy-domain","audit"].includes(list.key)) pager.append(selectLabel);
   pager.append(controls);
-  return {
-    element: pager,
-    selectAll,
-    update(pageCount) {
-      lastPage = pageCount;
-      if (document.activeElement !== target) target.value = "";
-      currentPage.textContent = `当前第 ${list.page} 页`;
-      totalPages.textContent = `共 ${pageCount} 页`;
-      previous.disabled = list.page <= 1;
-      next.disabled = list.page >= lastPage;
-    },
-  };
+  function update(pageCount) {
+    const op=navigation;
+    navigation=null;
+    lastPage=Math.max(1,Number(pageCount)||1);
+    list.page=Math.min(lastPage,Math.max(1,list.page||1));
+    busy(false);
+    const id=++renderID;
+    if(op?.control===size){
+      try{desk.prefs.setItem(list.prefix+"pageSize",size.value);}catch{}
+    }
+    if(op?.control===target && target.value.trim()===String(list.page))target.value="";
+    ui.hint(currentPage,`当前第 ${list.page} 页`);
+    ui.hint(totalPages,`共 ${lastPage} 页`);
+    if(!op)return;
+    requestAnimationFrame(()=>{
+      if(!pager.isConnected||id!==renderID||waiting||pager.hidden)return;
+      const focus=document.activeElement;
+      if(focus!==document.body&&focus!==op.control)return;
+      const origin=op.control.disabled?(op.control===previous?next:previous):op.control;
+      if(focus===document.body && !origin.disabled)origin.focus({preventScroll:true});
+      listMotion.pageStart(pager);
+    });
+  }
+  return {element:pager,selectAll,update,busy};
 }
 function searchBox(placeholder, value, onSearch) {
   const box = el("div", undefined, "search-box");
@@ -1213,7 +1302,11 @@ $("#logout").onclick = () => desk.guard(async () => {
     notice(err.message);
   }
 });
-$("#reload").onclick = () => desk.guard(()=>refresh(page==="nodes"?{background:true,force:true}:{}).catch(e=>notice(e.message)));
+$("#reload").onclick=()=>{
+  // 明确放弃草稿时重新初始化编辑计划，普通刷新才复用列表。
+  const discard=desk.dirty();
+  desk.guard(()=>(discard?refresh():reloadCurrent()).catch(e=>notice(e.message)));
+};
 $("#backend").onchange=()=>{
   const g=managementGroups.find(group=>group.key===$("#backend").value);
   $("#backend").value=managementKey;

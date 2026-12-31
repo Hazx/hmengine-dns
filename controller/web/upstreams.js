@@ -186,12 +186,17 @@ function upstreamEndpointList(box, focus, open, test) {
     ["timeouts","超时"], ["failures","失败"], ["last_failure","最近失败时间",false,false],
     ["p99","P99 延迟",false,false], ["successP95","成功 P95",false,false], ["fallback_uses","备用启用",false,false],
   ].map(([key,label,required = false,initial = true]) => ({key,label,required,initial}));
-  const list = createList("upstreams", columns);
+  const list = desk.scopedList("upstreams",()=>createList("upstreams",columns));
+  if(focus){
+    list.search=focus.address||"";
+    list.filters={group:focus.group,tier:focus.tier,endpoint:focus.id};
+    list.page=1;
+  }
+  const saved=list.filters??={};
   if (!columns.some(c => c.key === list.sort.key)) list.sort = {key: "status", direction: "asc"};
   const priorities = Object.keys(upstreamStates), tiers = Object.keys(upstreamLabels);
   const collator = new Intl.Collator("zh-CN", {numeric: true});
-  list.search = focus?.address || "";
-  let all = [], keys, grid, selections, delay, selectedEndpoint = focus?.id;
+  let all = [], keys, grid, selections, delay, selectedEndpoint = saved.endpoint;
   const body = el("div", undefined, "us-rows");
   const count = el("small", "", "us-count");
   const pager = recordPager(draw, list);
@@ -199,14 +204,15 @@ function upstreamEndpointList(box, focus, open, test) {
   pager.element.prepend(count);
   const filters = el("div", undefined, "us-filters");
   const search = searchBox("搜索上游地址或组名", list.search, value => {
-    list.search = value;
+    list.search=value;list.page=1;selectedEndpoint=null;list.filters.endpoint=null;
+    body.inert=true;pager.busy(true);
     clearTimeout(delay);
     delay = setTimeout(resetPage, value ? 300 : 0);
   });
   const group = upstreamSelect("上游组", [["","全部上游组"]]);
-  const tier = upstreamSelect("层级", [["","全部层级"], ...Object.entries(upstreamLabels).slice(0,3)], focus?.tier || "");
-  const protocol = upstreamSelect("协议", [["","全部协议"], ...Object.entries(upstreamProtocols)], focus?.protocol || "");
-  const status = upstreamSelect("运行状态", [["","全部状态"], ...priorities.map(s => [s,upstreamStates[s][0]])]);
+  const tier = upstreamSelect("层级", [["","全部层级"], ...Object.entries(upstreamLabels).slice(0,3)], saved.tier || "");
+  const protocol = upstreamSelect("协议", [["","全部协议"], ...Object.entries(upstreamProtocols)], saved.protocol || "");
+  const status = upstreamSelect("运行状态", [["","全部状态"], ...priorities.map(s => [s,upstreamStates[s][0]])],saved.status||"");
   for (const element of [group, tier, protocol, status]) element.onchange = resetPage;
   const sortBy = upstreamSelect("排序列", columns.map(c => [c.key, "按" + c.label]), list.sort.key);
   sortBy.onchange = () => sort(sortBy.value);
@@ -221,11 +227,12 @@ function upstreamEndpointList(box, focus, open, test) {
   }
   const actions = el("div", undefined, "us-filter-actions");
   const tags=el("div");
-  actions.append(columnButton(draw,list));
+  const clear=button("清空筛选",clearFilters,"plain");
+  actions.append(clear,columnButton(draw,list));
   filters.append(search, group, protocol, tier, status, actions);
   const hint = el("p","延迟按全部尝试统计，分位数显示区间上界。超时计入失败，延迟告警仅统计成功尝试。","help us-caption");
   box.append(filters, tags, sortBar, body, pager.element, hint);
-  function resetPage() { selectedEndpoint = null; list.page = 1; draw(); }
+  function resetPage() { clearTimeout(delay);selectedEndpoint = null; list.page = 1; draw(); }
   function sort(key) {
     list.sort = {key, direction: list.sort.key === key && list.sort.direction === "asc" ? "desc" : "asc"};
     try { desk.prefs.setItem(list.prefix + "sort", JSON.stringify(list.sort)); } catch {}
@@ -283,13 +290,12 @@ function upstreamEndpointList(box, focus, open, test) {
   }
   function draw() {
     const keyword = list.search.trim().toLowerCase();
-    const active=[];
-    if(selectedEndpoint)active.push({label:"定位到指定上游",remove:resetPage});
-    if(keyword)active.push({label:"搜索 · "+list.search.trim(),remove:()=>{list.search=$("input",search).value="";resetPage();}});
-    for(const select of [group,tier,protocol,status])if(select.value){
-      active.push({label:select.getAttribute("aria-label")+" · "+select.selectedOptions[0].textContent,remove:()=>{select.value="";resetPage();}});
-    }
-    interactions.bar(tags,ui.chips(null,active,clearFilters));
+    body.inert=false;
+    list.filters={group:group.value,tier:tier.value,protocol:protocol.value,status:status.value,endpoint:selectedEndpoint};
+    const filtered=!!keyword||Object.values(list.filters).some(Boolean);
+    clear.disabled=!filtered;
+    if(selectedEndpoint)interactions.bar(tags,ui.chips(null,[{label:"定位到指定上游",remove:resetPage}]));
+    else interactions.bar(tags);
     const rows = all.filter(r =>
       (!selectedEndpoint || [...r.samples.values()].some(s => s.id === selectedEndpoint)) &&
       (!keyword || (r.group + " " + r.address).toLowerCase().includes(keyword)) &&
@@ -302,7 +308,7 @@ function upstreamEndpointList(box, focus, open, test) {
     count.textContent = rows.length === all.length ? "共 " + rows.length + " 项" : "匹配 " + rows.length + " / " + all.length + " 项";
     const visible = columns.filter(c => list.visible.has(c.key));
     const layout = JSON.stringify([visible, list.sort]);
-    const reveal = listMotion.begin(body,list,[selectedEndpoint,group.value,tier.value,protocol.value,status.value]);
+    const reveal = keys===layout ? listMotion.begin(body,list) : null;
     if (keys !== layout) {
       keys = layout;
       sortBy.value = list.sort.key;
@@ -311,7 +317,9 @@ function upstreamEndpointList(box, focus, open, test) {
       grid = table([...headers, "操作"], []);
       const active = $("button.active", grid);
       if (active) active.parentElement.setAttribute("aria-sort", list.sort.direction === "asc" ? "ascending" : "descending");
-      body.replaceChildren(grid);
+      const widths={address:0,protocol:72,tier:66,status:106,last_failure:124,successP95:100,fallback_uses:88};
+      zonePage.layout(grid,[...visible.map(c=>widths[c.key]??84),editable()?192:108],160);
+      listMotion.replace(body,grid,list);
     }
     // 保持行、按钮与分页控件身份；后台采样不打断已聚焦的控件。
     const tbody = $("tbody", grid);
@@ -340,11 +348,11 @@ function upstreamEndpointList(box, focus, open, test) {
     });
     for (const row of old.values()) row.remove();
     $(".empty", grid).hidden = rows.length > 0;
-    if(!rows.length)ui.empty(grid,active.length?"没有符合条件的上游":"当前没有可用的上游统计",active.length?button("清除筛选",clearFilters):undefined);
+    if(!rows.length)ui.empty(grid,filtered?"没有符合条件的上游":"当前没有可用的上游统计",filtered?button("清除筛选",clearFilters):undefined);
     reveal?.();
     if (focused?.isConnected && document.activeElement !== focused) focused.focus({preventScroll:true});
   }
-  let desired = focus?.group;
+  let desired = saved.group;
   return {
     update(rows) {
       all = rows;
@@ -850,7 +858,10 @@ function routingStatus(tab, container, signal, focus) {
   // 总览跳转只继承当前显示的时间范围，切换统计后端不改写时段偏好。
   if (isStats && overviewRanges.includes(focus?.window_ms)) minutes=focus.window_ms/60000;
   const selector = upstreamSelect("统计后端",[["","全部后端"],...members.map(name => [name,name])]);
-  if(members.includes(focus?.node))selector.value=focus.node;
+  const remembered=desk.scopedList("upstream-status-"+tab,()=>({}));
+  const preferred=focus?focus.node:remembered.node;
+  if(members.includes(preferred))selector.value=preferred;
+  const context=()=>JSON.stringify([state.revision,members,selector.value,minutes]);
   const period = upstreamSelect("统计时间",overviewRanges.map(ms => [ms/60000,overviewRangeLabel(ms)]),minutes);
   controls.append(statsNote,selector);
   if (isStats) controls.append(period);
@@ -896,9 +907,9 @@ function routingStatus(tab, container, signal, focus) {
     await Promise.all(Array.from({length: Math.min(6,names.length)},worker));
     return {reports:reports.filter(Boolean),messages,health};
   }
-  function apply(reports, names, messages) {
+  function apply(reports, names, messages, cached=false) {
     loading.remove();
-    root.classList.remove("us-pending");
+    root.classList.remove("us-pending");root.removeAttribute("aria-busy");box.inert=false;
     const detail = [];
     const times = [];
     if (!members.length) messages.push("管理对象无可用后端");
@@ -917,7 +928,7 @@ function routingStatus(tab, container, signal, focus) {
     statsNote.title = detail.join("\n");
     warning.textContent = messages.join("　");
     warning.hidden = !messages.length;
-    if (reports.length) markUpdated();
+    if (reports.length&&!cached) markUpdated();
     if (!isStats) { cache(reports); return; }
     data = mergeUpstreams(reports,names,health);
     upstreamSummaryCards(cards,data,!!data.groups.length);
@@ -949,6 +960,9 @@ function routingStatus(tab, container, signal, focus) {
       ]);
       if (token !== version || !active() || cancel.aborted || !force&&readingStats()) return;
       health = summary;
+      if(isStats){
+        remembered.last=result.reports.length?{key:context(),stamp:Date.now(),reports:result.reports,names,messages:[...result.messages],summary}:null;
+      }
       apply(result.reports,names,result.messages);
     } catch (err) {
       if (active() && !cancel.aborted) notice(err.message);
@@ -963,8 +977,9 @@ function routingStatus(tab, container, signal, focus) {
   };
   selector.onchange=reloadStats;
   function reloadStats(){
-    root.classList.add("us-pending");
-    box.append(loading);
+    remembered.node=selector.value;
+    root.setAttribute("aria-busy","true");
+    if(isStats)box.inert=true;
     refreshStats(true);
   }
   signal.addEventListener("abort",() => {
@@ -976,7 +991,14 @@ function routingStatus(tab, container, signal, focus) {
     if (document.hidden) {
       clearTimeout(timer);
       pending?.abort();
-    } else refreshStats();
+    } else refreshStats(box.inert);
   },{signal});
-  refreshStats();
+  remembered.node=selector.value;
+  // 同一管理对象和业务版本的短时采样只用于刷新过渡，避免用空表挤掉阅读位置。
+  const last=remembered.last;
+  if(isStats&&last?.key===context()&&Date.now()-last.stamp<30000){
+    health=last.summary;
+    apply(last.reports,last.names,[...last.messages],true);
+  }
+  refreshStats(true);
 }

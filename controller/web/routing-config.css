@@ -13,7 +13,7 @@
 .rc-legacy p { margin: 6px 0 0; overflow-wrap: anywhere; }
 :is(.rc-forwards,.rc-groups) .toolbar { gap: 12px 18px; }
 .rc-forwards .toolbar h2 { white-space: nowrap; }
-.rc-total { margin-left: 14px; font-size: 12px; font-weight: 400; color: var(--muted); }
+.rc-total { display:inline-block; min-width:106px; margin-left: 14px; font-size: 12px; font-weight: 400; color: var(--muted); }
 .rc-forwards .toolbar .actions {
   flex: 1 1 auto;
   flex-wrap: nowrap;
@@ -209,8 +209,10 @@
   display: grid;
   grid-template-columns: repeat(auto-fit,minmax(150px,1fr));
   gap: 10px 14px;
-  align-items: end;
+  align-items: start;
 }
+.rc-limits .rc-limit-error { min-height: 1.6em; }
+.rc-limits .rc-limit-error:empty { visibility: hidden; }
 .rc-budget,.rc-explain,.rc-summary {
   border-radius: 8px;
   background: #f5f7fc;
@@ -237,9 +239,17 @@
 .rc-legend { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 2px 8px; }
 .rc-legend span:first-child { color: #4b60c4; }
 .rc-legend span + span { color: #268168; }
-.rc-advice { margin-top: 7px; color: #905d16; }
+.rc-legend span:empty,.rc-budget small:empty { display: none; }
+.rc-advice { color: #905d16; }
+.rc-advice:not(:empty) { padding-top: 7px; }
 .rc-budget small { display: block; font-size: 12px; margin-top: 6px; }
 .rc-caution { background: #fff6e8; color: #905d16; }
+@media (max-width:640px) {
+  .rc-explain { min-height:calc(22px + 4.8em); }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .rc-explain { transition: background-color 150ms, color 150ms; }
+}
 .rc-filter .dialog-actions { margin-top: 4px; }
 .rc-match button { justify-self: end; align-self: end; }
 .rc-match-result ol { color: #50617c; padding-left: 23px; font-size: 13px; }
@@ -266,6 +276,7 @@
   .rc-group-detail :is(th,td) { padding-inline: 7px; }
 }
 @media (max-width:440px) {
+  .rc-legend { flex-direction: column; }
   .rc-line { grid-template-columns: 16px minmax(0,1fr) 34px; }
   .rc-line .rc-grip { grid-row: 1; }
   .rc-line input[type=text] { grid-row: 2; grid-column: 1 / -1; }
@@ -274,4 +285,9 @@
   .rc-tier-head h3 { margin-right: auto; }
   #editor:has(.rc-form) .dialog-actions { gap: 7px; }
   #editor:has(.rc-form) .dialog-actions button { padding-inline: 9px; font-size: 13px; }
+}
+
+@container routing-settings (max-width:740px) {
+  .rc-table .rule-grid {min-width:0}
+  .rc-table .rule-grid colgroup {display:none}
 }

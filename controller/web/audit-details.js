@@ -31,7 +31,7 @@ const auditDetails=(()=>{
   function open(row,api){
     const d=recordModal("操作审计详情",false,"wide"),tabs=el("div",undefined,"record-tabs zone-tabs ui-segments"),body=el("div",undefined,"au-body");
     const lifetime=new AbortController(),selected=new Map();
-    d.addEventListener("close",()=>lifetime.abort(),{once:true});
+    d.addEventListener("close",()=>{clearTimeout(timer);lifetime.abort();},{once:true});
     d.append(el("p",api.title(row)+" · "+(row.object||row.node||row.id),"zone-subtitle"),tabs,body);
     let section=0,seq=0,request,originalRevision,showAll=false,compare=false,term="",kind="",op="",timer;
     const list={key:"audit-changes",prefix:"hmengine-dns.audit.items.",page:1,size:readRecordPageSize("hmengine-dns.audit.items.")};
@@ -60,8 +60,13 @@ const auditDetails=(()=>{
       const bar=el("div",undefined,"au-tools"),area=el("div",undefined,"au-changes"),foot=el("div");
       const pager=recordPager(load,list);
       pager.element.setAttribute("aria-label","变更明细分页");
+      const error=el("div",undefined,"list-read-error");
+      const hold=()=>{
+        clearTimeout(timer);request?.abort();
+        area.inert=foot.inert=true;pager.busy(true);area.setAttribute("aria-busy","true");
+      };
       const refresh=()=>{list.page=1;load();};
-      const search=searchBox("搜索域名、IP 或变更内容","",v=>{term=v;clearTimeout(timer);timer=setTimeout(refresh,240);});
+      const search=searchBox("搜索域名、IP 或变更内容","",v=>{term=v;hold();timer=setTimeout(refresh,240);});
       function filter(label,dict,change){
         const sel=el("select");sel.add(new Option(label,""));sel.setAttribute("aria-label",label);
         for(const [value,title] of Object.entries(dict))sel.add(new Option(title,value));
@@ -74,7 +79,7 @@ const auditDetails=(()=>{
         bar.append(a,b);
       }
       if(i===2)body.append(el("p","新增 "+(row.added||0)+" 条　修改 "+(row.changed||0)+" 条　删除 "+(row.removed||0)+" 条　关联影响 "+(row.affected||0)+" 条","au-counts"));
-      body.append(bar,area,pager.element,foot);
+      body.append(bar,error,area,pager.element,foot);
       const update=()=>{
         foot.replaceChildren();
         foot.hidden=!editable()||i===3||!selected.size;
@@ -89,28 +94,31 @@ const auditDetails=(()=>{
       };
       async function load(){
         if(!act()||section!==i)return;
-        const serial=++seq;request?.abort();request=new AbortController();
+        hold();
+        const serial=++seq;request=new AbortController();
         const handle=request;
         lifetime.signal.addEventListener("abort",()=>handle.abort(),{once:true,signal:handle.signal});
-        area.replaceChildren(el("div",undefined,"dx-shimmer dx-wait"));pager.element.hidden=true;foot.replaceChildren();
+        if(!area.firstChild){area.append(el("div",undefined,"dx-shimmer dx-wait"));pager.element.hidden=true;}
         try{
           const res=await call("detail",{page:list.page,size:list.size,search:term,kind,change:op},handle.signal);
           if(!act()||serial!==seq||section!==i)return;
           const detail=res.detail,items=detail.changes||[];
           if(originalRevision!=null&&detail.revision!==originalRevision){selected.clear();notice("当前业务版本已变化，请重新核对恢复项。");}
           originalRevision=detail.revision;
-          area.replaceChildren();
+          // 同一操作里的 index 是原变更序号。只复用仍在当前结果中的展开状态。
+          const expanded=new Map([...area.querySelectorAll("details[data-index]")].map(x=>[x.dataset.index,x.open]));
+          const content=document.createDocumentFragment();
           if(detail.note){
             if(!items.some(x=>x.can_before||x.can_after))selected.clear();
-            area.append(el("p",detail.note,"help"));
+            content.append(el("p",detail.note,"help"));
           }
           if(i===3){
             const pre=el("pre",JSON.stringify({event:row,detail},null,2));
             const actions=el("div",undefined,"au-tools");
             actions.append(button("复制本页",()=>copyNodeField(pre)));
             if(editable())actions.append(button("导出本条审计",()=>api.exportOne()));
-            area.append(actions,pre);
-          }else if(!items.length&&!detail.note)area.append(el("div","没有符合条件的字段变更","empty"));
+            content.append(actions,pre);
+          }else if(!items.length&&!detail.note)content.append(el("div","没有符合条件的字段变更","empty"));
           else for(const x of items){
             const item=el("details",undefined,"au-change"),heading=el("summary");
             const check=el("input",undefined,"record-selection");check.type="checkbox";check.checked=selected.has(x.index);
@@ -119,7 +127,7 @@ const auditDetails=(()=>{
             check.onchange=()=>{if(check.checked)selected.set(x.index,x);else selected.delete(x.index);update();};
             if(x.can_before||x.can_after)heading.append(check);
             heading.append(nodeFlag(ops[x.op],x.op==="delete"?"bad":x.op==="create"?"good":"normal"),el("span",labels[x.kind]||x.kind),el("strong",x.object||x.id));
-            item.append(heading);area.append(item);
+            item.append(heading);content.append(item);
             const build=()=>{
               if(item.children.length>1)return;
               if(compare&&i===1){
@@ -137,11 +145,18 @@ const auditDetails=(()=>{
               if(controls.childElementCount)item.append(controls);
             };
             item.ontoggle=()=>{if(item.open)build();};
-            if(items.length===1||i===1&&items.length<=3){item.open=true;build();}
+            item.dataset.index=String(x.index);
+            if(expanded.get(item.dataset.index)??(items.length===1||i===1&&items.length<=3)){item.open=true;build();}
           }
-          pager.element.hidden=detail.total<=list.size&&list.page===1&&list.size===25;
+          error.replaceChildren();area.replaceChildren(content);area.removeAttribute("aria-busy");
+          area.inert=foot.inert=false;
+          pager.element.hidden=pager.element.hidden&&detail.total<=list.size&&list.page===1&&list.size===25;
           pager.update(Math.max(1,Math.ceil(detail.total/list.size)));update();
-        }catch(e){if(handle.signal.aborted||!act())return;area.replaceChildren(el("p",e.message,"zone-warning"),button("重新读取",load));}
+        }catch(e){
+          if(handle.signal.aborted||!act()||serial!==seq||section!==i)return;
+          area.removeAttribute("aria-busy");
+          listReadError(error,e.message,load);
+        }
       }
       load();
     }

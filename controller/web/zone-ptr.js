@@ -30,8 +30,12 @@ function recordPTRControl(grid,options,copy,type,address,view,hostname) {
     }
     return "";
   }
+  let previous;
   function update(){
     const enabled=["A","AAAA"].includes(type.value)&&!hostname.value.includes("*");
+    const key=JSON.stringify([enabled,type.value,address.value,view.value,enabled&&toggle.checked]);
+    if(previous===key)return;
+    previous=key;
     wrapper.hidden=!enabled&&!linked;
     toggle.disabled=!enabled;
     if(!enabled)toggle.checked=false;
@@ -41,10 +45,13 @@ function recordPTRControl(grid,options,copy,type,address,view,hostname) {
     network.hidden=input.disabled=!enabled||!toggle.checked||!!match||!owner;
     input.required=!input.disabled;
     input.placeholder=type.value==="A"?"例如 192.168.10.0/24":"例如 2001:db8::/64";
-    help.textContent=(linked?"当前关联 "+linked.name+"。更改地址或名称后如不勾选，将保留原 PTR 并解除关联。":"")+
-      (!enabled?"":match?"匹配 "+match.name+" · "+(match.view||"所有视图"):owner?"未匹配反向区域，勾选后可同时创建。":"填写有效的 IP 地址后自动匹配反向区域。");
+    ui.hint(help,(linked?"当前关联 "+linked.name+"。更改地址或名称后如不勾选，将保留原 PTR 并解除关联。":"")+
+      (!enabled?"":match?"匹配 "+match.name+" · "+(match.view||"所有视图"):owner?"未匹配反向区域，勾选后可同时创建。":"填写有效的 IP 地址后自动匹配反向区域。"));
   }
-  for(const evt of ["input","change","bindingchange"])grid.addEventListener(evt,update);
+  for(const control of [type,address,view,hostname,toggle]){
+    for(const evt of ["input","change"])control.addEventListener(evt,update);
+  }
+  address.addEventListener("bindingchange",update);
   update();
   return ()=>toggle.checked&&!toggle.disabled?{ptr_mode:"sync",ptr_network:input.disabled?"":input.value.trim()}:{};
 }

@@ -268,3 +268,8 @@
 .us-usage progress::-webkit-progress-bar { background:#e9edf9; }
 .us-usage progress::-webkit-progress-value { background:var(--accent); }
 .us-usage progress::-moz-progress-bar { background:var(--accent); }
+
+@container upstream-runtime (max-width:1000px) {
+  .us-rows table.rule-grid {min-width:0}
+  .us-rows .rule-grid colgroup {display:none}
+}
