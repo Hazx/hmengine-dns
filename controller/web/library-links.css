@@ -221,6 +221,12 @@
 .library-result {scrollbar-gutter:stable}
 .library-result > .table-wrap > table {table-layout:fixed;width:100%;min-width:730px}
 .library-result > .table-wrap > table > thead th:last-child {width:90px}
+/* 选择常用记录的操作列同时容纳「详情」和「当前使用」。卡片按可用宽度排版。 */
+.common-picker .library-result > .table-wrap > table {min-width:0}
+.common-picker .library-result .record-row-actions {justify-content:flex-end}
+@media(min-width:741px) {
+  .common-picker .library-result > .table-wrap > table > thead th:last-child {width:140px;padding-inline:10px}
+}
 .library-result .library-link {max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .library-references .library-result > .table-wrap > table {min-width:910px}
 .library-references.can-select .library-result th:last-child {width:146px}

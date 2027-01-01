@@ -202,7 +202,10 @@ function libraryPicker(host, {type, bound, exclude, use, signal, expected}) {
   const recent = libraryRecentIDs(type);
   const bar = el("div", undefined, "library-search");
   const shortcuts = el("div", undefined, "library-recent");
-  const columns = [["name","名称"],["value","记录值"],["project","项目"],["owner","负责人"],["remark","备注"]].map(([key,label]) => ({key,label}));
+  // 变更关联时排除原常用记录，并保留目标筛选。域名表单只提供关键词搜索。
+  const relink = !!exclude;
+  const columns = [["name","名称"],["value","记录值"],["project","项目"],
+    ...(relink ? [["owner","负责人"]] : []),["remark","备注"]].map(([key,label]) => ({key,label}));
   let owner, project;
   function fields() {
     const filter = {};
@@ -214,13 +217,14 @@ function libraryPicker(host, {type, bound, exclude, use, signal, expected}) {
     return !item.disabled && item.type === type && item.id !== exclude;
   }
   function render(data, header) {
-    if (!owner) {
+    if (relink && !owner) {
       owner = libraryFacet("负责人", [["","未填写"], ...data.owners], browser.reset);
       project = libraryFacet("项目", [["","未填写"], ...data.projects], browser.reset);
       bar.append(owner, project);
     }
     const saved = (data.recent || []).filter(eligible);
-    shortcuts.hidden = !saved.length || !!(browser.list.search || owner.value || project.value);
+    const filtered = !!(browser.list.search || owner?.value || project?.value);
+    shortcuts.hidden = !saved.length || filtered;
     shortcuts.replaceChildren(el("span", "最近使用"));
     for (const item of saved) {
       const chip = button([item.name || item.value, item.project || "未填写项目",item.owner || "未填写负责人"].join(" · "),
@@ -243,7 +247,7 @@ function libraryPicker(host, {type, bound, exclude, use, signal, expected}) {
         const detail = recordModal("常用记录详情");
         detail.append(libraryInfo(data.record));
       }), action);
-      return [libraryTextCell(item.name || item.value), libraryTextCell(item.value), libraryTextCell(item.project), libraryTextCell(item.owner), libraryTextCell(item.remark), actions];
+      return [...columns.map(({key}) => libraryTextCell(key === "name" ? item.name || item.value : item[key])), actions];
     });
     const grid = table([...header, "操作"], rows);
     for (const row of $("tbody",grid).rows) {
@@ -251,7 +255,7 @@ function libraryPicker(host, {type, bound, exclude, use, signal, expected}) {
         if (row.cells[i]) row.cells[i].dataset.label = column.label;
       }
     }
-    if (!rows.length && !browser.list.search && !owner.value && !project.value) {
+    if (!rows.length && !filtered) {
       $(".empty",grid).textContent = exclude ? "没有其他同类型的启用记录" : "当前类型没有已启用的常用记录";
     }
     return grid;
