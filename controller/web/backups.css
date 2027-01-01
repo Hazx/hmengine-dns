@@ -190,7 +190,7 @@ dialog:has(.bk-manual-body)>.dialog-heading,.bk-manual-body+.dialog-actions {fle
  .bk-tools>.help{width:100%;margin:0}
  .bk .bk-tools{gap:7px}
  .bk .bk-tools button{padding:7px 8px;font-size:12px}
- .bk .backup-file .backup-filename:not(:empty){max-width:calc(100% - 42px);width:100%}
+ .bk .backup-file .backup-filename:not(:empty){max-width:calc(100% - 42px)}
 }
 
 .bk .backup-panel>.node-link {padding-inline:0;margin:12px 0 0}
@@ -210,3 +210,18 @@ dialog:has(.bk-manual-body)>.dialog-heading,.bk-manual-body+.dialog-actions {fle
 .bk-inspect .bk-tools {margin-bottom:12px}
 .bk-inspect .bk-tools select {max-width:100%}
 .bk-content pre {white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* 文件信息独立换行，选择与恢复操作始终相邻。 */
+.bk .backup-file {min-width:0;max-width:100%;flex-wrap:wrap;align-items:center;gap:10px;border-radius:8px}
+.bk .backup-file-actions {display:flex;align-items:center;gap:10px;flex:none}
+.bk .backup-file-actions button {height:40px;padding-block:0;white-space:nowrap}
+.bk .backup-file .backup-selection {min-width:0;max-width:min(28cqw,380px)}
+.bk .backup-file .backup-selection .backup-filename {max-width:none;min-width:0;white-space:normal;overflow-wrap:anywhere}
+@container (max-width:1100px) {
+  .bk .backup-row:has(.backup-file) {grid-template-columns:minmax(0,1fr);gap:12px}
+  .bk .backup-file .backup-selection {max-width:none;flex:1 1 100%}
+}
+@container (max-width:400px) {
+  .bk .backup-file-actions {max-width:100%;gap:6px;flex-wrap:wrap}
+  .bk .backup-file-actions button {font-size:12px;padding-inline:9px}
+}

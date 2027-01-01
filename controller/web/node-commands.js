@@ -12,7 +12,7 @@ const nodeCommands=(()=>{
     for(const action of backend?["refresh","pause","resume","maintenance"]:["clear"]){
       box.append(button(label(action),()=>{d.close();return backend?preview(action,names):nodeCache.clear(names);}));
     }
-    box.append(button("取消",()=>d.close(),"plain"));d.append(box);
+    ui.batchMenu(d,box);
   }
   function maintenance(names,settings={}){
     const d=recordModal("设置维护模式"),grid=el("div",undefined,"form-grid");
@@ -65,7 +65,7 @@ const nodeCommands=(()=>{
         execute(nodeReport).catch(e=>notice(e.message));
       };
       const hold=names.length>1||action==="clear"||active.some(x=>x.risk);
-      const confirm=hold?recordHoldButton("长按 3 秒"+label(action),accept,guard.signal,names.length>1?"需要长按3秒执行批量命令":""):button("确认"+label(action),accept);
+      const confirm=hold?recordHoldButton("长按 3 秒"+label(action)+(names.length>1?" "+active.length+" 个节点":""),accept,guard.signal,names.length>1?"需要长按3秒执行批量命令":""):button("确认"+label(action),accept);
       confirm.classList.add("primary");confirm.disabled=!active.length;
       footer.append(button("取消",()=>d.close()),confirm);d.append(footer);
     }finally{busy=false;}

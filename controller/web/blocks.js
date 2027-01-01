@@ -63,7 +63,7 @@ function blockText(rule, key) {
     default: return rule[key] || "—";
   }
 }
-function blockDownload(rows) {
+function blockDownload(rows,scope="batch") {
   if (!editable() || !rows?.length) return;
   const blocks = rows.map(r=>({
     id:r.id,name:r.name,view:r.view || "",action:r.action || "block",disabled:!!r.disabled,
@@ -71,7 +71,7 @@ function blockDownload(rows) {
     other_sources:r.other_sources || "",owner:r.owner || "",remark:r.remark || "",batch:r.batch || "",
     created_by:r.created_by,created_at:r.created_at,updated_at:r.updated_at,
   }));
-  DNSForms.download("hmengine-dns-blocks.json",{format:"hmengine-dns-blocks/2",blocks});
+  return DNSForms.download("blocks",{format:"hmengine-dns-blocks/2",blocks},scope,blocks.length,8);
 }
 function blockActionBadge(rule) {
   return el("span", blockText(rule,"action"), "badge " + (rule.action==="allow"?"good":"block-deny"));
@@ -120,10 +120,10 @@ function blockPage() {
     load(300);
   });
   $("input",search).title="支持 domain:、match:、source:、category:、owner: 和 batch: 查询";
-  const filter=button("筛选",()=>blockFilters(filter,applyFilter));
-  const clear=()=>applyFilter({},true),chips=el("div");
+  const filter=button("筛选",()=>blockFilters(filter,search,applyFilter));
+  const clear=()=>applyFilter({},true);
   const batch=button("批量操作",blockBatch);
-  const download=button("导出规则",()=>getSelected(true));
+  const download=DNSForms.action("导出规则",live=>getSelected(true,live));
   const actions=[search,filter],extra=[];
   if (businessEditable()) actions.push(button("添加屏蔽",()=>blockEditor(),"primary"));
   actions.push(columnButton(paint,list),button("模拟匹配",()=>blockCheck()));
@@ -150,7 +150,7 @@ function blockPage() {
   selection.setAttribute("aria-live","polite");
   const rows=el("div",undefined,"record-table");
   const pager=recordPager(()=>load(),list,rows,"域名屏蔽");
-  box.append(chips,coverage,rows,pager.element);
+  box.append(coverage,rows,pager.element);
   $("#content").append(ui.batchRegion(box,selection));
   const queryNotice=recordQueryNotice(rows,pager,selection,()=>load(),list,clear);
   let timer, nextUpdate, pending, serial=0, stamp=0, ready=false, deferred=false;
@@ -175,7 +175,7 @@ function blockPage() {
     ready=false;
     selection.inert=rows.inert=counts.inert=sync.disabled=pager.selectAll.disabled=true;pager.busy(true);
     for (const b of actions) if (b.tagName==="BUTTON") b.disabled=true;
-    recordFilters(chips,filter,search,list,()=>applyFilter(list.filters),clear);
+    recordFilters(filter,list);
     clearTimeout(nextUpdate);
   }
   function failed(message) {
@@ -244,19 +244,19 @@ function blockPage() {
     list.page=1;
     load();
   }
-  async function getSelected(exporting) {
+  async function getSelected(exporting,live=()=>true) {
     if (!ready || !editable()) return;
     const ticket=serial, choice=stamp, count=selected.size || state.total;
     if (!count) return;
     download.disabled=true;
     try {
       const {rows}=await blockQuery("export",blockScope());
-      if (!active(ticket,choice)) return;
+      if (!live()||!active(ticket,choice)) return;
       if (!rows || count!==rows.length || (selected.size && rows.some(r=>!selected.has(r.id)))) {
         load();
         throw Error("导出范围已变化，请核对后重试。");
       }
-      if (exporting) blockDownload(rows);
+      if (exporting) return blockDownload(rows,selected.size?"selected":list.search.trim()||Object.keys(list.filters).length?"filtered":"all");
       else blockSelection(rows,inside,updateSelection);
     } finally {
       if (active(ticket,choice)) download.disabled=!ready || !count;
@@ -285,7 +285,7 @@ function blockPage() {
     const outside=[...selected].filter(id=>!inside.has(id));
     state.outside=outside;
     const n=selected.size-outside.length;
-    const commands=[batch,button(download.textContent,()=>download.click())],choices=[];
+    const commands=[batch,DNSForms.action(download.textContent,live=>getSelected(true,live))],choices=[];
     if (n<state.total)choices.push(...recordMatchActions(state.total,outside.length,async append=>{
       const {ids}=await blockQuery("ids",blockScope());
       if (!active(ticket,choice)) return;
@@ -316,7 +316,7 @@ function blockPage() {
     ui.closeMenu();more.inert=false;
     for (const b of actions) if (b.tagName==="BUTTON") b.disabled=false;
     const n=Object.keys(list.filters).length;
-    recordFilters(chips,filter,search,list,()=>applyFilter(list.filters),clear);
+    recordFilters(filter,list);
     counts.replaceChildren(el("span","共 "+state.counts.total+" 条"));
     if (n||list.search) counts.append(el("span","筛选结果 "+state.total+" 条"));
     else for (const [key,label] of [["enabled","启用"],["disabled","停用"],["expiring","即将到期"],["expired","已到期"],["allow","例外放行"]]) {
@@ -354,34 +354,13 @@ function blockPage() {
 }
 
 function blockSelection(rows,inside,redraw) {
-  const dialog=recordModal("已选规则",false,"wide");
-  const body=el("div");
-  const selected=blockList.selected;
-  const remove=button("移除筛选外规则",()=>{
-    for (const id of selected) if (!inside.has(id)) selected.delete(id);
-    draw();
-  });
-  const actions=el("div",undefined,"dialog-actions");
-  actions.append(remove);dialog.append(body);
-  function draw() {
-    redraw();
-    if (!selected.size) return dialog.close();
-    const entries=rows.filter(r=>selected.has(r.id));
-    const outside=entries.filter(r=>!inside.has(r.id)).length;
-    body.replaceChildren(el("p","已选 "+entries.length+" 条 · 筛选外 "+outside+" 条","help"),
-      libraryTable(["域名","视图","动作","范围","操作"],entries,r=>[
-        r.name,blockText(r,"view"),blockActionBadge(r),inside.has(r.id)?"筛选内":el("span","筛选外","badge warn"),
-        button("移除",()=>{selected.delete(r.id);draw();}),
-      ]));
-    if(outside && !actions.isConnected)dialog.append(actions);
-    if(!outside)actions.remove();
-  }
-  draw();
+  ui.selectionReview({title:"已选规则",key:"selected-blocks",wide:true,items:rows,selected:blockList.selected,
+    outside:new Set(rows.filter(r=>!inside.has(r.id)).map(r=>r.id)),removeLabel:"移除筛选外规则",redraw,
+    headers:["域名","视图","动作"],cells:r=>[r.name,blockText(r,"view"),blockActionBadge(r)]});
 }
 
-function blockFilters(filterButton,apply) {
+function blockFilters(filterButton,search,apply) {
   const dialog=recordModal("筛选屏蔽规则");
-  ui.filterSummary(dialog,filterButton);
   const form=el("form",undefined,"form-grid block-filter");
   const filters=blockList.filters;
   const missing=!state.sync?.available,partial=missing||state.sync.partial;
@@ -441,9 +420,9 @@ function blockFilters(filterButton,apply) {
       revealFilterDates(dialog,$('[name="created_from"]',fields),$('[name="created_to"]',fields));
     }
   });
-  const actions=el("div",undefined,"dialog-actions full");
-  actions.append(button("重置筛选",()=>{dialog.close();apply({});}),el("button","应用筛选","primary"));
-  form.append(time,actions);
+  form.append(time);
+  const draft=ui.filterDraft(dialog,filterButton,form,search,blockList);
+  form.append(draft.actions());
   form.onsubmit=e=>{
     e.preventDefault();
     const next={};
@@ -454,7 +433,7 @@ function blockFilters(filterButton,apply) {
     for (const [a,b] of [["min_hits","max_hits"],...["created","updated","expires","last"].map(k=>[k+"_from",k+"_to"])]) {
       if (Number(next[a])>Number(next[b])) return notice("筛选范围的起始值不能大于结束值。");
     }
-    dialog.close();
+    draft.commit();
     apply(next);
   };
   dialog.append(el("p","搜索框支持 domain: 精确查规则，match: 查可匹配域名，还可使用 source:、category:、owner:、batch:。","help"),ui.drawerForm(form));
@@ -854,12 +833,7 @@ async function blockChange(change,{
   if (preview.high_risk && !preview.blocked) {
     content.append(el("p","本次操作影响解析范围或不可撤销，请核对变更明细后长按确认。","domain-warnings"));
   }
-  if (preview.warnings?.length) {
-    const warnings=el("div",undefined,"domain-warnings");
-    warnings.setAttribute("role","alert");
-    for (const text of new Set(preview.warnings)) warnings.append(el("p",text));
-    content.append(warnings);
-  }
+  DNSImport.warnings(content,preview.warnings);
   if (preview.blocked) content.append(el("p","请先处理冲突或无效项，本次变更未提交。","domain-warnings"));
   else if (!preview.changed) content.append(el("p","没有需要提交的变更。","help"));
   else if (change.action==="delete") content.append(el("p","删除 "+preview.changed+" 条规则后可在回收站的保留期内恢复。","help"));

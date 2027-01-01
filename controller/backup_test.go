@@ -454,3 +454,14 @@ func TestBackupAPIAndScheduler(t *testing.T) {
 		t.Fatal("主节点不可用时仍导出或重复补备份")
 	}
 }
+
+func TestBackupDownloadName(t *testing.T) {
+	for _, name := range []string{"dns-bk-all-auto-20270101-020000-abc123.json", "dns-bk-all-manual-20270101-093000-abc123.json"} {
+		if backupDownloadName(name) != name {
+			t.Fatal("备份名不应变化")
+		}
+	}
+	if got := backupDownloadName("hmengine-dns-auto-20261224-020000-0123456789abcdef.json"); got != "dns-auto-20261224-020000-0123456789abcdef.json" {
+		t.Fatalf("历史备份下载名错误 %s", got)
+	}
+}

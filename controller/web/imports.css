@@ -1,0 +1,53 @@
+/* Copyright (c) 2026-2027 Hazx
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
+body dialog.ui-drawer[data-layer] > form.transfer-form {flex:0 0 auto!important;margin:0;padding-bottom:0}
+body dialog.ui-drawer[data-layer] > form.transfer-form > .dialog-actions:last-child {margin-top:18px!important}
+.transfer-body {display:grid;gap:16px;min-width:0;align-content:start}
+.transfer-body [hidden],.transfer-options:empty {display:none!important}
+.transfer-head,.transfer-drop,.transfer-pending,.transfer-problems,.transfer-summary>div {
+  display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0
+}
+.transfer-head,.transfer-problems {justify-content:space-between}
+.transfer-head strong {font-size:14px;overflow-wrap:anywhere}
+.transfer-head button,.transfer-drop button,.transfer-pending button {height:38px;flex:none;padding:0 14px}
+.transfer-drop {border:1px dashed #bcc7ea;border-radius:10px;background:#f7f9ff;padding:20px}
+.transfer-drop>div {display:grid;gap:4px;flex:1 1 260px;min-width:0}
+.transfer-drop strong {font-weight:600;font-size:14px;overflow-wrap:anywhere}
+.transfer-body .transfer-drop .help,.transfer-rule {margin:0;line-height:1.75;font-size:13px}
+.transfer-drop.has-file {border-style:solid;border-color:#cbd6fc}
+.transfer-drop.drag-over,.backup-file.drag-over {outline:2px solid var(--accent);background:#eef2ff}
+.transfer-rule {color:#576986}
+.transfer-body .transfer-example {font-size:13px;border-block:1px solid var(--border);padding:12px 0}
+.transfer-example summary,.transfer-warnings summary {cursor:pointer}
+.transfer-example summary {color:#435ac7}
+.transfer-example pre {font-size:12px;margin:0;padding:12px 14px;background:#f5f7fc;border-radius:8px;color:#344565;white-space:pre-wrap;overflow-wrap:anywhere}
+.transfer-options .help {margin:0}
+.transfer-body textarea {min-height:136px;font-size:13px}
+.transfer-problems,.transfer-pending {background:#fff6e9;border-radius:8px;padding:12px 16px;color:#874400;overflow-wrap:anywhere;font-size:13px}
+.transfer-problems ul {margin:0;padding-left:18px;width:100%}
+.transfer-filters {display:flex;align-items:center;gap:8px;flex-wrap:wrap;width:100%}
+.transfer-filters select {margin:0;width:auto;min-width:160px}
+.transfer-filters :is(select,button) {height:34px;padding-block:0;font-size:12px}
+.transfer-filters span {margin-right:auto;font-variant-numeric:tabular-nums}
+.transfer-problems.no-change {background:#eef8f5;color:#136953}
+.transfer-pending span {flex:1 1 220px;min-width:0}
+.transfer-summary {padding:13px 16px;border-radius:9px;background:#f4f6ff;margin:0 0 16px;font-size:13px}
+.transfer-summary strong {display:block;overflow-wrap:anywhere;font-size:13px;color:#334585}
+.transfer-summary>div {margin-top:7px;gap:6px 20px;font-variant-numeric:tabular-nums}
+.transfer-summary>div:empty {display:none}
+body dialog.ui-drawer .domain-warnings.transfer-warnings {max-height:min(28vh,210px);overflow:auto;overscroll-behavior:contain}
+.transfer-warnings details>p {padding-left:16px}
+/* 进度提示不占据按钮宽度，防止操作栏在下载时重新换行。 */
+button.export-busy {cursor:progress;position:relative}
+button.export-busy::after {content:"";position:absolute;bottom:1px;left:5%;width:32%;height:2px;
+  border-radius:2px;background:currentColor;animation:export-motion .75s ease-in-out infinite alternate}
+@keyframes export-motion {to{transform:translateX(180%)}}
+@media(prefers-reduced-motion:reduce){button.export-busy::after{animation:none;width:90%}}
+@media (max-width:560px) {
+  .transfer-drop {padding:14px}
+  .transfer-drop>div {flex-basis:100%}
+  .transfer-body {gap:12px}
+  .transfer-rule {font-size:12px}
+}

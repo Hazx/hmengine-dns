@@ -149,8 +149,12 @@ function showCommonCandidates(host,dialog,item,revision,signal,source,origin) {
       draw();
     };
     selectPage.className="record-selection";
-    listMotion.replace(grid,table([selectPage,"域名","视图","类型","记录值","负责人","项目","状态"],rows),
-      {...list,search:query,filters:filter().filter});
+    const headers=["域名","视图","类型","记录值","负责人","项目","状态"];
+    const pageLabel=el("label",undefined,"match-select-page");
+    pageLabel.append(selectPage,el("span","全选本页"));
+    const matchesGrid=table([pageLabel,...headers],rows);
+    ui.labelCells(matchesGrid,["",...headers]);
+    listMotion.replace(grid,matchesGrid,{...list,search:query,filters:filter().filter});
     pager.element.hidden=data.matched<=25;
     pager.update(Math.max(1,Math.ceil(data.matched/list.size)));
   }

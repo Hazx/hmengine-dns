@@ -33,6 +33,7 @@
     <script defer src="/motion.js?v={{.BuildID}}"></script>
     <script defer src="/update.js?v={{.BuildID}}"></script>
     <script defer src="/forms.js?v={{.BuildID}}"></script>
+    <script defer src="/imports.js?v={{.BuildID}}"></script>
     <script defer src="/login.js?v={{.BuildID}}"></script>
     <meta data-asset="engine.js" data-src="/engine.js?v={{.BuildID}}" />
     <meta data-asset="communication.js" data-src="/communication.js?v={{.BuildID}}" />
@@ -76,6 +77,7 @@
     <meta data-asset="view-details.js" data-src="/view-details.js?v={{.BuildID}}" />
     <link rel="stylesheet" href="/console.css?v={{.BuildID}}" />
     <link rel="stylesheet" href="/interface.css?v={{.BuildID}}" />
+    <link rel="stylesheet" href="/imports.css?v={{.BuildID}}" />
     <link rel="stylesheet" href="/help.css?v={{.BuildID}}" />
     <meta name="page-help" data-page="overview" content="/help-overview.json?v={{.BuildID}}" />
     <meta name="page-help" data-page="records" content="/help-records.json?v={{.BuildID}}" />
@@ -230,8 +232,8 @@
       <div id="record-column-list"></div>
     </section>
     <dialog id="record-batch" aria-labelledby="record-batch-title">
-      <h2 id="record-batch-title"></h2>
-      <div id="record-batch-actions"></div>
+      <div class="dialog-heading"><h2 id="record-batch-title"></h2></div>
+      <div id="record-batch-actions" class="batch-options"></div>
     </dialog>
     <dialog id="upstream-details" aria-labelledby="upstream-details-title">
       <div class="dialog-heading">

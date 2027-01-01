@@ -146,6 +146,21 @@ body .ui-menu:not([hidden]){display:grid;gap:2px}
   margin-bottom: 20px;
 }
 .ui-batch-region > .panel { margin-bottom: 0; }
+#app .ui-batch-region :is(td,th):has(> .record-selection:only-child:enabled) {cursor:pointer}
+#app .ui-batch-region tbody tr:has(.record-selection:checked),
+#app .ui-batch-region tbody tr:has(.record-selection:checked) > td,
+dialog tbody tr:has(.record-selection:checked),
+dialog tbody tr:has(.record-selection:checked) > td {background-color:#f5f7ff}
+#app .ui-batch-region tbody tr:has(.record-selection:checked):hover,
+#app .ui-batch-region tbody tr:has(.record-selection:checked):hover > td {background-color:#edf1ff}
+:is(#app,dialog) .record-selection:focus-visible {outline:2px solid #6679db;outline-offset:2px}
+@media (max-width:740px),(pointer:coarse) {
+  #app .ui-batch-region input.record-selection,dialog input.record-selection {width:18px;height:18px}
+  #app .ui-batch-region .record-select-all {min-height:36px}
+}
+@media (forced-colors:active) {
+  :is(#app,dialog) .record-selection:focus-visible {outline-color:Highlight}
+}
 .ui-batch-dock {
   --batch-height: 58px;
   margin: 14px auto 0;
@@ -157,6 +172,7 @@ body .ui-menu:not([hidden]){display:grid;gap:2px}
   overflow-anchor: none;
 }
 .ui-batch-dock[hidden] { display:none; }
+.ui-batch-dock.batch-at-end {position:relative;bottom:auto}
 .ui-batch {
   display: flex;
   align-items: center;
@@ -193,6 +209,7 @@ body .ui-menu:not([hidden]){display:grid;gap:2px}
   .ui-commands > button,.ui-commands > .ui-more { flex:1 1 auto; }
   .ui-commands > .ui-more > button { width:100%; }
   .ui-commands:empty { display:none; }
+  .ui-batch:has(.ui-commands:empty) {min-height:58px}
   .ui-batch-region :is(.record-selection,.record-pager button):focus-visible { scroll-margin-bottom:160px; }
 }
 @container batch-list (max-width: 420px) {
@@ -200,7 +217,9 @@ body .ui-menu:not([hidden]){display:grid;gap:2px}
   .ui-batch button { font-size:12px; padding-inline:6px; }
   .ui-batch:has(.ui-chosen-note) { row-gap:0; padding-block:5px; }
   .ui-chosen { display:contents; }
-  .ui-chosen-note { grid-column:1/-1; grid-row:2; font-size:11px; }
+  .ui-chosen-note { grid-column:1/-1; grid-row:2; font-size:11px; margin-bottom:4px; }
+  .ui-commands {gap:5px}
+  .ui-commands > button,.ui-commands > .ui-more > button {font-size:12px;padding-inline:5px}
   .ui-commands > .ui-more > button { gap:6px; }
 }
 .ui-empty,.empty.ui-empty{display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;text-align:center;min-height:130px;font-size:13px;padding:26px 14px;color:var(--ui-subtle)}
@@ -416,7 +435,37 @@ button.dialog-close:enabled:hover{background:#f0f3f9;color:var(--ui-ink)}
 
 /* 只为登录后的主页面保留传统滚动条。打开抽屉时仍按实测宽度锁定背景。 */
 :root:has(#app:not([hidden])):not(:has(dialog[data-layer],body.nav-open)) {scrollbar-gutter:stable}
-#app .ui-filter-button {min-width:84px;white-space:nowrap}
+/* 搜索与同排操作统一高度。清除键保持独立的点击范围。 */
+#app .ui-filter-button {min-width:84px;white-space:nowrap;height:40px}
+#app .search-box input,
+#app :is(.actions,.au-bar,.bk-tools,.us-filters):has(> .search-box) > :is(button,select),
+#app :is(.actions,.au-bar,.bk-tools,.us-filters):has(> .search-box) > :is(.ui-more,.us-filter-actions) > button {height:40px;padding-block:0}
+#app .dx-filters .search-box input,
+body dialog .search-box input,
+body dialog :is(.event-filters,.nm-toolbar,.library-search,.au-tools,.bk-tools,.common-impact-tools,.library-match-filters,.insight-toolbar,.job-search,.record-check-toolbar,.zone-buttons):has(.search-box) > :is(button,select,input:not([type=checkbox])) {height:38px;padding-block:0}
+.search-box input {min-width:0;text-overflow:ellipsis}
+.search-box input::placeholder {text-overflow:ellipsis}
+dialog .filter-draft {display:flex;gap:8px;align-items:center;min-width:0;min-height:40px;margin:0 0 14px}
+dialog .filter-draft > button {white-space:nowrap;flex:none;padding:4px 2px;font-size:12px}
+dialog .filter-draft > button[hidden] {display:none}
+dialog .filter-draft .ui-chips {flex:1;margin:0;gap:6px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding:3px;min-height:38px}
+dialog .filter-draft .help {margin:0;white-space:nowrap}
+dialog .filter-draft .ui-chip {flex:none;min-width:0;min-height:30px;padding:4px 8px}
+dialog .filter-draft .ui-chip span {min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+dialog .filter-draft .ui-icon {flex:none}
+dialog .filter-draft .expanded {flex-wrap:wrap;max-height:180px;overflow:auto;scrollbar-width:thin}
+dialog .filter-draft .expanded .ui-chip span {white-space:normal;overflow-wrap:anywhere}
+dialog .dialog-actions.filter-actions {display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+dialog .filter-actions button {height:38px;padding-block:0;white-space:nowrap}
+dialog .filter-actions button:first-child {margin-right:auto}
+@media(max-width:540px){
+ dialog .filter-draft {display:grid;grid-template-columns:1fr auto;gap:2px 10px;margin-bottom:10px}
+ dialog .filter-draft .ui-chips {grid-column:1/-1;width:100%}
+ dialog .filter-draft > button {justify-self:start}
+ dialog .filter-draft > button:last-child {grid-column:2;justify-self:end}
+ dialog .dialog-actions.filter-actions {gap:6px}
+ dialog .dialog-actions.filter-actions button {font-size:12px;padding-inline:9px}
+}
 #app .record-pager[aria-busy=true] .record-page-buttons {cursor:progress}
 #app .record-pager[aria-busy=true] .record-page-jump input {pointer-events:auto}
 body dialog#editor.ui-drawer[data-layer] {scrollbar-gutter:auto}
@@ -432,3 +481,28 @@ body dialog#editor.ui-drawer[data-layer] {scrollbar-gutter:auto}
 body dialog[data-layer] > #message {top:var(--message-offset,78px);max-width:min(480px,calc(100vw - 32px))}
 body dialog[data-layer] > #message #message-text {max-height:max(52px,calc(100dvh - var(--message-offset,78px) - 62px))}
 @media(prefers-reduced-motion:reduce){.detail-pending .skeleton-surface::after{animation:none}}
+
+/* 已选清单保留对象标识、范围和移除操作。长记录值按可用空间换行。 */
+.selection-summary {display:flex;align-items:center;gap:8px;justify-content:space-between;flex-wrap:wrap;margin-bottom:14px}
+.selection-summary .help {margin:0}
+.selection-summary button {font-size:13px}
+.selection-review {container:selection-review / inline-size}
+dialog .selection-review table {width:100%;min-width:0;table-layout:fixed}
+dialog .selection-review :is(td,th) {white-space:normal;overflow-wrap:anywhere;text-overflow:clip}
+dialog .selection-review :is(td,th):first-child {width:26%}
+dialog .selection-review :is(td,th):last-child {width:84px;text-align:right}
+dialog .selection-review td button {margin:0}
+@container selection-review (max-width:760px) {
+  dialog .selection-review :is(table,tbody) {display:block}
+  dialog .selection-review thead {display:none}
+  dialog .selection-review tr {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px 12px;
+    border-bottom:1px solid var(--border);align-items:center;padding:12px 0}
+  dialog .selection-review tbody td:nth-child(n) {display:block;min-width:0;max-width:none;width:auto;border:0;padding:0}
+  dialog .selection-review td:first-child {font-weight:600}
+  dialog .selection-review td:last-child {grid-column:2;grid-row:1}
+  dialog .selection-review tbody td:not(:first-child):not(:last-child) {
+    grid-column:1/-1;display:grid;grid-template-columns:6em minmax(0,1fr);gap:6px}
+  dialog .selection-review td:not(:first-child):not(:last-child)::before {content:attr(data-label);color:var(--muted)}
+  dialog .selection-review td .badge {justify-self:start}
+  dialog .selection-review td button {min-height:32px}
+}

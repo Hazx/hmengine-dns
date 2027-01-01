@@ -70,16 +70,15 @@ const diagnosticReport=(()=>{
     return [f.rd?"RD 开启":"RD 关闭",f.edns?"EDNS "+f.size+" B":"EDNS 关闭",f.edns&&f.do?"DO 开启":"DO 关闭"].join(" · ");
   }
   function download(content){
-    const a=el("a");a.href=URL.createObjectURL(new Blob([content],{type:"text/plain;charset=UTF-8"}));
-    a.download="dns-response.txt";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+    return DNSForms.file(DNSForms.filename("response","txt"),new Blob([content],{type:"text/plain;charset=UTF-8"}));
   }
   function reportFile(item,masked){
     const {form}=item;
     const parameters={rd:form.rd,edns:form.edns,do:!!(form.edns&&form.do),size:form.edns?form.size:null};
     const observed=r=>({result:kind(r)[0],source:sourceOf(r),view:viewOf(r),elapsed_ms:elapsed(r),
       duration_us:nodeDuration(r)});
-    if(!masked)return DNSForms.download("dns-diagnostics.json",{time:item.time,form:{...form,...parameters},
-      rows:item.rows.map(r=>({...r,...observed(r)}))});
+    if(!masked)return DNSForms.download("diagnostics",{time:item.time,form:{...form,...parameters},
+      rows:item.rows.map(r=>({...r,...observed(r)}))},"all",item.rows.length);
     const aliases=new Map(),labels={node:"节点",domain:"域名",ip:"地址",view:"视图",value:"记录"};
     const alias=(v,k)=>{
       if(!v)return v;
@@ -93,7 +92,7 @@ const diagnosticReport=(()=>{
       records:r.records?.map(x=>({type:x.type,section:x.section,ttl:x.ttl,value:alias(x.value,"value")})),
       attempts:r.attempts?.map(x=>({tier:x.tier,duration_us:x.duration_us,rcode:x.rcode,tcp_retry:x.tcp_retry}))
     }));
-    DNSForms.download("dns-diagnostics-masked.json",{mode:form.mode,time:item.time,parameters,rows});
+    return DNSForms.download("diagnostics-masked",{mode:form.mode,time:item.time,parameters,rows},"all",rows.length);
   }
 
   // 记录身份含所有者、类型、区段和规范化值。TTL 只与对应记录比较，忽略应答顺序。
@@ -204,7 +203,11 @@ const diagnosticReport=(()=>{
     const difference=entries.filter(x=>x.changes.size).length;
     const area=el("div",undefined,"dx-results"),stats=el("div",undefined,"dx-stats");
     const other=count("other");
-    for(const [label,n,cls] of [["共",entries.length,""],["成功",count("ok"),"good"],["失败",count("fail"),"bad"],
+    const hit=el("span",undefined,"dx-matched");
+    hit.setAttribute("role","status");
+    hit.style.minWidth="calc(4em + "+(String(entries.length).length*2)+"ch)";
+    stats.append(hit);
+    for(const [label,n,cls] of [["成功",count("ok"),"good"],["失败",count("fail"),"bad"],
       ["未执行",count("skip"),""],["其他",other,""],["有差异",difference,"change"]]){
       if(!n&&label==="其他")continue;
       const stat=el("span",label+" ");
@@ -227,8 +230,7 @@ const diagnosticReport=(()=>{
     state.value=list.filters.state;
     state.onchange=()=>{list.filters.state=state.value;reset();};
     const diff=button("仅看差异",()=>{list.filters.diff=!list.filters.diff;reset();});
-    const hit=el("span",undefined,"help");hit.setAttribute("role","status");
-    toolbar.append(search,state,diff,hit);
+    toolbar.append(search,state,diff);
     const card=ui.cardSort("诊断结果",list,sort),host=el("div",undefined,"dx-matrix");
     const pager=recordPager(draw,list,host,"诊断结果");
     area.append(toolbar,card.element,host,pager.element);
@@ -272,7 +274,7 @@ const diagnosticReport=(()=>{
       pager.update(Math.ceil(filtered.length/list.size));
       card.update();
       diff.setAttribute("aria-pressed",String(list.filters.diff));
-      hit.textContent=filtered.length===entries.length?"":"匹配 "+filtered.length+" 条";
+      hit.textContent="匹配 "+filtered.length+" / "+entries.length;
       const first=(list.page-1)*list.size,visible=filtered.slice(first,first+list.size);
       const grid=table([...fields.map(f=>recordSortHeader(f,sort,list.sort)),"操作"],visible.map(cells));
       const labels=[...fields.map(f=>f.label),"操作"];
@@ -285,7 +287,7 @@ const diagnosticReport=(()=>{
           if(!e.target.closest("button")&&window.getSelection()?.isCollapsed!==false)tr.querySelector("button").click();
         };
       }
-      if(!visible.length)ui.empty(grid,"没有符合条件的诊断结果",button("重置筛选",()=>{
+      if(!visible.length)ui.empty(grid,"没有符合条件的诊断结果",button("清空搜索和筛选",()=>{
         $("input",search).value=list.search=state.value=list.filters.state="";list.filters.diff=false;reset();
       }));
       listMotion.replace(host,grid,list);
@@ -380,7 +382,7 @@ const diagnosticReport=(()=>{
     ]));
     if(r.response){
       const raw=el("details",undefined,"dx-part"),pre=el("pre",r.response),tools=el("div",undefined,"dx-actions");
-      tools.append(button("复制报文",()=>copyNodeField(pre)),button("下载文本",()=>download(r.response)));
+      tools.append(button("复制报文",()=>copyNodeField(pre)),DNSForms.action("下载文本",()=>download(r.response)));
       raw.append(el("summary","原始 DNS 报文"),tools,pre);host.append(raw);
     }
     const saved=sections.get(r)||new Map();
@@ -395,11 +397,11 @@ const diagnosticReport=(()=>{
   function show(out,item,prev){
     const {form,rows}=item;
     const tools=[button("复制摘要",()=>copyNodeField(el("span",rows.map(summary).join("\n")))),
-      button("导出报告",()=>{
+      button("导出报告 · 全部 "+rows.length+" 条",()=>{
         const d=recordModal("导出诊断报告",false,"center"),bar=el("div",undefined,"dialog-actions");
         const exportAs=masked=>{reportFile(item,masked);d.close();};
         bar.append(button("导出完整报告",()=>exportAs(false)),button("脱敏导出",()=>exportAs(true),"primary"));
-        d.append(el("p","导出本次全部结果。完整报告包含域名、地址、应答报文及处理路径。脱敏报告使用代号，省略原始报文、规则、连接详情和自由文本。","help"),bar);
+        d.append(el("p","导出本次全部 "+rows.length+" 条结果，不受当前筛选和分页影响。完整报告包含域名、地址、应答报文及处理路径。脱敏报告使用代号，省略原始报文、规则、连接详情和自由文本。","help"),bar);
       })];
     if(comparable(item,prev)){
       const compareLast=button("对比上一次",()=>compare(item,prev));

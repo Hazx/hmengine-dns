@@ -10,39 +10,9 @@ function recordServerNow() {
 }
 
 function chosenRecords(rows, outside, redraw) {
-  const dialog = recordModal("已选记录",false,"wide");
-  const prefix = "hmengine-dns.selected.";
-  const list = {key:"selected", prefix, size:readRecordPageSize(prefix), page:1};
-  const body = el("div",undefined,"record-check-list");
-  const pager = recordPager(draw,list,body,"已选记录");
-  const selected = recordList.selected;
-  const count = el("span",undefined,"help");
-  const remove = button("移除筛选外记录",()=>{
-    for (const id of outside) selected.delete(id);
-    changed();
-  });
-  const header = el("div",undefined,"record-check-toolbar");
-  header.append(count,remove);
-  function changed() {
-    redraw();
-    if (!selected.size) dialog.close();
-    else draw();
-  }
-  function draw() {
-    const items=rows.filter(r=>selected.has(r.id));
-    const pages=Math.max(1,Math.ceil(items.length/list.size));
-    list.page=Math.min(pages,list.page);
-    const start=(list.page-1)*list.size;
-    count.textContent="共 "+items.length+" 条 · 筛选外 "+items.filter(r=>outside.has(r.id)).length+" 条";
-    remove.hidden=!items.some(r=>outside.has(r.id));
-    listMotion.replace(body,table(["域名","视图","类型","记录值","范围","操作"],items.slice(start,start+list.size).map(r=>[
-      r.name,r.view||"默认",r.type,r.value,outside.has(r.id)?el("span","筛选外","badge warn"):"筛选内",
-      button("移除",()=>{selected.delete(r.id);changed();}),
-    ])),list);
-    pager.update(pages);
-  }
-  dialog.append(header,body,pager.element);
-  draw();
+  ui.selectionReview({title:"已选记录",key:"selected",wide:true,items:rows,selected:recordList.selected,
+    outside,removeLabel:"移除筛选外记录",redraw,
+    headers:["域名","视图","类型","记录值"],cells:r=>[r.name,r.view||"默认",r.type,r.value]});
 }
 
 function showRecycleBin() {

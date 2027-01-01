@@ -83,7 +83,14 @@ func (c *Controller) exportAudit(w http.ResponseWriter, r *http.Request, q audit
 		c.recordLocal(item)
 	}()
 	w.Header().Set("Content-Type", mime+"; charset=utf-8")
-	w.Header().Set("Content-Disposition", "attachment; filename=hmengine-dns-audit-"+start.Format("20060102-150405")+"."+format)
+	fileScope := "filtered"
+	if len(ids) > 0 {
+		fileScope = "selected"
+	}
+	if q.Masked {
+		fileScope += "-masked"
+	}
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=dns-audit-%s-%d-%s.%s", fileScope, total, start.Format("20060102-150405"), format))
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
 	put := func(s string) {
 		if _, e := io.WriteString(w, s); e != nil {

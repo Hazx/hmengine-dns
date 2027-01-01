@@ -205,7 +205,11 @@
     width: 23%;
   }
 }
+@container (min-width:780.01px) {
+  .node-panel .record-pager .record-select-all {display:none}
+}
 @container (max-width: 780px) {
+  .node-panel .record-pager:has(.record-select-all) {--record-selection-inset:0px;justify-content:space-between}
   .node-table :is(table, tbody) {
     display: block;
   }

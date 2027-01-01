@@ -150,9 +150,10 @@ func (f RecordImport) Preview(existing State, operation string) (RecordImportPre
 			remarks[name] = domain.Remark
 		}
 	}
-	importedOwners := make(map[importOwner]bool)
-	importedTTLs := make(map[importRRSet]uint32)
-	seenActive := make(map[importRecordKey]bool)
+	// 保存文件下标，冲突时能同时指出两条输入记录，不改变规范化匹配方式。
+	importedOwners := make(map[importOwner]int)
+	importedTTLs := make(map[importRRSet]int)
+	seenActive := make(map[importRecordKey]int)
 	for i := range incoming {
 		r := &incoming[i]
 		r.CommonRecordID = ""
@@ -164,25 +165,25 @@ func (f RecordImport) Preview(existing State, operation string) (RecordImportPre
 		}
 		key, err := recordImportKey(*r)
 		if err != nil {
-			return RecordImportPreview{}, fmt.Errorf("导入记录 %d (%s): %w", i+1, r.Name, err)
+			return RecordImportPreview{}, fmt.Errorf("第 %d 条（%s）的类型或记录值无效，%w", i+1, r.Name, err)
 		}
 		keys[i] = key
 		if r.Disabled {
 			continue
 		}
-		if seenActive[key] {
-			return RecordImportPreview{}, fmt.Errorf("导入文件中存在重复的启用记录 %s %s", r.Name, r.Type)
+		if previous, exists := seenActive[key]; exists {
+			return RecordImportPreview{}, fmt.Errorf("第 %d 条与第 %d 条的启用记录重复（%s %s），请核对视图和记录值", i+1, previous+1, r.Name, r.Type)
 		}
-		seenActive[key] = true
+		seenActive[key] = i
 		isCNAME := r.Type == "CNAME"
-		if previous, ok := importedOwners[key.importOwner]; ok && (isCNAME || previous) {
-			return RecordImportPreview{}, fmt.Errorf("导入文件中 %s 的启用记录与 CNAME 冲突", r.Name)
+		if previous, ok := importedOwners[key.importOwner]; ok && (isCNAME || incoming[previous].Type == "CNAME") {
+			return RecordImportPreview{}, fmt.Errorf("第 %d 条与第 %d 条的启用记录在 %s 存在 CNAME 冲突", i+1, previous+1, r.Name)
 		}
-		importedOwners[key.importOwner] = isCNAME
-		if ttl, ok := importedTTLs[key.importRRSet]; ok && ttl != r.TTL {
-			return RecordImportPreview{}, fmt.Errorf("导入文件中 %s %s 的记录集 TTL 不一致", r.Name, r.Type)
+		importedOwners[key.importOwner] = i
+		if previous, ok := importedTTLs[key.importRRSet]; ok && incoming[previous].TTL != r.TTL {
+			return RecordImportPreview{}, fmt.Errorf("第 %d 条与第 %d 条的记录集 TTL 不一致（%s %s），请统一 TTL", i+1, previous+1, r.Name, r.Type)
 		}
-		importedTTLs[key.importRRSet] = r.TTL
+		importedTTLs[key.importRRSet] = i
 	}
 
 	// 同一记录的历史停用副本仍可存在。每条导入记录最多覆盖一条现有记录。
@@ -276,16 +277,17 @@ func (f RecordImport) Preview(existing State, operation string) (RecordImportPre
 			continue
 		}
 		key := existingKeys[i]
-		if newCNAME, imported := importedOwners[key.importOwner]; imported && !touched[i] && (newCNAME || r.Type == "CNAME") {
+		if row, imported := importedOwners[key.importOwner]; imported && !touched[i] && (incoming[row].Type == "CNAME" || r.Type == "CNAME") {
 			r.Disabled = true
 			result.Disabled++
 			continue
 		}
-		if ttl, imported := importedTTLs[key.importRRSet]; imported {
-			r.TTL = ttl
+		if row, imported := importedTTLs[key.importRRSet]; imported {
+			r.TTL = incoming[row].TTL
 		}
 	}
-	for set, ttl := range importedTTLs {
+	for set, row := range importedTTLs {
+		ttl := incoming[row].TTL
 		if old, ok := oldTTLs[set]; ok && old != ttl {
 			result.TTLChanges = append(result.TTLChanges, ImportTTLChange{
 				Name: set.name, View: set.view, Type: set.kind, Before: old, After: ttl,

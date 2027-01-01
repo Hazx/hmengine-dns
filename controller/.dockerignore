@@ -212,6 +212,8 @@
 !web/help-zones.json
 !web/help.css
 !web/help.js
+!web/imports.css
+!web/imports.js
 !web/index.html
 !web/interactions.css
 !web/interactions.js

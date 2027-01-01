@@ -81,7 +81,7 @@ function backupDialogs(optionsAPI){
         if(!alive()){discard();return;}
         const list=el("ul",undefined,"bk-removed");
         for(const f of preview.files)list.append(el("li",f.name+" · "+bytes(f.size)+(f.note?" · "+f.note:"")));
-        const b=recordHoldButton("长按 3 秒删除",async()=>{
+        const b=recordHoldButton("长按 3 秒删除 "+names.length+" 份备份",async()=>{
           if(!alive()||!id)return;
           // 服务端每次尝试删除后都会作废预览。后续只能重新核对清单。
           submitting=true;b.disabled=true;clearTimeout(timer);id="";
@@ -101,11 +101,14 @@ function backupDialogs(optionsAPI){
   function menu(title,names,f){
     const {d,body}=modal(title,"center");
     body.classList.add("bk-menu");
-    body.append(titleLine(f?.name||"已选择 "+names.length+" 份备份"));
+    if(f)body.append(titleLine(f.name));
     const next=fn=>{d.close();return new Promise((resolve,reject)=>d.addEventListener("close",()=>Promise.resolve().then(fn).then(resolve,reject),{once:true}));};
     if(f)body.append(button("修改备注",()=>next(()=>editNote(f))));
-    else body.append(button("批量下载 ZIP",async()=>{
-      const file=await call("zip",{names,token:get().job.catalog},true);saveBackupJSON(file,"hmengine-dns-backups.zip");d.close();
+    else body.append(DNSForms.action("批量下载 ZIP",async live=>{
+      const file=await call("zip",{names,token:get().job.catalog},true);
+      if(!live())return;
+      DNSForms.file(DNSForms.filename("backups","zip","selected",names.length),file);
+      d.close();notice("已发起备份下载 · "+names.length+" 份",true);
     }));
     if(!f||!f.protected)body.append(button("保护备份",()=>operate("protect",names,{protected:true},d)));
     if(!f||f.protected)body.append(button("解除保护",()=>operate("protect",names,{protected:false},d)));
@@ -115,6 +118,7 @@ function backupDialogs(optionsAPI){
     }
     const del=button(f?"删除":"批量删除",()=>next(()=>remove(names)),"danger");del.disabled=!!f?.protected;
     body.append(del);
+    if(!f)ui.batchMenu(d,body);
   }
   function chooseOther(f){
     const {body}=modal("选择目标备份","wide");
@@ -273,10 +277,9 @@ function backupDialogs(optionsAPI){
       if(!alive()){call("discard",{id:info.id}).catch(()=>{});return;}
       d.addEventListener("close",()=>call("discard",{id:info.id}).catch(()=>{}),{once:true});
       if(!info.total)return body.append(el("p","两份配置内容一致。","help"));
-      const out=button("导出对比报告",async()=>{
-        out.disabled=true;
-        try{const blob=await call("report",{id:info.id},true);saveBackupJSON(blob,"dns-backup-comparison.json");}
-        finally{out.disabled=false;}
+      const out=DNSForms.action("导出对比报告 · 全部 "+info.total+" 项",async live=>{
+        const blob=await call("report",{id:info.id},true);
+        if(live())return DNSForms.file(DNSForms.filename("backup-comparison","json","all",info.total),blob);
       });
       body.append(el("p",info.summary.dns_changed?"包含解析数据变更":"仅管理信息或回收站变更","help"));
       diffView(body,info.id,info);

@@ -171,7 +171,7 @@ const nodeCache=(()=>{
       const criteria=read(),f={...criteria,search:view.search.value.trim()};
       if(criteriaKey!==JSON.stringify(criteria)){
         criteriaKey=JSON.stringify(criteria);
-        interactions.bar(chips,ui.chips(null,Object.entries(criteria).map(([k,v])=>({label:describe({[k]:v}),remove:()=>removeFilter(k)})),()=>removeFilter()));
+        interactions.bar(chips,ui.chips(Object.entries(criteria).map(([k,v])=>({label:describe({[k]:v}),remove:()=>removeFilter(k)})),()=>removeFilter()));
       }
       const [key,order]=sort.value.split("-");
       pending();
@@ -210,7 +210,7 @@ const nodeCache=(()=>{
         });
         const columns=["域名 / 来源","解析结果","客户端 / 视图","剩余 TTL","命中","最近命中 / 占用","操作"];
         const wrap=overviewTable(columns,rows);
-        if(!rows.length)ui.empty(wrap,result.entries?"没有符合条件的缓存":"该网关暂无缓存",view.search.value||Object.keys(criteria).length?button("清空筛选",()=>removeFilter()):null);
+        if(!rows.length)ui.empty(wrap,result.entries?"没有符合条件的缓存":"该网关暂无缓存",view.search.value||Object.keys(criteria).length?button("清空搜索和筛选",()=>removeFilter()):null);
         // 新缓存条目的显示内容可能相同，详情和清理操作仍必须绑定本次查询返回的条目 ID。
         listMotion.replace(area,wrap,{...list,search:f.search,filters:criteria,sort:sort.value});
         area.inert=clearEntries.disabled=false;

@@ -7,9 +7,8 @@ const policyTools=(()=>{
   const {call,query,save,actions,modes,types,label,parts,status,find,pageRows,link,badgeFor,kind}=policyPage;
   const lines=s=>s.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
   const error=e=>{if(e.name!=="AbortError")notice(e.message);};
-  function filter(list,src,draw,trigger){
+  function filter(list,src,draw,trigger,search){
     const d=recordModal("筛选策略"),grid=el("div",undefined,"form-grid"),filters={};
-    ui.filterSummary(d,trigger);
     const add=(label,key,options)=>{
       const control=recordSelect(label,key,[["","全部"],...options],list.filters?.[key]||"");
       filters[key]=$("select",control);grid.append(control);
@@ -22,10 +21,11 @@ const policyTools=(()=>{
       add("查询类型","types",types.map(t=>[t,t]));
       add("匹配方式","match",Object.entries(modes).slice(0,3));
     }
-    const bar=el("div",undefined,"dialog-actions");
-    bar.append(button("重置",()=>{list.filters={};d.close();draw();}),button("应用筛选",()=>{
-      list.filters=Object.fromEntries(Object.entries(filters).map(([k,x])=>[k,x.value]));d.close();draw();
-    },"primary"));d.append(grid,bar);
+    const draft=ui.filterDraft(d,trigger,grid,search,list);
+    d.append(grid,draft.actions(()=>{
+      list.filters=Object.fromEntries(Object.entries(filters).map(([k,x])=>[k,x.value]));
+      draft.commit();draw();
+    }));
   }
   function match(host,draft){
     const box=host?panel("匹配推演"):recordModal("推演策略草稿",false,"wide");
@@ -36,7 +36,7 @@ const policyTools=(()=>{
     const compare=recordSelect("视图","view",[["auto","按来源匹配"],["all","对比所有启用视图"],["default","默认视图"],...state.views.filter(x=>!x.disabled).map(v=>["v:"+v.name,v.name])],"auto");
     area.append(ips,names,typ,compare);
     for(const v of area.querySelectorAll("textarea"))v.rows=3;
-    const download=button("导出结果",()=>DNSForms.download("policy-match.json",data));download.disabled=true;
+    const download=DNSForms.action("导出结果",()=>DNSForms.download("policy-match",data,"all",data.items.length));download.disabled=true;
     let data,serial=0;
     area.oninput=()=>{
       serial++;data=null;
@@ -48,7 +48,7 @@ const policyTools=(()=>{
       const args={draft,expected:state.revision,ips:lines($("textarea",ips).value),names:lines($("textarea",names).value),types:t==="both"?["A","AAAA"]:[t],views:v==="default"?[""]:v.startsWith("v:")?[v.slice(2)]:[]};
       const result=await call(v==="auto"?"match":"compare",args);
       if(id!==serial||!area.isConnected)return;
-      data=result;download.textContent="导出推演结果 · "+result.items.length+" 条";download.disabled=false;body.replaceChildren();
+      data=result;download.textContent="导出推演结果 · "+result.items.length+" 条";download.disabled=!result.items.length;body.replaceChildren();
       function describe(r){
         if(!r.allowed)return "来源拒绝 · REFUSED";
         if(!r.trace)return "来源允许";
@@ -82,11 +82,16 @@ const policyTools=(()=>{
     const type=recordSelect("分类","type",[["","全部"],...Array.from(new Set(rows.map(r=>r.kind)),x=>[x,x])]);
     const search=searchBox("搜索规则或说明","",draw);
     let items=[];
-    bar.append(search,level,type,button("导出检查结果",()=>DNSForms.download("policy-check.json",items)));
+    let scope="all";
+    const download=DNSForms.action("导出检查结果",()=>DNSForms.download("policy-check",items,scope,items.length));
+    bar.append(search,level,type,download);
     level.onchange=type.onchange=draw;
     function draw(){
       const q=$("input",search).value.trim().toLowerCase(),l=$("select",level).value,k=$("select",type).value;
       items=rows.filter(r=>(!l||r.level===l)&&(!k||r.kind===k)&&(r.name+" "+r.detail).toLowerCase().includes(q));
+      scope=q||l||k?"filtered":"all";
+      download.disabled=!items.length;
+      download.textContent=DNSForms.scopeLabel(scope,items.length,"项");
       if(!items.length){body.replaceChildren(el("p",rows.length?"无匹配检查项":"未发现配置问题","help"));return;}
       pageRows(body,["级别","分类","名称","说明"],items,r=>[el("span",({info:"提示",warning:"提醒",error:"错误"})[r.level],"badge "+({info:"neutral",warning:"warn",error:"bad"})[r.level]),r.kind,
         !draft&&r.id==="source-default"?link(r.name,()=>history({id:r.id})):!draft&&find(r.id)?link(r.name,()=>details(find(r.id))):r.name,r.detail],"policy-check");

@@ -257,8 +257,13 @@ function libraryPicker(host, {type, bound, exclude, use, signal, expected}) {
         if (row.cells[i]) row.cells[i].dataset.label = column.label;
       }
     }
-    if (!rows.length && !filtered) {
-      $(".empty",grid).textContent = exclude ? "没有其他同类型的启用记录" : "当前类型没有已启用的常用记录";
+    if(!rows.length){
+      const message=exclude?"没有其他同类型的启用记录":"当前类型没有已启用的常用记录";
+      ui.empty(grid,filtered?"没有符合条件的常用记录":message,filtered?button("清空搜索和筛选",()=>{
+        $("input",search).value=browser.list.search="";
+        if(owner)owner.value=project.value="";
+        browser.reset();
+      }):null);
     }
     return grid;
   }
@@ -497,20 +502,20 @@ function libraryReferences(host,dialog,item,stats,revision,signal,saved) {
       {parent:dialog,revision,hold:true,sourceItem:item,outsideIDs:ids.filter(id=>outside.has(id))});
   }
   const remove=button("批量解除关联",()=>unlink([...selected]));
-  const download=button("导出关联记录",async()=>{
-    if (!browser.ready || download.disabled) return;
+  const download=DNSForms.action("导出关联记录",async live=>{
+    if (!browser.ready) return;
     const ticket=version,active=ui.detailGuard(dialog);
     const scope=selected.size?"selected":browser.list.search.trim()||Object.keys(fields().filter).length?"filtered":"all";
     download.disabled=true;
     try {
       const result=await libraryQuery("link_export",{...selectionQuery(),scope,ids:[...selected]},signal);
-      if (!active()||!currentChoice(ticket)) return;
+      if (!live()||!active()||!currentChoice(ticket)) return;
       const records=(result.records||[]).map(({common_record_id,...r})=>r);
       if (records.length!==(selected.size||matched) || (selected.size && records.some(r=>!selected.has(r.id)))) {
         browser.load();
         throw Error("导出范围已变化，请核对后重试。");
       }
-      DNSForms.download("hmengine-dns-records.json",{format:"hmengine-dns-records/2",records});
+      return DNSForms.download("records",{format:"hmengine-dns-records/2",records},scope,records.length,8);
     } catch(e){if(active())throw e;}
     finally { if(!signal.aborted&&ticket===version)download.disabled=!selected.size&&!matched; }
   });

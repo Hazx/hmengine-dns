@@ -24,24 +24,24 @@ func (f CommonImport) Merge(s *State, operation string) error {
 	for i, r := range s.CommonRecords {
 		byID[r.ID] = i
 	}
-	reserved := make(map[string]bool, len(f.CommonRecords))
-	for _, r := range f.CommonRecords {
+	reserved := make(map[string]int, len(f.CommonRecords))
+	for i, r := range f.CommonRecords {
 		if r.ID == "" {
 			continue
 		}
-		if reserved[r.ID] {
-			return fmt.Errorf("导入文件中常用记录 ID 重复：%s", r.ID)
+		if previous := reserved[r.ID]; previous > 0 {
+			return fmt.Errorf("第 %d 条与第 %d 条的常用记录 ID 重复，请保留一条或为新增项移除 ID", i+1, previous)
 		}
-		reserved[r.ID] = true
+		reserved[r.ID] = i + 1
 	}
 	for i, r := range f.CommonRecords {
 		r.Type = strings.ToUpper(r.Type)
 		if r.ID == "" {
 			for attempt := 0; ; attempt++ {
 				id := Hash([]any{"common-import", operation, i, attempt})[:32]
-				if _, exists := byID[id]; !exists && !reserved[id] {
+				if _, exists := byID[id]; !exists && reserved[id] == 0 {
 					r.ID = id
-					reserved[id] = true
+					reserved[id] = i + 1
 					break
 				}
 			}

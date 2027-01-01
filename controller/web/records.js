@@ -109,22 +109,16 @@ function domainCell(column, r, links) {
   return text;
 }
 // 三类记录共用条件、批量范围和空态。所有计数都基于当前业务版本。
-function recordFilters(host,filter,search,list,reload,clear){
+function recordFilters(filter,list){
   const labels={types:"类型",view:"视图",status:"状态",owner:"负责人",project:"项目",createdBy:"操作员",actor:"操作员",
     force:"强制解析",linked:"常用关联",duplicate:"重复值",expiry:"有效期",zone:"区域",id:"定位记录",
     category:"分类",source:"来源",source_id:"来源编号",batch:"导入批次",impact:"内网影响",coverage:"覆盖关系",
     hits:"最近 24 小时命中",match:"匹配方式",action:"动作",references:"关联数",hitRange:"命中次数",
     created:"创建时间",updated:"修改时间",expires:"到期时间",last:"最近命中"};
   const filters=list.filters||{},entries=[];
-  function chip(key,text,keys=[key]){
-    entries.push({label:(labels[key]||key)+" · "+text,remove:()=>{
-      for(const name of keys)delete filters[name];
-      reload();
-    }});
+  function chip(key,text){
+    entries.push((labels[key]||key)+" · "+text);
   }
-  if(list.search.trim())entries.push({label:"搜索 · "+list.search.trim(),remove:()=>{
-    $("input",search).value=list.search="";reload();
-  }});
   const ranges={references:["minRefs","maxRefs"],hitRange:["min_hits","max_hits"]};
   for(const key of ["created","updated","expires","last"]){
     ranges[key]=list.key==="blocks"?[key+"_from",key+"_to"]:[key+"From",key+"To"];
@@ -136,7 +130,7 @@ function recordFilters(host,filter,search,list,reload,clear){
     const text=filters[a]!=null&&filters[b]!=null?format(filters[a])+" 至 "+format(filters[b])
       :filters[a]!=null?"≥ "+format(filters[a]):"≤ "+format(filters[b]);
     const keys=key==="expires"?[a,b,"expiry"]:[a,b];
-    keys.forEach(k=>handled.add(k));chip(key,text,keys);
+    keys.forEach(k=>handled.add(k));chip(key,text);
   }
   for(const [key,v] of Object.entries(filters)){
     if(v==null||handled.has(key))continue;
@@ -149,10 +143,10 @@ function recordFilters(host,filter,search,list,reload,clear){
       :key==="hits"||key==="impact"?v==="yes"?"有":"无":key==="category"&&v==="@empty"?"未分类":v||"未填写";
     chip(key,text??v);
   }
-  interactions.bar(host,ui.chips(filter,entries,clear));
+  ui.filterCount(filter,entries);
 }
 function recordDownloadLabel(scope,count){
-  return "导出"+({all:"全部",selected:"已选",filtered:"筛选结果"})[scope]+" · "+count+" 条";
+  return DNSForms.scopeLabel(scope,count);
 }
 // 只有在当前查询和勾选都未变化、匹配数量确认无误后，才替换原选择。
 function recordMatchActions(count,outside,select) {
@@ -206,7 +200,7 @@ function recordTableLayout(grid,list,fields,total,subject,add,reset,sort){
     const filtered=list.search.trim()||Object.keys(list.filters||{}).length;
     const help={records:"添加记录，让内网域名解析到指定地址。",common_records:"保存可复用的记录值，供域名记录关联。",blocks:"添加屏蔽规则或为指定域名设置例外。"};
     ui.empty(grid,filtered?"没有符合条件的"+subject:"尚未配置"+subject+"。"+(readable?help[list.key]:""),
-      filtered?button("清除筛选",reset):readable?button("添加"+subject,add):undefined);
+      filtered?button("清空搜索和筛选",reset):readable?button("添加"+subject,add):undefined);
   }
 }
 function replacementScope(list,matching){
@@ -306,7 +300,7 @@ function recordQueryNotice(rows,pager,dock,retry,list,clear) {
       const bar=el("div");
       const text=el("span",(old?"查询失败，下方为上次结果。":"查询失败。")+message);
       text.setAttribute("role","alert");bar.append(text);
-      if(list.search.trim()||Object.keys(list.filters||{}).length)bar.append(button("清空筛选",clear));
+      if(list.search.trim()||Object.keys(list.filters||{}).length)bar.append(button("清空搜索和筛选",clear));
       bar.append(button("重新查询",retry));
       host.replaceChildren(bar);host.hidden=false;
     }
@@ -328,14 +322,14 @@ function domainRecords() {
   const filter = button("筛选", async () => {
     const ticket = serial;
     const settings = await recordQuery("options");
-    if (isCurrent(ticket)) filterDialog(settings, filter, next => { list.filters=next;resetResults(); });
+    if (isCurrent(ticket)) filterDialog(settings, filter, search, next => { list.filters=next;resetResults(); });
   });
   const reset = button("重置", () => {
     list.search = $("input",search).value = "";
     list.filters = {};
     resetResults();
   },"plain");
-  const actions=[search,filter],chips=el("div");
+  const actions=[search,filter];
   const add = button("添加记录",()=>editDomain(),"primary");
   if (businessEditable()) actions.push(add);
   const columnsButton=columnButton(paint,list);
@@ -344,8 +338,9 @@ function domainRecords() {
   const batch = button("批量操作",()=>{if (ready) domainBatch();});
   const bin = button("回收站", showRecycleBin);
   const find=button("查找与替换",()=>{if(ready)batchFields("replace");});
-  const download = button("导出记录", async()=>{
-    if (!ready || download.disabled || !editable()) return;
+  const download=DNSForms.action("导出记录",exportRecords);
+  async function exportRecords(live){
+    if(!ready||!editable())return;
     const ticket = serial, picked = selectionSerial;
     const {scope, count} = exportRange();
     if (!count) return;
@@ -355,35 +350,21 @@ function domainRecords() {
         scope, ids:[...list.selected], search:list.search, filter:list.filters,
         sort:list.sort.key, direction:list.sort.direction,
       });
-      if (!isCurrent(ticket,picked)) return;
+      if (!live()||!isCurrent(ticket,picked)) return;
       if (!Array.isArray(records) || records.length !== count ||
           (scope === "selected" && records.some(row=>!list.selected.has(row.id)))) {
         load();
         throw Error("导出范围已变化，请重新核对后再导出。");
       }
-      DNSForms.download("hmengine-dns-records.json",{format:"hmengine-dns-records/2",records});
+      return DNSForms.download("records",{format:"hmengine-dns-records/2",records},scope,count,8);
     } finally {
       if (isCurrent(ticket,picked)) download.disabled = !ready || !exportRange().count;
     }
-  });
-
-  const file = el("input");
-  const upload = button("导入记录",()=>file.click());
-  if (businessEditable()) {
-    file.type="file";file.id="record-import-file";file.accept=".json";file.hidden=true;
-    file.onchange = async () => {
-      const chosen=file.files[0];file.value="";
-      if (!chosen || !ready) return;
-      const ticket=serial;
-      try {
-        if(chosen.size>8*1024*1024)throw Error("文件超过 8 MB，请拆分后导入。");
-        const data=JSON.parse(await chosen.text());
-        if (!isCurrent(ticket) || !ready) return;
-        await planRecordChange({action:"import",import:data},{hold:true});
-      } catch(e){notice(e instanceof SyntaxError ? "请选择正确的 JSON 文件" : e.message);}
-    };
-    actions.push(file);
   }
+
+  const upload=button("导入记录",()=>DNSImport.open("records",{
+    preview:(data,ctx)=>planRecordChange({action:"import",import:data},{revision:ctx.revision,parent:ctx.dialog,hold:true})
+  }));
   const more=ui.more(businessEditable()?[upload,download,find,bin]:editable()?[download]:[]);
   actions.push(more);
   const panelEl = panel("域名记录",actions);
@@ -395,7 +376,7 @@ function domainRecords() {
   const rows=el("div",undefined,"record-table");
   const pager=recordPager(()=>load(),list,rows,"域名记录");
   appendLibraryReturn(panelEl);
-  panelEl.append(chips,rows,pager.element);
+  panelEl.append(rows,pager.element);
   $("#content").append(ui.batchRegion(panelEl,selection));
   const queryNotice=recordQueryNotice(rows,pager,selection,()=>load(),list,()=>reset.click());
 
@@ -412,7 +393,7 @@ function domainRecords() {
     load(delay);
   }
   function updateFilters() {
-    recordFilters(chips,filter,search,list,()=>resetResults(),()=>reset.click());
+    recordFilters(filter,list);
   }
   function loading() {
     queryNotice.pending();
@@ -494,7 +475,7 @@ function domainRecords() {
     if(!download.hidden)return interactions.bar(selection);
     state.outside=(state.outside||[]).filter(id=>selected.has(id));
     const outside=state.outside.length, inside=selected.size-outside;
-    const commands=[batch,button(download.textContent,()=>download.click())],choices=[];
+    const commands=[batch,DNSForms.action(download.textContent,exportRecords)],choices=[];
     const view=async()=>{
       const ticket=serial;
       const result=await recordQuery("selection",{ids:[...selected],search:list.search,filter:list.filters,
@@ -577,9 +558,8 @@ function revealFilterDates(dialog, first, last) {
   else if (target.bottom > bottom) dialog.scrollTop += Math.min(start.top - top, target.bottom - bottom);
 }
 
-function filterDialog(data, filterButton, apply) {
+function filterDialog(data, filterButton, search, apply) {
   const dialog=recordModal("筛选域名记录");
-  ui.filterSummary(dialog,filterButton);
   const form=el("form",undefined,"form-grid");
   const current=recordList.filters;
   const types=el("div",undefined,"record-types full");
@@ -615,16 +595,16 @@ function filterDialog(data, filterButton, apply) {
     const hidden=fields.expiry.value!==JSON.stringify("range");
     for(const key of ["expiresFrom","expiresTo"])fields[key].parentElement.hidden=fields[key].disabled=hidden;
   };
+  for(const k of ["expiresFrom","expiresTo"])fields[k].dataset.filterGroup="expiry";
   fields.expiry.onchange=()=>{
     update();
     if(!fields.expiresFrom.disabled)revealFilterDates(dialog,fields.expiresFrom,fields.expiresTo);
   };
   update();
   form.append(el("p","精确搜索支持 domain:域名、ip:地址或网段、owner:负责人、project:项目。","help full"));
-  const buttons=el("div",undefined,"dialog-actions full");
-  const submit=el("button","应用筛选","primary");submit.type="submit";
-  buttons.append(button("重置筛选",()=>{dialog.close();apply({});}),submit);
-  form.append(buttons);
+  const location=current.id?[{label:"定位记录 · "+current.id,filter:true,clear:()=>{}}]:[];
+  const draft=ui.filterDraft(dialog,filterButton,form,search,recordList,location);
+  form.append(draft.actions());
   form.onsubmit=e=>{
     e.preventDefault();
     const filter={},values=new FormData(form);
@@ -639,7 +619,8 @@ function filterDialog(data, filterButton, apply) {
       if(a)filter[key+"From"]=expirySeconds(a);
       if(b)filter[key+"To"]=expirySeconds(b)+59;
     }
-    dialog.close();apply(filter);
+    if(location.length&&!location[0].removed)filter.id=current.id;
+    draft.commit();apply(filter);
   };
   dialog.append(ui.drawerForm(form));
 }
@@ -959,7 +940,8 @@ async function planRecordChange(change,{revision=state.revision,parent,detail,di
   requireBusinessWrite();
   const signal=pageController.signal;
   const command={...change,id:newID(),expected:revision};
-  const active=ui.detailGuard(parent);
+  const visit=ui.detailGuard(parent),origin=parent?.firstElementChild;
+  const active=()=>visit()&&(!parent||parent.open&&origin?.isConnected);
   let preview;
   try{preview=await recordCall("preview",command,signal);}
   catch(e){if(active())throw e;return;}
@@ -993,10 +975,11 @@ async function planRecordChange(change,{revision=state.revision,parent,detail,di
   const brief = ["enable","disable","delete","retention"].includes(change.action) &&
     preview.changed<=1 && !preview.warnings?.length && !preview.linked_ptr?.length && !preview.ptr_follow && !hidden;
   const dialog=recordModal(recordActions[change.action]+"预览",true,brief?"center":"wide");
-  const summary=change.action==="import"?
-    "新增 "+preview.added+" 条 · 覆盖 "+preview.overwritten+" 条 · 停用冲突记录 "+preview.disabled+" 条":
-    "将变更 "+preview.changed+" 条记录";
-  if(change.action!=="retention")dialog.append(el("p",summary,"help"));
+  const summary="将变更 "+preview.changed+" 条记录";
+  if(change.action==="import"){
+    DNSImport.summary(dialog,parent,{"新增":preview.added,"覆盖":preview.overwritten,"停用冲突":preview.disabled,
+      "无变化":preview.import_diff?.filter(x=>x.kind==="unchanged").length});
+  }else if(change.action!=="retention")dialog.append(el("p",summary,"help"));
   if(change.action==="replace")dialog.append(el("p",change.all?"查找范围 · 全部域名记录（忽略搜索和筛选）":"查找范围 · "+change.ids.length+" 条指定记录",change.all?"domain-warnings":"help"));
   expirySummary(dialog,preview.expiry_impact);
   if(change.action==="expiry"&&!preview.changed)dialog.append(el("p","没有需要调整的记录，延长有效期会保留永久项。","help"));
@@ -1017,11 +1000,7 @@ async function planRecordChange(change,{revision=state.revision,parent,detail,di
     }));
   }
   if(preview.disabled_expired?.length)dialog.append(table(["将停用的记录","视图","类型","原值","到期时间"],preview.disabled_expired.map(v=>[v.name,v.view||"默认",v.type,v.value,recordTime(v.expires_at)])));
-  if(preview.warnings?.length){
-    const warnings=el("div",undefined,"domain-warnings");
-    for(const message of preview.warnings)warnings.append(el("p",message));
-    dialog.append(warnings);
-  }
+  DNSImport.warnings(dialog,preview.warnings);
   if(preview.import_diff)showRecordImportDiff(dialog,preview);
   else if(preview.ttl_changes?.length){
     dialog.append(table(["域名","视图","类型","原 TTL","新 TTL"],preview.ttl_changes.map(v=>[v.name,v.view||"默认",v.type,v.before,v.after])));

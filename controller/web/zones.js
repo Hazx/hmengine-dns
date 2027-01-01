@@ -242,7 +242,7 @@ const zonePage = (() => {
   }
   // 四类配置列表共用全量匹配结果。分页、筛选和已选集合的范围彼此独立。
   function listControls({list,rows,pager,search,filter,draw,criteria,clear,subject,describe,batchActions,download,defaults=[]}){
-    const chips=el("div",undefined,"zone-filters"),bulk=el("div");
+    const bulk=el("div");
     const {selected}=list;
     let matched=[],visible=[],inside=new Set(),active=false;
     const reset=()=>{list.page=1;draw();};
@@ -251,33 +251,25 @@ const zonePage = (() => {
       $("input",search).value="";
     }
     function clearAll(){clearSearch();clear();reset();}
-    function exportItems(items){
+    async function exportItems(items,scope,live){
       if(!items.length)throw Error("没有可导出的"+subject);
-      return download(items);
+      const snapshot=JSON.stringify([list.search,list.filters,list.sort,[...selected],state.revision]);
+      const data=await download(items);
+      if(!live())return;
+      if(snapshot!==JSON.stringify([list.search,list.filters,list.sort,[...selected],state.revision])){
+        throw Error("列表范围已变化，请重新核对后导出。");
+      }
+      const key={forwards:"forwards",zones:"zones",views:"views","policy-source":"rules","policy-domain":"rules"}[list.key];
+      if(data?.[key]?.length!==items.length)throw Error("导出条数已变化，请刷新并核对范围。");
+      return DNSForms.download(list.key,data,scope,items.length,key==="rules"?7:8);
     }
-    const exportButton=editable()?button("",()=>exportItems(active?matched:rows.concat(defaults))):null;
+    const exportButton=editable()?DNSForms.action("",live=>exportItems(active?matched:rows.concat(defaults),active?"filtered":"all",live)):null;
     // 勾选时只有选择栏提供导出，取消选择后再把全量或筛选导出放回原位。
     const exportSlot=document.createComment("导出");
     function review(){
-      const dialog=recordModal("已选"+subject),body=el("div",undefined,"zone-details");
-      const content=el("div"),caption=el("p",undefined,"help");
-      const [view,controls]=pagerFor("selected-"+list.key,render,content,"已选"+subject);
-      body.append(caption,content,controls.element);dialog.append(body);
-      function render(){
-        const picked=rows.filter(v=>selected.has(v.id));
-        if(!picked.length){dialog.close();return;}
-        const pages=Math.max(1,Math.ceil(picked.length/view.size));
-        view.page=Math.min(view.page,pages);
-        const offset=(view.page-1)*view.size;
-        caption.textContent="已选 "+picked.length+" 条 · 移除选择不会删除配置";
-        const pageIDs=new Set(visible.map(v=>v.id));
-        const items=picked.slice(offset,offset+view.size).map(v=>[
-          describe(v),!inside.has(v.id)?"筛选外":pageIDs.has(v.id)?"当前页":"其他页",
-          button("移除选择",()=>{selected.delete(v.id);draw();render();},"plain")
-        ]);
-        listMotion.replace(content,table([subject,"范围","操作"],items),view);controls.update(pages);
-      }
-      render();
+      ui.selectionReview({title:"已选"+subject,key:"selected-"+list.key,items:rows,selected,
+        outside:new Set([...selected].filter(k=>!inside.has(k))),pageIDs:new Set(visible.map(v=>v.id)),
+        removeLabel:"移除筛选外"+subject,headers:[subject],cells:v=>[describe(v)],redraw:draw});
     }
     function update(){
       const here=visible.filter(v=>selected.has(v.id)).length;
@@ -306,7 +298,7 @@ const zonePage = (() => {
         // 匹配项已经全部勾选时，只需提供移除筛选外项目的选项。
         choices.push(...(extra?matchActions:matchActions.slice(0,1)));
       }
-      if(editable())actions.push(button("导出已选 · "+count+" 条",()=>exportItems(rows.filter(v=>selected.has(v.id)))));
+      if(editable())actions.push(DNSForms.action("导出已选 · "+count+" 条",live=>exportItems(rows.filter(v=>selected.has(v.id)),"selected",live)));
       interactions.bar(bulk,ui.batch({count,noun:subject,offPage:count-here,outside:beyond.length,actions,choices,view:review,
         removeOutside:()=>{for(const id of beyond)selected.delete(id);draw();},
         clear:()=>{selected.clear();draw();}
@@ -314,22 +306,21 @@ const zonePage = (() => {
     }
     function display(grid,filtered,current){
       matched=filtered;visible=current;inside=new Set(filtered.map(v=>v.id));
-      const conditions=criteria().filter(item=>item.value).map(item=>({label:item.label,remove:()=>{item.remove();reset();}}));
-      if(list.search.trim())conditions.unshift({label:"搜索 · "+list.search.trim(),remove:()=>{clearSearch();reset();}});
-      active=conditions.length>0;
-      interactions.bar(chips,ui.chips(filter,conditions,clearAll));
-      if(!matched.length)ui.empty(grid,active?"没有符合条件的"+subject:"尚未配置"+subject,active?button("清除筛选",clearAll):undefined);
+      const conditions=criteria().filter(item=>item.value).map(item=>item.label);
+      active=conditions.length>0||!!list.search.trim();
+      ui.filterCount(filter,conditions);
+      if(!matched.length)ui.empty(grid,active?"没有符合条件的"+subject:"尚未配置"+subject,active?button("清空搜索和筛选",clearAll):undefined);
       update();
     }
     pager.selectAll.onchange=()=>{
       for(const v of visible)if(pager.selectAll.checked)selected.add(v.id);else selected.delete(v.id);
       draw();
     };
-    return {bulk,chips,display,update,exportButton};
+    return {bulk,display,update,exportButton};
   }
   function filterItems(filters,labels,format){
     return Object.entries(filters||{}).filter(([,v])=>v).map(([key,value])=>({
-      value,label:labels[key]+" · "+format(key,value),remove:()=>{delete filters[key];}
+      value,label:labels[key]+" · "+format(key,value)
     }));
   }
   function represent(z) {
@@ -374,8 +365,9 @@ const zonePage = (() => {
       const cmd={...change,id:newID(),expected:old.revision};
       const p=await collaboration.preview(call,cmd,signal,state);
       if(!valid()||motion.top()!==parent||(parent&&!origin?.isConnected))return;
-      if(!p.changes?.length)return notice("区域配置没有变化");
+      if(!p.changes?.length)return DNSImport.noChange(parent)||notice("区域配置没有变化");
       const dialog=recordModal("区域变更预览",true,"wide");
+      if(change.action==="import")DNSImport.changes(dialog,parent,p.changes.filter(x=>x.kind==="zone"));
       const content=el("div",undefined,"zone-preview"),actions=el("div",undefined,"dialog-actions");
       const added=p.changes.some(c=>c.after&&!c.after.disabled&&(!c.before||c.before.disabled||c.before.name!==c.after.name||c.before.view!==c.after.view));
       const removed=p.changes.some(c=>c.before&&!c.before.disabled&&(!c.after||c.after.disabled||c.before.name!==c.after.name||c.before.view!==c.after.view));
@@ -407,7 +399,7 @@ const zonePage = (() => {
           }finally{saving=false;buttons.forEach(b=>b.disabled=false);}
         };
         const verb=({delete:"删除区域",enable:"启用区域",disable:"停用区域",import:"导入区域",restore:"恢复区域",modify:"修改区域信息",save:hold?"批量新增区域":"保存区域"})[change.action]||"应用区域变更";
-        const apply=hold||p.high_risk?recordHoldButton("长按 3 秒"+verb,submit,guard.signal):button("确认"+verb,submit);
+        const apply=hold||p.high_risk?recordHoldButton("长按 3 秒"+verb+(hold?" · "+p.changes.length+" 项":""),submit,guard.signal,hold?"需要长按3秒执行批量命令":""):button("确认"+verb,submit);
         apply.classList.add(change.action==="delete"?"danger":"primary");
         actions.append(button("取消",()=>dialog.close()),apply);dialog.append(content,actions);
         dialog.returnValue="";
@@ -423,18 +415,19 @@ const zonePage = (() => {
     } finally { if(pending===signal)pending=undefined; }
   }
 
-  function filter(draw,trigger){
+  function filter(draw,trigger,search){
     const dialog=recordModal("筛选区域"),form=el("form",undefined,"form-grid");
-    ui.filterSummary(dialog,trigger);
     for(const [key,title,options] of [
       ["kind","区域类型",[...Object.entries(types),["reverse","全部反向区域"]]],["view","解析视图",views().map(([v,t])=>["v:"+v,t])],
       ["status","状态",[["on","启用"],["off","停用"]]],["project","项目",[...new Set(state.zones.map(z=>z.project).filter(Boolean))].sort().map(v=>[v,v])],
     ])form.append(recordSelect(title,key,[["","全部"],...options],list.filters[key]||""));
-    const actions=el("div",undefined,"dialog-actions full");
-    const submit=el("button","应用筛选","primary");submit.type="submit";
-    actions.append(button("清除筛选",()=>{list.filters={};dialog.close();draw();}),submit);
-    form.append(actions);dialog.append(ui.drawerForm(form));
-    form.onsubmit=e=>{e.preventDefault();list.filters=Object.fromEntries([...new FormData(form)].filter(([,v])=>v));dialog.close();draw();};
+    const draft=ui.filterDraft(dialog,trigger,form,search,list);
+    form.append(draft.actions());dialog.append(ui.drawerForm(form));
+    form.onsubmit=e=>{
+      e.preventDefault();
+      list.filters=Object.fromEntries([...new FormData(form)].filter(([,v])=>v));
+      draft.commit();draw();
+    };
   }
   function bulk(ids,outside){
     const dialog=recordModal("批量操作 "+ids.length+" 个区域",false,"center"),body=el("div",undefined,"zone-buttons");
@@ -461,36 +454,24 @@ const zonePage = (() => {
         ui.drawerDraft(edit);
       },key==="delete"?"danger":""));
     }
-    dialog.append(body);
+    ui.batchMenu(dialog,body);
   }
   function massInput(importing){
-    const dialog=recordModal(importing?"导入区域":"批量新增区域");
-    const input=el(importing?"input":"textarea");
-    if(importing){input.type="file";input.accept=".json,application/json";}
-    else{input.rows=8;input.placeholder="example.com\ndev.example.com\n192.168.10.0/24";}
+    if(importing)return DNSImport.open("zones",{preview:data=>save({action:"import",zones:data.zones},true)});
+    const dialog=recordModal("批量新增区域");
+    const input=el("textarea");input.rows=8;
+    input.placeholder="example.com\ndev.example.com\n192.168.10.0/24";
     const view=recordSelect("解析视图","view",views(),"");
-    dialog.append(el("p",importing?"按区域名称和视图合并，匹配时覆盖区域设置，保留区域以外的数据。":"每行一个正向区域名称或反向 CIDR，全部使用下方视图。","help"),input);
-    if(!importing)dialog.append(view);
+    dialog.append(el("p","每行一个正向区域名称或反向 CIDR，全部使用下方视图。","help"),input,view);
     const actions=el("div",undefined,"dialog-actions");
-    actions.append(button("取消",()=>dialog.close()),button("预览变更",async()=>{
-      let zones;
-      if(importing){
-        const f=input.files?.[0];if(!f||f.size>8*1024*1024)throw Error("请选择不超过 8 MB 的 JSON 文件");
-        const data=JSON.parse(await f.text());
-        if(!input.isConnected||!dialog.open)return;
-        if(data.format!=="hmengine-dns-zones/1"||!Array.isArray(data.zones))throw Error("区域文件格式无效");
-        zones=data.zones;
-      }else{
-        const names=input.value.split(/\r?\n/).map(n=>n.trim()).filter(Boolean);
-        zones=names.map(name=>({name,view:$("select",view).value}));
-      }
-      if(!zones.length)throw Error("请提供区域");
-      return save({action:importing?"import":"save",zones},true);
+    actions.append(button("取消",()=>dialog.close()),button("预览变更",()=>{
+      const names=input.value.split(/\r?\n/).map(n=>n.trim()).filter(Boolean);
+      if(!names.length)throw Error("请提供区域");
+      return save({action:"save",zones:names.map(name=>({name,view:$("select",view).value}))},true);
     },"primary"));
     dialog.append(actions);
     ui.drawerDraft(dialog);
   }
-
   function show(){
     if(state?.queryError){
       const error=panel("区域读取失败",[button("重新读取",()=>refresh())]);
@@ -506,7 +487,7 @@ const zonePage = (() => {
     const counts=el("div",undefined,"domain-counts"),heading=el("div",undefined,"domain-heading");
     heading.append($("h2",bar),counts);bar.prepend(heading);
     const search=searchBox("搜索区域、网段、负责人、项目或备注",list.search,v=>{list.search=v;resetPage();});
-    const filterButton=button("筛选",()=>filter(resetPage,filterButton));
+    const filterButton=button("筛选",()=>filter(resetPage,filterButton,search));
     controls.append(search,filterButton);
     if(can)controls.append(button("添加区域",()=>zoneDialogs.editor(),"primary"));
     controls.append(columnButton(draw,list),button("区域检查",()=>zoneDialogs.check()));
@@ -520,7 +501,7 @@ const zonePage = (() => {
         k==="view"?x.slice(2)||"所有视图":k==="status"?(x==="on"?"启用":"停用"):k==="kind"?(types[x]||"全部反向区域"):x),
       clear:()=>{list.filters={};},
       batchActions:(ids,outside)=>can?[button("批量操作",()=>bulk(ids,outside))]:[],
-      download:async items=>DNSForms.download("hmengine-dns-zones.json",await query("export",{ids:items.map(v=>v.id)}))
+      download:items=>query("export",{ids:items.map(v=>v.id)})
     });
     const menu=[];
     if(can)menu.push(button("批量新增区域",()=>massInput(false)),button("导入区域",()=>massInput(true)));
@@ -535,7 +516,7 @@ const zonePage = (() => {
     const dir=button("",()=>sort(list.sort.key));
     order.onchange=()=>sort($("select",order).value);
     compact.append(order,dir);
-    box.append(hint,shared.chips,compact,area,pager.element);
+    box.append(hint,compact,area,pager.element);
     $("#content").append(ui.batchRegion(box,shared.bulk));
     const collator=new Intl.Collator("zh-CN",{numeric:true,sensitivity:"base"});
     function resetPage(){list.page=1;draw();}

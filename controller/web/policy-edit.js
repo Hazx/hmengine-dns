@@ -162,20 +162,11 @@ const policyEdit=(()=>{
         const text=field("内容（留空清除）","content");
         grid.append(select,text,button("预览变更",()=>save({...cmd,[$("select",select).value]:$("input",text).value},true,"",outside),"primary"));
       },key==="delete"?"danger":""));
-    d.append(bar,grid);
+    ui.batchMenu(d,bar);
+    bar.insertBefore(grid,bar.lastElementChild);
   }
   function importFile(kind){
-    const d=recordModal("导入"+(kind==="source"?"来源":"域名")+"规则"),input=el("input");input.type="file";input.accept=".json";
-    const hint=el("p","按规范化范围合并，域名规则同时核对视图、匹配方式和类型。未包含的规则保留。来源默认动作单独设置。","help");
-    const actions=el("div",undefined,"dialog-actions");
-    d.append(hint,input,actions);
-    actions.append(button("取消",()=>d.close()),button("校验并预览",async()=>{
-      const file=input.files[0];if(!file||file.size>7*1024*1024)throw Error("请选择不超过 7 MB 的 JSON 规则文件");
-      const data=JSON.parse(await file.text());if(!input.isConnected||!d.open)return;
-      if(data.kind!==kind||data.format!=="hmengine-dns-policies/1"||!Array.isArray(data.rules))throw Error("规则文件格式或类别不符");
-      await save({action:"import",kind,rules:data.rules},true,"确认合并导入");
-    },"primary"));
-    ui.drawerDraft(d);
+    DNSImport.open(kind,{preview:data=>save({action:"import",kind,rules:data.rules},true,"确认合并导入")});
   }
   return {editor,defaults,batch,validity,importFile,sourceDefault,viewOptions};
 })();

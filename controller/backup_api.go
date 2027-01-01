@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"hmengine-dns/controller/internal/platform"
@@ -91,7 +92,7 @@ func (c *Controller) backupAPI(w http.ResponseWriter, r *http.Request, s session
 		if !remove {
 			log.Printf("备份审计 操作=读取 用户=%q 对象=%s 文件=%q", s.User, key, name)
 			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name))
+			w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", backupDownloadName(name)))
 			w.Write(raw)
 			return
 		}
@@ -111,4 +112,12 @@ func (c *Controller) backupAPI(w http.ResponseWriter, r *http.Request, s session
 		Zone      string `json:"zone"`
 		Running   bool   `json:"running"`
 	}{state, j.dir, zone, running})
+}
+
+// 只调整下载名，保留历史备份在目录和索引中的原名。
+func backupDownloadName(name string) string {
+	if strings.HasPrefix(name, "dns-") {
+		return name
+	}
+	return "dns-" + strings.TrimPrefix(name, "hmengine-dns-")
 }

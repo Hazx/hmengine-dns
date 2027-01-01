@@ -189,7 +189,7 @@ func viewPlan(old model.State, q viewRequest, now int64) (model.State, viewPrevi
 				}
 			}
 		}
-		incoming := map[string]bool{}
+		incoming := map[string]int{}
 		var importOrder []string
 		for pos, item := range q.Views {
 			v := item.View
@@ -201,10 +201,10 @@ func viewPlan(old model.State, q viewRequest, now int64) (model.State, viewPrevi
 			if len(notes) > 0 {
 				p.HighRisk = true
 			}
-			if incoming[v.Name] {
-				return fail(fmt.Errorf("存在重复视图 %s", v.Name))
+			if previous := incoming[v.Name]; previous > 0 {
+				return fail(fmt.Errorf("第 %d 条与第 %d 条的视图名称重复（%s）", pos+1, previous, v.Name))
 			}
-			incoming[v.Name] = true
+			incoming[v.Name] = pos + 1
 			if q.Action == "import" {
 				v.ID = old.ViewID(v.Name)
 			}
@@ -250,7 +250,7 @@ func viewPlan(old model.State, q viewRequest, now int64) (model.State, viewPrevi
 		}
 		if q.Action == "import" && q.ReplaceOrder {
 			for _, v := range next.Views {
-				if !incoming[v.Name] {
+				if incoming[v.Name] == 0 {
 					importOrder = append(importOrder, model.ViewKey(v))
 				}
 			}

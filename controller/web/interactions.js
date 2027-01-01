@@ -91,6 +91,91 @@ const interactions = (() => {
     observer.observe(main);
   }
 
+  // 浮栏只在挡住当前操作目标时让开，保持列表本身和页面滚动位置不变。
+  const lastSelection=new WeakMap();
+  function avoidTarget(dock,target){
+    if(!dock||dock.hidden||dock.inert)return;
+    dock.style.removeProperty("translate");
+    if(dock.classList.contains("batch-at-end"))return;
+    if(!target?.isConnected||!target.getClientRects().length)return;
+    const rect=target.getBoundingClientRect();
+    const bar=dock.getBoundingClientRect();
+    // 首次显示有 8px 的进入动画，按最终边界判断。
+    if(rect.bottom<=bar.top-12||rect.top>=bar.bottom+4||rect.right<=bar.left||rect.left>=bar.right)return;
+    const shift=Math.ceil(bar.bottom-rect.top+10);
+    if(bar.top-shift>=0)dock.style.translate="0 -"+shift+"px";
+    else if(rect.bottom+bar.height+10<=innerHeight)dock.style.translate="0 "+Math.ceil(rect.bottom-bar.top+10)+"px";
+    else target.scrollIntoView({block:"center",behavior:"instant"});
+  }
+  function trackBatch(region,dock){
+    const panel=region.firstElementChild;
+    panel.addEventListener("focusin",e=>{
+      if(e.target.matches(".record-selection"))lastSelection.set(dock,e.target);
+      avoidTarget(dock,e.target);
+    });
+    panel.addEventListener("change",e=>{
+      if(!e.target.matches(".record-selection"))return;
+      lastSelection.set(dock,e.target);
+      avoidTarget(dock,e.target);
+    },true);
+    // 扩大只含复选框的单元格的命中范围，不接管链接、行详情或排序操作。
+    panel.addEventListener("click",e=>{
+      if(!e.target.matches("td,th"))return;
+      const input=e.target.querySelector(":scope > input.record-selection:only-child");
+      if(!input||input.disabled)return;
+      e.stopPropagation();
+      input.focus({preventScroll:true});input.click();
+    },true);
+  }
+  function restoreSelection(dock){
+    const region=dock.parentElement;
+    if(!region?.isConnected)return;
+    const visible=el=>{
+      if(!el?.isConnected||el.disabled||el.closest("[inert]"))return false;
+      const rect=el.getBoundingClientRect();
+      return rect.width>0&&rect.top>=0&&rect.bottom<=innerHeight;
+    };
+    const recent=lastSelection.get(dock);
+    const target=visible(recent)?recent:[...region.querySelectorAll(".record-selection,.record-pager button,.search-box input")].find(visible);
+    target?.focus({preventScroll:true});
+  }
+  function placeBatch(dock){
+    const region=dock.parentElement;
+    const bar=dock.firstElementChild;
+    if(!region||!bar||dock.hidden||dock.inert)return;
+    bar.fitCommands?.(region.clientWidth);
+    // 列表本身和操作栏能放进一屏时，停靠在分页之后，避免覆盖别的面板。
+    dock.classList.toggle("batch-at-end",region.firstElementChild.offsetHeight+dock.offsetHeight+38<=innerHeight);
+    const focus=document.activeElement;
+    const target=region.firstElementChild.contains(focus)?focus:lastSelection.get(dock);
+    avoidTarget(dock,target);
+  }
+  function adjustBatches(){
+    for(const dock of document.querySelectorAll(".ui-batch-dock:not([hidden])"))placeBatch(dock);
+  }
+  window.addEventListener("resize",adjustBatches,{passive:true});
+  window.addEventListener("scroll",()=>{
+    for(const dock of document.querySelectorAll(".ui-batch-dock:not([hidden])")){
+      const active=document.activeElement;
+      if(dock.parentElement.firstElementChild.contains(active)&&active.matches(":focus-visible"))avoidTarget(dock,active);
+      else dock.style.removeProperty("translate");
+    }
+  },{passive:true});
+
+  // 保留已选清单的触发按钮。原生 dialog 关闭后可将焦点还给同一个节点。
+  function replaceBatch(host,child){
+    const current=host.firstElementChild;
+    if(!current||!current.matches(".ui-batch"))return host.replaceChildren(child);
+    for(const selector of [".ui-batch-view",".ui-batch-clear"]){
+      const before=current.querySelector(selector),after=child.querySelector(selector);
+      if(before&&after)before.onclick=after.onclick;
+      else if(before)before.remove();
+      else if(after)current.append(after);
+    }
+    current.querySelector(".ui-chosen").replaceWith(child.querySelector(".ui-chosen"));
+    current.querySelector(".ui-commands").replaceWith(child.querySelector(".ui-commands"));
+    current.fitCommands=child.fitCommands;
+  }
   function show(host, visible, clear = false) {
     const open = !!visible, job = running.get(host);
     if (job?.closing === !open) return;
@@ -101,7 +186,10 @@ const interactions = (() => {
     }
     const dock = host.classList.contains("ui-batch-dock");
     const finish = () => {
-      if (dock && !open) keepBatchEnd(host);
+      if (dock && !open) {
+        keepBatchEnd(host);
+        host.style.removeProperty("translate");
+      }
       host.hidden = !open;
       if (!open) host.inert = false;
       if (!open && clear) host.replaceChildren();
@@ -114,11 +202,18 @@ const interactions = (() => {
     if (dock) {
       const enter = {opacity:0,transform:"translateY(8px)"};
       const shown = {opacity:1,transform:"translateY(0)"};
+      const flow=!!host.parentElement?.nextElementSibling;
       const css = getComputedStyle(host);
       const from = host.hidden ? enter : {opacity:css.opacity,transform:css.transform};
       host.hidden = false;
       if (!open) host.inert = true;
-      play(host,[from,open ? shown : enter],open ? 170 : 130,finish,!open);
+      if(flow){
+        // 短列表下面还有面板时，连同 14px 间距一起过渡，避免相邻面板瞬移。
+        const collapsed=-(host.offsetHeight+parseFloat(css.marginTop))+"px";
+        from.marginBottom=job ? css.marginBottom : open?collapsed:"0px";
+        (open?shown:enter).marginBottom=open?"0px":collapsed;
+      }
+      play(host,[from,open ? shown : enter],open ? 170 : 150,finish,!open);
       return;
     }
     const zero = {height:"0px",opacity:0,marginBottom:"0px",paddingTop:"0px",paddingBottom:"0px",overflow:"clip"};
@@ -131,11 +226,19 @@ const interactions = (() => {
   // 数量、筛选值和权限刷新只更新内容，不重复展开整栏。
   function bar(host, child) {
     if (!host.firstChild) host.hidden = true;
-    if (!child || child.hidden) return show(host,false,true);
+    const dock=host.classList.contains("ui-batch-dock");
+    if (!child || child.hidden) {
+      if(dock&&host.contains(document.activeElement))restoreSelection(host);
+      return show(host,false,true);
+    }
     host.classList.add("ix-bar");
-    if (host.classList.contains("ui-batch-dock")) keepBatchEnd(host);
-    host.replaceChildren(child);
+    if(!dock)host.replaceChildren(child);
+    else{
+      keepBatchEnd(host);
+      replaceBatch(host,child);
+    }
     show(host,true);
+    if(dock)placeBatch(host);
   }
   function clear(host) {
     stop(host);
@@ -198,5 +301,5 @@ const interactions = (() => {
     observer.observe(nav,{childList:true,subtree:true,attributes:true,attributeFilter:["class","aria-pressed","aria-current","aria-selected"]});
   },true);
 
-  return {fade,show,resize,bar,clear,renderTab};
+  return {fade,show,resize,bar,clear,renderTab,trackBatch,restoreSelection};
 })();

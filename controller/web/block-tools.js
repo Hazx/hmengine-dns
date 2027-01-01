@@ -106,64 +106,53 @@ function blockTools(action) {
 }
 
 function blockFileForm(update) {
-  requireBusinessWrite();
-  const dialog=recordModal(update?"更新来源名单":"导入屏蔽规则");
-  const revision=state.revision;
-  const form=el("form",undefined,"form-grid block-import");
-  const source=recordSelect("名单来源","source",[[ "",update?"请选择来源":"沿用文件来源" ],...state.sources.filter(v=>!v.disabled).map(v=>[v.name,v.name])]);
-  $("select",source).required=update;
-  const format=recordSelect("文件格式","format",[["auto","自动识别"],["json","JSON"],["csv","CSV"],["text","域名 / Hosts / dnsmasq"]]);
-  const mode=recordSelect("相同视图和域名模式","mode",[["preserve","保留本地设置"],["add","仅新增"],["explicit","更新明确字段"],["replace","完整覆盖同键"]]);
-  const removed=recordSelect("新版移除的规则","removed",[["keep","保留原规则"],["disable","停用"],["delete","移入回收站"]]);
-  const file=el("input");file.type="file";file.accept=".txt,.hosts,.conf,.csv,.json,text/plain";file.className="full";file.setAttribute("aria-label","选择名单文件");
-  const input=field("名单内容","text","","textarea",true);
-  const text=$("textarea",input);text.rows=7;text.spellcheck=false;
-  text.placeholder="example.test\n*.example.test\n127.0.0.1 host.example.test\naddress=/example.test/0.0.0.0";
-  let reading=0;
-  const submit=button("校验并预览",()=>form.requestSubmit(),"primary");
-  file.onchange=async()=>{
-    const id=++reading,item=file.files[0];if(!item)return;
-    text.value="";submit.disabled=text.disabled=true;
-    try {
-      if(item.size>8*1024*1024)throw Error("名单超过 8 MB，请分批导入。");
-      const raw=new TextDecoder("utf-8",{fatal:true}).decode(await item.arrayBuffer());
-      if(id===reading)text.value=raw;
-    }catch(err){if(dialog.open&&id===reading) notice("无法读取 UTF-8 名单。"+err.message);}
-    finally{if(id===reading)submit.disabled=text.disabled=false;}
-  };
-  const help=el("p","","help full");
-  function explain(){
-    const {mode:m,removed:r}=Object.fromEntries(new FormData(form));
-    help.textContent=({preserve:"已有规则保留本地启停、备注等设置。",add:"只导入不存在的规则。",explicit:"只覆盖名单中明确提供的字段。",replace:"缺少的字段恢复默认值，可能重新启用规则或清空备注。"}[m]||"")+
-      (update&&r!=="keep"?"保留手工停用状态。多来源规则仅移除当前来源，请提供完整名单。":"");
-  }
-  const actions=el("div",undefined,"dialog-actions full");
-  actions.append(button("取消",()=>dialog.close()),submit);
-  form.append(format,source,mode);
-  if(update)form.append(removed);else mode.classList.add("full");
-  form.append(help,file,input,el("p","可粘贴或载入 UTF-8 文件。纯域名和 Hosts 按原名匹配，dnsmasq address 条目包含根域与子域名。CSV 首行须包含域名列。","help full"),actions);
-  form.onchange=explain;
-  explain();
-  dialog.append(ui.drawerForm(form));
-  ui.drawerDraft(dialog);
-  form.onsubmit=async e=>{
-    e.preventDefault();
-    if(submit.disabled)return;
-    submit.disabled=true;
-    try {
-      const f=Object.fromEntries(new FormData(form));
-      const rows=parseBlockList(f.text,f.format);
+  const dialog=DNSImport.open("blocks",{
+    title:update?"更新来源名单":"导入屏蔽规则",
+    setup(options){
+      const source=recordSelect("名单来源","source",[[ "",update?"请选择来源":"沿用文件来源" ],...state.sources.filter(v=>!v.disabled).map(v=>[v.name,v.name])]);
+      $("select",source).required=update;
+      const format=recordSelect("文件格式","format",[["auto","自动识别"],["json","JSON"],["csv","CSV"],["text","域名 / Hosts / dnsmasq"]]);
+      const mode=recordSelect("相同视图和域名模式","mode",[["preserve","保留本地设置"],["add","仅新增"],["explicit","更新明确字段"],["replace","完整覆盖同键"]]);
+      const removed=recordSelect("新版移除的规则","removed",[["keep","保留原规则"],["disable","停用"],["delete","移入回收站"]]);
+      const input=field("名单内容","text","","textarea",true);
+      const text=$("textarea",input);text.rows=7;text.spellcheck=false;
+      text.placeholder="example.test\n*.example.test\n127.0.0.1 host.example.test\naddress=/example.test/0.0.0.0";
+      const help=el("p","","help full");
+      function explain(){
+        const m=$("select",mode).value,r=$("select",removed).value;
+        help.textContent=({preserve:"已有规则保留本地启停、备注等设置。",add:"只导入不存在的规则。",explicit:"只覆盖名单中明确提供的字段。",replace:"缺少的字段恢复默认值，可能重新启用规则或清空备注。"}[m]||"")+
+          (update&&r!=="keep"?"保留手工停用状态。多来源规则仅移除当前来源，请提供完整名单。":"");
+      }
+      options.append(format,source,mode);
+      if(update)options.append(removed);else mode.classList.add("full");
+      options.append(help,input);
+      options.onchange=explain;explain();
+      return text;
+    },
+    preview(text,ctx,fields){
+      const f=Object.fromEntries(fields);
+      const rows=parseBlockList(text,f.format);
       const data={source:f.source,mode:f.mode,removed:f.removed||"keep",rows};
       if(new Blob([JSON.stringify(data)]).size>8*1024*1024-2048)throw Error("解析后的名单超过 8 MB，请缩小导入范围。");
-      await review(data,revision);
-    }catch(err){notice(err.message);}
-    finally{submit.disabled=false;}
-  };
+      ctx.count=rows.length;
+      return review(data,ctx.revision);
+    }
+  });
   function review(data,expected) {
     return blockChange({action:update?"update_source":"import",import:data},{parent:dialog,revision:expected,hold:true,render(host,p,cmd){
       const items=p.items||[];
       const invalid=items.filter(v=>!v.excluded&&["duplicate","invalid"].includes(v.kind));
-      if(invalid.length) {
+      const counts={};
+    for(const item of items){
+      const name=item.excluded?"已排除":({add:"新增",update:"覆盖",invalid:"无效",duplicate:"重复",conflict:"冲突",unchanged:"无变化",removed:"新版移除",existing:"仍存在",enable:"启用"})[item.kind];
+      if(name)counts[name]=(counts[name]||0)+1;
+    }
+    DNSImport.summary(host.closest("dialog"),dialog,counts);
+    const problems=items.filter(x=>!x.excluded&&["duplicate","invalid","conflict"].includes(x.kind));
+    if(problems.length)host.append(DNSForms.action("下载错误清单",()=>DNSForms.download("blocks-errors",{
+      errors:problems.map(x=>({row:x.line,kind:x.kind,detail:x.message}))
+    },"all",problems.length)));
+    if(invalid.length) {
         host.append(button("排除重复和无效的 "+invalid.length+" 行并重新预览",()=>{
           host.closest("dialog").close();
           return review({...data,exclude:[...(data.exclude||[]),...invalid.map(v=>v.line)]},cmd.expected);
@@ -375,11 +364,12 @@ function blockArchive(mode) {
     const actions=el("div",undefined,"dialog-actions block-tool-buttons");
     const items=result.rows||[];
     actions.append(button("返回",()=>detail.close()));
-    const archive=button("导出批次",()=>DNSForms.download("hmengine-dns-batch-"+bt.id+".json",{format:"hmengine-dns-batch/1",batch:bt,items}));
+    const archive=DNSForms.action("导出批次 · "+items.length+" 条",()=>DNSForms.download("block-batch",{format:"hmengine-dns-batch/1",batch:bt,items},"all",items.length));
+    archive.disabled=!items.length;
     const active=items.flatMap(v=>v.after?[v.after]:[]);
     if(editable()){
       actions.append(archive);
-      if(active.length)actions.append(button("导出规则",()=>blockDownload(active)));
+      if(active.length)actions.append(DNSForms.action("导出规则 · "+active.length+" 条",()=>blockDownload(active)));
     }
     if(writable) {
       for (const [action,label] of [["batch_enable","启用"],["batch_disable","停用"],["batch_undo","撤销导入"],["batch_purge","删除批次档案"]]){

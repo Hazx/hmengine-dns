@@ -41,7 +41,7 @@ const viewTools=(()=>{
     const bar=el("div",undefined,"dialog-actions full"),check=el("button","推演匹配","primary");
     const out=el("div",undefined,"vp-results");
     let ticket=0,results=[];
-    const download=button("导出推演结果",()=>DNSForms.download("hmengine-dns-ip-matches.json",{items:results}));
+    const download=DNSForms.action("导出推演结果",()=>DNSForms.download("ip-matches",{items:results},"all",results.length));
     download.hidden=!editable();
     download.disabled=true;
     bar.append(download,check);form.append(ips,domain,type,bar);
@@ -61,7 +61,7 @@ const viewTools=(()=>{
       try{
         const info=await call("match",{...base(),draft,ips:values,name:name.value.trim(),type:$("select",type).value});
         if(current!==ticket||!body.isConnected)return;
-        results=info.items;download.textContent="导出推演结果 · "+results.length+" 条";download.disabled=false;out.replaceChildren();
+        results=info.items;download.textContent="导出推演结果 · "+results.length+" 条";download.disabled=!results.length;out.replaceChildren();
         if(results.length===1){
           const x=results[0];
           out.append(el("p",x.allowed?x.ip+" · 允许查询 · 最终命中「"+nameOf(x.view)+"」":x.ip+" · 来源被拒绝（REFUSED）",x.allowed?"vp-note":"zone-warning"));
@@ -157,9 +157,12 @@ const viewTools=(()=>{
       b.dataset.level=k;bar.append(b);
     }
     bar.append(search);
-    if(editable())bar.append(button("导出结果",()=>DNSForms.download("hmengine-dns-view-checks.json",{issues:current})));
+    const download=DNSForms.action("导出结果",()=>DNSForms.download("view-checks",{issues:current},level||term?"filtered":"all",current.length));
+    if(editable())bar.append(download);
     function draw(){
       current=items.filter(x=>(!level||x.level===level)&&[x.view,x.cidr,x.kind,x.text].some(v=>v?.toLowerCase().includes(term)));
+      download.disabled=!current.length;
+      download.textContent=DNSForms.scopeLabel(level||term?"filtered":"all",current.length,"项");
       for(const c of bar.querySelectorAll("[data-level]"))c.classList.toggle("primary",c.dataset.level===level);
       pageRows(body,["级别","视图","检查项","网段","结果","定位"],current,r=>{
         const v=names().find(x=>x.name===r.view);

@@ -45,11 +45,7 @@ const programInfo = (() => {
   }
 
   function downloadLicense(text) {
-    const a = el("a");
-    a.href = URL.createObjectURL(new Blob([text], {type: "text/plain;charset=utf-8"}));
-    a.download = "LICENSE";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    return DNSForms.file(DNSForms.filename("license","txt"),new Blob([text],{type:"text/plain;charset=utf-8"}));
   }
 
   function showProject(info) {
@@ -113,7 +109,7 @@ const programInfo = (() => {
     }
     ["中文说明", "English", "AGPL 原文"].forEach((label, i) => choices.append(button(label, () => change(i))));
     content.append(actions(choices, button("复制正文", () => copyNodeField(paper)),
-      button("下载 LICENSE", () => downloadLicense(fullText))), paper);
+      DNSForms.action("下载 LICENSE", () => downloadLicense(fullText))), paper);
     change(0);
   }
 
@@ -123,7 +119,7 @@ const programInfo = (() => {
     const results = el("div", undefined, "about-results");
     const search = searchBox("搜索组件名称或许可证", "", draw);
     const controls = actions(search, button("全部声明", () => inspect()),
-      button("下载声明", () => DNSForms.download("hmengine-dns-notices.json", data)));
+      DNSForms.action("下载声明", () => DNSForms.download("notices", data)));
     function inspect(module, origin) {
       const select = el("select");
       select.setAttribute("aria-label", "声明文件");

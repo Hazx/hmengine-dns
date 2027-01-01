@@ -226,7 +226,7 @@ function upstreamEndpointList(box, focus, open, test) {
   }
   const actions = el("div", undefined, "us-filter-actions");
   const tags=el("div");
-  const clear=button("清空筛选",clearFilters,"plain");
+  const clear=button("清空搜索和筛选",clearFilters,"plain");
   actions.append(clear,columnButton(draw,list));
   filters.append(search, group, protocol, tier, status, actions);
   const hint = el("p","延迟按全部尝试统计，分位数显示区间上界。超时计入失败，延迟告警仅统计成功尝试。","help us-caption");
@@ -294,7 +294,7 @@ function upstreamEndpointList(box, focus, open, test) {
     list.filters={group:group.value,tier:tier.value,protocol:protocol.value,status:status.value,endpoint:selectedEndpoint};
     const filtered=!!keyword||Object.values(list.filters).some(Boolean);
     clear.disabled=!filtered;
-    if(selectedEndpoint)interactions.bar(tags,ui.chips(null,[{label:"定位到指定上游",remove:resetPage}]));
+    if(selectedEndpoint)interactions.bar(tags,ui.chips([{label:"定位到指定上游",remove:resetPage}]));
     else interactions.bar(tags);
     const rows = all.filter(r =>
       (!selectedEndpoint || [...r.samples.values()].some(s => s.id === selectedEndpoint)) &&
@@ -346,7 +346,7 @@ function upstreamEndpointList(box, focus, open, test) {
     });
     for (const row of old.values()) row.remove();
     $(".empty", grid).hidden = rows.length > 0;
-    if(!rows.length)ui.empty(grid,filtered?"没有符合条件的上游":"当前没有可用的上游统计",filtered?button("清除筛选",clearFilters):undefined);
+    if(!rows.length)ui.empty(grid,filtered?"没有符合条件的上游":"当前没有可用的上游统计");
     reveal?.();
     if (focused?.isConnected && document.activeElement !== focused) focused.focus({preventScroll:true});
   }

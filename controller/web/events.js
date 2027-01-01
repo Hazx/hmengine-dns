@@ -94,7 +94,7 @@ function openEventHistory() {
   active.type = "checkbox";
   active.onchange = () => change();
   only.append(active, "仅显示未恢复的事件");
-  const reset = button("重置筛选", () => {
+  const reset = button("清空搜索和筛选", () => {
     keyword = $("input", search).value = level.value = category.value = node.value = from.value = to.value = "";
     $("input",search).dispatchEvent(new Event("input"));
     scope.value="overview";datesVisible();
@@ -199,7 +199,8 @@ function openEventHistory() {
       if (last !== key) {
         const heads = columns.map(([key, label]) => recordSortHeader({key, label}, sortEvents, order));
         const wrap = table(heads, data.rows.map(eventSummary));
-        if(!data.rows.length)ui.empty(wrap,"所选范围没有运行事件",keyword||level.value||category.value||node.value||active.checked||from.value||to.value?button("重置筛选",()=>reset.click()):null);
+        if(!data.rows.length)ui.empty(wrap,keyword.trim()||level.value||category.value||node.value||active.checked?
+          "没有符合当前条件的运行事件":"所选时段内没有运行事件");
         const prev = $(".table-wrap", body);
         const y = prev?.scrollTop || 0, x = prev?.scrollLeft || 0;
         const opened = new Set([...body.querySelectorAll("details[open]")].map(d => d.dataset.id));

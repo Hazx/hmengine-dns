@@ -34,7 +34,9 @@ const policyPage=(()=>{
     const d=el("details",undefined,"zone-preview");d.append(el("summary","访问策略变更 · "+rows.length+" 项"));diff(d,rows);host.append(d);
   }
   function review(p,hold,title,signal,change,outside){
+    const parent=motion.top();
     const dialog=recordModal(title||"确认策略变更",true,"wide"),box=el("div",undefined,"zone-preview ap-review");
+    if(change.action==="import")DNSImport.changes(dialog,parent,p.changes);
     box.append(el("p","变更 "+p.changes.length+" 项 · "+(p.dns_changed?"更新解析版本":"仅变更管理信息"),"help"));
     zonePage.selectionWarning(box,outside);
     if(p.warnings?.length){const warn=el("div",undefined,"zone-warning");for(const msg of p.warnings)warn.append(el("div",msg));box.append(warn);}
@@ -58,7 +60,7 @@ const policyPage=(()=>{
       const bar=el("div",undefined,"dialog-actions");
       const accept=()=>dialog.close("ok");
       const verb=({enable:"启用规则",disable:"停用规则",delete:"删除规则",modify:"修改管理信息",restore:"恢复规则",source_default:"修改默认动作",import:"导入规则",save:change.rules?.length>1?"新增规则":"保存规则",expire:change.extend_seconds?"延长有效期":change.expires?"重设到期时间":"设为永久"})[change.action]||"应用策略变更";
-      const apply=hold||p.high_risk?recordHoldButton("长按 3 秒"+verb,accept,guard.signal):button("确认"+verb,accept);
+      const apply=hold||p.high_risk?recordHoldButton("长按 3 秒"+verb+(hold?" · "+p.changes.length+" 项":""),accept,guard.signal,hold?"需要长按3秒执行批量命令":""):button("确认"+verb,accept);
       apply.classList.add(change.action==="delete"?"danger":"primary");
       bar.append(button("取消",()=>dialog.close()),apply);
       dialog.returnValue="";
@@ -79,7 +81,7 @@ const policyPage=(()=>{
       const p=await collaboration.preview(call,cmd,signal,state);
       if(!valid()||motion.top()!==parent||(parent&&!origin?.isConnected))return;
       if(change.extend_seconds&&!p.expiry_impact)throw Error("当前后端无法确认延长结果，请先更新后端。");
-      if(!p.changes?.length)return notice("策略配置没有变化");
+      if(!p.changes?.length)return DNSImport.noChange(parent)||notice("策略配置没有变化");
       if(!await review(p,hold,title,signal,change,outside)||!valid())return;
       requireBusinessWrite();
       const result=await submitRecordCommand({...cmd,token:p.token},p,signal,call,query);
@@ -90,6 +92,7 @@ const policyPage=(()=>{
       notice("策略配置已保存 · 业务版本 "+result.revision,true);
       await listMotion.commit(p.changes,{kind:change.kind==="source"?"source_rule":"policy"});
     }catch(err){
+      if(change.action==="import")throw err;
       if(!signal.aborted)notice(err.status===409?err.message+"，请核对后重试。":err.message);
     }finally{if(pending===signal)pending=null;}
   }
@@ -187,7 +190,7 @@ const policyPage=(()=>{
     const head=el("div",undefined,"domain-heading"),bar=$(".toolbar",box),tools=$(".actions",bar);
     head.append($("h2",bar),counts);bar.prepend(head);
     const search=searchBox(src?"搜索网段、负责人、项目或备注":"搜索域名、视图、地址或备注",list.search,text=>{list.search=text;reset();});
-    const filter=button("筛选",()=>policyTools.filter(list,src,reset,filter));
+    const filter=button("筛选",()=>policyTools.filter(list,src,reset,filter,search));
     tools.append(search,filter);
     if(can)tools.append(button(src?"添加来源":"添加策略",()=>policyEdit.editor(kind),"primary"));
     tools.append(columnButton(draw,list),button("检查冲突",()=>policyTools.check()));
@@ -201,7 +204,7 @@ const policyPage=(()=>{
       clear:()=>{list.filters={};},
       batchActions:(ids,outside)=>can?[button("批量操作",()=>policyEdit.batch(kind,ids,outside)),button("调整有效期",()=>policyEdit.validity(kind,ids,outside))]:[],
       defaults:src?[]:state.rules.filter(r=>r.match==="default"),
-      download:async items=>DNSForms.download("hmengine-dns-policies-"+kind+".json",await query("export",{kind,ids:items.map(v=>v.id)}))
+      download:items=>query("export",{kind,ids:items.map(v=>v.id)})
     });
     const menu=[];
     if(can)menu.push(button("批量新增规则",()=>policyEdit.editor(kind,null,false,true)),button("导入规则",()=>policyEdit.importFile(kind)));
@@ -225,7 +228,7 @@ const policyPage=(()=>{
     const orderBy=recordSelect("排序","sort",columns.map(c=>[c.key,c.label]),list.sort.key);
     const dir=button("",()=>sort(list.sort.key));
     orderBy.onchange=()=>sort($("select",orderBy).value);compact.append(orderBy,dir);
-    box.append(lead,shared.chips,compact,area,pager.element);
+    box.append(lead,compact,area,pager.element);
     host.append(ui.batchRegion(box,shared.bulk));
     let matched=[],visible=[];
     const collator=new Intl.Collator("zh-CN",{numeric:true,sensitivity:"base"});

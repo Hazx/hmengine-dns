@@ -302,3 +302,25 @@ body dialog#common-window.common-picker.ui-drawer[data-layer] {overflow:clip}
   #common-window.common-library > .record-tabs {display:flex;flex-wrap:nowrap;overflow-x:auto;max-width:100%}
   #common-window.common-library > .record-tabs button {flex:none;white-space:nowrap}
 }
+
+/* 可关联域名在窄屏中沿用关联清单的卡片布局，页内全选仍然可用。 */
+#common-window .library-result.library-matches :is(td,th):first-child {width:40px;text-overflow:clip}
+#common-window .match-select-page {display:flex;align-items:center;gap:8px;cursor:pointer}
+#common-window .match-select-page span {display:none}
+@media (max-width:900px) {
+  #common-window .library-result.library-matches :is(table,thead,tbody) {display:block;min-width:0;width:100%}
+  #common-window .library-matches thead th:not(:first-child) {display:none}
+  #common-window .library-matches thead {position:sticky;top:0;z-index:2;background:#f7f9fc}
+  #common-window .library-matches thead tr {display:block}
+  #common-window .library-result.library-matches th:first-child {display:flex;gap:8px;width:auto;align-items:center;padding:9px}
+  #common-window .match-select-page span {display:inline}
+  #common-window .library-matches tbody tr {display:grid;grid-template-columns:20px minmax(0,1fr);gap:6px 10px;
+    align-items:center;padding:12px 9px;border-bottom:1px solid var(--border)}
+  #common-window .library-result.library-matches tbody td:nth-child(n) {display:block;width:auto;max-width:none;min-width:0;padding:0;border:0;
+    overflow-wrap:anywhere;white-space:normal;text-overflow:clip}
+  #common-window .library-result.library-matches tbody td:nth-child(n+3) {
+    grid-column:1/-1;display:grid;grid-template-columns:5em minmax(0,1fr);gap:6px}
+  #common-window .library-matches tbody td:last-child {text-align:left}
+  #common-window .library-matches td:nth-child(n+3)::before {content:attr(data-label);color:var(--muted)}
+  #common-window .library-matches td .badge {justify-self:start}
+}

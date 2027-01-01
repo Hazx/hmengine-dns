@@ -168,7 +168,7 @@ func (c *Controller) downloadZIP(w http.ResponseWriter, r *http.Request, j *back
 		}
 	}
 	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", "attachment; filename=hmengine-dns-backups.zip")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=dns-backups-selected-%d-%s.zip", len(files), time.Now().Format("20060102-150405")))
 	z := zip.NewWriter(w)
 	for _, f := range files {
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(30 * time.Second))
@@ -176,7 +176,7 @@ func (c *Controller) downloadZIP(w http.ResponseWriter, r *http.Request, j *back
 		if e != nil {
 			return e
 		}
-		out, e := z.Create(f.Name)
+		out, e := z.Create(backupDownloadName(f.Name))
 		if e != nil {
 			return e
 		}
@@ -297,7 +297,7 @@ func (c *Controller) manageBackup(w http.ResponseWriter, r *http.Request, s sess
 			platform.Error(w, 409, errors.New("无效报告"))
 			return
 		}
-		w.Header().Set("Content-Disposition", "attachment; filename=dns-backup-comparison.json")
+		w.Header().Set("Content-Disposition", "attachment; filename=dns-backup-comparison-"+time.Now().Format("20060102-150405")+".json")
 		c.backupLog(s, g.Key, "report", m.source, len(m.diffs.Changes), nil)
 		platform.JSON(w, 200, map[string]any{"source": m.source, "time": m.created, "summary": m.diffs, "changes": m.diffs.Changes})
 		return

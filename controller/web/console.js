@@ -27,7 +27,6 @@ const workspace=(()=>{
   b.append(el("strong",name),el("small",desc||""));r.append(b);if(after.length)r.append(actions(...after));return r;
  }
  function closeAll(){for(const d of document.querySelectorAll("dialog[open]"))d.close()}
- function save(blob,name){const url=URL.createObjectURL(blob),a=el("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),10000)}
  function copy(text,caption="复制内容"){
   const b=button(caption,async()=>{if(navigator.clipboard)await navigator.clipboard.writeText(text);else{const t=el("textarea");t.value=text;b.after(t);t.select();try{if(!document.execCommand("copy"))throw Error("请手动复制")}finally{t.remove()}}notice("已复制",true)},"plain");b.title="复制 "+text;return b
  }
@@ -453,10 +452,14 @@ const workspace=(()=>{
   const total=Object.values(data.counts).reduce((a,b)=>a+b,0);
   caption.textContent+=" 业务版本 "+data.revision+" · "+data.objects+" 个对象"+(truncated?" · 业务明细仅含前 1500 项":"");
   const list=el("div"),filter=recordSelect("等级","level",[["","全部等级"],...Object.entries(levels)],"");
-  let term="",idx=0;
+  let term="",idx=0,filtered=[],scope="all";
   const render=()=>{
    const rows=items.filter(x=>(!$("select",filter).value||x.level===$("select",filter).value)&&(x.title+x.detail+label(x.page)).toLowerCase().includes(term));
    list.replaceChildren();
+   filtered=rows;
+   scope=term||$("select",filter).value?"filtered":"all";
+   exportBtn.textContent=DNSForms.scopeLabel(scope,rows.length,"项");
+   exportBtn.disabled=!rows.length;
    if(!rows.length)list.append(el("p",total?"没有符合当前条件的项目":"检查正常","help"));
    for(const x of rows.slice(idx,idx+25))list.append(row(label(x.page)+" · "+x.title,x.detail,nodeFlag(levels[x.level],x.level==="error"?"bad":x.level==="warn"?"warn":"neutral"),button(x.id?"查看"+label(x.page):"前往"+label(x.page),()=>jump(x))));
    if(rows.length>25){
@@ -466,7 +469,11 @@ const workspace=(()=>{
    }
   };
   filter.onchange=()=>{idx=0;render()};
-  const exportBtn=button("导出检查结果",()=>save(new Blob([JSON.stringify({...data,total,truncated},null,2)],{type:"application/json"}),"dns-inspection.json"));
+  const exportBtn=DNSForms.action("导出检查结果",()=>{
+   const counts={};
+   for(const row of filtered)counts[row.level]=(counts[row.level]||0)+1;
+   return DNSForms.download("inspection",{...data,items:filtered,counts,total:filtered.length,truncated},scope,filtered.length);
+  });
   body.replaceChildren(caption,el("strong",Object.entries(levels).map(([k,v])=>v+" "+(data.counts[k]||0)).join("　")),actions(searchBox("搜索检查项","",v=>{term=v.toLowerCase();idx=0;render()}),filter,exportBtn),list);
   render();
  }
@@ -481,7 +488,7 @@ const workspace=(()=>{
   for(const [k,v] of Object.entries({health:"控制器资源与存储",nodes:"节点、版本、接口及同步",events:"近期事件（最多 2000 条）",backup:"本控制器备份状态",checks:"所选管理对象配置检查摘要"})){
    const l=el("label",undefined,"desk-tick"),n=el("input");n.type="checkbox";n.value=k;n.checked=true;l.append(n,el("span",v));body.append(l)
   }
-  const b=button("下载 ZIP",async()=>{
+  const b=DNSForms.action("下载 ZIP",async live=>{
    b.disabled=true;
    try{
     const parts=[...body.querySelectorAll("input:checked")].map(x=>x.value);
@@ -489,7 +496,9 @@ const workspace=(()=>{
     const selected=managementGroups.find(x=>x.key===$("select",target).value);
     if(parts.includes("checks")&&!selected)throw Error("请先选择配置检查的管理对象");
     const file=await call("report",{parts,group:selected?.key||"",node:selected?.anchor||current,hours:Number($("select",hours).value)},signal,true);
-    save(file,"hmengine-dns-report-"+Date.now()+".zip");d.close()}finally{b.disabled=false}
+    if(!live())return;
+    DNSForms.file(DNSForms.filename("report","zip"),file);d.close();
+    if(!file.partial)notice("已发起运维报告下载。",true);}finally{b.disabled=false}
   },"primary");body.append(actions(b))
  }
  let syncSince=0;

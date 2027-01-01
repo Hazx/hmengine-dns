@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -69,5 +70,24 @@ func TestOrderedRuleDiffIncludesEarlierDuplicateScope(t *testing.T) {
 	changes := Diff(a, b)
 	if len(changes) != 1 || changes[0].Kind != "policy" {
 		t.Fatal("优先级靠前的同范围规则变更从审计差异中丢失", changes)
+	}
+}
+
+func TestImportConflictPositions(t *testing.T) {
+	first := Record{Name: "app.example", Type: "A", Value: "192.0.2.1", TTL: 60}
+	other := Record{Name: "other.example", Type: "A", Value: "192.0.2.1", TTL: 60}
+	for _, last := range []Record{
+		first,
+		{Name: "App.EXAMPLE.", Type: "A", Value: "192.0.2.2", TTL: 120},
+		{Name: "app.example", Type: "CNAME", Value: "other.example.", TTL: 60},
+	} {
+		f := RecordImport{Format: "hmengine-dns-records/2", Records: []Record{first, other, last}}
+		if _, err := f.Preview(State{}, "example"); err == nil || !strings.Contains(err.Error(), "第 3 条与第 1 条") {
+			t.Fatalf("冲突位置错误 %v", err)
+		}
+	}
+	c := CommonImport{Format: "hmengine-dns-common-records/1", CommonRecords: []CommonRecord{{ID: "a"}, {}, {ID: "a"}}}
+	if err := c.Merge(&State{}, "example"); err == nil || !strings.Contains(err.Error(), "第 3 条与第 1 条") {
+		t.Fatalf("常用记录位置错误 %v", err)
 	}
 }

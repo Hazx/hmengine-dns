@@ -30,7 +30,9 @@ const viewPage=(()=>{
     host.append(item);
   }
   function review(p,hold,title,signal,change,outside){
+    const parent=motion.top();
     const dialog=recordModal(title||"确认视图变更",true,"wide");
+    if(change.action==="import")DNSImport.changes(dialog,parent,p.changes.filter(x=>x.kind==="view"));
     const box=el("div",undefined,"zone-preview view-summary");
     const changes=p.changes.filter(c=>c.kind==="view"),other=[];
     const pairs=new Map();
@@ -95,7 +97,7 @@ const viewPage=(()=>{
       const bar=el("div",undefined,"dialog-actions");
       const accept=()=>dialog.close("ok");
       const verb=({reorder:"应用新顺序",migrate:change.remove?"迁移并删除视图":"迁移关联",enable:"启用视图",disable:"停用视图",delete:"删除视图",modify:"修改视图信息",restore:"恢复视图",import:"导入视图",save:hold?"批量新增视图":"保存视图"})[change.action]||"应用视图变更";
-      const apply=hold||p.high_risk?recordHoldButton("长按 3 秒"+verb,accept,guard.signal):button("确认"+verb,accept);
+      const apply=hold||p.high_risk?recordHoldButton("长按 3 秒"+verb+(hold?" · "+p.changes.length+" 项":""),accept,guard.signal,hold?"需要长按3秒执行批量命令":""):button("确认"+verb,accept);
       apply.classList.add(change.remove||change.action==="delete"?"danger":"primary");
       bar.append(button("取消",()=>dialog.close()),apply);
       dialog.returnValue="";
@@ -115,7 +117,7 @@ const viewPage=(()=>{
     try{
       const p=await collaboration.preview(call,cmd,signal,state);
       if(!valid()||motion.top()!==parent||(parent&&!origin?.isConnected))return;
-      if(!p.changes?.length)return notice("视图配置没有变化");
+      if(!p.changes?.length)return DNSImport.noChange(parent)||notice("视图配置没有变化");
       if(!await review(p,hold,title,signal,change,outside)||!valid())return;
       requireBusinessWrite();
       const result=await submitRecordCommand({...cmd,token:p.token},p,signal,call,query);
@@ -126,6 +128,7 @@ const viewPage=(()=>{
       notice("视图配置已保存 · 业务版本 "+result.revision,true);
       await listMotion.commit(p.changes,{kind:"view"});
     }catch(err){
+      if(change.action==="import")throw err;
       if(!signal.aborted)notice(err.status===409?"配置或影响范围已变化，草稿已保留，请核对最新配置。":err.message);
     }finally{if(pending===signal)pending=null;}
   }
@@ -371,7 +374,6 @@ const viewPage=(()=>{
   }
   function batch(ids,outside){
     const d=recordModal("批量操作 "+ids.length+" 个视图",false,"center"),bar=el("div",undefined,"zone-buttons");
-    d.append(bar);
     for(const [action,text] of [["enable","启用"],["disable","停用"],["modify","修改信息"],["delete","删除"]]){
       bar.append(button(text,()=>{
         if(action!=="modify")return save({action,ids},true,"",outside);
@@ -391,31 +393,27 @@ const viewPage=(()=>{
         ui.drawerDraft(edit);
       },action==="delete"?"danger":""));
     }
+    ui.batchMenu(d,bar);
   }
   function importViews(fileMode){
-    const d=recordModal(fileMode?"导入视图":"批量新增视图");
-    const input=el(fileMode?"input":"textarea");
-    if(fileMode){input.type="file";input.accept=".json,application/json";}
-    else{input.rows=7;input.placeholder="研发中心 192.168.10.0/24 2001:db8::/48\n办公网 192.168.0.0/16";}
-    const label=el("label",undefined,"vp-flag"),check=el("input",undefined,"record-selection");check.type="checkbox";
-    label.append(check,"同时调整优先级，将导入项按文件顺序排在最前");
+    if(fileMode)return DNSImport.open("views",{
+      setup(options){
+        const label=el("label",undefined,"vp-flag full"),check=el("input",undefined,"record-selection");
+        check.type="checkbox";check.name="replace_order";
+        label.append(check,"同时调整优先级，将导入项按文件顺序排在最前");
+        options.append(label);
+      },
+      preview:(data,ctx,fields)=>save({action:"import",views:data.views,replace_order:fields.has("replace_order")},true)
+    });
+    const d=recordModal("批量新增视图"),input=el("textarea");
+    input.rows=7;input.placeholder="研发中心 192.168.10.0/24 2001:db8::/48\n办公网 192.168.0.0/16";
     const actions=el("div",undefined,"dialog-actions");
-    actions.append(button("取消",()=>d.close()),button("预览变更",async()=>{
-      let views;
-      if(fileMode){
-        const file=input.files?.[0];if(!file||file.size>8*1024*1024)throw Error("请选择不超过 8 MB 的 JSON 文件");
-        const payload=JSON.parse(await file.text());if(!input.isConnected||!d.open)return;
-        if(payload.format!=="hmengine-dns-views/1"||!Array.isArray(payload.views))throw Error("视图文件格式无效");
-        views=payload.views;
-      }else{
-        views=lines(input.value).map(s=>{const [name,...cidrs]=s.split(/[，,\s]+/);return {name,cidrs};});
-      }
+    actions.append(button("取消",()=>d.close()),button("预览变更",()=>{
+      const views=lines(input.value).map(s=>{const [name,...cidrs]=s.split(/[，,\s]+/);return {name,cidrs};});
       if(!views.length)throw Error("请提供视图配置");
-      return save({action:fileMode?"import":"save",views,replace_order:check.checked},true);
+      return save({action:"save",views},true);
     },"primary"));
-    d.append(el("p",fileMode?"按名称合并，覆盖匹配项的设置。默认保留已有优先级，新视图追加到末尾。":"每行一个视图，名称与网段用空格分隔。多个网段用空格或逗号分隔。","help"),input);
-    if(fileMode)d.append(label);
-    d.append(actions);
+    d.append(el("p","每行一个视图，名称与网段用空格分隔。多个网段用空格或逗号分隔。","help"),input,actions);
     ui.drawerDraft(d);
   }
   function show(){
@@ -436,15 +434,15 @@ const viewPage=(()=>{
     const search=searchBox("搜索视图、网段、负责人、项目或备注",list.search,text=>{list.search=text;reset();});
     const filter=button("筛选",()=>{
       const d=recordModal("筛选视图");
-      ui.filterSummary(d,filter);
       const fields=el("div",undefined,"form-grid");
       const flags=recordSelect("状态","status",[["","全部"],["on","启用"],["off","停用"],["issue","需核对"]],list.status||"");
       const family=recordSelect("网段类型","family",[["","全部"],["4","IPv4"],["6","IPv6"]],list.family||"");
-      const actions=el("div",undefined,"dialog-actions");
       fields.append(flags,family);
-      actions.append(button("重置",()=>{list.status=list.family="";d.close();reset();}),button("应用筛选",()=>{
-        list.status=$("select",flags).value;list.family=$("select",family).value;d.close();reset();
-      },"primary"));d.append(fields,actions);
+      const draft=ui.filterDraft(d,filter,fields,search,list);
+      d.append(fields,draft.actions(()=>{
+        list.status=$("select",flags).value;list.family=$("select",family).value;
+        draft.commit();reset();
+      }));
     });
     tools.append(search,filter);
     if(can)tools.append(button("添加视图",()=>editor(),"primary"));
@@ -455,12 +453,12 @@ const viewPage=(()=>{
       list,rows,pager,search,filter,draw,subject:"视图",
       describe:v=>"优先级 "+v.priority+" · "+v.name,
       criteria:()=>[
-        {value:list.status,label:"状态 · "+({on:"启用",off:"停用",issue:"需核对"})[list.status],remove:()=>{list.status="";}},
-        {value:list.family,label:"网段 · IPv"+list.family,remove:()=>{list.family="";}}
+        {value:list.status,label:"状态 · "+({on:"启用",off:"停用",issue:"需核对"})[list.status]},
+        {value:list.family,label:"网段 · IPv"+list.family}
       ],
       clear:()=>{list.status=list.family="";},
       batchActions:(ids,outside)=>can?[button("批量操作",()=>batch(ids,outside))]:[],
-      download:async items=>DNSForms.download("hmengine-dns-views.json",await query("export",{ids:items.map(v=>v.id)}))
+      download:items=>query("export",{ids:items.map(v=>v.id)})
     });
     const menu=[];
     if(can)menu.push(button("批量新增视图",()=>importViews(false)),button("导入视图",()=>importViews(true)));
@@ -482,7 +480,7 @@ const viewPage=(()=>{
     const orderBy=recordSelect("排序","sort",columns.map(c=>[c.key,c.label]),list.sort.key);
     const dir=button("",()=>sort(list.sort.key));
     orderBy.onchange=()=>sort($("select",orderBy).value);compact.append(orderBy,dir);
-    box.append(lead,shared.chips,compact,area,pager.element);
+    box.append(lead,compact,area,pager.element);
     $("#content").append(ui.batchRegion(box,shared.bulk),fallback);
     let matched=[],visible=[];
     const collator=new Intl.Collator("zh-CN",{numeric:true,sensitivity:"base"});

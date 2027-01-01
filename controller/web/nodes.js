@@ -232,34 +232,36 @@ function nodeSection(backend){
   const list=nodeLists[key],search=searchBox("搜索节点、版本或管理对象",list.search,v=>{list.search=v;reset();});
   const pager=recordPager(draw,list,area,title);
   let current=[],matched=[],stamp="",conditionStamp="";
-  const chips=el("div"),filterLabels={cluster:"管理对象",version:"程序版本",state:"运行状态",role:"角色"};
+  const filterLabels={cluster:"管理对象",version:"程序版本",state:"运行状态",role:"角色"};
   const filter=button("筛选",()=>{
     const d=recordModal("筛选"+title),grid=el("div",undefined,"form-grid");
-    ui.filterSummary(d,filter);
     for(const [k,label] of [["cluster","管理对象"],["version","程序版本"],["state","运行状态"],...(backend?[["role","角色"]]:[])]){
       const opts=[...new Set(members.map(x=>value(nodeInfo(x.name,backend),k)))];
       grid.append(recordSelect(label,k,[["","全部"],...opts.map(t=>[t,t])],list.filters?.[k]||""));
     }
-    const footer=el("div",undefined,"dialog-actions");
-    footer.append(button("重置",()=>{list.filters={};d.close();reset();}),button("应用筛选",()=>{list.filters=Object.fromEntries([...grid.querySelectorAll("select")].map(x=>[x.name,x.value]));d.close();reset();},"primary"));d.append(grid,footer);
+    const scope=nodeFaults?[{label:"仅看异常",clear:()=>{if(nodeFaults)$(".nm-summary>button").click();}}]:[];
+    const draft=ui.filterDraft(d,filter,grid,search,list,scope);
+    d.append(grid,draft.actions(()=>{
+      list.filters=Object.fromEntries([...grid.querySelectorAll("select")].filter(x=>x.value).map(x=>[x.name,x.value]));
+      draft.commit();reset();
+    }));
   });
   actions.append(search,filter);
   const cardSort=ui.cardSort(title,list,sort);
   actions.after(cardSort.element);
   const batch=button("批量操作",()=>nodeCommands.batch([...list.selected],backend));
   batch.dataset.batch=key;
-  box.append(chips,area,pager.element);
+  box.append(area,pager.element);
   $("#content").append(ui.batchRegion(box,bulk));
   const clearAll=()=>{
     list.search="";list.filters={};$("input",search).value="";$("input",search).dispatchEvent(new Event("input"));
     if(nodeFaults)$(".nm-summary>button").click();else reset();
   };
   function reviewSelection(){
-    const d=recordModal("已选"+title),items=[...list.selected];
-    const outside=new Set(items.filter(name=>!matched.some(x=>x.name===name)));
-    d.append(table(["节点","选择范围","操作"],items.map(name=>[name,outside.has(name)?"筛选范围外":current.some(x=>x.name===name)?"本页":"其他页",button("移除",()=>{
-      list.selected.delete(name);selection();d.close();if(list.selected.size)reviewSelection();
-    })])));
+    const items=[...list.selected];
+    ui.selectionReview({title:"已选"+title,key:"selected-node-"+key,unit:"个节点",items,selected:list.selected,
+      id:name=>name,outside:new Set(items.filter(name=>!matched.some(x=>x.name===name))),
+      pageIDs:new Set(current.map(x=>x.name)),headers:["节点"],cells:name=>[name],redraw:selection});
   }
   function value(v,k){return Array.isArray(v[k])?v[k][0]:v[k]??"";}
   function order(v,k){return ({memory:v.ratio,entries:v.status?.cache_entries,evictions:v.status?.cache_evictions,revision:v.status?.revision,links:v.healthy})[k]??value(v,k);}
@@ -270,11 +272,21 @@ function nodeSection(backend){
     try{desk.prefs.setItem(list.prefix+"sort",JSON.stringify(list.sort));}catch{}
     reset();
   }
+  function togglePage(e){
+    if(!control())return;
+    for(const x of current)e.target.checked?list.selected.add(x.name):list.selected.delete(x.name);
+    selection();
+  }
+  pager.selectAll.onchange=togglePage;
   function selection(){
     const selected=current.filter(r=>list.selected.has(r.name)).length;
     for(const x of area.querySelectorAll("input[data-name]"))x.checked=list.selected.has(x.dataset.name);
-    const all=$("thead input",area);
-    if(all){all.checked=selected>0&&selected===current.length;all.indeterminate=selected>0&&selected<current.length;all.disabled=!current.length;}
+    for(const all of [pager.selectAll,$("thead input",area)]){
+      if(!all)continue;
+      all.checked=selected>0&&selected===current.length;
+      all.indeterminate=selected>0&&selected<current.length;
+      all.disabled=!control()||!current.length;
+    }
     if(!list.selected.size)interactions.bar(bulk);
     else{
       const extra=[...list.selected].filter(name=>!matched.some(x=>x.name===name));
@@ -296,15 +308,15 @@ function nodeSection(backend){
     const conditions=JSON.stringify([list.search,list.filters]);
     if(conditionStamp!==conditions){
       conditionStamp=conditions;
-      const items=Object.entries(list.filters||{}).filter(([,v])=>v).map(([key,text])=>({label:filterLabels[key]+" · "+text,remove:()=>{delete list.filters[key];reset()}}));
-      interactions.bar(chips,ui.chips(filter,items,clearAll));
+      const items=Object.entries(list.filters||{}).filter(([,v])=>v).map(([key,text])=>filterLabels[key]+" · "+text);
+      ui.filterCount(filter,items);
     }
     pager.update(pages);
     const next=JSON.stringify([groups.size,list.sort,current.map(x=>[x.cluster,x.name])]);
     if(next!==stamp){
       stamp=next;
       const select=el("input",undefined,"record-selection");select.type="checkbox";select.setAttribute("aria-label","全选本页"+title);
-      select.onchange=()=>{for(const x of current)select.checked?list.selected.add(x.name):list.selected.delete(x.name);selection();};
+      select.onchange=togglePage;
       const heads=sortable.map(x=>recordSortHeader(x,sort,list.sort));heads.push("操作");if(control())heads.unshift(select);
       const grid=table(heads,current.map(v=>{
         const cells=columns.map(([key])=>key==="name"?nodeLink(v.name,()=>openNodeDetails(v.name,backend)):key==="actions"?nodeActions(v.name,backend):"");
@@ -331,7 +343,7 @@ function nodeSection(backend){
           header.append(standard,compact);tr.before(header);
         });
       }
-      if(!current.length)ui.empty(grid,!members.length?"没有纳管"+title:"没有符合条件的"+title,members.length?button("清空筛选",clearAll):null);
+      if(!current.length)ui.empty(grid,!members.length?"没有纳管"+title:"没有符合条件的"+title,members.length?button("清空搜索和筛选",clearAll):null);
       const old=area.contains(document.activeElement)?document.activeElement:null;
       const name=old?.closest("tr")?.dataset.node;
       listMotion.replace(area,grid,list,null,[list.filters,nodeFaults]);selection();

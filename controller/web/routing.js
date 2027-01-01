@@ -116,7 +116,9 @@ function routingValue(kind, value) {
 
 function routingConfirm(preview,options,ctx) {
   return new Promise(resolve => {
+    const parent=motion.top();
     const dialog = recordModal(options.title||"确认上游配置变更",true,"wide");
+    if(options.importing)DNSImport.changes(dialog,parent,preview.changes.filter(x=>x.kind==="forward"));
     const guard = new AbortController();
     const {changes,warnings} = preview;
     const body = el("div",undefined,"routing-diff");
@@ -147,7 +149,7 @@ function routingConfirm(preview,options,ctx) {
     let accepted = false;
     const accept = () => {accepted = true;dialog.close();};
     const verb=options.verb||"保存上游配置";
-    const apply = options.hold || preview.high_risk ? recordHoldButton("长按 3 秒"+verb, accept, guard.signal) :
+    const apply = options.hold || preview.high_risk ? recordHoldButton("长按 3 秒"+verb+(options.hold?" · "+preview.changes.length+" 项":""), accept, guard.signal, options.hold?"需要长按3秒执行批量命令":"") :
       button("确认"+verb,accept);
     apply.classList.add(options.remove?"danger":"primary");
     const actions = el("div",undefined,"dialog-actions");
@@ -169,7 +171,7 @@ async function routingSave(config, options={}) {
   try {
     const preview = await collaboration.preview(ctx.call,command,ctx.signal,state);
     if (motion.top() !== parent || (parent && !initiator?.isConnected)) return false;
-    if (!preview.changes?.length) { notice("配置没有变化");return false; }
+    if (!preview.changes?.length) { if(!DNSImport.noChange(parent))notice("配置没有变化");return false; }
     if (!await routingConfirm(preview,options,ctx)) return false;
     ctx.check();
     requireBusinessWrite();
@@ -184,6 +186,7 @@ async function routingSave(config, options={}) {
     await listMotion.commit(preview.changes,{kind:routingView==="groups"?"group":"forward"});
     return true;
   } catch (err) {
+    if(options.importing)throw err;
     if (!ctx.signal.aborted) notice(err.status===409 ? "配置已变化或存在冲突，请核对后重新预览。"+err.message : err.message);
     return false;
   } finally {

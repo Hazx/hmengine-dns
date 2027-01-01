@@ -121,17 +121,17 @@ func zonePlan(old model.State, q zoneRequest, now int64) (model.State, []model.C
 		if len(q.Zones) == 0 {
 			return fail(errors.New("请提供区域"))
 		}
-		seen := map[[2]string]bool{}
+		seen := map[[2]string]int{}
 		used := map[string]bool{}
 		for j, z := range q.Zones {
 			if err := normalizeZone(&z); err != nil {
 				return fail(fmt.Errorf("第 %d 条：%w", j+1, err))
 			}
 			k := [2]string{z.View, z.Name}
-			if seen[k] {
-				return fail(errors.New("文件中有相同区域和视图的重复项"))
+			if previous := seen[k]; previous > 0 {
+				return fail(fmt.Errorf("第 %d 条与第 %d 条的区域名称和视图重复（%s）", j+1, previous, z.Name))
 			}
-			seen[k] = true
+			seen[k] = j + 1
 			if q.Action == "import" {
 				z.ID = ""
 				if at, ok := keys[k]; ok {

@@ -412,19 +412,21 @@ const haUI=(()=>{
     let revision=0,delay,requester;
     const search=searchBox("搜索名称、内容","",value=>{q.query=value;restart()});
     category.onchange=action.onchange=()=>{q.category=$("select",category).value;q.action=$("select",action).value;restart()};
-    const exportButton=button("导出差异",async()=>{
+    const exportButton=DNSForms.action("导出差异",async live=>{
+      const task=revision;
       exportButton.disabled=true;
       try{
         const base={...q,page:1,size:100},all=[];
         do{
           const data=await request(g,target,"ha/preview",base,signal);
+          if(!live()||revision!==task)return;
           if(!data.changes?.length&&all.length<data.total)throw Error("差异分页不完整，请重新预览");
           all.push(...(data.changes||[]));
           if(all.length>=data.total)break;
           base.page++;
         }while(!signal.aborted);
-        if(!signal.aborted)DNSForms.download("node-diff.json",all);
-      }finally{exportButton.disabled=false}
+        if(!signal.aborted&&all.length)return DNSForms.download("node-diff",all,q.category||q.action||q.query?"filtered":"all",all.length);
+      }finally{if(revision===task)exportButton.disabled=false}
     });
     bar.append(search,category,action,exportButton);
     box.append(el("h3","差异明细 · "+initial.total+" 项"),bar,host);
@@ -432,11 +434,14 @@ const haUI=(()=>{
     const feedback=el("div");
     box.append(feedback,pager.element);
     function restart(){
-      revision++;requester?.abort();clearTimeout(delay);
+      revision++;requester?.abort();clearTimeout(delay);exportButton.disabled=true;exportButton.toggleAttribute("data-export-empty",true);
       pager.busy(true);host.inert=true;
       delay=setTimeout(()=>load(1),300);
     }
     function draw(d){
+      exportButton.textContent=DNSForms.scopeLabel(q.category||q.action||q.query?"filtered":"all",d.total,"项");
+      exportButton.disabled=!d.total;
+      exportButton.toggleAttribute("data-export-empty",!d.total);
       const pages=Math.max(1,Math.ceil(d.total/q.size));
       pager.update(q.page,q.page<pages,"第 "+q.page+" / "+pages+" 页 · "+d.total+" 项");
       const parts=(d.changes||[]).map(x=>{

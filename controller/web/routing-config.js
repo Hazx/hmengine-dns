@@ -818,23 +818,20 @@ const routingConfig = (() => {
     if (businessEditable()) actions.append(button("编辑",()=>editForward(index),"primary"));
     dialog.append(body,actions);
   }
-  function filterDialogForwards(trigger,apply) {
+  function filterDialogForwards(trigger,search,apply) {
     const dialog = recordModal("筛选条件转发");
-    ui.filterSummary(dialog,trigger);
     const grid = el("form",undefined,"form-grid rc-filter");
     const filter = list.filters;
     const view = recordSelect("解析视图","view",[["","不限"],...viewOptions().map(([v,label])=>["v:"+v,label])],filter.view || "");
     const group = recordSelect("上游组","group",[["","不限"],...state.groups.map(g=>[g.name,g.name])],filter.group || "");
     const active = recordSelect("状态","status",[["","不限"],["active","启用"],["disabled","停用"]],filter.status || "");
-    const actions = el("div",undefined,"dialog-actions full");
-    const submit = el("button","应用筛选","primary");
-    submit.type = "submit";
-    actions.append(button("清除筛选",()=>{dialog.close();apply({});}),submit);
-    grid.append(view,group,active,actions);
+    grid.append(view,group,active);
+    const draft=ui.filterDraft(dialog,trigger,grid,search,list);
+    grid.append(draft.actions());
     grid.onsubmit = event => {
       event.preventDefault();
       const values = Object.fromEntries(new FormData(grid));
-      dialog.close();
+      draft.commit();
       apply(values);
     };
     dialog.append(ui.drawerForm(grid));
@@ -842,14 +839,14 @@ const routingConfig = (() => {
   function exportForwards(items) {
     if (!editable()) throw Error("仅管理员可导出规则。");
     if (!items.length) throw Error("没有可导出的规则。");
-    DNSForms.download("hmengine-dns-forwards.json",{format:exportFormat,forwards:items});
+    return {format:exportFormat,forwards:items};
   }
   // 导入按规范化后的后缀和视图定位。创建者和时间沿用本地信息，新增项由主节点赋值。
   function mergeForwards(payload) {
     if (payload?.format!==exportFormat || !Array.isArray(payload.forwards) || !payload.forwards.length) {
       throw Error("请选择由条件转发列表导出的非空 JSON 文件。");
     }
-    const next = draft(), keys = new Map(), seen = new Set();
+    const next = draft(), keys = new Map(), seen = new Map();
     const groups = new Map(next.groups.map(g=>[g.name,g]));
     const views = new Set(viewOptions().map(v=>v[0]));
     const key = rule => JSON.stringify([rule.suffix,rule.view || ""]);
@@ -868,41 +865,18 @@ const routingConfig = (() => {
         if (!f.disabled && groups.get(f.group).disabled) throw Error("所选上游组已停用。");
         const id = key(f), index = keys.get(id);
         if (index===-1) throw Error("本地已有多条相同视图和后缀的规则，请先清理重复项。");
-        if (seen.has(id)) throw Error("导入文件内存在相同视图和后缀的重复规则。");
-        seen.add(id);
+        if (seen.has(id)) throw Error("与第 "+seen.get(id)+" 条的视图和域名后缀重复。");
+        seen.set(id,i+1);
         if (index===undefined) next.forwards.push(f);
         else Object.assign(next.forwards[index],f);
       } catch (error) { throw Error(`第 ${i+1} 条规则 · ${error.message}`); }
     }
     return next;
   }
-  function importForwards(signal) {
-    requireBusinessWrite();
-    const dialog = recordModal("导入条件转发");
-    const input = el("input");
-    input.type = "file";
-    input.accept = "application/json,.json";
-    input.setAttribute("aria-label","选择 JSON 文件");
-    const apply = button("预览导入",async () => {
-      const file = input.files[0];
-      if (!file) throw Error("请选择 JSON 文件。");
-      if (file.size>8*1024*1024) throw Error("导入文件不能超过 8 MB。");
-      const original = state;
-      const active = () => !signal.aborted && input.isConnected && dialog.open && original===state;
-      input.disabled = apply.disabled = true;
-      try {
-        let payload;
-        try { payload = JSON.parse((await file.text()).replace(/^\uFEFF/,"")); }
-        catch { throw Error("无法读取 JSON 文件，请检查文件内容和编码。"); }
-        if (!active()) return;
-        const ok = await routingSave(mergeForwards(payload),{hold:true,verb:"合并导入规则"});
-        if (ok && input.isConnected && dialog.open) dialog.close();
-      } finally { input.disabled = apply.disabled = false; }
-    },"primary");
-    const actions = el("div",undefined,"dialog-actions");
-    actions.append(button("取消",()=>dialog.close()),apply);
-    dialog.append(el("p","相同视图和域名后缀的规则会被更新，其余规则保留。请先在当前管理对象中配置所需的上游组和解析视图。","help"),input,actions);
-    ui.drawerDraft(dialog);
+  function importForwards() {
+    DNSImport.open("forwards",{preview:data=>routingSave(mergeForwards(data),{
+      hold:true,importing:true,verb:"合并导入规则"
+    })});
   }
   function changeForwards(ids,action,batch=false,outside=0) {
     const next = draft();
@@ -935,7 +909,7 @@ const routingConfig = (() => {
       list.page = 1;
       draw();
     });
-    const filter = button("筛选",()=>filterDialogForwards(filter,value=>{
+    const filter = button("筛选",()=>filterDialogForwards(filter,search,value=>{
       list.filters=value;
       list.page=1;
       draw();
@@ -956,13 +930,13 @@ const routingConfig = (() => {
     if (canEdit) actions.push(button("添加规则",()=>editForward(),"primary"));
     actions.push(columnButton(draw,list),button("推演匹配",()=>showMatch()));
     const menu=[button("来源访问控制",()=>workspace.jump({page:"policies",tab:"source"}))];
-    if(canEdit)menu.push(button("导入规则",()=>importForwards(signal)));
+    if(canEdit)menu.push(button("导入规则",()=>importForwards()));
     if(shared.exportButton)menu.push(shared.exportButton);
     actions.push(ui.more(menu));
     const box = panel("条件转发",actions);
     box.classList.add("rc-forwards");
     $("h2",box).append(title);
-    box.append(shared.chips,area,pager.element);
+    box.append(area,pager.element);
     container.append(ui.batchRegion(box,shared.bulk));
     let visible = [], pageItems = [];
     const compare = new Intl.Collator("zh-CN",{numeric:true,sensitivity:"base"});

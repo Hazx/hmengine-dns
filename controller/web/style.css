@@ -1370,15 +1370,33 @@ dialog::backdrop {
 #update-note { margin: 6px 0 0; }
 #web-update textarea { margin-top: 14px; }
 #web-update .dialog-actions { justify-content: center; flex-wrap: wrap; }
-#record-batch { width: min(300px, calc(100vw - 32px)); }
-#record-batch-actions { display: grid; gap: 9px; }
-#record-batch-actions button:focus-visible {
+body dialog[data-layer]:has(> .batch-options) {
+  width:min(336px,calc(100vw - 32px));
+  padding:20px;
+  max-height:calc(100dvh - 32px);
+  overflow:auto;
+}
+body dialog[data-layer] > .batch-options {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:8px;
+  margin:0;
+}
+body dialog[data-layer] > .batch-options > button {
+  width:100%;
+  margin:0;
+  min-height:38px;
+  padding:6px 12px;
+  font-size:14px;
+  text-align:center;
+}
+.batch-options > .form-grid:empty {display:none}
+.batch-options > .form-grid {grid-template-columns:minmax(0,1fr)}
+.batch-options button:focus-visible {
   outline: 2px solid #9ba9d8;
   outline-offset: 2px;
 }
-.batch-cancel {
-  margin-top: 8px;
-}
+body dialog[data-layer] > .batch-options > button.batch-cancel {margin-top:8px}
 .record-hold {
   position: relative;
   touch-action: none;

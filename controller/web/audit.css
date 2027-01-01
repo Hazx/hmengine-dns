@@ -24,7 +24,11 @@ dialog:has(> .au-export-body)>:is(.dialog-heading,.dialog-actions){flex:none}
 .au-meta{margin-bottom:12px;min-height:34px}.au-meta p{width:100%;margin:0}.au-meta small{margin-left:auto;color:var(--muted)}
 .au-meta .au-chip{font-size:12px;background:#f0f3ff;border:none;color:#475bc4;overflow-wrap:anywhere;white-space:normal;padding:4px 9px}
 .au .panel{min-width:0}.au-data .table-wrap{max-width:100%;overflow:auto}
-.au-context {display:contents}
+.au-context {display:flex;align-items:center;gap:6px 10px;flex:1 1 100%;min-width:0;flex-wrap:wrap}
+.au-meta small {display:flex;align-items:center;gap:4px;min-width:0;white-space:nowrap}
+.au-meta small span {overflow:hidden;text-overflow:ellipsis;min-width:0}
+.au-context button {flex:none}
+.au-context p {order:1}
 .au-waiting :is(.au-cards,.au-meta,.au-data,.record-pager) {opacity:.82}
 /* 旧记录保持只读，重试条浮在结果区上方，不推移表头和分页。 */
 .list-read-error:empty{display:none}
@@ -92,11 +96,18 @@ dialog .list-read-error{top:66px}
  .au-body .au-tools .search-box{flex-basis:100%}
 }
 .au-data .node-link{padding:0}
-.au-data .record-selection{width:14px;height:14px;margin:0}
+.au-data .record-selection{margin:0}
 .au .record-select-all{white-space:nowrap;flex:none}
 .au-data :is(td,th):has(.record-selection){width:36px;padding-inline:10px}
 .au-data tbody tr:hover td{background:#f9faff}
-.au .au-bar .help{font-size:12px}
+.au .au-bar .help{font-size:12px;min-width:7em;font-variant-numeric:tabular-nums}
+@container (max-width:480px){
+ .au .au-bar{gap:6px}
+ .au .au-bar>button{padding-inline:8px;font-size:12px}
+}
+@container (max-width:350px){
+ .au .au-bar>.help {flex-basis:100%}
+}
 .au-storage{max-width:100%}
 #record-tools.audit-dialog .record-tabs{flex-wrap:wrap}
 @container(max-width:910px){

@@ -121,8 +121,13 @@ async function apiFetch(path, options = {}, asFile = false) {
   });
   if(requestingUser!==user)throw new DOMException("登录身份已改变","AbortError");
   if (asFile && r.ok) {
-    if(r.headers.get("X-HM-Partial")==="true")notice("部分报告内容不可用，请查看归档中的 notice.json");
-    return r.blob();
+    const blob=await r.blob();
+    if(requestingUser!==user)throw new DOMException("登录身份已改变","AbortError");
+    if(r.headers.get("X-HM-Partial")==="true"){
+      blob.partial=true;
+      notice("部分报告内容不可用，请查看归档中的 notice.json");
+    }
+    return blob;
   }
   const text = await r.text();
   if(requestingUser!==user)throw new DOMException("登录身份已改变","AbortError");
@@ -1115,7 +1120,7 @@ function recordPager(draw, list, region, title) {
   options.append(size,jump);
   position.append(pageStatus,pageButtons);
   controls.append(options,position);
-  if (["records","blocks","common_records","links","zones","views","policy-source","policy-domain","audit","backups","forwards"].includes(list.key)) pager.append(selectLabel);
+  if (["records","blocks","common_records","links","zones","views","policy-source","policy-domain","audit","backups","forwards"].includes(list.key)||(["node-backend","node-gateway"].includes(list.key)&&control())) pager.append(selectLabel);
   pager.append(controls);
   function update(pageCount) {
     const op=navigation;
@@ -1146,10 +1151,27 @@ function searchBox(placeholder, value, onSearch) {
   input.placeholder = placeholder;
   input.setAttribute("aria-label", placeholder);
   input.value = value;
-  input.oninput = () => onSearch(input.value);
+  // 输入法组词期间保留当前结果。不同浏览器可能在 compositionend 前或后补发 input。
+  let composing=false,original="",finishing=false,timer;
+  function publish(){
+    clearTimeout(timer);
+    const unchanged=finishing&&input.value===original;
+    finishing=false;
+    if(!unchanged)onSearch(input.value);
+  }
+  input.addEventListener("compositionstart",()=>{
+    clearTimeout(timer);original=input.value;composing=true;finishing=false;
+  });
+  input.addEventListener("compositionend",()=>{
+    if(!composing)return;
+    composing=false;finishing=true;
+    timer=setTimeout(()=>{if(input.isConnected)publish();},0);
+  });
+  input.oninput=e=>{if(!composing&&!e.isComposing)publish();};
   const clear = button("×", () => {
+    clearTimeout(timer);composing=finishing=false;
     input.value = "";
-    input.focus({preventScroll: true});
+    input.focus({preventScroll:true});
     onSearch("");
   }, "search-clear");
   clear.setAttribute("aria-label", "清空搜索");

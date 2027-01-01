@@ -126,29 +126,10 @@ function libraryStatsTrigger(count, item) {
 
 // 关联域名和常用记录的选择清单共用同一套移除规则，不触碰实际数据。
 function librarySelection(items, selected, outside, redraw, domains = false) {
-  const dialog = recordModal(domains ? "已选关联域名" : "已选常用记录",false,"wide");
-  const summary=el("p",undefined,"help");
-  const tableHost=el("div");
-  const remove=button("移除筛选外记录",()=>{
-    for(const id of outside)selected.delete(id);
-    update();
-  });
-  function update() {
-    redraw();
-    if (!selected.size) return dialog.close();
-    const rows=items.filter(r=>selected.has(r.id));
-    const extra=rows.filter(r=>outside.has(r.id)).length;
-    summary.textContent="已选 "+rows.length+" 条 · 当前筛选内 "+(rows.length-extra)+" 条 · 筛选外 "+extra+" 条";
-    remove.hidden=!extra;
-    const labels=[domains?"域名":"名称",domains?"视图":"类型","记录值","项目","负责人","范围","操作"];
-    tableHost.replaceChildren(libraryTable(labels,rows,r=>[
-      r.name || "—",domains?(r.view||"默认"):r.type,r.value,r.project||"—",r.owner||"—",
-      outside.has(r.id)?el("span","筛选外","badge warn"):"筛选内",
-      button("移除",()=>{selected.delete(r.id);update();}),
-    ]));
-  }
-  dialog.append(summary,tableHost,remove);
-  update();
+  ui.selectionReview({title:domains?"已选关联域名":"已选常用记录",key:"library-preview",wide:true,
+    items,selected,outside,removeLabel:"移除筛选外记录",redraw,
+    headers:[domains?"域名":"名称",domains?"视图":"类型","记录值","项目","负责人"],
+    cells:r=>[r.name||"—",domains?(r.view||"默认"):r.type,r.value,r.project||"—",r.owner||"—"]});
 }
 
 function libraryIdentity(item) {
@@ -225,13 +206,13 @@ function libraryPage() {
   const filter=button("筛选",async()=>{
     const ticket=serial;
     const data=await libraryQuery("options");
-    if (currentPage(ticket) && ready) libraryFilters(data,filter,applyFilter);
+    if (currentPage(ticket) && ready) libraryFilters(data,filter,search,applyFilter);
   });
   const reset=button("重置",()=>{
     list.search=$("input",search).value="";
     applyFilter({});
   },"plain");
-  const actions=[search,filter],chips=el("div");
+  const actions=[search,filter];
   const add=button("添加常用记录",()=>editLibrary(),"primary");
   if (businessEditable()) actions.push(add);
   const columns=columnButton(paint,list);
@@ -241,49 +222,30 @@ function libraryPage() {
   const batch=button("批量操作",()=>{if (ready) libraryBatch();});
   const recycle=button("回收站",()=>openCommonRecycle());
   const find=button("查找与替换",()=>{if(ready)libraryReplace([...list.selected],state.revision,state.outside||[]);});
-  const download=button("导出记录",async()=>{
-    if (!ready || !editable() || download.disabled) return;
+  const download=DNSForms.action("导出记录",exportCommon);
+  async function exportCommon(live){
+    if(!ready||!editable())return;
     const ticket=serial, choice=picked;
     const {count,scope}=exportScope();
     if (!count) return;
     download.disabled=true;
     try {
       const {common_records}=await libraryQuery("export",{...selectionQuery(),scope});
-      if (!currentPage(ticket,choice)) return;
+      if (!live()||!currentPage(ticket,choice)) return;
       if (!Array.isArray(common_records)||common_records.length!==count||
           (scope==="selected"&&common_records.some(item=>!list.selected.has(item.id)))) {
         load();
         throw Error("导出范围已变化，请核对后重试。");
       }
-      DNSForms.download("hmengine-dns-common_records.json",{format:"hmengine-dns-common-records/1",common_records});
+      return DNSForms.download("common-records",{format:"hmengine-dns-common-records/1",common_records},scope,count,8);
     } finally {
       if (currentPage(ticket,choice)) download.disabled=!ready||!exportScope().count;
     }
-  });
-
-  const file=el("input");
-  const upload=button("导入常用记录",()=>file.click());
-  if (businessEditable()) {
-    file.id="record-import-file";
-    file.type="file";
-    file.accept=".json";
-    file.hidden=true;
-    file.onchange=async()=>{
-      const chosen=file.files[0];file.value="";
-      if (!chosen || !ready) return;
-      const ticket=serial, revision=state.revision;
-      try {
-        if(chosen.size>8*1024*1024)throw Error("文件超过 8 MB，请拆分后导入。");
-        const data=JSON.parse(await chosen.text());
-        if (!currentPage(ticket)) return;
-        if ($("dialog[open]")) throw Error("请关闭当前窗口后重新导入。");
-        await libraryChange({action:"import",import:data},{revision,hold:true});
-      } catch(err) {
-        if (!signal.aborted) notice(err instanceof SyntaxError?"请选择有效的常用记录 JSON 文件。":err.message);
-      }
-    };
-    actions.push(file);
   }
+
+  const upload=button("导入常用记录",()=>DNSImport.open("common",{
+    preview:(data,ctx)=>libraryChange({action:"import",import:data},{revision:ctx.revision,parent:ctx.dialog,hold:true})
+  }));
   const more=ui.more(businessEditable()?[upload,download,find,recycle]:editable()?[download]:[]);
   actions.push(more);
   const box=panel("常用记录",actions);
@@ -294,7 +256,7 @@ function libraryPage() {
   toolbar.prepend(heading);
   const rows=el("div",undefined,"record-table");
   const pager=recordPager(()=>load(),list,rows,"常用记录");
-  box.append(chips,rows,pager.element);
+  box.append(rows,pager.element);
   $("#content").append(ui.batchRegion(box,selection));
   const queryNotice=recordQueryNotice(rows,pager,selection,()=>load(),list,()=>reset.click());
   signal.addEventListener("abort",()=>{
@@ -322,7 +284,7 @@ function libraryPage() {
     rows.inert=selection.inert=counts.inert=true;pager.busy(true);
     filter.disabled=batch.disabled=download.disabled=columns.disabled=pager.selectAll.disabled=true;
     add.disabled=recycle.disabled=upload.disabled=true;
-    recordFilters(chips,filter,search,list,()=>applyFilter(list.filters),()=>reset.click());
+    recordFilters(filter,list);
   }
   function failed(message) {
     loading();
@@ -381,7 +343,7 @@ function libraryPage() {
     download.hidden=!!selected.size&&businessEditable();
     if(!download.hidden)return interactions.bar(selection);
     const extra=state.outside.length, inside=selected.size-extra;
-    const commands=[batch,button(download.textContent,()=>download.click())],choices=[];
+    const commands=[batch,DNSForms.action(download.textContent,exportCommon)],choices=[];
     const view=async()=>{
       const result=await libraryQuery("selection",selectionQuery());
       if(!valid())return;
@@ -425,7 +387,7 @@ function libraryPage() {
       key === "minRefs" || key === "maxRefs" ? "references" : key.replace(/(From|To)$/, ""),
     )).size;
     more.inert=false;
-    recordFilters(chips,filter,search,list,()=>applyFilter(list.filters),()=>reset.click());
+    recordFilters(filter,list);
     counts.title = "共关联 " + state.stats.references.toLocaleString() + " 条域名记录";
     counts.replaceChildren(button("共 " + state.total.toLocaleString() + " 条", () => reset.click(), "plain"));
     if (active || list.search) {
@@ -465,9 +427,8 @@ function libraryPage() {
   else {ready=true;paint();resumeLibraryJump();}
 }
 
-function libraryFilters(data, filterButton, apply) {
+function libraryFilters(data, filterButton, search, apply) {
   const dialog = recordModal("筛选常用记录");
-  ui.filterSummary(dialog,filterButton);
   const form = el("form", undefined, "form-grid");
   const current = commonList.filters;
   const types = el("div", undefined, "record-types full");
@@ -508,6 +469,7 @@ function libraryFilters(data, filterButton, apply) {
     input.type = "number";
     input.min = 0;
     input.max = 100000;
+    input.dataset.filterGroup="compare";
     input.required = true;
     input.setAttribute("aria-label", input === first ? "关联数量" : "最大关联数量");
   }
@@ -533,11 +495,8 @@ function libraryFilters(data, filterButton, apply) {
       field(title + "止（北京时间）", key + "To", expiryInput(current[key+"To"]), "datetime-local"));
   }
   form.append(el("p", "搜索框支持 name:名称、ip:地址或网段、domain:关联域名、owner:负责人、project:项目。", "help full"));
-  const actions = el("div", undefined, "dialog-actions full");
-  const submit = el("button", "应用筛选", "primary");
-  submit.type = "submit";
-  actions.append(button("重置筛选", () => { dialog.close(); apply({}); }), submit);
-  form.append(actions);
+  const draft=ui.filterDraft(dialog,filterButton,form,search,commonList);
+  form.append(draft.actions());
   form.onsubmit = event => {
     event.preventDefault();
     const filters = {}, values = new FormData(form);
@@ -561,7 +520,7 @@ function libraryFilters(data, filterButton, apply) {
       if (start) filters[key+"From"] = expirySeconds(start);
       if (end) filters[key+"To"] = expirySeconds(end) + 59;
     }
-    dialog.close();
+    draft.commit();
     apply(filters);
   };
   dialog.append(ui.drawerForm(form));
@@ -1011,19 +970,15 @@ async function libraryChange(change, {
     content.append(el("p","已选范围中含 "+preview.outside_ids.length+" 条筛选外记录，请核对下方清单。","domain-warnings"));
   }
   if (change.action === "import" && !preview.blocked) {
-    content.append(el("p", "新增 " + preview.added + " 条，覆盖 " + preview.overwritten + " 条。", "help"));
+    DNSImport.summary(dialog,parent,{"新增":preview.added,"覆盖":preview.overwritten,
+      "无变化":Math.max(0,change.import.common_records.length-preview.added-preview.overwritten)});
   } else if (change.action === "unlink") {
     content.append(el("p","解除与「"+commonIdentity(sourceItem)+"」的关联，域名保留当前解析值。","help"));
   } else if (["enable","disable","owner","project","delete","replace"].includes(change.action) && !preview.blocked) {
     content.append(el("p","本次将变更 "+preview.changed+" 条常用记录。","help"));
   }
   if (comparison) showHistoryComparison(content,comparison.detail,false,command.record.id);
-  if (preview.warnings?.length) {
-    const warnings = el("div", undefined, "domain-warnings");
-    warnings.setAttribute("role", "alert");
-    for (const note of preview.warnings) warnings.append(el("p", note));
-    content.append(warnings);
-  }
+  DNSImport.warnings(content,preview.warnings);
   if (conflict) {
     const records = [...(preview.conflicts || []).map(r=>({...r,expired:false})),
       ...(preview.expired_conflicts || []).map(r=>({...r,expired:true}))];

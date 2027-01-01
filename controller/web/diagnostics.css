@@ -129,7 +129,7 @@
 .dx-filters select {width:auto;min-width:124px}
 .dx-filters select,.dx-filters button:not(.search-clear),.dx-filters .search-box input {height:38px;margin:0;font-size:13px}
 .dx-filters button[aria-pressed=true] {background:#eef1ff;border-color:#cbd2ff;color:var(--accent)}
-.dx-filters .help {margin:0 0 0 auto}
+.dx-stats .dx-matched {white-space:nowrap;color:#354c91}
 .dx-results .dx-stats small {margin:0}
 .dx-matrix td:nth-last-child(2) {font-variant-numeric:tabular-nums}
 .dx-detail .dx-title small {font-weight:400}
@@ -160,6 +160,9 @@
  .dx-results>.ui-card-sort {display:flex}
  .dx-matrix .table-wrap :is(table,tbody){display:block;width:100%;min-width:0}
  .dx-matrix .table-wrap thead {display:none}
+ /* 预留首张卡片的间距，空结果也使用相同的列表起点。 */
+ .dx-matrix .table-wrap table {padding-top:10px}
+ .dx-matrix .table-wrap tr:first-child {margin-top:0}
  .dx-matrix .table-wrap tr {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:10px;border:1px solid var(--border);border-radius:8px;margin-top:10px}
  .dx-matrix .table-wrap td {display:block;max-width:none;width:auto;border:none;padding:4px 6px;white-space:normal}
  .dx-matrix .table-wrap td::before {display:block;content:attr(data-label);font-size:11px;color:var(--muted)}

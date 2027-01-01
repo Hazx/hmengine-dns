@@ -3,10 +3,6 @@
 
 "use strict";
 
-function saveBackupJSON(blob,name){
-  const link=el("a");link.href=URL.createObjectURL(blob);link.download=name;link.click();
-  setTimeout(()=>URL.revokeObjectURL(link.href),1500);
-}
 const backupCenter=(()=>{
   let switchTab;
   const openTab=(tab,group)=>switchTab?.(tab,group);
@@ -33,29 +29,50 @@ const backupCenter=(()=>{
     const top=backupRow("全局备份","将所选管理对象的公共配置与业务数据保存到本控制器。",run);
     $("h2",top).append(fieldHelp(root,run,"backup-scope","备份范围","包含域名与记录、常用记录及关联、屏蔽与批次、上游、区域、视图、访问策略及三类回收站。节点配置、证书、密钥、控制器计划、审计历史、网关缓存和 Raft 运行状态需独立管理。"));
     const upload=el("input");upload.type="file";upload.accept=".json,application/json";upload.hidden=true;
-    const actions=el("div",undefined,"backup-file"),pick=button("选择 JSON 文件",()=>upload.click()),file=el("span",undefined,"backup-filename");
-    const clear=button("×",()=>{upload.value="";file.textContent="";clear.hidden=check.disabled=true;pick.focus();},"backup-clear");
-    clear.setAttribute("aria-label","清除所选文件");clear.hidden=true;
+    const actions=el("div",undefined,"backup-file"),pick=button("选择 JSON 文件",()=>upload.click());
+    const file=el("span",undefined,"backup-filename"),selection=el("div",undefined,"backup-selection");
+    const buttons=el("div",undefined,"backup-file-actions");
+    let chosen=null,busy=false;
+    const clear=button("×",()=>{
+      chosen=null;file.title=file.textContent="";selection.hidden=check.disabled=true;
+      pick.textContent="选择 JSON 文件";pick.focus({preventScroll:true});
+    },"backup-clear");
+    clear.setAttribute("aria-label","清除所选文件");selection.hidden=true;
     const check=button("选择恢复范围",async()=>{
-      const f=upload.files[0];if(!f||!active())return;
-      pick.disabled=clear.disabled=check.disabled=true;
+      const f=chosen;
+      if(!f||!active()||busy)return;
+      busy=upload.disabled=pick.disabled=clear.disabled=check.disabled=true;
       let id="";
       try{
-        if(!f.size||f.size>16*1024*1024)throw Error("请选择不超过 16 MB 的有效备份");
-        for(let offset=0;offset<f.size;){
-          const slice=new Uint8Array(await f.slice(offset,offset+512*1024).arrayBuffer());
+        const raw=await DNSImport.readText(f,16);
+        const data=DNSImport.parse(raw);
+        if(!["hmengine-dns/1","hmengine-dns/2"].includes(data?.format)||!data.state)
+          throw Error("请选择全局 JSON 备份。普通清单请在对应栏目导入，ZIP 请先解压。");
+        const content=new Blob([raw]);
+        for(let offset=0;offset<content.size;){
+          if(!active())return;
+          const slice=new Uint8Array(await content.slice(offset,offset+512*1024).arrayBuffer());
           let block="";
           for(let p=0;p<slice.length;p+=16384)block+=String.fromCharCode(...slice.subarray(p,p+16384));
           const state=await call("upload",{id,offset,data:btoa(block)});
-          id=state.id;offset=state.offset;check.textContent=Math.floor(offset/f.size*100)+"%";
+          id=state.id;
+          if(state.offset!==offset+slice.length)throw Error("上传进度不一致，请重新选择文件。");
+          offset=state.offset;check.textContent=Math.floor(offset/content.size*100)+"%";
         }
         if(active())await dialogs.restore("local:"+id,f.name);
-      }catch(e){if(id)call("discard",{id}).catch(()=>{});throw e;}
-      finally{pick.disabled=clear.disabled=check.disabled=false;check.textContent="选择恢复范围";}
+      }catch(e){
+        if(id)call("discard",{id}).catch(()=>{});
+        if(active())notice(DNSImport.explain(e));
+      }finally{busy=upload.disabled=pick.disabled=clear.disabled=check.disabled=false;check.textContent="选择恢复范围";}
     },"primary");
-    check.disabled=true;upload.onchange=()=>{const f=upload.files[0];file.textContent=file.title=f?.name||"";clear.hidden=check.disabled=!f;};
-    actions.append(upload,file,clear,pick,check);
-    const restoreRow=backupRow("恢复备份","选择本地 JSON 或使用下方备份文件。选定范围并预览变更后，再确认恢复。",actions);
+    check.disabled=true;
+    DNSImport.drop(actions,upload,f=>{
+      if(busy||!active())return;
+      chosen=f;file.textContent=file.title=f.name;
+      pick.textContent="重新选择";selection.hidden=check.disabled=false;
+    });
+    selection.append(file,clear);buttons.append(pick,check);actions.append(upload,selection,buttons);
+    const restoreRow=backupRow("恢复备份","拖入或选择全局 JSON 备份（UTF-8，最多 16 MB）。ZIP 请先解压，预览后再确认恢复。",actions);
     main.append(top,restoreRow);
     const toDatabase=button("查看节点数据库备份",()=>{
       const members=managementGroups.find(g=>g.key===group)?.members||[];
@@ -105,11 +122,16 @@ const backupCenter=(()=>{
       if(!active()||key&&key!==group)return;
       choose(k);
     };
+    function clearFileSelection(){
+      if(!list.selected.size)return;
+      list.selected.clear();
+      notice("备份搜索或筛选条件已变更，已取消原勾选。",true);
+    }
     function choose(k){
       if(!Object.hasOwn(tabs,k)&&k!=="bad-files")return;
       if(scope&&k===tab){if(!dirty&&!waiting)load();return;}
       if(k!==tab&&dirty){notice("请先保存设置或放弃修改");return;}
-      if(k==="bad-files"){k="files";list.search="";list.filters={status:"bad"};list.page=1;list.selected.clear()}
+      if(k==="bad-files"){k="files";list.search="";list.filters={status:"bad"};list.page=1;clearFileSelection()}
       const changed=!!scope&&k!==tab;
       tab=k;try{desk.prefs.setItem("hmengine-dns.backup.tab",k);}catch{}
       for(const [i,b] of [...nav.children].entries())b.setAttribute("aria-current",Object.keys(tabs)[i]===tab?"page":"false");
@@ -200,7 +222,7 @@ const backupCenter=(()=>{
         if(!current()||e.name==="AbortError")return;
         lock?.(true);
         listReadError(failure,e.message,()=>load());
-        if(tab==="files")list.selected.clear();
+        if(tab==="files"&&list.selected.size){list.selected.clear();notice("备份文件读取失败，已取消原勾选。");}
         // 执行历史另外读取，失败时仍保留本轮已成功取得的备份摘要。
         if(!freshSummary){data=null;cardsUnavailable();access();}
       }finally{if(current()){
@@ -225,40 +247,37 @@ const backupCenter=(()=>{
       const p=panel("备份文件"),tools=el("div",undefined,"bk-tools"),area=el("div",undefined,"bk-files"),summary=el("span",undefined,"help");
       let painted;
       const pager=recordPager(load,list,area,"备份文件"),sel=list.selected;
-      const reset=()=>{list.page=1;sel.clear();load();};
-      const search=searchBox("搜索文件名、备注、操作人或版本",list.search,v=>{list.search=v;list.page=1;sel.clear();queue(280);});
+      const reset=()=>{list.page=1;clearFileSelection();load();};
+      const search=searchBox("搜索文件名、备注、操作人或版本",list.search,v=>{list.search=v;list.page=1;clearFileSelection();queue(280);});
       const batch=button("批量操作",()=>dialogs.batch([...sel]));
-      const chips=el("div"),bulk=el("div");
+      const bulk=el("div");
       const compare=button("对比备份",()=>dialogs.compare([...sel][0],[...sel][1]));
       const filter=button("筛选",()=>{
-        const d=recordModal("筛选备份文件"),grid=el("div",undefined,"form-grid"),bar=el("div",undefined,"dialog-actions"),v=list.filters;
-        ui.filterSummary(d,filter);
+        const d=recordModal("筛选备份文件"),grid=el("div",undefined,"form-grid"),v=list.filters;
         for(const [k,title,obj] of [["kind","备份类型",kinds],["status","完整性",integrity],["protect","保护状态",{yes:"已保护",no:"未保护"}]])grid.append(recordSelect(title,k,[["","全部"],...Object.entries(obj)],v[k]||""));
         for(const [k,t] of [["from","开始时间"],["to","结束时间"]])grid.append(field(t+"（北京时间）",k,expiryInput(v[k]),"datetime-local"));
-        bar.append(button("重置",()=>{list.filters={};d.close();reset();}),button("应用筛选",()=>{
+        const draft=ui.filterDraft(d,filter,grid,search,list);
+        d.append(grid,draft.actions(()=>{
           const f={};for(const x of grid.querySelectorAll("input,select"))if(x.value)f[x.name]=x.type==="datetime-local"?expirySeconds(x.value)+(x.name==="to"?59:0):x.value;
           if(f.from>f.to)throw Error("开始时间不能晚于结束时间");
-          list.filters=f;d.close();reset();
-        },"primary"));d.append(grid,bar);
+          list.filters=f;draft.commit();reset();
+        }));
       });
       const resetAll=()=>{list.search="";list.filters={};$("input",search).value="";$("input",search).dispatchEvent(new Event("input"));};
       const view=()=>{
-        const d=recordModal("已选备份文件 · "+sel.size+" 份");
-        for(const name of sel){
-          const row=el("div",undefined,"bk-tools");
-          row.append(el("span",name,"help"),button("移除",()=>{sel.delete(name);row.remove();draw();if(!sel.size)d.close()}));
-          d.append(row);
-        }
+        ui.selectionReview({title:"已选备份文件",key:"selected-backups",unit:"份",items:[...sel],
+          selected:sel,id:name=>name,headers:["文件名"],cells:name=>[name],redraw:draw});
       };
       const columns=columnButton(()=>{if(!waiting)draw();},list);
       tools.append(summary,search,filter,columns);
       lock=busy=>{
-        area.inert=bulk.inert=columns.disabled=pager.selectAll.disabled=busy;
+        area.inert=bulk.inert=columns.disabled=busy;
+        pager.selectAll.disabled=busy||!data?.files?.length;
         pager.busy(busy);
         area.setAttribute("aria-busy",String(busy));
       };
       const cardSort=ui.cardSort("备份文件",list,sort);
-      p.append(tools,chips,cardSort.element,failure,area,pager.element);
+      p.append(tools,cardSort.element,failure,area,pager.element);
       body.append(ui.batchRegion(p,bulk));
       function selected(){
         if(!data)return;
@@ -268,8 +287,8 @@ const backupCenter=(()=>{
         summary.textContent="共 "+data.matched+" 份";
         const names={kind:"类型",status:"完整性",protect:"保护状态",from:"开始",to:"结束"};
         const labels={...integrity,...kinds,yes:"已保护",no:"未保护"};
-        const conditions=Object.entries(list.filters).map(([key,value])=>({label:names[key]+" · "+(labels[value]||(key==="from"||key==="to"?recordTime(value):value)),remove:()=>{delete list.filters[key];reset()}}));
-        interactions.bar(chips,ui.chips(filter,conditions,resetAll));
+        const conditions=Object.entries(list.filters).map(([key,value])=>names[key]+" · "+(labels[value]||(key==="from"||key==="to"?recordTime(value):value)));
+        ui.filterCount(filter,conditions);
         interactions.bar(bulk,ui.batch({count:sel.size,unit:"份备份",noun:"备份",offPage:sel.size-n,view,clear:()=>{sel.clear();draw()},actions:[batch,...(sel.size===2?[compare]:[])]}));
       }
       pager.selectAll.onchange=()=>{for(const f of data.files)pager.selectAll.checked?sel.add(f.name):sel.delete(f.name);draw();};
@@ -293,7 +312,10 @@ const backupCenter=(()=>{
           const box=el("input",undefined,"record-selection");box.type="checkbox";box.setAttribute("aria-label","选择 "+f.name);box.checked=sel.has(f.name);
           box.onchange=()=>{box.checked?sel.add(f.name):sel.delete(f.name);selected();};
           const group=el("div",undefined,"record-row-actions");
-          group.append(button("详情",()=>dialogs.inspect(f)),button("下载",async()=>{const raw=await api(endpoint("/file",f.name),{signal},true);saveBackupJSON(raw,f.name);}));
+          group.append(button("详情",()=>dialogs.inspect(f)),DNSForms.action("下载",async live=>{
+            const raw=await api(endpoint("/file",f.name),{signal},true);
+            if(live())return DNSForms.file(f.name,raw);
+          }));
           if(!managementReadOnly)group.append(button("选择恢复范围",()=>dialogs.restore(f.name,f.name)));
           group.append(button("管理文件",()=>dialogs.more(f)));
           const values={name:nodeLink((f.protected?"🔒 ":"")+f.name,()=>dialogs.inspect(f)),kind:badge(kinds[f.kind]||"手动"),size:bytes(f.size),created:recordTime(f.created),status:flag(f.status),protected:f.protected?"已保护":"未保护"};
@@ -303,7 +325,11 @@ const backupCenter=(()=>{
           return [box,...cols.map(({key})=>values[key]??(f[key]||"—")),group];
         }));
         for(const tr of grid.querySelectorAll("tbody tr"))cols.forEach((v,i)=>tr.cells[i+1].dataset.field=v.label);
-        if(!data.files.length)ui.empty(grid,data.total?"没有符合条件的备份文件":"尚未保存全局备份",data.total?button("清空筛选",resetAll):!run.disabled?button("立即备份",()=>run.click()):null);
+        if(!data.files.length){
+          const filtered=list.search.trim()||Object.values(list.filters).some(v=>v!=null&&v!=="");
+          ui.empty(grid,filtered?"没有符合条件的备份文件":"尚未保存全局备份",
+            filtered?button("清空搜索和筛选",resetAll):!run.disabled?button("立即备份",()=>run.click()):null);
+        }
         const widths={name:164,created:119,kind:78,revision:78,size:78,note:94,status:82,backend_version:106,controller_version:112};
         layout(grid,[36,...cols.map(c=>widths[c.key]||96),managementReadOnly?186:268],1);
         listMotion.replace(area,grid,list);painted=key;pager.update(pages);selected();

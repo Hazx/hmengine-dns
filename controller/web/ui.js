@@ -180,38 +180,146 @@ const ui = (() => {
     if(action)area.append(action);
     return root;
   }
-  // 在筛选抽屉中提供逐项移除和清空操作，主表只保留固定位置的条件计数。
-  const summaries=new WeakMap();
-  function filterSummary(dialog,filter) {
-    const state=summaries.get(filter);
-    if(!state?.items.length)return;
-    const box=chips(null,state.items,state.clear);
-    box.addEventListener("click",e=>{
-      if(e.target.closest("button"))dialog.close();
-    },true);
-    dialog.append(box);
+  // 条件只在当前抽屉中编辑。摘要和提交都读取同一组控件，避免两份草稿不同步。
+  function filterDraft(dialog,trigger,fields,search,list,context=[]) {
+    const input=$("input",search);
+    const summary=el("div",undefined,"filter-draft");
+    const chips=el("div",undefined,"ui-chips");
+    chips.setAttribute("aria-label","待应用的条件");
+    let keyword=list.search.trim(),resetRequested=false;
+    const controls=[...fields.querySelectorAll("input,select")];
+    const groups=new Map();
+    for(const field of controls){
+      const key=field.dataset.filterGroup||field.name;
+      if(!groups.has(key))groups.set(key,[]);
+      groups.get(key).push(field);
+    }
+    function clearFields(group){
+      for(const field of group){
+        if(field.type==="checkbox")field.checked=false;
+        else if(field.tagName==="SELECT")field.selectedIndex=0;
+        else field.value="";
+        valid(field);
+      }
+      // 让日期、关联数量等依赖控件同步显隐和必填状态。
+      for(const field of group)if(field.onchange)field.dispatchEvent(new Event("change"));
+    }
+    function reset(all){
+      resetRequested=true;
+      if(all)keyword="";
+      for(const item of context)if(all||item.filter)item.removed=true;
+      clearFields(controls);
+      render();
+    }
+    const clear=button("清空搜索和筛选",()=>reset(true),"plain ui-link");
+    const expand=button("展开",()=>{
+      const open=chips.classList.toggle("expanded");
+      expand.textContent=open?"收起":"展开";
+      expand.setAttribute("aria-expanded",String(open));
+      if(!open){chips.scrollLeft=0;measure();}
+    },"plain ui-link");
+    expand.setAttribute("aria-expanded","false");
+    summary.append(chips,expand,clear);
+    dialog.append(summary);
+    // 按可用宽度决定是否需要展开，避免短标签也出现无效的展开按钮。
+    function measure(){
+      if(!summary.isConnected||chips.classList.contains("expanded"))return;
+      expand.hidden=true;
+      if(chips.querySelector(".ui-chip")){
+        expand.hidden=chips.scrollWidth<=chips.clientWidth&&
+          ![...chips.querySelectorAll(".ui-chip span")].some(s=>s.scrollWidth>s.clientWidth);
+      }
+    }
+    const observer=new ResizeObserver(measure);
+    observer.observe(summary);
+    dialog.addEventListener("close",()=>observer.disconnect(),{once:true});
+    let shown=[];
+    function render(){
+      const items=[];
+      if(keyword)items.push(["搜索 · "+keyword,()=>{keyword="";}]);
+      for(const item of context)if(!item.removed)items.push([item.label,()=>{item.removed=true;}]);
+      for(const [key,group] of groups){
+        const selected=group.filter(f=>!f.disabled&&(f.type==="checkbox"?f.checked:f.value.trim()));
+        if(!selected.length)continue;
+        const label=group[0].closest("label");
+        const title=key==="types"&&group[0].type==="checkbox"?"记录类型":label?.firstChild?.textContent||group[0].getAttribute("aria-label")||key;
+        const text=selected.map(f=>f.tagName==="SELECT"?f.selectedOptions[0].textContent:f.type==="datetime-local"?f.value.replace("T"," "):f.value).join("、");
+        items.push([title+" · "+text,()=>clearFields(group)]);
+      }
+      // 输入框失焦也会发出 change。此时鼠标可能已按在条件上，替换按钮会吞掉这次点击。
+      if(chips.childElementCount&&shown.length===items.length&&items.every(([text],i)=>shown[i]===text))return;
+      shown=items.map(([text])=>text);
+      chips.replaceChildren();
+      for(const [index,[text,remove]] of items.entries()){
+        const chip=button("",()=>{
+          remove();render();
+          (chips.children[Math.min(index,items.length-2)]||fields.querySelector("select:enabled,input:enabled"))?.focus({preventScroll:true});
+        },"ui-chip");
+        chip.title=text;chip.setAttribute("aria-label","移除筛选条件 · "+text);
+        chip.append(el("span",text),icon("close"));
+        chips.append(chip);
+      }
+      if(!items.length)chips.append(el("span","未设置筛选条件","help"));
+      clear.disabled=!items.length;
+      if(!items.length){
+        chips.classList.remove("expanded");expand.textContent="展开";expand.setAttribute("aria-expanded","false");
+      }
+      measure();
+    }
+    fields.addEventListener("change",render);
+    fields.addEventListener("input",e=>{if(!e.isComposing)render();});
+    fields.addEventListener("compositionend",render);
+    render();
+    const actions=apply=>{
+      const bar=el("div",undefined,"dialog-actions full filter-actions");
+      const submit=apply?button("应用筛选",apply,"primary"):el("button","应用筛选","primary");
+      if(!apply)submit.type="submit";
+      bar.append(button("重置筛选",()=>reset(false)),button("取消",()=>dialog.close()),submit);
+      return bar;
+    };
+    function commit(){
+      if(!keyword&&list.search.trim())input.value=list.search="";
+      for(const item of context)if(item.removed)item.clear();
+      dialog.close();
+      restoreFilterFocus(trigger);
+    }
+    return {actions,commit,get resetRequested(){return resetRequested;}};
   }
-  function chips(filter,items,clear) {
+  // 远程加载时按钮会临时禁用。只在用户没有转向其他控件时恢复焦点。
+  function restoreFilterFocus(trigger){
+    const signal=pageController.signal;
+    queueMicrotask(()=>{
+      if(signal.aborted||!trigger.isConnected)return;
+      const observer=new MutationObserver(restore);
+      function stop(){observer.disconnect();signal.removeEventListener("abort",stop);}
+      function restore(){
+        if(trigger.disabled)return;
+        stop();
+        if(trigger.isConnected&&!motion.top()&&document.activeElement===document.body)trigger.focus({preventScroll:true});
+      }
+      signal.addEventListener("abort",stop,{once:true});
+      observer.observe(trigger,{attributes:true,attributeFilter:["disabled"]});
+      restore();
+    });
+  }
+  function filterCount(trigger,labels) {
+    const text=labels.length?"筛选 ("+labels.length+")":"筛选";
+    if(trigger.textContent!==text)trigger.textContent=text;
+    trigger.classList.toggle("ui-filter-on",!!labels.length);
+    trigger.classList.add("ui-filter-button");
+    trigger.title=labels.join("\n");
+  }
+  // 直接生效的行内条件（缓存、上游定位）不经过筛选表单。
+  function chips(items,clear) {
     const active=items.filter(x=>x&&x.label);
     const box=el("div",undefined,"ui-chips");box.setAttribute("aria-label","已生效的筛选条件");
-    if(filter){
-      const criteria=active.filter(x=>!/^搜索\s*·/.test(x.label));
-      summaries.set(filter,{items:active,clear});
-      const label=criteria.length?"筛选 ("+criteria.length+")":"筛选";
-      if(filter.textContent!==label)filter.textContent=label;
-      filter.classList.toggle("ui-filter-on",!!criteria.length);
-      filter.classList.add("ui-filter-button");
-      filter.title=criteria.map(x=>x.label).join("\n");
-      box.hidden=true;
-      return box;
-    }
     box.hidden=!active.length;
     for(const x of active){
       const b=button(x.label,x.remove,"ui-chip");
       b.title="移除筛选条件 · "+x.label;b.setAttribute("aria-label",b.title);
       b.append(icon("close"));box.append(b);
     }
-    if(active.length&&clear)box.append(button("清空筛选",clear,"plain ui-link"));
+    if(active.length&&clear)box.append(button("清空搜索和筛选",clear,"plain ui-link"));
     return box;
   }
   // 卡片沿用所属列表的排序、分页和偏好，控件独立于刷新的表格以保留焦点。
@@ -232,12 +340,73 @@ const ui = (() => {
     update();
     return {element,update};
   }
+  // 各清单使用原列表的选择集合，移除只撤销勾选，不修改业务对象。
+  function selectionReview({title,key,unit="条",items,selected,id=x=>x.id,headers,cells,redraw,
+    outside,removeLabel,pageIDs,wide=false}){
+    const dock=document.activeElement.closest(".ui-batch-dock");
+    const dialog=recordModal(title,false,wide?"wide":"drawer");
+    const heading=$("h2",dialog),summary=el("span",undefined,"help");
+    const toolbar=el("div",undefined,"selection-summary");
+    const host=el("div",undefined,"selection-review");
+    const prefix="hmengine-dns."+key+".";
+    const list={key,prefix,size:readRecordPageSize(prefix),page:1};
+    const pager=recordPager(draw,list,host,title);
+    const trim=button(removeLabel||"移除筛选外项目",()=>{
+      for(const k of outside)selected.delete(k);
+      changed(0);
+    });
+    toolbar.append(summary,trim);
+    dialog.append(toolbar,host,pager.element);
+    function changed(index){
+      redraw();
+      if(!selected.size){
+        dialog.close();
+        if(dock)interactions.restoreSelection(dock);
+        return;
+      }
+      draw();
+      const buttons=host.querySelectorAll("tbody button");
+      buttons[Math.min(index,buttons.length-1)]?.focus({preventScroll:true});
+    }
+    function draw(){
+      const rows=items.filter(x=>selected.has(id(x)));
+      const extra=outside?rows.filter(x=>outside.has(id(x))).length:0;
+      heading.textContent=title+" · "+rows.length+" "+unit;
+      summary.textContent=(extra?"筛选外 "+extra+" "+unit+" · ":"")+"移除仅取消勾选";
+      trim.hidden=!extra;
+      const pages=Math.max(1,Math.ceil(rows.length/list.size));
+      list.page=Math.min(list.page,pages);
+      const from=(list.page-1)*list.size;
+      const columns=[...headers,...(outside||pageIDs?["范围"]:[]),"操作"];
+      const grid=table(columns,rows.slice(from,from+list.size).map((row,index)=>{
+        const k=id(row),values=[...cells(row)];
+        if(outside||pageIDs)values.push(outside?.has(k)?el("span","筛选外","badge warn"):
+          pageIDs?(pageIDs.has(k)?"本页":"其他页"):"筛选内");
+        return [...values,button("移除",()=>{selected.delete(k);changed(index);})];
+      }));
+      labelCells(grid,columns);
+      listMotion.replace(host,grid,list);
+      pager.update(pages);
+    }
+    draw();
+  }
+  function labelCells(grid,headers){
+    for(const tr of grid.querySelectorAll("tbody tr")){
+      for(const td of tr.cells)td.dataset.label=headers[td.cellIndex]||"";
+    }
+  }
+  function batchMenu(dialog,body){
+    body.classList.add("batch-options");
+    body.append(button("取消",()=>dialog.close(),"batch-cancel"));
+    dialog.append(body);
+  }
   // 浮栏与卡片共用定位范围，避免表格的横向滚动容器截断吸附效果。
   function batchRegion(panel, dock) {
     const region=el("div",undefined,"ui-batch-region");
     dock.classList.add("ui-batch-dock");
     dock.hidden=true;
     region.append(panel,dock);
+    interactions.trackBatch(region,dock);
     return region;
   }
   function batch({count,offPage,outside,actions=[],choices=[],view,removeOutside,clear,unit="条",noun="记录"}) {
@@ -248,8 +417,10 @@ const ui = (() => {
     const total=el("strong","已选择 "+count+" "+unit);total.setAttribute("aria-live","polite");summary.append(total);
     if(offPage||outside){
       const note=el("div",undefined,"ui-chosen-note");
-      if(offPage)note.append(el("span",offPage+" "+unit+"不在本页"));
-      if(outside)note.append(el("span",outside+" "+unit+"在筛选范围外","ui-warn"));
+      const here=count-offPage,others=Math.max(0,offPage-(outside||0));
+      if(here>0)note.append(el("span","本页 "+here));
+      if(others>0)note.append(el("span","其他页 "+others));
+      if(outside)note.append(el("span","筛选外 "+outside,"ui-warn"));
       summary.append(note);
     }
     box.append(summary,bar);
@@ -257,10 +428,21 @@ const ui = (() => {
     if(view)box.append(button("查看已选",view,"plain ui-link ui-batch-view"));
     const extra=[...choices];
     if(outside&&removeOutside)extra.push(button("移除筛选外"+noun,removeOutside,"plain ui-warn"));
-    if(extra.length){
+    // 紧凑布局将次要命令移入更多，保留原按钮的禁用状态和处理函数。
+    const secondary=bar.childElementCount>2?bar.children[1]:null;
+    if(extra.length||secondary){
       const menu=more(extra);
       menu.firstElementChild.setAttribute("aria-label","更多批量操作");
       bar.append(menu);
+      if(secondary){
+        const next=secondary.nextElementSibling,list=menu.lastElementChild;
+        box.fitCommands=width=>{
+          const compact=width<=420;
+          if(compact&&secondary.parentElement===bar)list.prepend(secondary);
+          else if(!compact&&secondary.parentElement===list)bar.insertBefore(secondary,next);
+          menu.hidden=!list.childElementCount;
+        };
+      }
     }
     if(clear)box.append(button("取消选择",clear,"plain ui-link ui-batch-clear"));
     return box;
@@ -450,6 +632,8 @@ const ui = (() => {
     } else if(restore&&enabled)(navOpener||opener).focus({preventScroll:true});
   }
   function init() {
+    const batchDialog=$("#record-batch");
+    $(".dialog-heading",batchDialog).append(dialogCloseButton(batchDialog));
     $(".skip-link").onclick=e=>{e.preventDefault();$("#page-title").focus()};
     const search=$("#quick");search.firstElementChild.replaceWith(icon("search"));
     for(const [id,key] of [["mobile-menu","menu"],["mobile-search","search"],["mobile-account","user"],["nav-close","close"]])$("#"+id).append(icon(key));
@@ -465,7 +649,7 @@ const ui = (() => {
     if(activeMenu){e.preventDefault();e.stopImmediatePropagation();closeMenu(true)}
     else if(document.body.classList.contains("nav-open")&&!document.querySelector("dialog[open]")){e.preventDefault();showNav(false,true)}
   },true);
-  return {detailGuard,detailLoading,detailError,rememberPane,readDetail,cancelOpening,icon,group,hint,previewTask,invalid,valid,empty,chips,filterSummary,batchRegion,batch,more,menu,closeMenu,drawer,drawerForm,closeDrawers,
+  return {detailGuard,detailLoading,detailError,rememberPane,readDetail,cancelOpening,icon,group,hint,previewTask,invalid,valid,empty,chips,filterCount,filterDraft,selectionReview,labelCells,batchMenu,batchRegion,batch,more,menu,closeMenu,drawer,drawerForm,closeDrawers,
     cardSort,drawerDraft,drawerDirty,drawerValues,drawerBusy,drawerPending,reading,showNav,placePopup,init};
 })();
 document.addEventListener("DOMContentLoaded",ui.init);
