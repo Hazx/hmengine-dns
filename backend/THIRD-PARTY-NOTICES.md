@@ -9,7 +9,7 @@ Third-party materials retain their own licenses and copyright notices. The table
 On Linux or macOS, you can also fetch the sources through a Go module mirror in mainland China. Run the following command from this component’s directory. The `Dir` and `Zip` fields identify the local source directory and archive.
 
 ```sh
-GOPROXY=https://goproxy.cn go mod download -json
+GOPROXY=https://mirrors.aliyun.com/goproxy/ go mod download -json
 ```
 
 ## 主程序依赖 / Application dependencies

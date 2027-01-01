@@ -26,7 +26,7 @@ controller | 提供 Web 管理台，配置解析规则并监控节点 | [控制�
 
 各组件默认基于 `ubuntu:resolute-20261123` 构建 Docker 镜像，基础镜像可由对应 `build.sh` 配置。镜像名称通过 `--image` 指定，构建及部署方法见各模块说明。
 
-镜像构建使用清华 Ubuntu 软件包镜像和 `goproxy.cn` 下载依赖，保留 APT 签名和 Go 模块校验。
+镜像构建默认使用清华 Ubuntu 软件包镜像和阿里云 Go 模块镜像，保留 APT 签名和 Go 模块校验。Go 模块镜像可在各组件的 `build.sh` 前部配置。
 
 镜像归档、对应源码包及构建清单默认导出至各组件 `build.sh` 同级的 `output/`。可通过 `OUTPUT_DIR` 或 `--output` 配置导出位置。默认输出目录排除在 Git 和 Docker 构建上下文之外。
 
@@ -38,7 +38,7 @@ controller | 提供 Web 管理台，配置解析规则并监控节点 | [控制�
 ---|---
 gateway | `hazx/hmengine-dns:gateway-1.14-r0`
 backend | `hazx/hmengine-dns:backend-1.30-r0`
-controller | `hazx/hmengine-dns:controller-1.56-r0`
+controller | `hazx/hmengine-dns:controller-1.57-r0`
 
 镜像路径和 tag 在各组件的 `build.sh` 前部配置。启动日志显示版本、版权和项目许可。用 `docker run --rm <镜像引用> -about` 可直接查看构建信息，无需挂载配置。
 

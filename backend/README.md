@@ -295,7 +295,7 @@ bash build.sh --source-url https://example.org/releases/backend-1.30-r0/source/
 
 编译和运行镜像安装系统包时，`amd64` 使用清华 Ubuntu 镜像，`arm64` 使用清华 Ubuntu Ports 镜像。APT 根据基础镜像的 Ubuntu 发行代号配置常规、更新、安全和 backports 仓库，继续验证 Ubuntu 官方签名。[Ubuntu 镜像](https://mirrors.tuna.tsinghua.edu.cn/help/ubuntu/) · [Ubuntu Ports 镜像](https://mirrors.tuna.tsinghua.edu.cn/help/ubuntu-ports/)
 
-Go 模块通过 `https://goproxy.cn` 下载。校验数据经同一站点获取，继续使用官方校验签名和项目的 `go.sum`。镜像不可用或缺包时构建会报错。[Goproxy.cn](https://goproxy.cn/status/)
+Go 模块默认通过阿里云镜像 `https://mirrors.aliyun.com/goproxy/` 下载。可在 `build.sh` 前部修改 `GOPROXY`，填写一个支持 `/sumdb/sum.golang.org` 的镜像地址。构建阶段从同一镜像获取校验数据，保留项目的 `go.sum` 和 Go 官方签名校验。镜像不可用或缺包时构建会报错。
 
 基础镜像由 Docker 引擎拉取。使用境内镜像仓库时，可通过 `BASE_IMAGE` 或 `--base-image` 指定对应的 Ubuntu 镜像。
 

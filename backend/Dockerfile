@@ -11,8 +11,8 @@ RUN --mount=type=bind,source=apt-mirror.sh,target=/tmp/apt-mirror.sh \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY go.mod go.sum ./
-ENV GOPROXY=https://goproxy.cn \
-    GOSUMDB="sum.golang.org https://goproxy.cn/sumdb/sum.golang.org" \
+ARG GOPROXY=https://mirrors.aliyun.com/goproxy
+ENV GOSUMDB="sum.golang.org ${GOPROXY}/sumdb/sum.golang.org" \
     GOTOOLCHAIN=local CGO_ENABLED=0
 RUN go mod download
 COPY . .

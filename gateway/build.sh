@@ -9,6 +9,8 @@ component=gateway
 IMAGE_PATH=${IMAGE_PATH:-hazx/hmengine-dns}
 IMAGE_TAG=${IMAGE_TAG:-gateway-1.14-r0}
 BASE_IMAGE=${BASE_IMAGE:-ubuntu:resolute-20261123}
+# 构建使用独立的 Go 模块镜像，同时从该站获取官方签名的校验数据。
+GOPROXY=https://mirrors.aliyun.com/goproxy/
 SOURCE_URL=${SOURCE_URL:-}
 project_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 OUTPUT_DIR=${OUTPUT_DIR:-${project_dir}/output}
@@ -149,6 +151,7 @@ echo "[2/3] 构建 ${component} ${version}，目标 linux/${arch}"
 # 使用 Docker 预定义代理参数，不将代理固化为运行镜像 ENV。
 docker build --progress=plain --platform "linux/${arch}" \
     --build-arg "BASE_IMAGE=$BASE_IMAGE" --build-arg "VERSION=$version" \
+    --build-arg "GOPROXY=${GOPROXY%/}" \
     --build-arg "SOURCE_DIGEST=$source_digest" --build-arg "SOURCE_ARCHIVE=$source_archive" \
     --build-arg "SOURCE_URL=$SOURCE_URL" --build-arg "REVISION=$revision" --build-arg "BUILD_TIME=$build_time" \
     --build-arg http_proxy --build-arg https_proxy --build-arg no_proxy \
