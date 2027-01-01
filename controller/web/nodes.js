@@ -317,6 +317,11 @@ function nodeSection(backend){
         if(row.rowIndex)row.dataset.node=current[row.rowIndex-1].name;
         fields.forEach(([id,label],i)=>{row.cells[i].className="node-"+id;row.cells[i].dataset.label=label;});
       }
+      for(const button of grid.querySelectorAll("thead [data-record-sort]")){
+        const th=button.closest("th");
+        th.classList.add("record-sort-header");
+        th.setAttribute("aria-sort",button.dataset.recordSort!==list.sort.key?"none":direction==="asc"?"ascending":"descending");
+      }
       if(groups.size>1){
         let last;
         [...grid.querySelectorAll("tbody tr")].forEach((tr,i)=>{

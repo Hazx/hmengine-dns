@@ -16,11 +16,11 @@
   white-space: normal;
 }
 .node-table :is(th, td) {
-  padding: 13px 10px;
+  padding-inline: 10px;
   overflow-wrap: anywhere;
 }
-.node-table th {
-  padding-block: 11px;
+.node-table td {
+  padding-block: 13px;
 }
 .node-table tbody tr:hover {
   background: #fafbff;
@@ -184,7 +184,7 @@
   }
 }
 @container (min-width: 996px) and (max-width: 1100px) {
-  #backend-status-table :is(th,td) { padding-inline: 7px; }
+  #backend-status-table td { padding-inline: 7px; }
   #backend-status-table :is(th.node-version,th.node-mode,th.node-role) { width: 7%; }
 }
 @container (max-width: 995px) {
@@ -293,7 +293,6 @@
 .node-panel .toolbar .actions .search-box {width:245px}
 .node-panel .record-pager[hidden],.nm-cache-form[hidden],#node-results[hidden],#node-program[hidden]{display:none}
 #node-results:not([hidden]) {margin-bottom:20px}
-.node-panel .node-table th {font-size:12px}
 .node-panel .node-table .node-select {width:32px;padding-left:6px;padding-right:4px}
 .node-panel .node-table .node-name .node-link {padding:0;font-size:12px;text-align:left;overflow-wrap:anywhere;white-space:normal}
 .node-table .nm-group td {font-weight:600;color:#535f90;background:#f4f7fe;padding:8px 12px}
@@ -301,8 +300,10 @@
 .node-panel .node-table th.node-actions {width:216px}
 .node-panel .node-table th.node-links,.node-panel .node-table th.node-entries,.node-panel .node-table th.node-evictions,.node-panel .node-table th.node-rules {width:10%}
 .node-panel .node-table th.node-memory {width:16%}
-.node-panel .node-table .record-sort-button {font-size:12px;white-space:nowrap;padding:0}
-.node-panel .record-sort-icon:empty {display:none}
+/* 将内边距放在排序按钮中，整格沿用通用悬停、焦点和箭头样式。 */
+.node-panel .node-table th.record-sort-header {padding:0;height:calc(1.6em + 24px)}
+.node-panel .node-table .record-sort-button {height:100%;padding-inline:9px;gap:3px}
+.node-panel .node-mode .record-sort-button {padding-inline:6px}
 .nm-cache-cards>div {flex:auto;display:grid;background:#f5f7fc;padding:12px;border-radius:7px;gap:5px}
 .nm-cache-cards small {color:var(--muted)}
 .nm-cache-cards strong {font-size:16px;font-weight:500}
@@ -320,7 +321,12 @@
   .node-panel .node-table .nm-group td:first-child{display:none}
   .node-panel .node-table .nm-group td.nm-compact-group{display:table-cell}
   .node-panel .node-table :is(td,th) {padding-inline:6px}
+  .node-panel .node-table .record-sort-button {padding-inline:6px}
   .node-panel .node-table th.node-state,.node-panel .node-table th.node-sync,.node-panel .node-table th.node-rules {width:12%}
+}
+@container (min-width:781px) and (max-width:880px){
+  #gateway-status-table .record-sort-button {padding-inline:4px 1px;gap:2px}
+  #gateway-status-table .record-sort-icon {width:9px}
 }
 @container (max-width:780px){
   /* 卡片首行单列放置复选框，名称和状态分别占用其余空间。
@@ -340,7 +346,8 @@
 }
 @media(max-width:670px){
  .nm-data table {font-size:12px}
- .nm-data td,.nm-data th {padding:8px;min-width:85px}
+ .nm-data td {padding:8px;min-width:85px}
+ .nm-data th {padding-inline:8px;min-width:85px}
  .nm-summary,.nm-totals,.nm-toolbar {gap:6px}
  .nm-toolbar label{flex:1}
  #node-details .node-facts {grid-template-columns: minmax(85px,30%) minmax(0,1fr)}
@@ -358,7 +365,10 @@
 .nm-cache-cards strong {overflow-wrap:anywhere}
 .nm-cache .nm-cache-form {grid-template-columns:repeat(auto-fit,minmax(180px,1fr))}
 .nm-cache .nm-data table {table-layout:fixed}
-.nm-cache .nm-data td,.nm-cache .nm-data th {vertical-align:middle;min-width:0;padding:11px 8px}
+.nm-cache .nm-data td,.nm-cache .nm-data th {vertical-align:middle;min-width:0;padding-inline:8px}
+/* 固定列宽下长标题可排成两行，基准高度仍为普通表头的一行加上下内边距。 */
+.nm-cache .nm-data th {height:calc(1.6em + 24px);padding-block:4px;line-height:1.35}
+.nm-cache .nm-data td {padding-block:11px}
 .nm-cache .nm-data :is(td,th):nth-child(1){width:20%}
 .nm-cache .nm-data :is(td,th):nth-child(2){width:21%}
 .nm-cache .nm-data :is(td,th):nth-child(3){width:16%}
@@ -556,7 +566,8 @@
 .rpc-kpis small {font-size:12px;color:var(--muted)}
 .rpc-facts .table-wrap {overflow:auto}
 .rpc-facts .rpc-table table {width:100%;table-layout:auto;white-space:normal;font-variant-numeric:tabular-nums}
-.rpc-facts .rpc-table :is(th,td) {overflow-wrap:anywhere;padding:10px}
+.rpc-facts .rpc-table :is(th,td) {overflow-wrap:anywhere;padding-inline:10px}
+.rpc-facts .rpc-table td {padding-block:10px}
 .rpc-facts .rpc-table th,.rpc-facts .rpc-table button {white-space:nowrap}
 .rpc-facts .rpc-table :is(th,td):last-child {text-align:right}
 .rpc-facts .rpc-table button {font-size:12px}
