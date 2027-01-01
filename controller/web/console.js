@@ -110,7 +110,7 @@ const workspace=(()=>{
   let timeout,ctrl,seq=0,index=0;
   function pending(){
    input.removeAttribute("aria-activedescendant");
-   result.inert=true;
+   result.inert=true;pager.busy(true);
    result.setAttribute("aria-busy","true");
   }
   const box=searchBox("搜索域名、IP、项目、节点、操作 ID 或功能","",text=>{
@@ -118,7 +118,13 @@ const workspace=(()=>{
     if(!text.trim())return run("");
     timeout=setTimeout(()=>run(text.trim()),250);
   });
-  const input=$("input",box);body.append(box,hint,result);
+  const input=$("input",box);
+  let categoryPage;
+  const pager=simplePager("全局搜索",result,number=>{
+   input.focus({preventScroll:true});
+   return run(categoryPage.text,categoryPage.key,(number-1)*25);
+  });
+  body.append(box,hint,result,pager.element);
   input.setAttribute("role","combobox");input.setAttribute("aria-expanded","true");
   result.id="search-matches-"+newID();result.setAttribute("role","listbox");result.setAttribute("aria-label","搜索结果");
   input.setAttribute("aria-controls",result.id);input.focus();
@@ -150,6 +156,7 @@ const workspace=(()=>{
    if(result.contains(document.activeElement))input.focus({preventScroll:true});
    pending();
    const next=document.createDocumentFragment();
+   let totalPages=0;
    function add(title,desc,action){
     const a=button("",()=>{if(ticket===seq&&valid()&&!result.inert)return action()},"plain desk-hit");
     a.id="match-"+newID();a.setAttribute("role","option");a.tabIndex=-1;
@@ -158,6 +165,12 @@ const workspace=(()=>{
    function publish(){
     if(ticket!==seq||!valid())return;
     result.replaceChildren(next);
+    pager.element.hidden=totalPages<=1;
+    if(totalPages>1){
+     categoryPage={text,key:category};
+     const page=offset/25+1;
+     pager.update(page,page<totalPages,"第 "+page+" / "+totalPages+" 页");
+    }
     result.scrollTop=0;
     result.inert=false;
     result.removeAttribute("aria-busy");
@@ -201,8 +214,8 @@ const workspace=(()=>{
      const items=data.items.filter(v=>v.page===key);
      next.append(el("h3",label(key)+" · "+data.counts[key]));
      for(const v of items)add(v.title,(v.disabled?"停用 · ":"")+(v.subtitle||label(v.page)),()=>jump(v));
-     if(offset>0)add("上一页",label(key),()=>run(text,key,offset-25));
-     if(data.counts[key]>items.length+offset)add(category?"下一页":"查看更多",label(key),()=>run(text,key,category?offset+25:0));
+     if(category)totalPages=Math.ceil(data.counts[key]/25);
+     else if(data.counts[key]>items.length)add("查看更多",label(key),()=>run(text,key,0));
     }
    }catch(e){if(ticket!==seq||ctrl.signal.aborted||!valid())return;next.append(el("p",e.message,"help"))}
    if(!category&&control()){
@@ -270,8 +283,11 @@ const workspace=(()=>{
     async function show(data,start){
      part.replaceChildren();
      for(const item of data.items.filter(x=>x.page===k))part.append(row(item.title,item.subtitle,button("查看"+label(k),()=>jump({...item,from:{page:page,id,title:name}}))));
-     if(start>0)part.append(button("上一页",()=>read(start-10)));
-     if(start+10<n)part.append(button("下一页",()=>read(start+10)));
+     if(n>10){
+      const pager=simplePager(label(k)+"关联信息",part,p=>read((p-1)*10));
+      pager.update(1+start/10,start+10<n,"第 "+(1+start/10)+" / "+Math.ceil(n/10)+" 页");
+      part.append(pager.element);
+     }
     }
     async function read(start){const data=await call("links",{kind,id,limit:10,page:k,offset:start,revision:res.revision},signal);if(valid())show(data,start)}
     show(res,0)
@@ -443,8 +459,11 @@ const workspace=(()=>{
    list.replaceChildren();
    if(!rows.length)list.append(el("p",total?"没有符合当前条件的项目":"检查正常","help"));
    for(const x of rows.slice(idx,idx+25))list.append(row(label(x.page)+" · "+x.title,x.detail,nodeFlag(levels[x.level],x.level==="error"?"bad":x.level==="warn"?"warn":"neutral"),button(x.id?"查看"+label(x.page):"前往"+label(x.page),()=>jump(x))));
-   if(idx>0)list.append(button("上一页",()=>{idx-=25;render()}));
-   if(idx+25<rows.length)list.append(button("下一页",()=>{idx+=25;render()}));
+   if(rows.length>25){
+    const pager=simplePager("检查结果",list,p=>{idx=(p-1)*25;render()});
+    pager.update(1+idx/25,idx+25<rows.length,"第 "+(1+idx/25)+" / "+Math.ceil(rows.length/25)+" 页");
+    list.append(pager.element);
+   }
   };
   filter.onchange=()=>{idx=0;render()};
   const exportBtn=button("导出检查结果",()=>save(new Blob([JSON.stringify({...data,total,truncated},null,2)],{type:"application/json"}),"dns-inspection.json"));
@@ -720,9 +739,9 @@ const workspace=(()=>{
     item.firstChild.append(more);list.append(item);
    }
    if(items.length>limit){
-    const prev=button("上一页",()=>{offset-=limit;draw()}),next=button("下一页",()=>{offset+=limit;draw()});
-    prev.disabled=offset===0;next.disabled=offset+limit>=items.length;
-    list.append(actions(el("span","第 "+(offset/limit+1)+" / "+Math.ceil(items.length/limit)+" 页"),prev,next));
+    const pager=simplePager("操作进度",list,p=>{offset=(p-1)*limit;draw()});
+    pager.update(1+offset/limit,offset+limit<items.length,"第 "+(1+offset/limit)+" / "+Math.ceil(items.length/limit)+" 页");
+    list.append(pager.element);
    }
   }
   async function load(manual=false){

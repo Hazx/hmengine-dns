@@ -10,7 +10,7 @@ function insightList(host, key, rows, headings, render, options = {}) {
   const toolbar = el("div", undefined, "insight-toolbar");
   const total = el("span", "", "insight-total");
   const view = el("div", undefined, "insight-rows");
-  const pager = recordPager(draw, list);
+  const pager = recordPager(draw, list,view,"记录明细");
   let filtered = rows, query = "", kind = "";
   const choices = [];
   function draw() {

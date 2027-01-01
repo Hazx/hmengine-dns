@@ -9,7 +9,6 @@ component=controller
 IMAGE_PATH=${IMAGE_PATH:-hazx/hmengine-dns}
 IMAGE_TAG=${IMAGE_TAG:-controller-1.57-r0}
 BASE_IMAGE=${BASE_IMAGE:-ubuntu:resolute-20261123}
-# 构建使用独立的 Go 模块镜像，同时从该站获取官方签名的校验数据。
 GOPROXY=https://mirrors.aliyun.com/goproxy/
 SOURCE_URL=${SOURCE_URL:-}
 project_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)

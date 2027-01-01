@@ -654,52 +654,60 @@ thead th.record-sort-header {
 }
 .record-row-actions > button { margin: 0; }
 .record-table tbody tr:hover { background: #fafbff; }
-.record-pager,
-.record-page-controls,
-.record-page-buttons,
-.record-select-all,
-.record-page-jump label {
-  display: flex;
-  gap: 8px;
-  white-space: nowrap;
+/* 分页以所在列表的宽度换行。四个操作分为两组，左侧没有全选时仍靠右。 */
+.record-pager, .simple-pager, .record-page-controls, .record-page-options,
+.record-page-position, .record-page-buttons, .record-select-all, .record-page-jump label, .record-page-status {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  white-space:nowrap;
 }
-.record-pager {
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px clamp(10px, 1.8vw, 18px);
-  margin-top: 16px;
+.record-pager, .simple-pager {
+  width:100%;
+  min-width:0;
+  margin-top:16px;
+  gap:10px 16px;
+  flex-wrap:wrap;
+  font-size:12px;
 }
+.record-pager { container: pagination / inline-size; }
+.record-pager[hidden], .simple-pager[hidden], .record-select-all[hidden] { display:none; }
 .record-select-all {
-  align-items: center;
-  min-height: 36px;
-  padding-inline-start: var(--record-selection-inset);
+  min-height:38px;
+  padding-inline-start:var(--record-selection-inset,10px);
+  flex:none;
 }
-.record-page-controls {
-  min-width: 0;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  column-gap: clamp(12px, 1.5vw, 20px);
-  font-size: 12px;
+.record-page-controls, .record-page-options, .record-page-position {
+  gap:10px 20px;
+  flex-wrap:wrap;
+  justify-content:flex-end;
+  min-width:0;
 }
-.record-page-size,
-.record-page-buttons button,
-.record-page-jump input { height: 38px; }
-.record-page-size {
-  width: auto;
+.record-page-controls {margin-inline-start:auto;}
+.record-page-size, .record-page-buttons button, .record-page-jump input, .simple-pager button {
+  height:38px;
+  margin:0;
+  font-size:13px;
 }
-.record-page-jump label {
-  align-items: center;
+.record-page-size { width:auto; }
+.record-page-jump input { width:54px; padding-inline:6px; text-align:center; }
+.record-page-status {gap:10px;color:var(--muted);font-variant-numeric:tabular-nums}
+.simple-pager {justify-content:flex-end;gap:10px;color:var(--muted)}
+.simple-pager button {padding:6px 12px;}
+.simple-pager button[aria-disabled=true] {opacity:.55;cursor:default}
+.page-results:focus-visible {outline:2px solid #b1befa;outline-offset:-2px}
+@container pagination (max-width:550px) {
+  .record-page-controls {width:100%;display:grid;grid-template-columns:minmax(0,1fr);row-gap:10px}
+  .record-page-options,.record-page-position {justify-content:space-between;gap:8px}
+  .record-page-status {gap:6px}
+  .record-page-jump input {width:44px}
+  .record-page-buttons button {padding-inline:8px}
 }
-.record-page-jump input {
-  width: 54px;
-  padding-inline: 6px;
-  text-align: center;
-}
-.record-page-status {
-  display: flex;
-  gap: 10px;
-  color: var(--muted);
+@container pagination (max-width:270px) {
+  .record-page-buttons {gap:5px;margin-inline-start:auto}
+  .record-page-buttons button {padding-inline:5px}
+  .record-page-position {column-gap:5px}
+  .record-page-jump label {gap:5px}
 }
 .badge {
   display: inline-block;

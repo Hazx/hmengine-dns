@@ -429,7 +429,9 @@ const ui = (() => {
   }
   function reading(root) {
     const range=getSelection();
-    return !!(root&&(root.contains(document.activeElement)||range&&!range.isCollapsed&&root.contains(range.anchorNode)||activeMenu&&root.contains(activeMenu.control)));
+    // 翻页定位在结果容器上的焦点不阻止后台刷新，实际交互控件仍受保护。
+    const focus=document.activeElement;
+    return !!(root&&(root.contains(focus)&&!focus.matches(".page-results")||range&&!range.isCollapsed&&root.contains(range.anchorNode)||activeMenu&&root.contains(activeMenu.control)));
   }
   let navOpener;
   function showNav(show,restore=false,opener=$("#mobile-menu")) {

@@ -449,7 +449,8 @@ const viewPage=(()=>{
     tools.append(search,filter);
     if(can)tools.append(button("添加视图",()=>editor(),"primary"));
     tools.append(columnButton(draw,list),button("视图检查",()=>viewTools.check()));
-    const pager=recordPager(draw,list);
+    const area=el("div",undefined,"record-table");
+    const pager=recordPager(draw,list,area,"视图");
     const shared=zonePage.listControls({
       list,rows,pager,search,filter,draw,subject:"视图",
       describe:v=>"优先级 "+v.priority+" · "+v.name,
@@ -471,8 +472,6 @@ const viewPage=(()=>{
     lead.append(orderNote);
     if(can){const change=button("调整优先级",order);change.disabled=rows.length<2;lead.append(change);}
     lead.append(button("推演匹配",()=>viewTools.match()),button("视图对比",()=>viewTools.compare()));
-    const area=el("div",undefined,"record-table");
-    pager.element.setAttribute("aria-label","视图分页");
     const fallback=el("section",undefined,"panel vp-default");
     const system=defaultRow(),title=el("h2","默认视图");
     title.append(el("span","系统内置","badge neutral"));

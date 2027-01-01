@@ -983,11 +983,55 @@ function resetRecordView() {
     list.search = "";
   }
 }
-function recordPager(draw, list) {
+// 历史接口只提供是否有下一页；有准确总数的列表可额外显示总页数。
+function simplePager(title, region, go) {
+  const element=el("div",undefined,"simple-pager");
+  element.setAttribute("role","navigation");
+  element.setAttribute("aria-label",title+"分页");
+  const label=el("span");
+  label.setAttribute("role","status");
+  const previous=button("上一页",()=>turn(-1)),next=button("下一页",()=>turn(1));
+  element.append(previous,label,next);
+  element.hidden=true;
+  let page=0,more=false,waiting=false;
+  function busy(value){
+    waiting=value;
+    element.setAttribute("aria-busy",String(value));
+    previous.disabled=value||page<=1;
+    next.disabled=value||!more;
+  }
+  function update(number,hasNext,caption){
+    page=number;more=hasNext;
+    label.textContent=caption||"第 "+number+" 页";
+    element.hidden=false;
+    busy(false);
+  }
+  async function turn(step){
+    if(waiting||!element.isConnected||(step<0?page<=1:!more))return;
+    const before=page;
+    busy(true);
+    try{
+      await go(page+step);
+    }finally{
+      busy(false);
+      // 重新绘制的控件和复用的控件都只在成功翻页后定位，失败时留在原页。
+      if(document.activeElement===document.body){
+        if(before!==page||!element.isConnected)listMotion.pageStart(region);
+        else (step<0?previous:next).focus({preventScroll:true});
+      }
+    }
+  }
+  return {element,update,busy};
+}
+
+function recordPager(draw, list, region, title) {
   const pager = el("div", undefined, "record-pager");
   pager.setAttribute("role", "navigation");
-  const labels = {links:"关联域名", changes:"变更预览",events:"全部事件", backups:"备份文件", blocks:"域名屏蔽", common_records:"常用记录", picker:"常用记录选择", references:"关联域名", recycle:"回收站", common_bin:"常用记录回收站", candidates:"可关联域名", selected:"已选记录"};
-  pager.setAttribute("aria-label", (labels[list.key] || "域名记录") + "分页");
+  pager.setAttribute("aria-label",title+"分页");
+  region.tabIndex=-1;
+  region.classList.add("page-results");
+  region.setAttribute("role","group");
+  region.setAttribute("aria-label",title);
 
   const selectAll = el("input", undefined, "record-selection");
   selectAll.type = "checkbox";
@@ -1008,13 +1052,15 @@ function recordPager(draw, list) {
   jumpLabel.append("跳转", target, "页");
   jump.append(jumpLabel);
   const pageStatus = el("div", undefined, "record-page-status");
-  pageStatus.setAttribute("role", "status");
+  pageStatus.setAttribute("role","status");
+  pageStatus.setAttribute("aria-atomic","true");
   const currentPage = el("span", "", "record-current-page");
   const totalPages = el("span", "", "record-total-pages");
   pageStatus.append(currentPage, " ", totalPages);
   const previous = button("上一页", () => move(list.page-1,previous));
   const next = button("下一页", () => move(list.page+1,next));
-  let lastPage=1, waiting=false, navigation, renderID=0;
+  let lastPage=1, waiting=false, navigation, renderID=0, edit=0;
+  target.oninput=()=>{edit++;};
   const locked=()=>waiting||pager.inert||!pager.isConnected;
   function busy(value) {
     waiting=!!value;
@@ -1035,8 +1081,11 @@ function recordPager(draw, list) {
   }
   function move(number,control,newSize=list.size) {
     if(locked()||number<1||number>lastPage)return;
-    if(number===list.page&&newSize===list.size)return;
-    const op=navigation={page:list.page,size:list.size,control};
+    if(number===list.page&&newSize===list.size){
+      if(control===target)target.value="";
+      return;
+    }
+    const op=navigation={page:list.page,size:list.size,control,edit};
     list.page=number;list.size=newSize;
     busy(true);
     // 同步列表在 draw 内调用 update，远程列表在请求完成后调用。
@@ -1049,7 +1098,10 @@ function recordPager(draw, list) {
   size.onchange=()=>move(1,size,Number(size.value));
   jump.onsubmit=event=>{
     event.preventDefault();
-    if(locked())return;
+    if(locked()){
+      if(waiting)notice("列表更新中，已保留输入，请稍后按回车跳转。");
+      return;
+    }
     const value=target.value.trim(), number=Number(value);
     if(!/^\d+$/.test(value)||number<1||number>lastPage){
       notice(`请输入 1 至 ${lastPage} 之间的页码。`);return;
@@ -1058,8 +1110,12 @@ function recordPager(draw, list) {
   };
   const pageButtons = el("div", undefined, "record-page-buttons");
   pageButtons.append(previous, next);
-  controls.append(size, jump, pageStatus, pageButtons);
-  if (["records","blocks","common_records","links","zones","views","policy-source","policy-domain","audit"].includes(list.key)) pager.append(selectLabel);
+  const options=el("div",undefined,"record-page-options");
+  const position=el("div",undefined,"record-page-position");
+  options.append(size,jump);
+  position.append(pageStatus,pageButtons);
+  controls.append(options,position);
+  if (["records","blocks","common_records","links","zones","views","policy-source","policy-domain","audit","backups","forwards"].includes(list.key)) pager.append(selectLabel);
   pager.append(controls);
   function update(pageCount) {
     const op=navigation;
@@ -1071,17 +1127,15 @@ function recordPager(draw, list) {
     if(op?.control===size){
       try{desk.prefs.setItem(list.prefix+"pageSize",size.value);}catch{}
     }
-    if(op?.control===target && target.value.trim()===String(list.page))target.value="";
+    if(op?.control===target&&op.edit===edit)target.value="";
     ui.hint(currentPage,`当前第 ${list.page} 页`);
     ui.hint(totalPages,`共 ${lastPage} 页`);
     if(!op)return;
     requestAnimationFrame(()=>{
-      if(!pager.isConnected||id!==renderID||waiting||pager.hidden)return;
+      if(!pager.isConnected||id!==renderID||waiting||pager.hidden||op.edit!==edit)return;
       const focus=document.activeElement;
       if(focus!==document.body&&focus!==op.control)return;
-      const origin=op.control.disabled?(op.control===previous?next:previous):op.control;
-      if(focus===document.body && !origin.disabled)origin.focus({preventScroll:true});
-      listMotion.pageStart(pager);
+      listMotion.pageStart(region);
     });
   }
   return {element:pager,selectAll,update,busy};

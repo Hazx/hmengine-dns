@@ -158,7 +158,6 @@
 
   .block-subhead label select { max-width:170px; }
   .block-check-run button { width:100%; }
-  .block-detail .record-page-controls,.block-review .record-page-controls { flex-wrap:wrap; gap:8px; }
   .block-detail .record-pager,.block-review .record-pager { flex-wrap:wrap; }
 }
 @media(max-width:380px) { .block-axis span:not(:first-child,:last-child) { visibility:hidden; } #record-tools .block-filter { grid-template-columns:1fr; } }

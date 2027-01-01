@@ -75,7 +75,7 @@ const policyStats=(()=>{
     return chart;
   }
   function rankList(rank){
-    const area=el("div"),[pages,pager]=zonePage.pagerFor("policy-rank",draw,true);
+    const area=el("div"),[pages,pager]=zonePage.pagerFor("policy-rank",draw,area,"策略排行",true);
     rank.classList.add("ap-rank");rank.append(area,pager.element);
     let all=[],previous;
     function draw(){

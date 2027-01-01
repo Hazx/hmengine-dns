@@ -95,7 +95,8 @@ button.zone-link { padding:0; color:var(--accent); font-size:inherit; overflow-w
 }
 
 .zone-compact {display:none}
-@media(max-width:800px) {
+@container records (max-width:920px) {
+  .zone-panel .record-pager {--record-selection-inset:2px}
   .zone-compact {display:flex;gap:10px;align-items:end;margin:10px 0}
   .zone-compact label {flex:1}
   .zone-compact button {height:38px;}
@@ -145,7 +146,7 @@ button.zone-link { padding:0; color:var(--accent); font-size:inherit; overflow-w
   .zone-panel .toolbar .actions {flex:1 1 100%;justify-content:flex-start}
   .zone-panel .toolbar .domain-heading {flex-basis:100%}
 }
-@media (max-width:800px) {
+@container records (max-width:920px) {
   .zone-panel table.rule-grid {min-width:0}
   .zone-panel .rule-grid colgroup {display:none}
 }
@@ -184,4 +185,12 @@ dialog.ui-drawer:has(> .rule-tabs-content) {scroll-padding-top:145px}
     display:flex;flex-wrap:wrap;gap:7px;
   }
   body dialog.ui-drawer:has(> .rule-tabs-content) > .drawer-footer button {padding-inline:9px;flex:1 1 auto}
+}
+
+/* 展示更多列时，桌面操作仍可见；卡片模式不吸附。 */
+@container records (min-width:921px) {
+  .zone-panel .rule-grid :is(th,td):last-child {position:sticky;right:0;z-index:1;box-shadow:-1px 0 #edf0f5}
+  .zone-panel .rule-grid td:last-child {background:#fff}
+  .zone-panel .rule-grid tr:hover td:last-child {background:#fafbff}
+  .zone-panel .rule-grid tr:has(.record-selection:checked) td:last-child {background:#f5f7ff}
 }

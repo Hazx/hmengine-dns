@@ -54,7 +54,6 @@
 @media(max-width:740px){
   .common-impact-tools .search-box { max-width:none; flex-basis:100%; }
   .common-impact-tools select { flex:1 1 85px; font-size:12px; padding-inline:5px; }
-  .common-impact-table .record-page-controls { flex-wrap:wrap; gap:8px; }
   .common-replace > div:empty { display:none; }
 }
 @media(max-height:640px){

@@ -199,8 +199,7 @@ function upstreamEndpointList(box, focus, open, test) {
   let all = [], keys, grid, selections, delay, selectedEndpoint = saved.endpoint;
   const body = el("div", undefined, "us-rows");
   const count = el("small", "", "us-count");
-  const pager = recordPager(draw, list);
-  pager.element.setAttribute("aria-label","上游运行状态分页");
+  const pager = recordPager(draw, list,body,"上游运行状态");
   pager.element.prepend(count);
   const filters = el("div", undefined, "us-filters");
   const search = searchBox("搜索上游地址或组名", list.search, value => {

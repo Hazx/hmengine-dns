@@ -191,7 +191,8 @@ const policyPage=(()=>{
     tools.append(search,filter);
     if(can)tools.append(button(src?"添加来源":"添加策略",()=>policyEdit.editor(kind),"primary"));
     tools.append(columnButton(draw,list),button("检查冲突",()=>policyTools.check()));
-    const pager=recordPager(draw,list);
+    const area=el("div",undefined,"record-table");
+    const pager=recordPager(draw,list,area,src?"来源访问控制":"域名访问策略");
     const shared=zonePage.listControls({
       list,rows,pager,search,filter,draw,subject:src?"来源规则":"域名规则",
       describe:v=>[label(v),src?"":v.view||"所有视图",v.types?.join(" / "),actions[v.action]].filter(Boolean).join(" · "),
@@ -220,8 +221,6 @@ const policyPage=(()=>{
         button(special?"默认策略 · "+special+" 个视图单独设置":"查看默认策略",()=>policyEdit.defaults(),"plain"));
     }
     const windowSelect=policyStats.range(minutes,setMinutes);lead.append(windowSelect);
-    const area=el("div",undefined,"record-table");
-    pager.element.setAttribute("aria-label","访问策略分页");
     const compact=el("div",undefined,"zone-compact");
     const orderBy=recordSelect("排序","sort",columns.map(c=>[c.key,c.label]),list.sort.key);
     const dir=button("",()=>sort(list.sort.key));

@@ -230,7 +230,7 @@ function nodeSection(backend){
     if(l.sort.key==="created_at")l.sort={key:"name",direction:"asc"};
   }
   const list=nodeLists[key],search=searchBox("搜索节点、版本或管理对象",list.search,v=>{list.search=v;reset();});
-  const pager=recordPager(draw,list);pager.element.setAttribute("aria-label",title+"分页");
+  const pager=recordPager(draw,list,area,title);
   let current=[],matched=[],stamp="",conditionStamp="";
   const chips=el("div"),filterLabels={cluster:"管理对象",version:"程序版本",state:"运行状态",role:"角色"};
   const filter=button("筛选",()=>{
@@ -299,7 +299,7 @@ function nodeSection(backend){
       const items=Object.entries(list.filters||{}).filter(([,v])=>v).map(([key,text])=>({label:filterLabels[key]+" · "+text,remove:()=>{delete list.filters[key];reset()}}));
       interactions.bar(chips,ui.chips(filter,items,clearAll));
     }
-    pager.element.hidden=members.length<=25;pager.update(pages);
+    pager.update(pages);
     const next=JSON.stringify([groups.size,list.sort,current.map(x=>[x.cluster,x.name])]);
     if(next!==stamp){
       stamp=next;

@@ -213,7 +213,7 @@ const auditPage=(()=>{
     const columnsButton=columnButton(draw,list);
     tools.append(countText,search,filterBtn,columnsButton);
     if(editable())tools.append(download);
-    const pager=recordPager(()=>load(false),list);pager.element.setAttribute("aria-label","操作审计分页");
+    const pager=recordPager(()=>load(false),list,area,"操作审计");
     if(!editable())$(".record-select-all",pager.element)?.remove();
     pager.selectAll.onchange=()=>{for(const r of rows)pager.selectAll.checked?list.selected.add(r.key):list.selected.delete(r.key);draw();};
     const range=el("div",undefined,"au-range"),caption=el("span"),retry=button("重新读取",reset,"plain");

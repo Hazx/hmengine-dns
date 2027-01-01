@@ -393,7 +393,7 @@ function domainRecords() {
   heading.append($("h2",toolbar),counts);
   toolbar.prepend(heading);
   const rows=el("div",undefined,"record-table");
-  const pager=recordPager(()=>load(),list);
+  const pager=recordPager(()=>load(),list,rows,"域名记录");
   appendLibraryReturn(panelEl);
   panelEl.append(chips,rows,pager.element);
   $("#content").append(ui.batchRegion(panelEl,selection));
@@ -750,11 +750,9 @@ function recordSections(dialog,tabs,anchor,activate) {
 // 只在目标页成功后提交页码，历史明细不参与摘要行的列宽分配。
 function recordHistory(host,signal,{hint,columns,query,row,empty="没有可显示的历史记录"}) {
   const area=el("div",undefined,"library-result library-history record-timeline");
-  const controls=el("div",undefined,"history-controls");
-  const label=el("span",undefined,"help"),error=el("div");
-  const prev=button("上一页",()=>load(number-1)),next=button("下一页",()=>load(number+1));
+  const nav=simplePager("变更历史",area,load),controls=nav.element,error=el("div");
+  controls.classList.add("history-controls");error.hidden=true;
   let number=0,more=false,busy=false;
-  controls.append(prev,label,next);controls.hidden=error.hidden=true;
   host.classList.add("record-history-view");
   host.append(el("p",hint,"help"),area,error,controls);
   function draw(data,page) {
@@ -788,9 +786,9 @@ function recordHistory(host,signal,{hint,columns,query,row,empty="没有可显�
   }
   async function load(to) {
     if(busy||signal.aborted||to<1)return;
-    const focus=document.activeElement,fromControls=controls.contains(focus)||error.contains(focus);
+    const retry=error.contains(document.activeElement);
     busy=true;error.hidden=true;
-    prev.disabled=next.disabled=area.inert=true;
+    nav.busy(true);area.inert=true;
     if(!number)ui.detailLoading(area,"读取变更历史");
     try{
       const result=await query(to);
@@ -802,7 +800,6 @@ function recordHistory(host,signal,{hint,columns,query,row,empty="没有可显�
       }
       draw(versions.slice(0,25),to);
       number=to;more=versions.length>25;
-      controls.hidden=false;label.textContent="第 "+number+" 页";
     }catch(e){
       if(signal.aborted||e.name==="AbortError")return;
       if(!number)area.replaceChildren();
@@ -810,11 +807,8 @@ function recordHistory(host,signal,{hint,columns,query,row,empty="没有可显�
       ui.detailError(error,e.message,()=>load(to));
     }finally{
       busy=area.inert=false;
-      prev.disabled=number<=1;next.disabled=!more;
-      if(fromControls&&host.getClientRects().length&&document.activeElement===document.body){
-        const control=error.hidden?(focus===prev&&!prev.disabled||next.disabled?prev:next):$("button",error);
-        if(control&&!control.disabled)control.focus({preventScroll:true});
-      }
+      if(number)nav.update(number,more);
+      if(retry&&document.activeElement===document.body&&error.hidden)listMotion.pageStart(area);
     }
   }
   load(1);
@@ -1043,7 +1037,7 @@ async function planRecordChange(change,{revision=state.revision,parent,detail,di
       const body=el("div",undefined,"change-preview");
       const prefix="hmengine-dns.changes.";
       const list={key:"changes",prefix,page:1,size:readRecordPageSize(prefix)};
-      const pager=recordPager(draw,list);
+      const pager=recordPager(draw,list,body,"域名记录变更预览");
       const text=v=>change.action==="rrset"?engineUI.describe(v):change.action==="expiry"?v?recordTime(v):"永久":v===""?"（清空）":v??"—";
       function draw(){
         const start=(list.page-1)*list.size;

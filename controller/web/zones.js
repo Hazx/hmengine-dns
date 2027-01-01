@@ -45,12 +45,11 @@ const zonePage = (() => {
     label.append(select);
     return [label,select];
   }
-  function pagerFor(key,draw,remember=false) {
+  function pagerFor(key,draw,area,title,remember=false) {
     const prefix="hmengine-dns.zone."+key+".";
     const init=()=>({key:"detail-"+key,page:1,prefix,size:readRecordPageSize(prefix)});
     const pages=remember?desk.scopedList("detail-"+key,init):init();
-    const pager=recordPager(draw,pages);
-    pager.element.setAttribute("aria-label","明细分页");
+    const pager=recordPager(draw,pages,area,title);
     return [pages,pager];
   }
   // 固定窄列宽度，未指定宽度的文本列平分余量。列配置不变时翻页不重算。
@@ -148,8 +147,7 @@ const zonePage = (() => {
   // 历史接口按 more 指示下一页。翻页只在成功后前进，当前页的恢复操作在等待期间冻结。
   function historyPager(host,readPage,drawPage){
     const dialog=host.closest("dialog"),owner=managementKey,life=pageController.signal;
-    const area=el("div"),status=el("div"),bar=el("div",undefined,"dialog-actions");
-    const previous=button("上一页",()=>load(page-1)),next=button("下一页",()=>load(page+1)),label=el("span");
+    const area=el("div"),status=el("div"),nav=simplePager("变更历史",area,load);
     let page=0,more=false,pending=false;
     const scope=new AbortController(),stop=()=>scope.abort();
     life.addEventListener("abort",stop,{once:true,signal:scope.signal});
@@ -157,13 +155,12 @@ const zonePage = (() => {
     const current=()=>!scope.signal.aborted&&managementKey===owner&&host.isConnected&&dialog.open;
     function lock(value){
       pending=area.inert=value;
-      previous.disabled=value||page<=1;next.disabled=value||!more;
+      nav.busy(value);
       area.setAttribute("aria-busy",String(value));
     }
     async function load(target){
       if(!current()||pending||target<1||(page&&target>page&&!more))return;
       leaveRetry(dialog,status);
-      const origin=bar.contains(document.activeElement)?document.activeElement:null;
       lock(true);status.replaceChildren();
       if(!page)ui.detailLoading(area);
       try{
@@ -173,10 +170,7 @@ const zonePage = (() => {
         const visible=el("div");
         drawPage(visible,info);
         area.replaceChildren(visible);
-        if(page&&!host.closest("[hidden]"))dialog.scrollTop=0;
         page=target;more=!!info.more;
-        label.textContent="第 "+page+" 页";
-        bar.hidden=false;
         if(area.getClientRects().length)interactions.fade(visible);
       }catch(e){
         if(!current()||e.name==="AbortError")return;
@@ -185,20 +179,16 @@ const zonePage = (() => {
       }finally{
         if(current()){
           lock(false);
-          if(origin&&document.activeElement===document.body&&!host.closest("[hidden]")){
-            const focus=origin.disabled?(origin===next?previous:next):origin;
-            if(!focus.disabled)focus.focus({preventScroll:true});
-          }
+          if(page)nav.update(page,more);
         }
       }
     }
-    bar.hidden=true;
-    bar.append(previous,label,next);host.append(status,area,bar);
+    host.append(status,area,nav.element);
     load(1);
   }
   function detailList(body,key,criteria,query,paint){
     const area=el("div",undefined,"rule-detail-list"),message=el("div",undefined,"rule-result-message");
-    const [pages,pager]=pagerFor(key,()=>request());
+    const [pages,pager]=pagerFor(key,()=>request(),area,"关联配置明细");
     const owner=managementKey,dialog=body.closest("dialog"),life=pageController.signal;
     const error=el("span"),retry=button("重新读取",()=>request());
     message.setAttribute("role","status");message.hidden=true;
@@ -240,8 +230,8 @@ const zonePage = (() => {
     return ()=>{pager.busy(false);pages.page=1;request(200);};
   }
   function pageRows(host,headers,items,render,key="detail") {
-    const [pages,pager]=pagerFor(key,draw);
     const content=el("div");
+    const [pages,pager]=pagerFor(key,draw,content,"明细");
     function draw(){
       const offset=(pages.page-1)*pages.size;
       listMotion.replace(content,table(headers,items.slice(offset,offset+pages.size).map(render)),pages);
@@ -270,9 +260,8 @@ const zonePage = (() => {
     const exportSlot=document.createComment("导出");
     function review(){
       const dialog=recordModal("已选"+subject),body=el("div",undefined,"zone-details");
-      const [view,controls]=pagerFor("selected-"+list.key,render);
       const content=el("div"),caption=el("p",undefined,"help");
-      controls.element.setAttribute("aria-label","已选"+subject+"分页");
+      const [view,controls]=pagerFor("selected-"+list.key,render,content,"已选"+subject);
       body.append(caption,content,controls.element);dialog.append(body);
       function render(){
         const picked=rows.filter(v=>selected.has(v.id));
@@ -522,7 +511,8 @@ const zonePage = (() => {
     if(can)controls.append(button("添加区域",()=>zoneDialogs.editor(),"primary"));
     controls.append(columnButton(draw,list),button("区域检查",()=>zoneDialogs.check()));
     let filtered=[],current=[];
-    const pager=recordPager(draw,list);
+    const area=el("div",undefined,"record-table");
+    const pager=recordPager(draw,list,area,"区域");
     const shared=listControls({
       list,rows,pager,search,filter:filterButton,draw,subject:"区域",
       describe:z=>[z.name,z.network,z.view||"所有视图"].filter(Boolean).join(" · "),
@@ -539,9 +529,7 @@ const zonePage = (() => {
     controls.append(ui.more(menu));
     const hint=el("div",undefined,"zone-hint"),intro=el("details");
     intro.append(el("summary","何时需要创建解析区域？"),el("p","仅覆盖少数内网地址时，在「域名与记录」添加记录即可。完全接管一个域名及其子域名时，再创建权威区域。未配置的名称会返回不存在，不再向上游查询。"));
-    const area=el("div",undefined,"record-table");
     hint.append(el("strong","权威区域内未命中的名称由本地回答，不再向上游查询。"),intro);
-    pager.element.setAttribute("aria-label","区域分页");
     const compact=el("div",undefined,"zone-compact");
     const order=recordSelect("排序","zone_sort",columns.map(c=>[c.key,c.label]),list.sort.key);
     const dir=button("",()=>sort(list.sort.key));

@@ -85,7 +85,6 @@
   .insight-toolbar .search-box { flex: 1 1 180px; }
   .insight-toolbar .search-box input { text-overflow: ellipsis; }
   .insight-kinds button { padding: 5px 7px; }
-  .insight-list .record-page-controls { justify-content: space-between; gap: 10px; }
 }
 @media(max-height: 600px) {
   .insight-rows .table-wrap { max-height: none; overscroll-behavior-y: auto; }

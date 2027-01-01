@@ -47,7 +47,8 @@
   height:min(660px,calc(54dvh + 184px),84dvh);overflow:hidden;
 }
 .desk-search[data-layer]{display:flex;flex-direction:column}
-.desk-search .desk-body{flex:1;min-height:0;grid-template-rows:auto auto minmax(0,1fr)}
+.desk-search .desk-body{flex:1;min-height:0;grid-template-rows:auto auto minmax(0,1fr) auto}
+.desk-search .simple-pager{margin:0}
 .desk-results{
   min-height:0;display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:4px;
   overflow:auto;scrollbar-gutter:stable;overscroll-behavior:contain;overflow-anchor:none

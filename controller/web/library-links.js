@@ -134,7 +134,7 @@ function libraryBrowser(host, {key, mode, columns, signal, fields, render, toolb
   const prefix = "hmengine-dns." + (key === "picker" ? "common-picker" : key==="links" ? "references" : key) + ".";
   const list = {key, prefix, size:readRecordPageSize(prefix), page:1, search:"", sort:readRecordSort(prefix, columns)};
   const result = el("div", undefined, "library-result");
-  const pager = recordPager(() => load(), list);
+  const pager = recordPager(() => load(), list,result,key==="links"?"关联域名":key==="duplicates"?"同值常用记录":"常用记录选择");
   let request, timer, ready = false;
   function stop() {
     clearTimeout(timer);
@@ -149,7 +149,8 @@ function libraryBrowser(host, {key, mode, columns, signal, fields, render, toolb
     onLoading?.();
     if(!result.firstChild)ui.detailLoading(result);
     result.inert = true;
-    pager.element.inert = true;
+    pager.busy(true);
+    pager.selectAll.inert=true;
     if (toolbar) toolbar.inert = true;
     timer = setTimeout(async () => {
       if (signal.aborted || !host.isConnected) return;
@@ -168,7 +169,7 @@ function libraryBrowser(host, {key, mode, columns, signal, fields, render, toolb
         pager.element.hidden = false;
         pager.update(Math.max(1, Math.ceil(data.matched / list.size)));
         ready = true;
-        pager.element.inert = false;
+        pager.selectAll.inert=false;
         if (toolbar) toolbar.inert = false;
       } catch (err) {
         if (!active.signal.aborted && host.isConnected) {
@@ -224,6 +225,7 @@ function libraryPicker(host, {type, bound, exclude, use, signal, expected}) {
     }
     const saved = (data.recent || []).filter(eligible);
     const filtered = !!(browser.list.search || owner?.value || project?.value);
+    shortcuts.inert = false;
     shortcuts.hidden = !saved.length || filtered;
     shortcuts.replaceChildren(el("span", "最近使用"));
     for (const item of saved) {
@@ -260,7 +262,7 @@ function libraryPicker(host, {type, bound, exclude, use, signal, expected}) {
     }
     return grid;
   }
-  const browser = libraryBrowser(host, {key:"picker", mode:"picker", signal, columns, fields, render, onLoading(){shortcuts.hidden=true;shortcuts.replaceChildren();}});
+  const browser = libraryBrowser(host, {key:"picker", mode:"picker", signal, columns, fields, render, onLoading(){shortcuts.inert=true;}});
   const search = browser.search("搜索名称、记录值、负责人、项目或备注");
   $("input", search).title = "支持 ip:地址、ip:网段、owner:负责人、project:项目";
   bar.append(search);

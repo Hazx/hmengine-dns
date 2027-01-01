@@ -125,7 +125,7 @@ function backupDialogs(optionsAPI){
   }
   function browse(host,op,args,module,paint){
     const list={key:"backup-detail",page:1,prefix:"hmengine-dns.backup-detail.",size:readRecordPageSize("hmengine-dns.backup-detail.")};
-    const tools=el("div",undefined,"bk-tools"),area=el("div",undefined,"bk-results"),pager=recordPager(render,list);
+    const tools=el("div",undefined,"bk-tools"),area=el("div",undefined,"bk-results"),pager=recordPager(render,list,area,"备份变更明细");
     let timer,serial=0,search="",action="",pending;
     const error=el("div",undefined,"list-read-error");
     const stop=()=>{clearTimeout(timer);pending?.abort();serial++;};
@@ -456,7 +456,7 @@ function backupDialogs(optionsAPI){
     try{
       const result=await call("scan");if(!alive())return;
       const picked=new Set(),rows=result.items||[],host=el("div"),tools=el("div",undefined,"bk-tools");
-      const list={key:"backup-scan",prefix:"hmengine-dns.backup-scan.",page:1,size:25},pager=recordPager(draw,list);
+      const list={key:"backup-scan",prefix:"hmengine-dns.backup-scan.",page:1,size:readRecordPageSize("hmengine-dns.backup-scan.")},pager=recordPager(draw,list,host,"扫描备份目录");
       let status="";
       const b=recordHoldButton("长按 3 秒确认修复",async()=>{
         b.disabled=true;

@@ -156,7 +156,6 @@
 .dx-matrix th:nth-last-child(8) {width:10%}
 .dx-matrix th:nth-last-child(10) {width:85px}
 .dx-results .record-pager {justify-content:flex-end;flex-wrap:wrap}
-.dx-results .record-page-controls {flex-wrap:wrap}
 @container (max-width:850px){
  .dx-results>.ui-card-sort {display:flex}
  .dx-matrix .table-wrap :is(table,tbody){display:block;width:100%;min-width:0}
@@ -169,11 +168,8 @@
  .dx-matrix .table-wrap td:nth-last-child(9) span {min-width:0}
  .dx-matrix .table-wrap td:last-child::before,.dx-matrix .table-wrap td:nth-last-child(9)::before {display:none}
  .dx-matrix .table-wrap td:last-child button {padding:6px 14px;font-size:12px}
- .dx-results .record-page-controls {gap:9px;justify-content:flex-end}
 }
 @container (max-width:540px){
  .dx-filters .search-box {width:100%}
  .dx-filters select {flex:1}
- .dx-results .record-page-controls {width:100%;justify-content:space-between}
- .dx-results .record-page-buttons button {padding-inline:8px}
 }

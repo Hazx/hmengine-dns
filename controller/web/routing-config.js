@@ -940,7 +940,8 @@ const routingConfig = (() => {
       list.page=1;
       draw();
     }));
-    const pager = recordPager(draw,list);
+    const area = el("div",undefined,"record-table rc-table");
+    const pager = recordPager(draw,list,area,"条件转发");
     const shared=zonePage.listControls({
       list,rows,pager,search,filter,draw,subject:"条件转发规则",
       describe:f=>f.suffix+" · "+(f.view||"所有视图")+" → "+f.group,
@@ -961,11 +962,6 @@ const routingConfig = (() => {
     const box = panel("条件转发",actions);
     box.classList.add("rc-forwards");
     $("h2",box).append(title);
-    const area = el("div",undefined,"record-table rc-table");
-    pager.element.setAttribute("aria-label","条件转发分页");
-    const all = el("label",undefined,"record-select-all");
-    all.append(pager.selectAll,"全选本页");
-    pager.element.prepend(all);
     box.append(shared.chips,area,pager.element);
     container.append(ui.batchRegion(box,shared.bulk));
     let visible = [], pageItems = [];

@@ -428,12 +428,17 @@ const haUI=(()=>{
     });
     bar.append(search,category,action,exportButton);
     box.append(el("h3","差异明细 · "+initial.total+" 项"),bar,host);
-    function restart(){revision++;requester?.abort();q.page=1;clearTimeout(delay);delay=setTimeout(()=>load(),300)}
+    const pager=simplePager("主备差异明细",host,page=>load(page));
+    const feedback=el("div");
+    box.append(feedback,pager.element);
+    function restart(){
+      revision++;requester?.abort();clearTimeout(delay);
+      pager.busy(true);host.inert=true;
+      delay=setTimeout(()=>load(1),300);
+    }
     function draw(d){
       const pages=Math.max(1,Math.ceil(d.total/q.size));
-      const nav=el("div",undefined,"dialog-actions"),prev=button("上一页",()=>{q.page--;return load()}),next=button("下一页",()=>{q.page++;return load()});
-      prev.disabled=q.page<=1;next.disabled=q.page>=pages;
-      nav.append(prev,el("span",q.page+" / "+pages+" 页 · "+d.total+" 项"),next);
+      pager.update(q.page,q.page<pages,"第 "+q.page+" / "+pages+" 页 · "+d.total+" 项");
       const parts=(d.changes||[]).map(x=>{
         const item=el("details",undefined,"ha-difference");
         const kind=x.before==null?"新增":x.after==null?"删除":"修改";
@@ -444,13 +449,21 @@ const haUI=(()=>{
         });
         return item;
       });
-      host.replaceChildren(...parts,nav);
+      host.replaceChildren(...parts);
       if(parts.length<=3)for(const item of parts)item.open=true;
     }
-    async function load(){
+    async function load(page){
       requester?.abort();requester=new AbortController();const seq=++revision;
-      try{const d=await request(g,target,"ha/preview",q,requester.signal);if(seq===revision&&host.isConnected)draw(d)}
-      catch(e){if(e.name!=="AbortError"&&host.isConnected&&seq===revision)host.replaceChildren(el("p",e.message,"zone-warning"))}
+      pager.busy(true);host.inert=true;
+      try{
+        const data=await request(g,target,"ha/preview",{...q,page},requester.signal);
+        if(seq!==revision||!host.isConnected)return;
+        q.page=page;
+        feedback.replaceChildren();draw(data);host.inert=false;
+      }catch(e){
+        if(e.name==="AbortError"||seq!==revision||!host.isConnected)return;
+        ui.detailError(feedback,e.message,()=>load(page));
+      }
     }
     signal.addEventListener("abort",()=>{requester?.abort();clearTimeout(delay)},{once:true});
     draw(initial);

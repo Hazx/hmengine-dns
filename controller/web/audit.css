@@ -102,8 +102,7 @@ dialog .list-read-error{top:66px}
 @container(max-width:910px){
  .au .ui-card-sort {display:flex}
  .au-data colgroup{display:none}
- .au .record-pager{flex-wrap:wrap;gap:14px}
- .au .record-page-controls{justify-content:flex-start}
+ .au .record-pager{--record-selection-inset:0px}
  .au .au-data table,.au .au-data tbody{display:block;width:100%;min-width:0}
  .au .au-data thead{display:none}
  .au .au-data tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:13px 0;border-bottom:1px solid var(--border)}

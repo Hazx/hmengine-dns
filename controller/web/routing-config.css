@@ -113,6 +113,7 @@
   .rc-table .record-row-actions { flex-wrap: wrap; justify-content: flex-end; }
   .rc-groups .rc-table td:first-child,.rc-forwards .rc-table td:nth-child(2) { grid-column: 1 / -1; }
   .rc-forwards .rc-table tr { position: relative; }
+  .rc-forwards .record-pager {--record-selection-inset:13px}
   .rc-forwards .rc-table tr td:first-child { position:absolute; top:12px; left:12px; width:21px;overflow:visible;text-overflow:clip; }
   .rc-forwards .rc-table td:nth-child(2) { padding-inline-start: 30px; }
   .rc-forwards .rc-table td:first-child::before { display: none; }
@@ -140,10 +141,6 @@
     background: #f5f7fb;
   }
   .rc-forwards .record-sort-button.active { background: #edf0ff; }
-  .rc-forwards .record-page-controls { flex: 1 1 100%; justify-content: space-between; gap: 8px; }
-  .rc-forwards .record-page-status { gap: 6px; }
-  .rc-forwards .record-page-buttons button { padding-inline: 8px; }
-  .rc-forwards .record-page-jump input { width: 44px; }
 }
 @container routing-settings (max-width: 510px) {
   .rc-groups .toolbar .actions { justify-content: flex-end; }

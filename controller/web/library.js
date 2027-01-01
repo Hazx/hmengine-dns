@@ -293,7 +293,7 @@ function libraryPage() {
   heading.append($("h2",toolbar),counts);
   toolbar.prepend(heading);
   const rows=el("div",undefined,"record-table");
-  const pager=recordPager(()=>load(),list);
+  const pager=recordPager(()=>load(),list,rows,"常用记录");
   box.append(chips,rows,pager.element);
   $("#content").append(ui.batchRegion(box,selection));
   const queryNotice=recordQueryNotice(rows,pager,selection,()=>load(),list,()=>reset.click());
@@ -810,7 +810,7 @@ function libraryTable(head, items, row) {
   const body = el("div", undefined, "change-preview");
   const prefix = "hmengine-dns.library-preview.";
   const list = {key:"changes", prefix, page:1, size:readRecordPageSize(prefix)};
-  const pager = recordPager(draw, list);
+  const pager = recordPager(draw, list,body,"常用记录变更预览");
   function draw() {
     const offset = (list.page - 1) * list.size;
     listMotion.replace(body,table(head,items.slice(offset,offset+list.size).map(row)),list);

@@ -205,7 +205,7 @@ function blockDifference(host,items,preview={},update=false) {
     return {kind,flags,rule,detail,line:item.line||"—",text:[rule.name,rule.view,rule.owner,rule.source,detail].join(" ").toLowerCase()};
   });
   const prefix="hmengine-dns.block-diff.",list={key:"block-diff",prefix,size:readRecordPageSize(prefix),page:1};
-  const pager=recordPager(draw,list),body=el("div",undefined,"insight-rows");
+  const body=el("div",undefined,"insight-rows"),pager=recordPager(draw,list,body,"屏蔽规则变更");
   const bar=el("div",undefined,"insight-toolbar"),wrap=el("div",undefined,"insight-list block-diff");
   let filtered=entries;
   const select=el("select");select.setAttribute("aria-label","差异分类");select.add(new Option("全部 "+entries.length,""));
@@ -291,8 +291,8 @@ function blockArchive(mode) {
   const pane=el("div",undefined,"block-archive"),bar=el("div",undefined,"block-tool-bar");
   const prefix="hmengine-dns.blocks."+mode+".";
   const list={key:mode,prefix,page:1,size:readRecordPageSize(prefix)};
-  const pager=recordPager(()=>load(),list);
   const area=el("div",undefined,"block-archive-body"),total=el("p","","help");
+  const pager=recordPager(()=>load(),list,area,recycle?"屏蔽规则回收站":"导入批次");
   const restoreViews=new Map();
   let query="",timer,ticket=0,data;
   const valid=()=>pane.isConnected&&dialog.open;
@@ -311,7 +311,7 @@ function blockArchive(mode) {
   }
   function load(delay=0){
     const id=++ticket;
-    area.inert=save.disabled=pager.element.inert=true;
+    area.inert=save.disabled=true;pager.busy(true);
     clearTimeout(timer);
     timer=setTimeout(async()=>{
       try {
@@ -330,7 +330,7 @@ function blockArchive(mode) {
         listMotion.replace(area,table(titles,rows.map(recycle?recycleRow:batchRow)),{...list,search:query});
         pager.update(Math.max(1,Math.ceil(data.total/list.size)));
         pager.element.hidden=false;
-        area.inert=save.disabled=pager.element.inert=false;
+        area.inert=save.disabled=false;
       } catch(err){
         if(!valid()||id!==ticket)return;
         area.inert=false;pager.element.hidden=true;total.textContent=err.message;

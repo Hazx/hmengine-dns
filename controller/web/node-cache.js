@@ -126,11 +126,10 @@ const nodeCache=(()=>{
   function open(name,initial={}){
     const dialog=recordModal(name+" · 缓存管理",false,"wide"),host=el("div",undefined,"nm-cache");
     const prefix="hmengine-dns.node-cache.";
-    const list={key:"node-cache",prefix,page:1,size:readRecordPageSize(prefix)},pager=recordPager(()=>load(),list);
     const cards=el("div",undefined,"nm-cache-cards"),bar=el("div",undefined,"nm-toolbar"),advanced=el("details"),grid=el("div",undefined,"form-grid nm-cache-form"),area=el("div",undefined,"nm-data");
+    const list={key:"node-cache",prefix,page:1,size:readRecordPageSize(prefix)},pager=recordPager(()=>load(),list,area,"缓存");
     advanced.append(el("summary","筛选条件"),grid);
     advanced.open=!!Object.keys(initial).length;
-    pager.element.setAttribute("aria-label","缓存分页");
     const info=nodeInfo(name,false),modern=v2(name),read=filters(grid,initial,info.peers.map(x=>x.name),modern,false);
     let revision=0,delay,request,criteriaKey="";
     const clearEntries=button("清理缓存",()=>clear([name],read(),view));

@@ -105,7 +105,7 @@ function openEventHistory() {
   dates.append(el("span", "北京时间"), scope, interval, only, reset);
   const body = el("div", undefined, "event-results");
   const total = el("span", "", "help");
-  const pager = recordPager(() => load(true), list);
+  const pager = recordPager(() => load(true), list,body,"全部事件");
   pager.element.prepend(total);
   const failure=el("div",undefined,"event-failure"),reason=el("span"),retry=button("重试",()=>load(true));
   failure.hidden=true;

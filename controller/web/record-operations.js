@@ -14,7 +14,7 @@ function chosenRecords(rows, outside, redraw) {
   const prefix = "hmengine-dns.selected.";
   const list = {key:"selected", prefix, size:readRecordPageSize(prefix), page:1};
   const body = el("div",undefined,"record-check-list");
-  const pager = recordPager(draw,list);
+  const pager = recordPager(draw,list,body,"已选记录");
   const selected = recordList.selected;
   const count = el("span",undefined,"help");
   const remove = button("移除筛选外记录",()=>{
@@ -52,7 +52,7 @@ function showRecycleBin() {
   const pane=el("div",undefined,"record-bin");
   const toolbar=el("div",undefined,"record-check-toolbar");
   const body=el("div",undefined,"record-check-list list-recycle");
-  const pager=recordPager(load,list);
+  const pager=recordPager(load,list,body,"域名记录回收站");
   const total=el("p","","help");
   let query="",data,timer,serial=0,restoreChanged=()=>false;
   const search=searchBox("搜索域名、类型、记录值、项目或删除人","",value=>{

@@ -162,13 +162,13 @@ dialog:has(.bk-manual-body)>.dialog-heading,.bk-manual-body+.dialog-actions {fle
  .bk .bk-files colgroup{display:none}
  .bk .bk-files table,.bk .bk-files tbody{display:block;width:100%;min-width:0}
  .bk .bk-files thead{display:none}
+ .bk .record-pager{--record-selection-inset:0px}
  .bk .bk-files tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;padding:12px 0;border-top:1px solid var(--border)}
  .bk .bk-files tr td{display:block;border:0;min-width:0;width:auto;max-width:none;padding:0;overflow-wrap:anywhere}
  .bk .bk-files tr td[data-field]::before{display:block;content:attr(data-field);color:var(--muted);font-size:11px}
  .bk .bk-files tr td:is(:last-child,:first-child,[data-field="文件名"]){grid-column:1/-1;position:static;padding:0;min-width:0;width:auto;max-width:100%}
  .bk .bk-files td[data-field="备份时间"]{min-width:0}
  .bk .record-row-actions{justify-content:flex-start;flex-wrap:wrap}
- .bk .record-page-controls{justify-content:flex-start}
  .bk .backup-file{flex-wrap:wrap}
  .bk .backup-file .backup-filename{max-width:68cqw}
  .bk .schedule-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -186,7 +186,6 @@ dialog:has(.bk-manual-body)>.dialog-heading,.bk-manual-body+.dialog-actions {fle
 .bk-dialog .common-facts dd{overflow-wrap:anywhere}
 .bk-dialog .record-pager{justify-content:flex-end;margin-block:14px 18px}
 .bk .bk-files .record-selection{margin:0}
-.bk .record-select-all{padding-left:10px}
 @container(max-width:460px){
  .bk-tools>.help{width:100%;margin:0}
  .bk .bk-tools{gap:7px}

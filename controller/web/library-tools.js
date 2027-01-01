@@ -82,7 +82,7 @@ function showCommonCandidates(host,dialog,item,revision,signal,source,origin) {
   },"primary");
   const footer=el("div",undefined,"library-match-actions drawer-footer");
   footer.append(summary,matches,clear,submit);
-  const pager=recordPager(()=>load(),list);
+  const pager=recordPager(()=>load(),list,grid,"可关联域名");
   host.append(top,fields,grid,pager.element,footer);
   function setup(result){
     if(source){
@@ -157,7 +157,7 @@ function showCommonCandidates(host,dialog,item,revision,signal,source,origin) {
   function load(delay=0) {
     const ticket=++serial;
     clearTimeout(timer);request?.abort();
-    grid.inert=pager.element.inert=footer.inert=true;
+    grid.inert=footer.inert=true;pager.busy(true);
     timer=setTimeout(async()=>{
       if(signal.aborted||!host.isConnected)return;
       request=new AbortController();
@@ -167,7 +167,7 @@ function showCommonCandidates(host,dialog,item,revision,signal,source,origin) {
         if(!view)setup(result);
         data=result;list.page=result.page;
         draw();
-        grid.inert=pager.element.inert=footer.inert=false;
+        grid.inert=footer.inert=false;
       }catch(e){
         if(signal.aborted||ticket!==serial||e.name==="AbortError")return;
         data=null;grid.inert=false;pager.element.hidden=true;
@@ -190,7 +190,7 @@ function openCommonRecycle() {
   const toolbar=el("div",undefined,"record-check-toolbar");
   const total=el("p",undefined,"help");
   const results=el("div",undefined,"record-check-list list-recycle");
-  const pager=recordPager(()=>load(),list);
+  const pager=recordPager(()=>load(),list,results,"常用记录回收站");
   const search=searchBox("搜索名称、记录、项目或删除人","",value=>{searchText=value;list.page=1;load(300);});
   const days=field("保留天数","days",30,"number");
   const input=$("input",days);
@@ -229,7 +229,7 @@ function openCommonRecycle() {
   function load(delay=0){
     clearTimeout(timer);
     const ticket=++serial;
-    results.inert=save.disabled=pager.element.inert=true;
+    results.inert=save.disabled=true;pager.busy(true);
     timer=setTimeout(async()=>{
       try {
         const result=await libraryQuery("recycle",{search:searchText,page:list.page,size:list.size,expected:source},signal);
@@ -250,7 +250,7 @@ function openCommonRecycle() {
         pager.element.hidden=true;
         results.replaceChildren(el("p",error.message,"help"),button("重新查询",()=>load()));
       } finally {
-        if(!signal.aborted&&ticket===serial)results.inert=pager.element.inert=false;
+        if(!signal.aborted&&ticket===serial)results.inert=false;
       }
     },delay);
   }

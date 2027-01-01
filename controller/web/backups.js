@@ -224,7 +224,7 @@ const backupCenter=(()=>{
     function fileList(){
       const p=panel("备份文件"),tools=el("div",undefined,"bk-tools"),area=el("div",undefined,"bk-files"),summary=el("span",undefined,"help");
       let painted;
-      const pager=recordPager(load,list),sel=list.selected;
+      const pager=recordPager(load,list,area,"备份文件"),sel=list.selected;
       const reset=()=>{list.page=1;sel.clear();load();};
       const search=searchBox("搜索文件名、备注、操作人或版本",list.search,v=>{list.search=v;list.page=1;sel.clear();queue(280);});
       const batch=button("批量操作",()=>dialogs.batch([...sel]));
@@ -260,7 +260,6 @@ const backupCenter=(()=>{
       const cardSort=ui.cardSort("备份文件",list,sort);
       p.append(tools,chips,cardSort.element,failure,area,pager.element);
       body.append(ui.batchRegion(p,bulk));
-      pager.element.prepend($(".record-select-all",pager.element)||(()=>{const l=el("label",undefined,"record-select-all");l.append(pager.selectAll,el("span","全选本页"));return l;})());
       function selected(){
         if(!data)return;
         const n=data.files.filter(f=>sel.has(f.name)).length;
@@ -464,8 +463,7 @@ const backupCenter=(()=>{
       };
     }
     function historyList(){
-      const p=panel("执行历史"),bar=el("div",undefined,"bk-tools"),area=el("div",undefined,"bk-log-area"),pager=recordPager(load,jobs);
-      pager.element.setAttribute("aria-label","备份执行历史分页");
+      const p=panel("执行历史"),bar=el("div",undefined,"bk-tools"),area=el("div",undefined,"bk-log-area"),pager=recordPager(load,jobs,area,"备份执行历史");
       let painted;
       lock=busy=>{area.inert=busy;pager.busy(busy);area.setAttribute("aria-busy",String(busy));};
       const reset=()=>{jobs.page=1;load();};

@@ -92,8 +92,7 @@ const auditDetails=(()=>{
       let showAll=false,compare=false,term="",kind="",op="";
       const list={key:"audit-changes",prefix:"hmengine-dns.audit.items.",page:1,size:readRecordPageSize("hmengine-dns.audit.items.")};
       const bar=el("div",undefined,"au-tools"),area=el("div",undefined,"au-changes"),foot=el("div");
-      const pager=recordPager(load,list);
-      pager.element.setAttribute("aria-label","变更明细分页");
+      const pager=recordPager(load,list,area,"变更明细");
       const error=el("div",undefined,"list-read-error");
       const hold=()=>{
         clearTimeout(timer);request?.abort();

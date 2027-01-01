@@ -110,7 +110,6 @@
 .us-runtime td button { margin: 0; white-space: nowrap; }
 .us-runtime tbody tr:hover { background: #fafbff; }
 .us-runtime .record-pager { flex-wrap: wrap; }
-.us-runtime .record-page-controls { margin-inline-start: auto; }
 .us-runtime .badge { white-space: nowrap; }
 .us-runtime .badge.us-https { background: #f1edff; color: #7055b4; }
 .us-runtime .badge.us-tls { background: #e5f5f8; color: #237c8f; }
@@ -266,8 +265,6 @@
   .us-filters .search-box { grid-column: 1 / -1; }
   .us-filters .us-filter-actions { grid-area: auto; grid-column: 1 / -1; }
   .us-runtime .us-rows tr, .us-runtime .us-grid tr { grid-template-columns: repeat(2,minmax(0,1fr)); }
-  .us-runtime .record-page-controls { justify-content: space-between; gap: 8px; width: 100%; }
-  .us-runtime .record-page-size { padding-inline: 5px; }
 }
 @media (max-width: 620px) {
   .us-test-form { grid-template-columns: repeat(2,minmax(0,1fr)); }

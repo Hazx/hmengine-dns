@@ -369,7 +369,6 @@ body dialog#editor.ui-drawer[data-layer] { overflow:hidden; padding:0 !important
  .record-selection{width:18px;height:18px}
  body #app .panel{padding:16px}
  .progress-window .job-search .search-box{flex-basis:100%}
- #app .record-pager{gap:14px;align-items:flex-start}
  .job-tabs{width:100%}
  body dialog.ui-drawer .job-tabs button{flex:auto;padding:6px}
 }

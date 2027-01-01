@@ -149,7 +149,7 @@ function blockPage() {
   coverage.hidden=true;
   selection.setAttribute("aria-live","polite");
   const rows=el("div",undefined,"record-table");
-  const pager=recordPager(()=>load(),list);
+  const pager=recordPager(()=>load(),list,rows,"域名屏蔽");
   box.append(chips,coverage,rows,pager.element);
   $("#content").append(ui.batchRegion(box,selection));
   const queryNotice=recordQueryNotice(rows,pager,selection,()=>load(),list,clear);
@@ -1051,7 +1051,6 @@ function blockDetails(id,tab="facts") {
         const history=await blockQuery("history",{id,page,size:25,expected:revision},task.signal);
         if(!current())return;
         showHistory(result,history,page);
-        if(page!==pane.page)dialog.scrollTop=0;
         pane.page=page;
       }else{
         if(!data||section==="stats"){
@@ -1080,8 +1079,12 @@ function blockDetails(id,tab="facts") {
       body.replaceChildren(result);
     }catch(err){
       if(!current())return;
-      pane.ready=false;
-      ui.detailError(body,err.message,()=>load(section,page));
+      if(section==="history"&&pane.ready){
+        notice("历史读取失败，保留当前页。"+err.message);
+      }else{
+        pane.ready=false;
+        ui.detailError(body,err.message,()=>load(section,page));
+      }
     }finally{
       if(current()){body.removeAttribute("aria-busy");body.inert=false;}
     }
@@ -1110,12 +1113,9 @@ function blockDetails(id,tab="facts") {
       }
       host.append(detail);
     }
-    const actions=el("div",undefined,"dialog-actions");
-    const back=button("上一页",()=>load("history",page-1)),next=button("下一页",()=>load("history",page+1));
-    back.disabled=page===1;
-    next.disabled=!result.more;
-    actions.append(el("span","第 "+page+" 页","help"),back,next);
-    host.append(actions);
+    const nav=simplePager("屏蔽规则变更历史",body,n=>load("history",n));
+    nav.update(page,!!result.more);
+    host.append(nav.element);
   }
   select(tab);
 }

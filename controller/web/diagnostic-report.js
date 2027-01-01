@@ -230,8 +230,7 @@ const diagnosticReport=(()=>{
     const hit=el("span",undefined,"help");hit.setAttribute("role","status");
     toolbar.append(search,state,diff,hit);
     const card=ui.cardSort("诊断结果",list,sort),host=el("div",undefined,"dx-matrix");
-    const pager=recordPager(draw,list);
-    pager.element.setAttribute("aria-label","诊断结果分页");
+    const pager=recordPager(draw,list,host,"诊断结果");
     area.append(toolbar,card.element,host,pager.element);
     box.append(area);
     function reset(){list.page=1;draw();}

@@ -137,34 +137,33 @@ const listMotion = (() => {
       }
     };
   }
-  // 只定位本次主动翻页所属的列表。页内抽屉不滚动背后的页面。
-  function pageStart(pager) {
-    const dialog=pager.closest("dialog");
-    let region=pager, table;
-    while(region && region!==document.body && !table){
-      for(let sibling=region.previousElementSibling;sibling;sibling=sibling.previousElementSibling){
-        if(sibling.matches(".au-changes,.bk-results")&&sibling.getClientRects().length){table=sibling;break;}
-        const candidates=sibling.matches("table")?[sibling]:sibling.querySelectorAll("table");
-        table=Array.from(candidates).reverse().find(node=>node.getClientRects().length);
-        if(table)break;
-      }
-      if(region===dialog||region.classList.contains("panel"))break;
-      region=region.parentElement;
-    }
-    if(!table)return;
-    const wrap=table.closest(".table-wrap");
+  // 只定位本次主动翻页绑定的结果区，避免定位到相邻表格或滚动抽屉背后的页面。
+  function pageStart(region) {
+    if(!region?.isConnected||!region.getClientRects().length||region.closest("[inert]"))return;
+    const dialog=region.closest("dialog");
+    if(document.querySelector("dialog[open]")&&motion.top()!==dialog)return;
+    const wrap=region.querySelector(".table-wrap");
     if(wrap)wrap.scrollTop=0;
-    const scroller=table.closest(".library-result,.event-results");
-    if(scroller)scroller.scrollTop=0;
-    const item=wrap||table;
-    const box=item.getBoundingClientRect();
-    if(dialog){
-      const head=dialog.querySelector(".dialog-heading");
-      const top=Math.max(dialog.getBoundingClientRect().top,head?.getBoundingClientRect().bottom||0)+12;
-      if(box.top<top||box.top>innerHeight*.48)dialog.scrollTop+=box.top-top;
-    }else if(box.top<0||box.top>innerHeight*.55){
-      window.scrollBy({top:box.top-16,behavior:"instant"});
+    region.scrollTop=0;
+    const header=dialog?.querySelector(".dialog-heading")||(!dialog&&document.querySelector(".mobile-bar"));
+    const top=header?.getBoundingClientRect().bottom||0;
+    // 同一列表会随可用高度在表格、面板与抽屉之间切换滚动层。仅复位纵向位置。
+    for(let parent=region.parentElement;parent&&parent!==document.body;parent=parent.parentElement){
+      if(parent.scrollHeight>parent.clientHeight&&/auto|scroll/.test(getComputedStyle(parent).overflowY)){
+        const bounds=parent.getBoundingClientRect(),rect=region.getBoundingClientRect();
+        const start=Math.max(bounds.top,top)+(parent===dialog?12:0);
+        if(rect.top<start||rect.top>start+parent.clientHeight*.45)parent.scrollTop+=rect.top-start;
+      }
+      if(parent===dialog)break;
     }
+    if(!dialog){
+      const y=region.getBoundingClientRect().top;
+      if(y<top||y>innerHeight*.55)window.scrollBy({top:y-top-16,behavior:"instant"});
+    }
+    // 页尾按钮已在屏外，键盘继续浏览时从新页内容开始。
+    region.classList.add("page-results");
+    region.tabIndex=-1;
+    region.focus({preventScroll:true});
   }
   // 排序前记录按键来源。旧表失去焦点后，仅在用户没有转向其他控件时恢复。
   const sortFocus=new WeakMap();

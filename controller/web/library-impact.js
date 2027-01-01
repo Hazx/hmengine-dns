@@ -12,7 +12,7 @@ function libraryImpactTable(host,key,rows,headings,render,{categories,placeholde
   const tabs = el("div",undefined,"insight-kinds");
   const count = el("span","","insight-total");
   const view = el("div",undefined,"change-preview");
-  const pager = recordPager(draw,list);
+  const pager = recordPager(draw,list,view,"常用记录变更");
   const conditions = [];
   let selected="",query="",filtered=rows;
   function draw() {
