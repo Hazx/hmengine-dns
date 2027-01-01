@@ -257,7 +257,8 @@ const backupCenter=(()=>{
         pager.busy(busy);
         area.setAttribute("aria-busy",String(busy));
       };
-      p.append(tools,chips,failure,area,pager.element);
+      const cardSort=ui.cardSort("备份文件",list,sort);
+      p.append(tools,chips,cardSort.element,failure,area,pager.element);
       body.append(ui.batchRegion(p,bulk));
       pager.element.prepend($(".record-select-all",pager.element)||(()=>{const l=el("label",undefined,"record-select-all");l.append(pager.selectAll,el("span","全选本页"));return l;})());
       function selected(){
@@ -274,7 +275,8 @@ const backupCenter=(()=>{
       }
       pager.selectAll.onchange=()=>{for(const f of data.files)pager.selectAll.checked?sel.add(f.name):sel.delete(f.name);draw();};
       function sort(key){
-        list.sort={key,direction:list.sort.key===key&&list.sort.direction==="desc"?"asc":"desc"};
+        list.sort=nextRecordSort(list.sort,key);
+        cardSort.update();
         try{desk.prefs.setItem(list.prefix+"sort",JSON.stringify(list.sort));}catch{}
         list.page=1;load();
       }
@@ -301,7 +303,6 @@ const backupCenter=(()=>{
           }
           return [box,...cols.map(({key})=>values[key]??(f[key]||"—")),group];
         }));
-        for(const th of grid.querySelectorAll("th:has(button)"))th.classList.add("record-sort-header");
         for(const tr of grid.querySelectorAll("tbody tr"))cols.forEach((v,i)=>tr.cells[i+1].dataset.field=v.label);
         if(!data.files.length)ui.empty(grid,data.total?"没有符合条件的备份文件":"尚未保存全局备份",data.total?button("清空筛选",resetAll):!run.disabled?button("立即备份",()=>run.click()):null);
         const widths={name:164,created:119,kind:78,revision:78,size:78,note:94,status:82,backend_version:106,controller_version:112};

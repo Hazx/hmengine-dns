@@ -60,7 +60,6 @@ button.zone-link { padding:0; color:var(--accent); font-size:inherit; overflow-w
 .zone-route strong {color:#3b50cd;}
 .simulation-stale {display:flow-root}
 .simulation-stale > .help {margin:0;background:#f6f8fd;padding:12px 14px;border-radius:8px;overflow-wrap:anywhere}
-.zone-warning {background:#fff6e8;color:#965509;padding:12px 16px;border-radius:8px;font-size:13px;}
 .zone-tabs {margin-bottom:16px;}
 .zone-subtitle {font-size:13px;color:var(--muted);overflow-wrap:anywhere;margin:0 0 14px}
 .zone-details,.zone-history,.zone-preview {font-size:13px;overflow-wrap:anywhere;min-width:0;}
@@ -138,8 +137,7 @@ button.zone-link { padding:0; color:var(--accent); font-size:inherit; overflow-w
 }
 .rule-grid .record-sort-button {padding-inline:7px;gap:4px}
 .rule-grid .record-sort-icon {width:10px}
-.rule-grid :is(th,td):not(:first-child,:last-child) {padding-inline:7px}
-.rule-grid th.record-sort-header:not(:first-child,:last-child) {padding-inline:0}
+.rule-grid :is(th,td):not(:first-child,:last-child,.record-sort-header) {padding-inline:7px}
 .zone-panel .vp-address span {min-width:0}
 .rule-result-message {display:flex;align-items:center;gap:12px;margin:12px 0;color:#9e4613}
 .rule-result-message[hidden],:is(.zone-details,.view-details) .record-pager[hidden] {display:none}

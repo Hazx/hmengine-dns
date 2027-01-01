@@ -991,7 +991,7 @@ const routingConfig = (() => {
       });
     }
     function sort(key) {
-      list.sort = {key,direction:list.sort.key===key && list.sort.direction==="asc" ? "desc" : "asc"};
+      list.sort = nextRecordSort(list.sort, key);
       try {desk.prefs.setItem(list.prefix+"sort",JSON.stringify(list.sort));} catch {}
       list.page = 1;
       draw();
@@ -1036,7 +1036,6 @@ const routingConfig = (() => {
       const fields = columns.filter(c=>list.visible.has(c.key));
       const headers = ["",...fields.map(c=>recordSortHeader(c,sort,list.sort)),"操作"];
       const grid = displayTable(headers,pageItems.map(f=>row(f,fields)));
-      for (const th of grid.querySelectorAll("th:has(.record-sort-button)")) th.classList.add("record-sort-header");
       zonePage.listLayout(grid,fields,canEdit);
       listMotion.replace(area,grid,list,pageItems);
       pager.update(total);

@@ -98,8 +98,7 @@
   z-index:1;
   top:0;
 }
-.library-result th.record-sort-header { padding:0; }
-.library-result .record-sort-button { padding-inline:10px; margin:0; font:inherit; }
+.library-result .record-sort-button { padding-inline:10px; }
 .library-result td { padding:11px 10px; max-width:235px; }
 .library-result th:last-child,
 .library-result td:last-child { width:1%; text-align:right; white-space:nowrap; }
@@ -159,7 +158,7 @@
   overflow-wrap: anywhere;
 }
 .library-references .library-result th { white-space:nowrap; }
-.library-references .library-result :is(td,th) { padding-inline: 8px; }
+.library-references .library-result td { padding-inline: 8px; }
 .library-references .library-result td:has(.library-link) { max-width: 190px; }
 .library-references .library-result td:has(.library-cell) { max-width: 116px; }
 #common-window.common-library .record-tabs { flex-wrap: wrap; }
@@ -173,7 +172,7 @@
 @media(max-width:740px) {
   .library-picker .library-result :is(table,thead,tbody) { display:block; min-width:0; }
   .library-picker .library-result thead tr { display:flex; flex-wrap:wrap; background:#f5f7fc; }
-  .library-picker .library-result thead th { flex:auto; }
+  .library-picker .library-result thead th { flex:auto; height:auto; }
   .library-picker .library-result thead th:last-child { display:none; }
   .library-picker .record-sort-button { gap:2px; justify-content:center; padding:10px 5px; }
   .library-picker .library-result tbody tr {
@@ -244,11 +243,12 @@
 .library-references .ref-facets select {min-width:0;flex:1 1 88px;text-overflow:ellipsis}
 #common-window .library-references > .library-search .search-box {width:min(35%,245px);flex:1 1 186px}
 #common-window .library-references > .library-result > .table-wrap > table {min-width:0}
-#common-window .library-references .library-result > .table-wrap th {padding-inline:4px;width:auto}
+#common-window .library-references .library-result > .table-wrap th {width:auto}
+#common-window .library-references .library-result > .table-wrap th:not(.record-sort-header) {padding-inline:4px}
 #common-window .library-references.can-select .library-result > .table-wrap th:first-child {width:34px}
 #common-window .library-references .library-result > .table-wrap th:last-child {width:62px}
 #common-window .library-references.can-select .library-result > .table-wrap th:last-child {width:122px}
-#common-window .library-references .library-result .record-sort-button {padding:12px 2px;gap:2px}
+#common-window .library-references .library-result .record-sort-button {padding-inline:5px;gap:2px}
 #common-window .library-references .library-result > .table-wrap th:nth-last-child(8) {width:22%}
 #common-window .library-references .library-result > .table-wrap th:nth-last-child(2) {width:107px}
 #common-window .library-references .library-result > .table-wrap th:nth-last-child(6) {width:60px}
@@ -267,7 +267,7 @@
   #common-window .library-references > .library-result tbody {display:block;min-width:0}
   #common-window .library-references > .library-result thead {display:block}
   #common-window .library-references > .library-result thead tr {display:flex;flex-wrap:wrap}
-  #common-window .library-references > .library-result thead tr th:nth-child(n) {width:auto;position:static;flex:auto;padding:0}
+  #common-window .library-references > .library-result thead tr th:nth-child(n) {width:auto;height:auto;position:static;flex:auto;padding:0}
   #common-window .library-references > .library-result .record-sort-button {gap:0;font-size:12px;justify-content:center;padding:7px 3px}
   #common-window .library-references > .library-result thead th:not(.record-sort-header) {display:none}
   #common-window .library-references > .library-result tbody tr {display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 8px;align-items:center;padding:12px 0;border-bottom:1px solid var(--border)}

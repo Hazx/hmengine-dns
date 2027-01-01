@@ -239,7 +239,7 @@ function blockPage() {
   box.addEventListener("focusout",()=>{if(deferred)queueMicrotask(recheck);},{signal});
   box.addEventListener("pointerleave",()=>{if(deferred)recheck();},{signal});
   function sort(key) {
-    list.sort={key,direction:list.sort.key===key && list.sort.direction==="asc"?"desc":"asc"};
+    list.sort=nextRecordSort(list.sort,key);
     try {desk.prefs.setItem(list.prefix+"sort",JSON.stringify(list.sort));} catch {}
     list.page=1;
     load();
@@ -341,13 +341,6 @@ function blockPage() {
       input.onchange=()=>{toggleRow(r.id,input.checked);updateSelection();};
       return [input,...visible.map(c=>blockCell(c.key,r)),blockActionsCell(r)];
     }));
-    const headers=grid.querySelectorAll("th");
-    visible.forEach(({key},i)=>{
-      const th=headers[i+1];
-      th.classList.add("record-sort-header");
-      th.setAttribute("scope","col");
-      th.setAttribute("aria-sort",list.sort.key!==key?"none":list.sort.direction==="asc"?"ascending":"descending");
-    });
     recordTableLayout(grid,list,visible,state.total,"屏蔽规则",()=>blockEditor(),clear,sort);
     $(".record-select-all",pager.element).hidden=!businessEditable();
     queryNotice.loaded();

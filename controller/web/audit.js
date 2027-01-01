@@ -219,7 +219,8 @@ const auditPage=(()=>{
     const range=el("div",undefined,"au-range"),caption=el("span"),retry=button("重新读取",reset,"plain");
     caption.setAttribute("role","status");retry.hidden=true;
     range.append(caption,retry);
-    p.append(tools,meta,error,area,pager.element);root.append(nav,range,cards,ui.batchRegion(p,selection));$("#content").append(root);
+    const cardSort=ui.cardSort("操作审计",list,sort);
+    p.append(tools,meta,cardSort.element,error,area,pager.element);root.append(nav,range,cards,ui.batchRegion(p,selection));$("#content").append(root);
     function scopeText(){
       const span=period==="custom"?[filter.start||"不限",filter.end||"不限"].join(" 至 ").replaceAll("T"," "):windows[period];
       return [tabs[tab],node&&$("select",nodeHost).selectedOptions[0]?.textContent,span].filter(Boolean).join(" · ");
@@ -257,7 +258,8 @@ const auditPage=(()=>{
         actions:[button("导出已选",()=>exportLogs(total))],clear:()=>{list.selected.clear();draw();}}));
     }
     function sort(k){
-      list.sort={key:k,direction:list.sort.key===k&&list.sort.direction==="desc"?"asc":"desc"};
+      list.sort=nextRecordSort(list.sort,k);
+      cardSort.update();
       try{desk.prefs.setItem(list.prefix+"sort",JSON.stringify(list.sort));}catch{}
       reset();
     }
@@ -286,7 +288,6 @@ const auditPage=(()=>{
         minimum+=width||126;
       }
       const t=$("table",grid);t.prepend(group);t.style.setProperty("--au-min",minimum+"px");
-      for(const th of grid.querySelectorAll("th:has(button)"))th.classList.add("record-sort-header");
       for(const tr of grid.querySelectorAll("tbody tr"))fields.forEach((col,k)=>tr.cells[k+(editable()?1:0)].dataset.field=col.label);
       if(!rows.length)ui.empty(grid,"当前范围内没有操作记录",list.search||node||period!=="86400"||Object.keys(filter).length?button("清空筛选",clearAll):null);
       listMotion.replace(area,grid,list,null,[scope,node,period,tab,filter]);painted=key;

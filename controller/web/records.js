@@ -472,7 +472,7 @@ function domainRecords() {
     if (deferred) checkTime();
   },{capture:true,signal});
   function changeSort(key) {
-    list.sort={key,direction:list.sort.key===key&&list.sort.direction==="asc"?"desc":"asc"};
+    list.sort=nextRecordSort(list.sort,key);
     try{desk.prefs.setItem(list.prefix+"sort",JSON.stringify(list.sort));}catch{}
     resetResults();
   }
@@ -546,11 +546,6 @@ function domainRecords() {
       box.onchange=()=>{box.checked?list.selected.add(r.id):list.selected.delete(r.id);selectState();};
       return [box,...columns.map(c=>domainCell(c,r,links)),domainActions(r)];
     }));
-    const headers=grid.querySelectorAll("th");
-    columns.forEach(({key},i)=>{
-      const th=headers[i+1];th.classList.add("record-sort-header");
-      th.setAttribute("aria-sort",key!==list.sort.key?"none":list.sort.direction==="asc"?"ascending":"descending");
-    });
     recordTableLayout(grid,list,columns,state.matched,"域名记录",()=>editDomain(),()=>reset.click(),changeSort);
     more.inert=false;
     queryNotice.loaded();

@@ -131,7 +131,7 @@
     border: none;
     background: transparent;
   }
-  .rc-forwards .rc-table thead th { border: none; background: transparent; }
+  .rc-forwards .rc-table thead th { height: auto; border: none; background: transparent; }
   .rc-forwards .rc-table thead th:first-child,.rc-forwards .rc-table thead th:last-child { display: none; }
   .rc-forwards .record-sort-button {
     border-radius: 5px;

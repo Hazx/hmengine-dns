@@ -352,7 +352,7 @@ function libraryPage() {
   }
 
   function sort(key) {
-    list.sort = {key, direction: list.sort.key === key && list.sort.direction === "asc" ? "desc" : "asc"};
+    list.sort = nextRecordSort(list.sort, key);
     try { desk.prefs.setItem(list.prefix + "sort", JSON.stringify(list.sort)); } catch {}
     list.page = 1;
     load();
@@ -452,13 +452,6 @@ function libraryPage() {
       };
       return [input, ...visible.map(c => libraryCell(c, item)), libraryActions(item)];
     }));
-    const headers = grid.querySelectorAll("th");
-    visible.forEach(({key}, i) => {
-      const th = headers[i + 1];
-      th.classList.add("record-sort-header");
-      th.setAttribute("scope", "col");
-      th.setAttribute("aria-sort", list.sort.key !== key ? "none" : list.sort.direction === "asc" ? "ascending" : "descending");
-    });
     recordTableLayout(grid,list,visible,state.matched,"常用记录",()=>editLibrary(),()=>reset.click(),sort);
     $(".record-select-all",pager.element).hidden=!businessEditable();
     queryNotice.loaded();

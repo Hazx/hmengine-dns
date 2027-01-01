@@ -245,7 +245,7 @@ const policyPage=(()=>{
       }
     }
     function sort(key){
-      list.sort={key,direction:list.sort.key===key&&list.sort.direction==="asc"?"desc":"asc"};
+      list.sort=nextRecordSort(list.sort,key);
       try{desk.prefs.setItem(list.prefix+"sort",JSON.stringify(list.sort));}catch{}
       reset();
     }
@@ -302,7 +302,6 @@ const policyPage=(()=>{
         else actions.append(button("详情",()=>details(v)));
         return [input,...fields.map(c=>cell(v,c.key)),actions];
       }));
-      for(const th of grid.querySelectorAll("th:has(.record-sort-button)"))th.classList.add("record-sort-header");
       for(const tr of grid.querySelectorAll("tbody tr"))fields.forEach((c,i)=>tr.cells[i+1].dataset.label=c.label);
       zonePage.listLayout(grid,fields,can);
       listMotion.replace(area,grid,list,visible);pager.update(pages);shared.display(grid,matched,visible);

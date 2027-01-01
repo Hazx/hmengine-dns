@@ -214,6 +214,24 @@ const ui = (() => {
     if(active.length&&clear)box.append(button("清空筛选",clear,"plain ui-link"));
     return box;
   }
+  // 卡片沿用所属列表的排序、分页和偏好，控件独立于刷新的表格以保留焦点。
+  function cardSort(title,list,sort) {
+    const element=el("div",undefined,"ui-card-sort");
+    element.setAttribute("role","group");
+    element.setAttribute("aria-label",title+"排序");
+    const by=recordSelect("排序方式","sort",list.columns.map(c=>[c.key,c.label]));
+    const select=$("select",by),direction=button("",()=>sort(list.sort.key));
+    select.onchange=()=>sort(select.value);
+    element.append(by,direction);
+    function update(){
+      const asc=list.sort.direction==="asc";
+      select.value=list.sort.key;
+      direction.textContent=asc?"升序 ↑":"降序 ↓";
+      direction.title=asc?"切换为降序":"切换为升序";
+    }
+    update();
+    return {element,update};
+  }
   // 浮栏与卡片共用定位范围，避免表格的横向滚动容器截断吸附效果。
   function batchRegion(panel, dock) {
     const region=el("div",undefined,"ui-batch-region");
@@ -446,6 +464,6 @@ const ui = (() => {
     else if(document.body.classList.contains("nav-open")&&!document.querySelector("dialog[open]")){e.preventDefault();showNav(false,true)}
   },true);
   return {detailGuard,detailLoading,detailError,rememberPane,readDetail,cancelOpening,icon,group,hint,previewTask,invalid,valid,empty,chips,filterSummary,batchRegion,batch,more,menu,closeMenu,drawer,drawerForm,closeDrawers,
-    drawerDraft,drawerDirty,drawerValues,drawerBusy,drawerPending,reading,showNav,placePopup,init};
+    cardSort,drawerDraft,drawerDirty,drawerValues,drawerBusy,drawerPending,reading,showNav,placePopup,init};
 })();
 document.addEventListener("DOMContentLoaded",ui.init);

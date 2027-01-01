@@ -244,6 +244,8 @@ function nodeSection(backend){
     footer.append(button("重置",()=>{list.filters={};d.close();reset();}),button("应用筛选",()=>{list.filters=Object.fromEntries([...grid.querySelectorAll("select")].map(x=>[x.name,x.value]));d.close();reset();},"primary"));d.append(grid,footer);
   });
   actions.append(search,filter);
+  const cardSort=ui.cardSort(title,list,sort);
+  actions.after(cardSort.element);
   const batch=button("批量操作",()=>nodeCommands.batch([...list.selected],backend));
   batch.dataset.batch=key;
   box.append(chips,area,pager.element);
@@ -263,7 +265,8 @@ function nodeSection(backend){
   function order(v,k){return ({memory:v.ratio,entries:v.status?.cache_entries,evictions:v.status?.cache_evictions,revision:v.status?.revision,links:v.healthy})[k]??value(v,k);}
   function reset(){list.page=1;draw();}
   function sort(k){
-    list.sort={key:k,direction:list.sort.key===k&&list.sort.direction==="asc"?"desc":"asc"};
+    list.sort=nextRecordSort(list.sort,k);
+    cardSort.update();
     try{desk.prefs.setItem(list.prefix+"sort",JSON.stringify(list.sort));}catch{}
     reset();
   }
@@ -315,12 +318,7 @@ function nodeSection(backend){
       const fields=control()?[["select",""],...columns]:columns;
       for(const row of $("table",grid).rows){
         if(row.rowIndex)row.dataset.node=current[row.rowIndex-1].name;
-        fields.forEach(([id,label],i)=>{row.cells[i].className="node-"+id;row.cells[i].dataset.label=label;});
-      }
-      for(const button of grid.querySelectorAll("thead [data-record-sort]")){
-        const th=button.closest("th");
-        th.classList.add("record-sort-header");
-        th.setAttribute("aria-sort",button.dataset.recordSort!==list.sort.key?"none":direction==="asc"?"ascending":"descending");
+        fields.forEach(([id,label],i)=>{row.cells[i].classList.add("node-"+id);row.cells[i].dataset.label=label;});
       }
       if(groups.size>1){
         let last;

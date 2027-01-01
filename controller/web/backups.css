@@ -96,7 +96,7 @@
 .bk-pending{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;overflow-wrap:anywhere}
 .bk-pending span:first-of-type{margin-right:auto}
 .bk :is(.bk-files,.bk-log-grid) table {table-layout:fixed;min-width:var(--backup-min)}
-.bk :is(.bk-files,.bk-log-grid) :is(td,th) {padding-inline:8px}
+.bk :is(.bk-files,.bk-log-grid) :is(td,th):where(:not(.record-sort-header)) {padding-inline:8px}
 .bk .bk-files th.record-sort-header button {padding-inline:6px}
 .bk .bk-files td>.node-link,.bk .bk-files td[data-field="备注"] span {max-width:100%}
 .bk .bk-log-grid td:last-child button {white-space:nowrap}
@@ -104,8 +104,6 @@
 .bk :is(.bk-files,.bk-log-area)[aria-busy=true] {cursor:progress}
 .bk-dialog .bk-results table:not(.au-diff table) {table-layout:fixed}
 .bk-dialog .bk-results > .table-wrap > table :is(th,td):last-child {width:100px}
-.bk-files th.record-sort-header {padding:0}
-.bk-files .record-sort-button {font:inherit}
 .bk-files td,.bk .table-wrap td,.bk-results td {overflow-wrap:anywhere;white-space:normal;min-width:78px}
 .bk .bk-files :is(td,th):last-child {width:1%;text-align:right;position:sticky;right:0;background:white;padding-inline:9px}
 .bk .bk-files th:last-child{background:#f7f8fb}
@@ -160,6 +158,7 @@ dialog:has(.bk-manual-body)>.dialog-heading,.bk-manual-body+.dialog-actions {fle
  .bk-cards .bk-stat strong {font-size:clamp(14px,5cqw,18px)}
 }
 @container(max-width:940px){
+ .bk .ui-card-sort {display:flex}
  .bk .bk-files colgroup{display:none}
  .bk .bk-files table,.bk .bk-files tbody{display:block;width:100%;min-width:0}
  .bk .bk-files thead{display:none}

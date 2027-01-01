@@ -178,8 +178,9 @@ const listMotion = (() => {
     if(!key)return;
     sortFocus.delete(host);
     const button=Array.from(grid.querySelectorAll("[data-record-sort]")).find(b=>b.dataset.recordSort===key);
-    if(button)queueMicrotask(()=>{
-      if(button.isConnected&&document.activeElement===document.body)button.focus({preventScroll:true});
+    // 远程列表在绘制完成后才解除 inert。等这一轮异步更新结束再恢复焦点。
+    if(button)requestAnimationFrame(()=>{
+      if(button.isConnected&&!button.closest("[inert]")&&document.activeElement===document.body)button.focus({preventScroll:true});
     });
   }
   function identify(grid, rows) {
@@ -188,6 +189,7 @@ const listMotion = (() => {
   }
   function replace(host, grid, list, rows, filters) {
     const finish = begin(host,list,filters);
+    updateColumnSort(list);
     if (rows) identify(grid,rows);
     const left = host.firstElementChild?.scrollLeft || 0;
     host.replaceChildren(grid);

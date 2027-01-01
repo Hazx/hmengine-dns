@@ -163,14 +163,6 @@ function libraryBrowser(host, {key, mode, columns, signal, fields, render, toolb
         list.page = data.page;
         const header = columns.map(column => recordSortHeader(column, changeSort, list.sort));
         const grid = render(data, header);
-        const cells = $("thead tr", grid).cells;
-        for (const cell of cells) {
-          const key = $("button", cell)?.dataset.recordSort;
-          if (!key) continue;
-          cell.classList.add("record-sort-header");
-          cell.setAttribute("scope", "col");
-          cell.setAttribute("aria-sort", key !== list.sort.key ? "none" : list.sort.direction === "asc" ? "ascending" : "descending");
-        }
         listMotion.replace(result,grid,list,null,params.filter);
         result.scrollTop = 0;
         pager.element.hidden = false;
@@ -193,7 +185,7 @@ function libraryBrowser(host, {key, mode, columns, signal, fields, render, toolb
     }, delay);
   }
   function changeSort(key) {
-    list.sort = {key, direction:list.sort.key === key && list.sort.direction === "asc" ? "desc" : "asc"};
+    list.sort = nextRecordSort(list.sort, key);
     try { desk.prefs.setItem(prefix + "sort", JSON.stringify(list.sort)); } catch {}
     load(true);
   }

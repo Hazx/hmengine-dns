@@ -79,7 +79,10 @@
 .us-runtime :is(th,td),
 #upstream-details :is(th,td) {
   font-variant-numeric: tabular-nums;
-  padding: 11px 9px;
+}
+.us-runtime td, #upstream-details td { padding: 11px 9px; }
+.us-runtime th:not(.record-sort-header), #upstream-details th:not(.record-sort-header) {
+  padding-inline: 9px;
 }
 .us-runtime td small,
 .us-ips span {
@@ -94,9 +97,8 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.us-rows th:has(button) { padding: 0; }
 .us-rows .record-sort-button {
-  padding: 11px 9px;
+  padding-inline: 7px;
   gap: 4px;
 }
 .us-rows .record-sort-icon { width: 8px; }

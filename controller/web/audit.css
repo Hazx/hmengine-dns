@@ -48,7 +48,6 @@ dialog .list-read-error{top:66px}
 .au-data th:last-child{background:#f7f8fc}
 .au-data td:last-child button,.au-tools button{padding:5px 10px;font-size:12px}
 .au-data .record-selection{vertical-align:middle}
-.au-data .record-sort-button{white-space:nowrap}
 .au .record-pager:not(:has(.record-select-all)){justify-content:flex-end}
 .au .record-pager[hidden]{display:none}
 .au-check{align-self:end;padding:8px 0}
@@ -92,8 +91,6 @@ dialog .list-read-error{top:66px}
  .au-body .au-tools select{max-width:100%;width:auto}
  .au-body .au-tools .search-box{flex-basis:100%}
 }
-.au-data th.record-sort-header{padding:0}
-.au-data .record-sort-button{margin:0;font:inherit}
 .au-data .node-link{padding:0}
 .au-data .record-selection{width:14px;height:14px;margin:0}
 .au .record-select-all{white-space:nowrap;flex:none}
@@ -103,6 +100,7 @@ dialog .list-read-error{top:66px}
 .au-storage{max-width:100%}
 #record-tools.audit-dialog .record-tabs{flex-wrap:wrap}
 @container(max-width:910px){
+ .au .ui-card-sort {display:flex}
  .au-data colgroup{display:none}
  .au .record-pager{flex-wrap:wrap;gap:14px}
  .au .record-page-controls{justify-content:flex-start}

@@ -291,6 +291,7 @@
 .nm-data .zone-warning {max-height:240px;overflow:auto}
 .node-panel .toolbar,.node-panel .toolbar .actions {flex-wrap:wrap;gap:10px}
 .node-panel .toolbar .actions .search-box {width:245px}
+.node-panel .ui-card-sort {margin-bottom:0}
 .node-panel .record-pager[hidden],.nm-cache-form[hidden],#node-results[hidden],#node-program[hidden]{display:none}
 #node-results:not([hidden]) {margin-bottom:20px}
 .node-panel .node-table .node-select {width:32px;padding-left:6px;padding-right:4px}
@@ -301,8 +302,8 @@
 .node-panel .node-table th.node-links,.node-panel .node-table th.node-entries,.node-panel .node-table th.node-evictions,.node-panel .node-table th.node-rules {width:10%}
 .node-panel .node-table th.node-memory {width:16%}
 /* 将内边距放在排序按钮中，整格沿用通用悬停、焦点和箭头样式。 */
-.node-panel .node-table th.record-sort-header {padding:0;height:calc(1.6em + 24px)}
-.node-panel .node-table .record-sort-button {height:100%;padding-inline:9px;gap:3px}
+.node-panel .node-table th.record-sort-header {padding:0}
+.node-panel .node-table .record-sort-button {padding-inline:9px;gap:3px}
 .node-panel .node-mode .record-sort-button {padding-inline:6px}
 .nm-cache-cards>div {flex:auto;display:grid;background:#f5f7fc;padding:12px;border-radius:7px;gap:5px}
 .nm-cache-cards small {color:var(--muted)}
@@ -318,6 +319,9 @@
 #ha-switch-preview .nm-data {margin:12px 0}
 @container (min-width:781px) and (max-width:1160px) {
   .node-table :is(.node-last,.node-evictions,.node-mode){display:none}
+  /* 缩列时仅补出隐藏的当前排序项，改变字段时保留键盘焦点。 */
+  .node-panel:has(:is(.node-last,.node-evictions,.node-mode) .record-sort-button.active) .ui-card-sort,
+  .node-panel .ui-card-sort:focus-within {display:flex;width:250px}
   .node-panel .node-table .nm-group td:first-child{display:none}
   .node-panel .node-table .nm-group td.nm-compact-group{display:table-cell}
   .node-panel .node-table :is(td,th) {padding-inline:6px}
@@ -342,7 +346,9 @@
   .node-panel .node-table .node-name {min-width:0}
   .node-panel .node-table .nm-group {display:block;padding:0}
   .node-panel .node-table .nm-group td::before {display:none}
-  .node-panel .toolbar .actions .search-box {width:100%}
+  .node-panel .toolbar .actions .search-box {width:auto;flex:1 1 135px;min-width:0}
+  .node-panel .toolbar .actions {flex:1 1 245px}
+  .node-panel .ui-card-sort {display:flex;flex-basis:100%}
 }
 @media(max-width:670px){
  .nm-data table {font-size:12px}
@@ -619,8 +625,6 @@
 }
 @container (max-width:520px) {
  .node-panel .toolbar {display:grid;grid-template-columns:minmax(0,1fr);justify-items:stretch}
- .node-panel .toolbar .actions {display:flex;align-items:center;flex-wrap:wrap}
- .node-panel .toolbar .actions .search-box {width:auto;flex:1 1 135px;min-width:0}
 }
 @media(max-width:520px) {
  .nm-summary .nm-totals {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%;gap:6px}

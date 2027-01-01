@@ -128,6 +128,14 @@ body .ui-menu:not([hidden]){display:grid;gap:2px}
 .ui-menu button:not(.danger){color:#2e3b57}
 .ui-chips,.ui-commands{display:flex;gap:8px;align-items:center;flex-wrap:wrap;min-width:0}
 .ui-chips{margin:0 0 14px;max-width:100%}
+.ui-card-sort { display:none; align-items:flex-end; gap:8px; min-width:0; margin-bottom:12px; }
+.ui-card-sort label { display:flex; align-items:center; gap:8px; white-space:nowrap; min-width:0; flex:1; }
+.ui-card-sort select,.ui-card-sort button { margin:0; height:40px; font-size:13px; }
+.ui-card-sort select { flex:1; }
+.ui-card-sort button { flex:none; white-space:nowrap; padding-inline:12px; }
+@container (max-width:300px) {
+  .ui-card-sort label { display:grid; grid-template-columns:minmax(0,1fr); gap:5px; }
+}
 #app .ui-chip,dialog .ui-chip{display:inline-flex;align-items:center;gap:5px;min-height:30px;padding:4px 9px;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left;background:#f4f6fc;color:#354c91;border-color:#dee5fb;font-size:12px}
 .ui-chip .ui-icon{width:13px;height:13px}
 /* 吸附边界是各自的列表。浮栏在分页后停靠，不进入表格的横向滚动区域。 */

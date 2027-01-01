@@ -434,6 +434,11 @@ function table(head, rows) {
     tr = el("tr");
   head.forEach((header) => {
     const cell = el("th");
+    cell.scope = "col";
+    if (header instanceof HTMLElement && header.dataset.recordSort) {
+      cell.classList.add("record-sort-header");
+      cell.setAttribute("aria-sort", header.dataset.sortDirection || "none");
+    }
     if (header instanceof Node) cell.append(header);
     else cell.textContent = header;
     tr.append(cell);
@@ -946,11 +951,16 @@ function readRecordSort(prefix, columns) {
 function recordStatusOrder(record, now = Date.now() / 1000) {
   return record.disabled ? 1 : record.expires_at && record.expires_at <= now ? 2 : 0;
 }
+// 切换字段从升序开始。同一规则同时决定按钮提示、键盘操作与实际排序方向。
+function nextRecordSort(current, key) {
+  return {key, direction: current.key === key && current.direction === "asc" ? "desc" : "asc"};
+}
 function recordSortHeader(column, change, recordSort) {
   const active = recordSort.key === column.key;
-  const next = active && recordSort.direction === "asc" ? "降序" : "升序";
+  const next = nextRecordSort(recordSort, column.key).direction === "asc" ? "升序" : "降序";
   const header = button("", () => change(column.key), "record-sort-button");
   header.dataset.recordSort = column.key;
+  if (active) header.dataset.sortDirection = recordSort.direction === "asc" ? "ascending" : "descending";
   header.classList.toggle("active", active);
   header.title = `按${column.label}${next}排列`;
   header.setAttribute("aria-label", header.title);
@@ -1109,8 +1119,25 @@ function readRecordColumns(prefix, columns) {
 }
 // 各栏目共享同一个非模态浮层。重绘表格时保持锚点、键盘焦点与滚动位置。
 let activeColumns;
+// 排序偏好可能跨页面保存，不能让列表状态一直持有上个页面的按钮和绘制回调。
+const columnTriggers = new WeakMap();
+function updateColumnSort(list) {
+  const trigger = columnTriggers.get(list)?.deref();
+  if (!trigger) return;
+  const hidden = !list.visible.has(list.sort.key) && list.columns.find(c => c.key === list.sort.key);
+  trigger.classList.toggle("column-sort-hidden", !!hidden);
+  if (hidden) {
+    trigger.title = "当前按隐藏列「" + hidden.label + "」" + (list.sort.direction === "asc" ? "升序" : "降序") + "排列";
+    trigger.setAttribute("aria-description", trigger.title);
+  } else {
+    trigger.removeAttribute("title");
+    trigger.removeAttribute("aria-description");
+  }
+}
 function columnButton(draw, list) {
   const trigger = button("选择列", () => chooseRecordColumns(trigger, draw, list));
+  columnTriggers.set(list, new WeakRef(trigger));
+  updateColumnSort(list);
   trigger.setAttribute("aria-haspopup", "dialog");
   trigger.setAttribute("aria-controls", "record-columns");
   trigger.setAttribute("aria-expanded", "false");
@@ -1161,10 +1188,17 @@ function chooseRecordColumns(trigger, draw, list) {
       else list.visible.delete(column.key);
       try { desk.prefs.setItem(list.prefix + "columns", JSON.stringify([...list.visible])); }
       catch { notice("浏览器未能保存列设置，本次显示已更新"); }
+      updateColumnSort(list);
       draw();
       place();
     };
     label.append(checkbox, el("span", column.label));
+    if (column.key === list.sort.key) {
+      const arrow = el("span", list.sort.direction === "asc" ? "↑" : "↓", "column-sort-arrow");
+      arrow.setAttribute("aria-hidden", "true");
+      checkbox.setAttribute("aria-description", "当前按此列" + (list.sort.direction === "asc" ? "升序" : "降序") + "排列");
+      label.append(arrow);
+    }
     return label;
   }));
   activeColumns = {trigger, close};

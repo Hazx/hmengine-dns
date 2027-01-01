@@ -42,7 +42,7 @@ function openEventHistory() {
   const dates = el("div", undefined, "event-filters");
   const prefix = "hmengine-dns.events.";
   const list = {key:"events", prefix, size:readRecordPageSize(prefix), page:1};
-  let sort = "time", dir = "desc", timer, request, keyword = "", last = "", lastView;
+  let order = {key:"time",direction:"desc"}, timer, request, keyword = "", last = "", lastView;
   const search = searchBox("搜索事件内容、节点或上游地址", "", text => {
     keyword = text.trim();
     change(250);
@@ -99,8 +99,7 @@ function openEventHistory() {
     $("input",search).dispatchEvent(new Event("input"));
     scope.value="overview";datesVisible();
     active.checked = false;
-    sort = "time";
-    dir = "desc";
+    order = {key:"time",direction:"desc"};
     change();
   });
   dates.append(el("span", "北京时间"), scope, interval, only, reset);
@@ -132,6 +131,10 @@ function openEventHistory() {
     pager.busy(true);
   }
   const columns = [["time","时间"],["level","级别"],["category","类型"],["node","节点 / 对象"],["message","事件内容"],["duration","持续时间"],["state","状态"]];
+  function sortEvents(key) {
+    order = nextRecordSort(order, key);
+    change();
+  }
   dialog.replaceChildren(header, filters, dates, body, pager.element);
   dialog.onclose = () => {
     clearTimeout(timer);
@@ -158,6 +161,7 @@ function openEventHistory() {
     if (scope.value==="custom" && from.value && to.value && from.value > to.value) {
       return failed("开始时间不能晚于结束时间",true);
     }
+    const {key:sort, direction:dir} = order;
     const params = new URLSearchParams({page:list.page, size:list.size, q:keyword, level:level.value,
       category:category.value, node:node.value, sort, dir});
     if (active.checked) params.set("active", "1");
@@ -193,11 +197,7 @@ function openEventHistory() {
         node.value,active.checked,scope.value,from.value,to.value]);
       const key = JSON.stringify([view,data.rows]);
       if (last !== key) {
-        const heads = columns.map(([field, label]) => button(label + (field === sort ? dir === "desc" ? " ↓" : " ↑" : ""), () => {
-          dir = field === sort && dir === "desc" ? "asc" : "desc";
-          sort = field;
-          change();
-        }, "plain"));
+        const heads = columns.map(([key, label]) => recordSortHeader({key, label}, sortEvents, order));
         const wrap = table(heads, data.rows.map(eventSummary));
         if(!data.rows.length)ui.empty(wrap,"所选范围没有运行事件",keyword||level.value||category.value||node.value||active.checked||from.value||to.value?button("重置筛选",()=>reset.click()):null);
         const prev = $(".table-wrap", body);

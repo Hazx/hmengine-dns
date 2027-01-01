@@ -234,7 +234,7 @@ function upstreamEndpointList(box, focus, open, test) {
   box.append(filters, tags, sortBar, body, pager.element, hint);
   function resetPage() { clearTimeout(delay);selectedEndpoint = null; list.page = 1; draw(); }
   function sort(key) {
-    list.sort = {key, direction: list.sort.key === key && list.sort.direction === "asc" ? "desc" : "asc"};
+    list.sort = nextRecordSort(list.sort, key);
     try { desk.prefs.setItem(list.prefix + "sort", JSON.stringify(list.sort)); } catch {}
     list.page = 1;
     draw();
@@ -316,8 +316,6 @@ function upstreamEndpointList(box, focus, open, test) {
       direction.textContent = list.sort.direction === "asc" ? "升序 ↑" : "降序 ↓";
       const headers = visible.map(c => recordSortHeader(c, sort, list.sort));
       grid = table([...headers, "操作"], []);
-      const active = $("button.active", grid);
-      if (active) active.parentElement.setAttribute("aria-sort", list.sort.direction === "asc" ? "ascending" : "descending");
       const widths={address:0,protocol:72,tier:66,status:106,last_failure:124,successP95:100,fallback_uses:88};
       zonePage.layout(grid,[...visible.map(c=>widths[c.key]??84),editable()?192:108],160);
       listMotion.replace(body,grid,list);

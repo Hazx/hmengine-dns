@@ -552,7 +552,7 @@ const zonePage = (() => {
     const collator=new Intl.Collator("zh-CN",{numeric:true,sensitivity:"base"});
     function resetPage(){list.page=1;draw();}
     function sort(key){
-      list.sort={key,direction:list.sort.key===key&&list.sort.direction==="asc"?"desc":"asc"};
+      list.sort=nextRecordSort(list.sort,key);
       try{desk.prefs.setItem(list.prefix+"sort",JSON.stringify(list.sort));}catch{}
       resetPage();
     }
@@ -605,7 +605,6 @@ const zonePage = (() => {
         else actions.append(button("详情",()=>zoneDialogs.details(z)));
         return [input,...fields.map(c=>cell(z,c.key)),actions];
       }));
-      for(const th of grid.querySelectorAll("th:has(.record-sort-button)"))th.classList.add("record-sort-header");
       for(const row of grid.querySelectorAll("tbody tr")){
         fields.forEach((c,i)=>row.cells[i+1].dataset.label=c.label);
       }
