@@ -13,6 +13,7 @@ import (
 )
 
 type blockCommand struct {
+	RestoreExpiry *int64       `json:"restore_expiry,omitempty"`
 	RestoreView   *string      `json:"restore_view,omitempty"`
 	ID            string       `json:"id"`
 	Actor         string       `json:"actor"`
@@ -35,6 +36,7 @@ type blockCommand struct {
 
 type blockChange = model.BlockBatchItem
 type blockPreview struct {
+	Cleanup     *cleanupSummary  `json:"cleanup,omitempty"`
 	Expiry      *expiryImpact    `json:"expiry_impact,omitempty"`
 	Blocked     bool             `json:"blocked"`
 	Changed     int              `json:"changed"`
@@ -138,7 +140,11 @@ func blockPlan(old model.State, q blockCommand, now int64) (model.State, blockPr
 	}
 	q.Token = ""
 	// 操作标识绑定版本和完整内容。提交时间、创建者落库时间不参与预览摘要。
-	p.Token = model.Hash([]any{q, p.Changes, p.Changed, p.Warnings})
+	parts := []any{q, p.Changes, p.Changed, p.Warnings}
+	if p.Cleanup != nil {
+		parts = append(parts, p.Cleanup)
+	}
+	p.Token = model.Hash(parts)
 	return next, p, nil
 }
 
@@ -361,19 +367,35 @@ func blockRecyclePlan(s *model.State, q blockCommand, selected map[string]bool, 
 		if q.RetentionDays < 1 || q.RetentionDays > 3650 {
 			return errors.New("保留天数必须介于 1 至 3650")
 		}
-		if s.BlockRetention() != q.RetentionDays {
-			s.BlockRetentionDays = q.RetentionDays
-			p.Changed++
+		before := s.BlockRetention()
+		if before == q.RetentionDays {
+			return errors.New("保留天数没有变化")
 		}
-		if n := purgeBlockOld(s, now); n > 0 {
+		p.Cleanup = &cleanupSummary{Days: before}
+		for _, d := range s.BlockRecycleBin {
+			if d.DeletedAt <= now-int64(min(before, q.RetentionDays))*daySeconds {
+				p.Cleanup.add(d.Rule.Name + " · " + d.Rule.View + " · " + d.Rule.ID)
+			}
+		}
+		purgeBlockOld(s, now)
+		s.BlockRetentionDays = q.RetentionDays
+		p.Changed++
+		purgeBlockOld(s, now)
+		if n := p.Cleanup.Count; n > 0 {
 			p.HighRisk = true
 			p.Changed += n
 			p.Warnings = append(p.Warnings, fmt.Sprintf("立即彻底清理 %d 条超过保留期限的规则", n))
 		}
 		return nil
 	}
-	if len(selected) == 0 {
-		return errors.New("请选择回收站规则")
+	if len(selected) == 0 || len(selected) > 200 {
+		return errors.New("请选择 1 至 200 条回收站规则")
+	}
+	if len(selected) > 1 && (q.RestoreExpiry != nil || q.RestoreView != nil) {
+		return errors.New("修改到期时间或视图请单独恢复")
+	}
+	if q.RestoreExpiry != nil && (*q.RestoreExpiry < 0 || (*q.RestoreExpiry != 0 && *q.RestoreExpiry <= now)) {
+		return errors.New("请选择未来的到期时间或永久有效")
 	}
 	cutoff := now - int64(s.BlockRetention())*daySeconds
 	kept := s.BlockRecycleBin[:0]
@@ -396,6 +418,9 @@ func blockRecyclePlan(s *model.State, q blockCommand, selected map[string]bool, 
 			b.View = *q.RestoreView
 		} else if blockedViewReuse(s.Views, b.View, item.ViewID) {
 			return errors.New("原视图已删除，请重新选择恢复视图")
+		}
+		if q.RestoreExpiry != nil {
+			b.ExpiresAt = *q.RestoreExpiry
 		}
 		if b.ExpiresAt != 0 && b.ExpiresAt <= now {
 			p.Warnings = append(p.Warnings, b.Name+" 已到期，恢复后仍不生效")

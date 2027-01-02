@@ -16,63 +16,9 @@ function chosenRecords(rows, outside, redraw) {
 }
 
 function showRecycleBin() {
-  const dialog = recordModal("回收站",false,"wide");
-  const prefix = "hmengine-dns.recycle.";
-  const list = {key:"recycle",prefix,size:readRecordPageSize(prefix),page:1};
-  const pane=el("div",undefined,"record-bin");
-  const toolbar=el("div",undefined,"record-check-toolbar");
-  const body=el("div",undefined,"record-check-list list-recycle");
-  const pager=recordPager(load,list,body,"域名记录回收站");
-  const total=el("p","","help");
-  let query="",data,timer,serial=0,restoreChanged=()=>false;
-  const search=searchBox("搜索域名、类型、记录值、项目或删除人","",value=>{
-    query=value; list.page=1; load(300);
-  });
-  const days=field("保留天数","retention",30,"number");
-  const input=$("input",days);
-  input.min=1;input.max=3650;input.required=true;input.disabled=true;
-  const save=button("修改期限",()=>{
-    if (!input.reportValidity())return;
-    return planRecordChange({action:"retention",retention_days:Number(input.value)},{parent:dialog,revision:data.revision});
-  });
-  toolbar.append(search,days,save);
-  pane.append(toolbar,total,body,pager.element);
-  dialog.append(pane);
-  dialog.addEventListener("close",()=>{serial++;clearTimeout(timer);},{once:true});
-  function load(delay=0) {
-    const ticket=++serial;
-    clearTimeout(timer);
-    body.inert=true;pager.busy(true);save.disabled=true;
-    timer=setTimeout(async()=>{
-      try {
-        const result=await recordQuery("recycle",{search:query,page:list.page,size:list.size});
-        if(ticket!==serial||!pane.isConnected)return;
-        if(!data){
-          input.value=result.retention_days;input.disabled=false;
-          ui.drawerDraft(dialog,()=>[input.value,restoreChanged()]);
-        }
-        data=result;
-        list.page=data.page;
-        total.textContent="共 "+data.total+" 条 · 从删除时起保留 "+data.retention_days+" 天，超期自动清理。";
-        const rows=data.rows.map(item=>{
-          const r=item.record;
-          const seconds=item.deleted_at+data.retention_days*86400-data.now;
-          const remaining=seconds>=86400?Math.floor(seconds/86400)+" 天":seconds>=3600?Math.floor(seconds/3600)+" 小时":"不足 1 小时";
-          return [r.name,r.view||"默认",r.type,r.value,item.deleted_by,recordTime(item.deleted_at),
-            remaining,button("恢复",()=>restore(r,item.common,item.view_id))];
-        });
-        listMotion.replace(body,table(["域名","视图","类型","记录值","删除人","删除时间","剩余保留","操作"],rows),{...list,search:query});
-        body.inert=false;save.disabled=!businessEditable();
-        pager.element.hidden=false;pager.update(Math.max(1,Math.ceil(data.total/list.size)));
-      } catch(err){
-        if(ticket!==serial||!pane.isConnected)return;
-        total.textContent=err.message;
-        body.replaceChildren(button("重新查询",()=>load()));
-        body.inert=false;pager.element.hidden=true;
-      }
-    },delay);
-  }
-  function restore(record,common,viewID){
+  recoveryUI.bin("records",{recordRestore:restore});
+  function restore(dialog,pane,data,record,common,viewID,setEditing){
+    const position=dialog.scrollTop;
     const form=el("form",undefined,"form-grid record-restore");
     const missing=record.view && !(data.views||[]).some(v=>v.name===record.view && (!viewID||v.id===viewID));
     const views=recordViewField(data.views,record.view);
@@ -81,10 +27,11 @@ function showRecycleBin() {
       select.selectedIndex=-1;
       form.append(el("p","原视图已删除，请重新选择恢复视图。","help full"));
     }
+    if(record.expires_at&&record.expires_at<=data.now)form.append(el("p","原记录已到期。启用的记录需指定未来时间，或清空到期时间后永久恢复。","zone-warning full"));
     const expiry=field("到期时间（北京时间，留空为永久）","expires",expiryInput(record.expires_at),"datetime-local");
     const action=el("div",undefined,"dialog-actions full");
     const preview=el("button","预览恢复","primary");preview.type="submit";
-    action.append(button("返回列表",()=>{form.remove();pane.hidden=false;}),preview);
+    action.append(button("返回列表",()=>{form.remove();pane.hidden=false;dialog.scrollTop=position;}),preview);
     form.append(el("strong",record.name+" · "+record.type+" · "+record.value,"full"),views,expiry);
     if(record.common_record_id){
       const choices=[];
@@ -102,6 +49,7 @@ function showRecycleBin() {
       if(status==="missing"||status==="incompatible")form.append(el("p","原常用记录已清理或类型不匹配，只能使用原值独立恢复。","help full"));
     }
     form.append(action);
+    let priorError;
     form.onsubmit=async event=>{
       event.preventDefault();
       if(select.selectedIndex<0)return notice("请选择有效的解析视图。");
@@ -112,15 +60,14 @@ function showRecycleBin() {
         common_action:mode && mode!=="detach" ? mode : undefined,
         expires:expirySeconds(values.get("expires"),record.expires_at)};
       preview.disabled=true;
-      try { await planRecordChange(change,{parent:dialog,revision:data.revision}); }
-      catch(err){notice(err.message);}finally{preview.disabled=false;}
+      try { if(messageText.textContent===priorError)closeMessage(); await planRecordChange(change,{parent:dialog,revision:data.revision}); }
+      catch(err){priorError=err.message;notice(err.message);}finally{preview.disabled=false;}
     };
-    pane.hidden=true;
+    pane.hidden=true;dialog.scrollTop=0;
     dialog.append(ui.drawerForm(form));
     const initial=JSON.stringify(ui.drawerValues(form));
-    restoreChanged=()=>form.isConnected&&JSON.stringify(ui.drawerValues(form))!==initial;
+    setEditing(()=>form.isConnected&&JSON.stringify(ui.drawerValues(form))!==initial);
   }
-  load();
 }
 
 // 写请求返回不明确时，只向同一管理对象核对操作回执，绝不换 ID 自动重发。

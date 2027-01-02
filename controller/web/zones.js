@@ -372,6 +372,7 @@ const zonePage = (() => {
       const added=p.changes.some(c=>c.after&&!c.after.disabled&&(!c.before||c.before.disabled||c.before.name!==c.after.name||c.before.view!==c.after.view));
       const removed=p.changes.some(c=>c.before&&!c.before.disabled&&(!c.after||c.after.disabled||c.before.name!==c.after.name||c.before.view!==c.after.view));
       content.append(el("p","共 "+p.changes.length+" 项变更 · "+(p.dns_changed?"将更新解析版本":"解析版本保持不变"),"help"));
+      if(change.action==="delete")content.append(el("p","删除后可在【更多 → 已删除区域】找回，受审计保留期限制。","help"));
       selectionWarning(content,outside);
       if (p.dns_changed) {
         if(removed)content.append(el("p","原区域中的记录不会删除或迁移。未命中的查询可能改由父区域回答，或重新发往上游。请核对内部名称的转发范围。","zone-warning"));
@@ -393,12 +394,12 @@ const zonePage = (() => {
           try{
             requireBusinessWrite();
             const result=await submitRecordCommand({...cmd,token:p.token},p,signal,call,query);
-            if(valid()){notice("区域配置已保存 · 业务版本 "+result.revision,true);dialog.close("ok");}
+            if(valid()){notice(change.action==="delete"?"区域已删除，可在【更多 → 已删除区域】找回。":"区域配置已保存 · 业务版本 "+result.revision,true);dialog.close("ok");}
           }catch(err){
             if(!signal.aborted)notice(err.status===409?"配置已变更，请重新核对。编辑内容已保留。":err.message);
           }finally{saving=false;buttons.forEach(b=>b.disabled=false);}
         };
-        const verb=({delete:"删除区域",enable:"启用区域",disable:"停用区域",import:"导入区域",restore:"恢复区域",modify:"修改区域信息",save:hold?"批量新增区域":"保存区域"})[change.action]||"应用区域变更";
+        const verb=({delete:"删除区域",enable:"启用区域",disable:"停用区域",import:"导入区域",restore:"恢复区域",restore_deleted:"恢复区域",modify:"修改区域信息",save:hold?"批量新增区域":"保存区域"})[change.action]||"应用区域变更";
         const apply=hold||p.high_risk?recordHoldButton("长按 3 秒"+verb+(hold?" · "+p.changes.length+" 项":""),submit,guard.signal,hold?"需要长按3秒执行批量命令":""):button("确认"+verb,submit);
         apply.classList.add(change.action==="delete"?"danger":"primary");
         actions.append(button("取消",()=>dialog.close()),apply);dialog.append(content,actions);
@@ -412,6 +413,7 @@ const zonePage = (() => {
         parent.close();ui.closeDrawers();
       }
       await listMotion.commit(p.changes);
+      if(change.action==="delete")recoveryUI.offer("zones",()=>zoneDialogs.history());
     } finally { if(pending===signal)pending=undefined; }
   }
 

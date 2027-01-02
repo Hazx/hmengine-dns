@@ -338,7 +338,7 @@ UDP、TCP 上游使用 IP 和端口。DoT 支持域名或 IP，须指定端口�
 
 - `create`、`edit` 传入 `record`。`restore` 使用 `record.id`、`event`、`before` 指定审计事件及变更侧。预览若返回 `expired_conflicts`，可续期原记录，或明确传入全部冲突 ID 到 `disable_expired` 后重新预览，停用与保存同时提交。
 - `enable`、`disable`、`delete`、`ttl`、`owner`、`project`、`expiry` 使用 `ids`，按需携带 `ttl`、`text`。调整到期时间支持绝对时间或延期，详见[批量变更范围与有效期](#批量变更范围与有效期)。
-- `delete` 移入回收站。`recover` 传入单个 ID 组成的 `ids`，可指定 `restore_view`、`expires`，或用 `detached: true` 解除常用记录关联并保留原值。原常用记录停用、删除或合并时，依据 `recycle` 返回的 `common` 选项显式指定 `common_action`。`enable` 启用原项，`restore` 恢复并启用原项，`target` 改为关联可用的合并保留项。`retention` 使用 `retention_days` 设置 1 至 3650 天，默认 30 天。缩短保留期会清理超期快照。
+- `delete` 移入回收站。`recover` 传入 1 至 200 个不同 ID 组成的 `ids`。单条恢复可指定 `restore_view`、`expires`，或用 `detached: true` 解除常用记录关联并保留原值。原常用记录停用、删除或合并时，依据 `recycle` 返回的 `common` 选项显式指定 `common_action`。`enable` 启用原项，`restore` 恢复并启用原项，`target` 改为关联可用的合并保留项。`retention` 使用 `retention_days` 设置 1 至 3650 天，默认 30 天。缩短保留期会清理超期快照。
 - `replace` 指定 `type`、`from`、`to`，默认仅处理 `ids`，显式 `all=true` 可匹配全部记录。已关联常用记录的条目在预览中标记为跳过。
 - `import` 使用 `import` 传入域名记录文件。`import_diff` 区分新增、覆盖、停用冲突、TTL 联动及无变化。存在冲突或超出容量时整批不写入。
 
@@ -379,7 +379,7 @@ UDP、TCP 上游使用 IP 和端口。DoT 支持域名或 IP，须指定端口�
 `create`、`edit` | `record` 包含常用记录的 `id` 和可写字段。新增相同值允许使用不同 ID。`create` 可携带 `ids` 同时关联指定域名记录
 `bind` | `target` 为已启用常用记录 ID，`ids` 为域名记录 ID。后端逐条复核匹配条件，已有关联或值不匹配则整笔拒绝
 `replace` | 指定 `type`、`from`、`to` 和 `ids`。使用 `all=true` 且不传 `ids` 时匹配该类型的全部记录。`subnet=true` 仅适用于 A 或 AAAA 的相同前缀长度网段迁移，地址族须与类型一致
-`recycle_restore` | `ids` 指定回收站中的单条记录，恢复其属性和原启停状态，不迁回域名
+`recycle_restore` | `ids` 指定回收站中 1 至 200 条不同记录，恢复其属性和原启停状态，不迁回域名
 `recycle_retention` | 用 `retention_days` 设置独立的 1 至 3650 天保留期，默认 30 天
 `enable`、`disable`、`delete`、`owner`、`project` | `ids` 为常用记录 ID，负责人和项目用 `text` 传值
 `merge` | `ids` 选中类型及规范化 DNS 值相同的条目，`target` 为其中一个启用项，保留其管理信息
@@ -508,3 +508,12 @@ UDP、TCP 上游使用 IP 和端口。DoT 支持域名或 IP，须指定端口�
 - 域名记录与常用记录的 `replace` 只接受一种范围。选择项使用不重复的 `ids`。当前筛选先以相同业务版本、搜索和筛选条件执行 `query` 的 `ids` 模式，再将全部匹配的 ID 作为变更范围。用户主动指定全库时才单独传 `all: true`。预览与提交绑定相同的 ID、范围、版本和请求内容。
 - 域名记录的 `expiry` 及访问策略的 `expire` 传 `extend_seconds` 和 `anchor` 表示延期，分别为延长秒数（1 秒至 3650 天）和本次预览固定的 Unix 秒值。域名记录仍接受 `days` 和 `anchor`，允许 7、30、90、180、365 天。屏蔽规则的 `expire` 使用 `days` 和 `expires_at` 表示延长天数和基准时间。基准时间应使用后端当前时间，提交时沿用预览值，允许最多早 1 小时或晚 30 秒。
 - 延期时永久项保持不变，其他项按原到期日与基准时间的较晚者累加。重新设置时，域名记录及访问策略传 `expires`，屏蔽规则传 `expires_at`，填写未来 Unix 秒值或 0（永久），不得同时指定延期。批量预览中的 `expiry_impact` 含 `extended`（延长）、`shortened`（缩短）、`to_temporary`（永久转临时）、`to_permanent`（转为永久）和 `unchanged`（不变）。未产生变更时不提交。
+
+## 删除和恢复
+
+沿用各资源的 `query`、`preview` 和 `apply`，写入要求有效操作者、操作 ID、基础版本及后端确认的预览令牌。
+
+- `records`、`common_records`、`blocks` 通过 `mode=recycle` 查询快照。依次用 `recover`、`recycle_restore`、`undelete` 指定 1 至 200 个互异的 `ids`，每批一起校验和提交。批量恢复沿用原范围、期限和启停状态。缺失视图、过期的启用域名或需要决定的关联请先单独处理。屏蔽规则单条恢复可传 `restore_expiry`，省略保留期限，0 表示永久，未来的 Unix 秒表示新到期时间。
+- 调整各自保留期的预览返回 `cleanup`，包括原天数 `days`、预计永久清理数 `count` 及最多 200 个对象摘要 `examples`。保留期适用于整个对应回收站，清理范围变化须重新预览。
+- `zones`、`views`、`policies` 和 `routing` 查询使用 `mode=deleted` 查看当前缺失对象，`mode=restored` 查看同 ID 仍存在的对象。附 `expected` 和从 1 开始的 `page`，策略的 `kind` 为 `source` 或 `domain`，转发为 `group` 或 `forward`。每个对象取审计保留范围内最近一次删除，先过滤再按每页 25 条返回 `items` 和 `more`。
+- 恢复删除项时传 `event`、`target` 和相同的类型参数。区域、视图、策略使用 `action=restore_deleted`。上游组和条件转发仅传恢复依据，不能附加 `config`。后端核对原始删除事件、当前状态、身份与依赖，保留原 ID。已存在对象请先比较当前配置，再通过对象变更历史回退。

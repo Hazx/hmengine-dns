@@ -184,29 +184,8 @@ function showCommonCandidates(host,dialog,item,revision,signal,source,origin) {
 }
 
 function openCommonRecycle() {
-  const dialog=recordModal("常用记录回收站",false,"wide");
-  const source=state.revision;
-  const lifetime=new AbortController();
-  const {signal}=lifetime;
-  const prefix="hmengine-dns.common-bin.";
-  const list={key:"common_bin",prefix,page:1,size:readRecordPageSize(prefix)};
-  let timer,serial=0,searchText="",data;
-  const toolbar=el("div",undefined,"record-check-toolbar");
-  const total=el("p",undefined,"help");
-  const results=el("div",undefined,"record-check-list list-recycle");
-  const pager=recordPager(()=>load(),list,results,"常用记录回收站");
-  const search=searchBox("搜索名称、记录、项目或删除人","",value=>{searchText=value;list.page=1;load(300);});
-  const days=field("保留天数","days",30,"number");
-  const input=$("input",days);
-  Object.assign(input,{required:true,min:1,max:3650,disabled:true});
-  const change = body => libraryChange(body,{revision:source,parent:dialog,hold:true});
-  const save=button("修改期限",()=>{
-    if(input.reportValidity())return change({action:"recycle_retention",retention_days:Number(input.value)});
-  });
-  toolbar.append(search,days,save);
-  dialog.append(toolbar,total,results,pager.element);
-  dialog.addEventListener("close",()=>{clearTimeout(timer);lifetime.abort();},{once:true});
-  function history(row) {
+  recoveryUI.bin("common",{commonHistory:history});
+  function history(row,source) {
     const pane=commonWindow("常用记录历史 · "+(row.name||row.value),"library","wide");
     pane.dataset.tab="history";
     const body=el("div",undefined,"library-pane");
@@ -214,51 +193,6 @@ function openCommonRecycle() {
     showCommon(pane);
     libraryHistory(body,pane,row,source,libraryLifetime(pane),true);
   }
-  function item(row) {
-    const r=row.record;
-    const identity=el("details");
-    const desc=el("summary",r.name||r.value);
-    identity.append(desc);
-    for(const [key,text] of [["负责人",r.owner],["备注",r.remark],["原操作员",r.created_by],
-        ["创建时间",recordTime(r.created_at)],["修改时间",recordTime(r.updated_at)],
-        ["原状态",r.disabled?"停用":"启用"],["域名回收站关联",row.references+" 条"],["记录 ID",r.id],["合并保留项 ID",row.target]]){
-      if(text)identity.append(el("div",key+" · "+text,"help"));
-    }
-    const remaining=row.deleted_at+data.retention_days*86400-data.now;
-    const controls=el("div",undefined,"record-row-actions");
-    controls.append(button("历史",()=>history(r)),button("恢复",()=>change({action:"recycle_restore",ids:[r.id]})));
-    return [identity,r.type,r.value,r.project||"—",row.reason==="merge"?"合并移除":"主动删除",
-      row.deleted_by,recordTime(row.deleted_at),remaining>=86400?Math.floor(remaining/86400)+" 天":remaining>=3600?Math.floor(remaining/3600)+" 小时":"不足 1 小时",controls];
-  }
-  function load(delay=0){
-    clearTimeout(timer);
-    const ticket=++serial;
-    results.inert=save.disabled=true;pager.busy(true);
-    timer=setTimeout(async()=>{
-      try {
-        const result=await libraryQuery("recycle",{search:searchText,page:list.page,size:list.size,expected:source},signal);
-        if(signal.aborted||ticket!==serial)return;
-        if(!data){
-          input.value=result.retention_days;input.disabled=false;
-          ui.drawerDraft(dialog,()=>input.value);
-        }
-        data=result;list.page=data.page;
-        total.textContent="共 "+data.total+" 条 · 自删除时起保留 "+data.retention_days+" 天，恢复不会自动迁回域名。";
-        listMotion.replace(results,table(["名称 / 详情","类型","记录","项目","移除原因","删除人","删除时间","剩余保留","操作"],data.rows.map(item)),
-          {...list,search:searchText});
-        pager.element.hidden=false;
-        pager.update(Math.max(1,Math.ceil(data.total/list.size)));
-        save.disabled=!businessEditable();
-      } catch(error){
-        if(signal.aborted||ticket!==serial)return;
-        pager.element.hidden=true;
-        results.replaceChildren(el("p",error.message,"help"),button("重新查询",()=>load()));
-      } finally {
-        if(!signal.aborted&&ticket===serial)results.inert=false;
-      }
-    },delay);
-  }
-  load();
 }
 
 function showHistoryComparison(host,detail,history=false,id="") {

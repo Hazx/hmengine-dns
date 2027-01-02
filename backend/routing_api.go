@@ -18,6 +18,7 @@ import (
 )
 
 type routingRequest struct {
+	Event                                string `json:"event,omitempty"`
 	ID, Actor, Token, Fingerprint        string
 	Mode, Kind, Target                   string
 	Expected                             uint64
@@ -87,6 +88,12 @@ func (b *Backend) routingAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	if op == "query" {
 		switch q.Mode {
+		case "deleted", "restored":
+			if q.Kind != "group" && q.Kind != "forward" {
+				platform.Error(w, 400, errors.New("无效的上游配置类型"))
+				return
+			}
+			b.deletedList(w, r, *old, q.Kind, q.Page, q.Mode == "restored")
 		case "history":
 			if q.Kind != "forward" && q.Kind != "group" && q.Kind != "bootstrap_dns" {
 				platform.Error(w, 400, errors.New("不支持的历史类型"))
@@ -119,6 +126,12 @@ func (b *Backend) routingAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if q.Event != "" {
+		if err := b.deletedRouting(r.Context(), *old, &q); err != nil {
+			platform.Error(w, 400, err)
+			return
+		}
+	}
 	now := time.Now().Unix()
 	next, changes, warnings, err := routingPlan(*old, q, now, b.Config.DNSListen)
 	if err != nil {
@@ -127,7 +140,7 @@ func (b *Backend) routingAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	// 绑定操作者、操作 ID、基线与全部输入。提交时间由后端记录，不影响预览令牌。
 	verified := model.Hash([]any{b.Config.ClusterID, fingerprint, model.Hash(*old), warnings})
-	cmd := store.Command{ID: q.ID, Actor: q.Actor, Time: now, Expected: q.Expected, State: next, RecordFingerprint: fingerprint, TrackRecordHistory: true, Routing: true}
+	cmd := store.Command{ID: q.ID, Actor: q.Actor, Time: now, Expected: q.Expected, State: next, RecordFingerprint: fingerprint, TrackRecordHistory: true, Routing: true, Related: q.Event, HighRisk: q.Event != ""}
 	if op == "preview" {
 		if len(changes) > 0 {
 			if err = b.Store.CheckCapacity(cmd); err != nil {

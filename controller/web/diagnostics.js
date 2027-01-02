@@ -192,7 +192,18 @@ const dnsDiagnostic=(()=>{
     if(!history.length)box.append(el("p","当前会话没有诊断记录","help"));
     else{
       const footer=el("div",undefined,"dialog-actions");
-      footer.append(button("清空历史",()=>{history=[];last=null;for(const state of modesState.values())state.last=null;save();d.close();render();},"plain danger"));
+      footer.append(button("清空历史",()=>{
+        const ask=recordModal("清空诊断历史",true,"center");
+        const bar=el("div",undefined,"dialog-actions");
+        bar.append(button("取消",()=>ask.close()),button("确认清空",()=>{
+          if(!d.open||!ask.open)return;
+          history=[];last=null;
+          for(const state of modesState.values())state.last=null;
+          save();ask.close();d.close();render();
+          notice("当前标签页的诊断历史已清空。",true);
+        },"danger"));
+        ask.append(el("p","清空当前标签页的 "+history.length+" 条诊断历史及结果。此操作无法撤销，其他标签页和 DNS 配置不受影响。","help"),bar);
+      },"plain danger"));
       d.append(footer);
     }
   }

@@ -98,21 +98,28 @@ const policyTools=(()=>{
     }
     draw();
   }
-  function history(row){
-    const d=recordModal(row?"默认动作历史":"已删除规则",false,"wide"),body=el("div");d.append(body);historyBody(body,row);
+  function history(row,scope){
+    if(!row)return recoveryUI.history({
+      title:scope==="source"?"已删除规则 · 来源访问控制":"已删除规则 · 域名访问策略",
+      read:(mode,page,signal)=>query(mode,{kind:scope,page},signal),
+      current:id=>(scope==="source"?state.sources:state.rules).find(x=>x.id===id),
+      describe:parts,openHistory:r=>history(r,scope),
+      restore:item=>save({kind:scope,action:"restore_deleted",event:item.event,target:item.id},true,"确认恢复策略")
+    });
+    const d=recordModal(row.id==="source-default"?"默认动作历史":"规则变更历史",false,"wide"),body=el("div");d.append(body);historyBody(body,row);
   }
   function historyBody(host,row){
-    zonePage.historyPager(host,(page,signal)=>query("history",{target:row?.id||"@deleted",page},signal),(body,result)=>{
+    zonePage.historyPager(host,(page,signal)=>query("history",{target:row.id,page},signal),(body,result)=>{
       body.classList.add("policy-history");
       const rows=[];
       for(const event of result.items||[]){
         const restore=(r,before)=>button("恢复",()=>save({kind:r.cidr||r.id==="source-default"?"source":"domain",action:"restore",target:r.id,event:event.id,before},true,"确认恢复策略"));
-        for(const [side,r] of row?[["变更前",event.before],["变更后",event.after]]:(event.deleted||[]).map(r=>["已删除",r])){
+        for(const [side,r] of [["变更前",event.before],["变更后",event.after]]){
           if(!r)continue;
           rows.push([recordTime(event.time),event.actor,side,parts(r),businessEditable()?restore(r,side!=="变更后"):"—"]);
         }
       }
-      body.append(rows.length?table(["时间","操作员","版本","内容","操作"],rows):el("p","审计保留期内没有相关记录","help"));
+      body.append(rows.length?table(["时间","操作员","变更阶段","内容","操作"],rows):el("p","审计保留期内没有相关记录","help"));
     });
   }
   function details(r,initial=0){

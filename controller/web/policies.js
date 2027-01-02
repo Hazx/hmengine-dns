@@ -37,6 +37,7 @@ const policyPage=(()=>{
     const parent=motion.top();
     const dialog=recordModal(title||"确认策略变更",true,"wide"),box=el("div",undefined,"zone-preview ap-review");
     if(change.action==="import")DNSImport.changes(dialog,parent,p.changes);
+    if(change.action==="delete")box.append(el("p","删除后可在当前策略的【更多 → 已删除规则】找回，受审计保留期限制。","help"));
     box.append(el("p","变更 "+p.changes.length+" 项 · "+(p.dns_changed?"更新解析版本":"仅变更管理信息"),"help"));
     zonePage.selectionWarning(box,outside);
     if(p.warnings?.length){const warn=el("div",undefined,"zone-warning");for(const msg of p.warnings)warn.append(el("div",msg));box.append(warn);}
@@ -59,7 +60,7 @@ const policyPage=(()=>{
     return new Promise(resolve=>{
       const bar=el("div",undefined,"dialog-actions");
       const accept=()=>dialog.close("ok");
-      const verb=({enable:"启用规则",disable:"停用规则",delete:"删除规则",modify:"修改管理信息",restore:"恢复规则",source_default:"修改默认动作",import:"导入规则",save:change.rules?.length>1?"新增规则":"保存规则",expire:change.extend_seconds?"延长有效期":change.expires?"重设到期时间":"设为永久"})[change.action]||"应用策略变更";
+      const verb=({enable:"启用规则",disable:"停用规则",delete:"删除规则",modify:"修改管理信息",restore:"恢复规则",restore_deleted:"恢复规则",source_default:"修改默认动作",import:"导入规则",save:change.rules?.length>1?"新增规则":"保存规则",expire:change.extend_seconds?"延长有效期":change.expires?"重设到期时间":"设为永久"})[change.action]||"应用策略变更";
       const apply=hold||p.high_risk?recordHoldButton("长按 3 秒"+verb+(hold?" · "+p.changes.length+" 项":""),accept,guard.signal,hold?"需要长按3秒执行批量命令":""):button("确认"+verb,accept);
       apply.classList.add(change.action==="delete"?"danger":"primary");
       bar.append(button("取消",()=>dialog.close()),apply);
@@ -89,8 +90,9 @@ const policyPage=(()=>{
       if(parent && motion.top()===parent && origin?.isConnected){
         parent.close();ui.closeDrawers();
       }
-      notice("策略配置已保存 · 业务版本 "+result.revision,true);
+      notice(change.action==="delete"?"规则已删除，可在【更多 → 已删除规则】找回。":"策略配置已保存 · 业务版本 "+result.revision,true);
       await listMotion.commit(p.changes,{kind:change.kind==="source"?"source_rule":"policy"});
+      if(change.action==="delete")recoveryUI.offer("policies",()=>policyTools.history(null,change.kind));
     }catch(err){
       if(change.action==="import")throw err;
       if(!signal.aborted)notice(err.status===409?err.message+"，请核对后重试。":err.message);
@@ -209,7 +211,7 @@ const policyPage=(()=>{
     const menu=[];
     if(can)menu.push(button("批量新增规则",()=>policyEdit.editor(kind,null,false,true)),button("导入规则",()=>policyEdit.importFile(kind)));
     if(shared.exportButton)menu.push(shared.exportButton);
-    menu.push(button("已删除规则",()=>policyTools.history()));
+    menu.push(button("已删除规则",()=>policyTools.history(null,kind)));
     tools.append(ui.more(menu));
     const lead=el("div",undefined,"vp-tools vp-lead ap-context");
     if(src){

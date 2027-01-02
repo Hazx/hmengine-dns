@@ -35,6 +35,15 @@ const viewPage=(()=>{
     if(change.action==="import")DNSImport.changes(dialog,parent,p.changes.filter(x=>x.kind==="view"));
     const box=el("div",undefined,"zone-preview view-summary");
     const changes=p.changes.filter(c=>c.kind==="view"),other=[];
+    const deleted=changes.filter(c=>!c.after).length,created=changes.filter(c=>!c.before).length;
+    const moved=changes.filter(c=>c.before&&c.after&&c.before.priority!==c.after.priority).length;
+    if(deleted||created){
+      changes.sort((a,b)=>Number(!!a.before&&!!a.after)-Number(!!b.before&&!!b.after)||
+        (a.before||a.after).priority-(b.before||b.after).priority);
+      const counts=[deleted&&"删除 "+deleted+" 个视图",created&&(change.action.startsWith("restore")?"恢复 ":"新增 ")+created+" 个视图",moved&&"顺序调整 "+moved+" 个"];
+      box.append(el("strong",counts.filter(Boolean).join(" · ")));
+      if(deleted)box.append(el("p","删除后可在【更多 → 已删除视图】找回，受审计保留期限制。恢复视图不会自动迁回其他配置。","help"));
+    }
     const pairs=new Map();
     for(const entry of p.changes){
       if(entry.kind==="view")continue;
@@ -96,8 +105,8 @@ const viewPage=(()=>{
     return new Promise(resolve=>{
       const bar=el("div",undefined,"dialog-actions");
       const accept=()=>dialog.close("ok");
-      const verb=({reorder:"应用新顺序",migrate:change.remove?"迁移并删除视图":"迁移关联",enable:"启用视图",disable:"停用视图",delete:"删除视图",modify:"修改视图信息",restore:"恢复视图",import:"导入视图",save:hold?"批量新增视图":"保存视图"})[change.action]||"应用视图变更";
-      const apply=hold||p.high_risk?recordHoldButton("长按 3 秒"+verb+(hold?" · "+p.changes.length+" 项":""),accept,guard.signal,hold?"需要长按3秒执行批量命令":""):button("确认"+verb,accept);
+      const verb=({reorder:"应用新顺序",migrate:change.remove?"迁移并删除视图":"迁移关联",enable:"启用视图",disable:"停用视图",delete:"删除视图",modify:"修改视图信息",restore:"恢复视图",restore_deleted:"恢复视图",import:"导入视图",save:hold?"批量新增视图":"保存视图"})[change.action]||"应用视图变更";
+      const apply=hold||p.high_risk?recordHoldButton("长按 3 秒"+verb+(deleted?" · "+deleted+" 个":created&&change.action.startsWith("restore")?" · "+created+" 个":hold?" · "+p.changes.length+" 项":""),accept,guard.signal,hold?"需要长按3秒执行批量命令":""):button("确认"+verb,accept);
       apply.classList.add(change.remove||change.action==="delete"?"danger":"primary");
       bar.append(button("取消",()=>dialog.close()),apply);
       dialog.returnValue="";
@@ -125,8 +134,9 @@ const viewPage=(()=>{
       if(parent && motion.top()===parent && origin?.isConnected){
         parent.close();ui.closeDrawers();
       }
-      notice("视图配置已保存 · 业务版本 "+result.revision,true);
+      notice(change.action==="delete"||change.remove?"视图已删除，可在【更多 → 已删除视图】找回。":"视图配置已保存 · 业务版本 "+result.revision,true);
       await listMotion.commit(p.changes,{kind:"view"});
+      if(change.action==="delete"||change.remove)recoveryUI.offer("views",()=>viewTools.history());
     }catch(err){
       if(change.action==="import")throw err;
       if(!signal.aborted)notice(err.status===409?"配置或影响范围已变化，草稿已保留，请核对最新配置。":err.message);

@@ -213,6 +213,7 @@ const routingConfig = (() => {
   function showGroups(container,signal,focus) {
     const actions = [button("推演匹配",() => showMatch())];
     if (businessEditable()) actions.push(button("添加上游组",() => editGroup(),"primary"));
+    actions.push(button("已删除上游组",()=>routingDeleted("group")));
     const box = panel("上游服务器组",actions);
     box.classList.add("rc-groups");
     const rows = [], groups = state.groups || [];
@@ -932,6 +933,7 @@ const routingConfig = (() => {
     const menu=[button("来源访问控制",()=>workspace.jump({page:"policies",tab:"source"}))];
     if(canEdit)menu.push(button("导入规则",()=>importForwards()));
     if(shared.exportButton)menu.push(shared.exportButton);
+    menu.push(button("已删除规则",()=>routingDeleted("forward")));
     actions.push(ui.more(menu));
     const box = panel("条件转发",actions);
     box.classList.add("rc-forwards");

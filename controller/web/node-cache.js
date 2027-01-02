@@ -20,7 +20,7 @@ const nodeCache=(()=>{
     return Object.entries(filter).filter(([,v])=>v).map(([k,v])=>k==="include_aliases"?labels[k]:(labels[k]||k)+" "+selected(k,v)).join(" · ");
   }
   function previewLabel(x){
-    if(x.result==="skipped")return "—";
+    if(x.result==="skipped"&&x.count!==0)return "—";
     const label=el("div",fmt(x.count)+" 条"+(x.bytes==null?"":" · "+bytes(x.bytes)));
     if(x.usable!=null)label.append(el("small","故障时可用 "+fmt(x.usable)+" 条"));
     return label;

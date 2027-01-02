@@ -175,20 +175,25 @@ const viewTools=(()=>{
   }
 
   function history(v) {
-    const d=recordModal(v?"视图变更历史":"已删除视图"),body=el("div",undefined,"view-details");
+    if(!v)return recoveryUI.history({
+      title:"已删除视图",describe:viewPage.parts,current:id=>state.views.find(x=>x.id===id),openHistory:history,
+      read:(mode,page,signal)=>query(mode,{page},signal),
+      restore:item=>save({action:"restore_deleted",event:item.event,target:item.id},true,"预览恢复视图")
+    });
+    const d=recordModal("视图变更历史"),body=el("div",undefined,"view-details");
     d.append(body);historyBody(body,v);
   }
   function historyBody(body,v){
-    zonePage.historyPager(body,(page,signal)=>query("history",{target:v?.id||"@deleted",page},signal),(body,result)=>{
+    zonePage.historyPager(body,(page,signal)=>query("history",{target:v.id,page},signal),(body,result)=>{
       body.className="zone-history";
       if(!result.items.length)body.append(el("p","审计保留期内没有相关历史","help"));
       for(const ev of result.items){
         const row=el("section");
         row.append(el("strong",recordTime(ev.time)+" · "+ev.actor+" · 业务版本 "+ev.revision));
-        for(const [before,value] of (v?[[true,ev.before],[false,ev.after]]:(ev.deleted||[]).map(x=>[true,x]))){
+        for(const [before,value] of [[true,ev.before],[false,ev.after]]){
           if(!value)continue;
           const line=el("div");
-          line.append(el("small",v?(before?"变更前":"变更后"):"已删除"),el("span",viewPage.parts(value)));
+          line.append(el("small",before?"变更前":"变更后"),el("span",viewPage.parts(value)));
           if(businessEditable())line.append(button("恢复此版本",()=>save({action:"restore",event:ev.id,target:value.id,before},true,"预览恢复视图")));
           row.append(line);
         }

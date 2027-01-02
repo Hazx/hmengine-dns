@@ -50,6 +50,9 @@ func (b *Backend) policiesAPI(w http.ResponseWriter, r *http.Request) {
 	switch op {
 	case "query":
 		switch q.Mode {
+		case "deleted", "restored":
+			b.deletedList(w, r, *old, policyHistoryKind(q.Kind), q.Page, q.Mode == "restored")
+			return
 		case "history":
 			rows, e := b.Store.PolicyHistory(r.Context(), q.Target, q.Page)
 			if e != nil {
@@ -140,7 +143,15 @@ func (b *Backend) policiesAPI(w http.ResponseWriter, r *http.Request) {
 		fail(errors.New("缺少操作 ID 或操作者"))
 		return
 	}
-	if q.Action == "restore" {
+	if q.Action == "restore_deleted" {
+		v, err := deletedConfig[model.Policy](b, r.Context(), *old, policyHistoryKind(q.Kind), q.Event, q.Target)
+		if err != nil {
+			fail(err)
+			return
+		}
+		q.Action = "restore"
+		q.Rules = []model.Policy{v}
+	} else if q.Action == "restore" {
 		v, e := b.Store.HistoricalPolicy(r.Context(), q.Event, q.Target, q.Before)
 		if e != nil {
 			fail(e)

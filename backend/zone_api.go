@@ -266,6 +266,9 @@ func (b *Backend) zonesAPI(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			libraryResponse(w, map[string]string{"name": name})
+		case "deleted", "restored":
+			b.deletedList(w, r, *old, "zone", q.Page, q.Mode == "restored")
+			return
 		case "history":
 			rows, e := b.Store.ZoneHistory(r.Context(), q.Target, q.Page)
 			if e != nil {
@@ -332,7 +335,15 @@ func (b *Backend) zonesAPI(w http.ResponseWriter, r *http.Request) {
 		fail(errors.New("缺少操作 ID 或操作者"))
 		return
 	}
-	if q.Action == "restore" {
+	if q.Action == "restore_deleted" {
+		v, err := deletedConfig[model.Zone](b, r.Context(), *old, "zone", q.Event, q.Target)
+		if err != nil {
+			fail(err)
+			return
+		}
+		q.Action = "restore"
+		q.Zones = []model.Zone{v}
+	} else if q.Action == "restore" {
 		z, e := b.Store.HistoricalZone(r.Context(), q.Event, q.Target, q.Before)
 		if e != nil {
 			fail(e)

@@ -44,6 +44,8 @@
 !common_recycle_test.go
 !config.example.yaml
 !config_test.go
+!deleted_history.go
+!deleted_history_test.go
 !diagnostics.go
 !expiry_plan.go
 !expiry_plan_test.go
@@ -144,6 +146,7 @@
 !internal/store/common_history.go
 !internal/store/common_index_test.go
 !internal/store/common_test.go
+!internal/store/deletions.go
 !internal/store/ha_delta.go
 !internal/store/ha_raft.go
 !internal/store/ha_snapshot.go

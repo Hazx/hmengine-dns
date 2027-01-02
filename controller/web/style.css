@@ -1841,3 +1841,36 @@ canvas {
 .engine-overview[hidden],.engine-pools[hidden]{display:none}
 .domain-details .table-wrap + button{display:block;margin:16px 0 0 auto}
 #edit-fields .form-grid > [hidden]{display:none}
+
+/* 统一回收站与删除历史，保留操作列的可用宽度。 */
+.recovery-toolbar,.recovery-summary,.recovery-actions{display:flex;align-items:center;gap:10px}
+.recovery-toolbar .search-box{flex:1;max-width:460px;margin-right:auto;min-width:140px}
+.recovery-toolbar .search-box input{width:100%}
+.recovery-toolbar label{display:flex;align-items:center;gap:9px;white-space:nowrap}
+.recovery-toolbar input[type=number]{width:84px}
+.recovery-summary{margin:12px 0}
+.recovery-summary span{margin-right:auto}
+.recovery-summary button,.recovery-actions button,.recovery-history td button{padding:5px 10px;white-space:nowrap;font-size:12px}
+.recovery-grid .table-wrap table,.recovery-history .table-wrap table{width:100%;min-width:0;table-layout:fixed}
+.recovery-grid :is(th,td),.recovery-history :is(th,td){padding:10px 7px;white-space:normal;overflow-wrap:anywhere;vertical-align:middle;max-width:none}
+.recovery-grid small{display:block;color:#637693;line-height:1.55}
+.recovery-grid th:first-child,.recovery-grid td:first-child{width:34px;text-align:center}
+.recovery-grid input[type=checkbox]{margin:0;width:14px;height:14px;vertical-align:middle;accent-color:#6577ac}
+.recovery-grid th:nth-child(4){width:62px}
+.recovery-grid th:nth-child(5),.recovery-grid th:nth-child(6),.recovery-history th:first-child{width:15%}
+.recovery-grid tr>:last-child,.recovery-history tr>:last-child{width:146px;position:sticky;right:0;text-align:right;background:#fff;z-index:1}
+.recovery-grid tr>th:last-child,.recovery-history tr>th:last-child{background:#f6f8fc}
+.recovery-grid .recovery-actions{gap:5px;justify-content:flex-end}
+.recovery-actions button{padding:5px 8px}
+.recovery-grid summary,.recovery-examples summary{cursor:pointer;color:#465ac7}
+.recovery-grid .empty button{margin-left:10px}
+.recovery-history tr>:last-child{width:120px}
+.recovery-history th:nth-child(2),.recovery-history th:nth-child(3),.recovery-history th:nth-child(5){width:10%}
+.recovery-examples{margin:10px 0;overflow-wrap:anywhere}
+.recovery-examples div{padding:6px 0;border-bottom:1px solid #e6ebf3}
+@media(max-width:790px){
+ .recovery-toolbar,.recovery-summary{flex-wrap:wrap}
+ .recovery-grid .table-wrap table,.recovery-history .table-wrap table{min-width:715px}
+}
+
+#message-text .recovery-jump{padding:2px 3px;color:inherit;font-size:inherit;text-decoration:underline;text-underline-offset:3px}

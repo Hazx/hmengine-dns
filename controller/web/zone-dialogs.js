@@ -168,22 +168,27 @@ const zoneDialogs=(()=>{
     };
   }
   function history(z){
-    const dialog=recordModal(z?"区域变更历史":"已删除区域");
+    if(!z)return recoveryUI.history({
+      title:"已删除区域",describe:represent,current:id=>state.zones.find(x=>x.id===id),openHistory:history,
+      read:(mode,page,signal)=>query(mode,{page},signal),
+      restore:item=>save({action:"restore_deleted",event:item.event,target:item.id},true)
+    });
+    const dialog=recordModal("区域变更历史");
     const body=el("div",undefined,"zone-history");
     dialog.append(body);historyBody(body,z);
   }
   function historyBody(body,z){
-    zonePage.historyPager(body,(page,signal)=>query("history",{target:z?.id||"@deleted",page},signal),(body,data)=>{
+    zonePage.historyPager(body,(page,signal)=>query("history",{target:z.id,page},signal),(body,data)=>{
       body.className="zone-history";
       if(!data.items.length)body.append(el("p","审计保留期内没有相关记录","help"));
       for(const ev of data.items){
         const row=el("section");
         row.append(el("strong",recordTime(ev.time)+" · "+ev.actor+" · 版本 "+ev.revision));
-        const items=z?[[true,ev.before],[false,ev.after]]:(ev.deleted||[]).map(item=>[true,item]);
+        const items=[[true,ev.before],[false,ev.after]];
         for(const [before,item] of items){
           if(!item)continue;
           const entry=el("div");
-          entry.append(el("small",z?before?"变更前":"变更后":"已删除"),el("span",represent(item)));
+          entry.append(el("small",before?"变更前":"变更后"),el("span",represent(item)));
           if(businessEditable())entry.append(button("恢复此版本",()=>save({action:"restore",event:ev.id,target:item.id,before})));
           row.append(entry);
         }

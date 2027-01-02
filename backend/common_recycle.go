@@ -72,14 +72,25 @@ func commonRecyclePlan(old model.State, next *model.State, q commonRequest, p *c
 			p.Warnings = append(p.Warnings, fmt.Sprintf("域名回收站中有 %d 条记录曾关联本次移除的常用记录，恢复时需重新确认关联。", refs))
 		}
 	case "recycle_restore":
-		if len(q.IDs) != 1 {
-			return errors.New("请选择一条需要恢复的常用记录")
+		ids := recordSelection(q.IDs)
+		if len(ids) == 0 || len(ids) > 200 || len(ids) != len(q.IDs) || ids[""] {
+			return errors.New("请选择 1 至 200 条不同的常用记录")
 		}
-		row, err := takeArchivedCommon(next, q.IDs[0], now)
-		if err != nil {
-			return err
+		next.CommonRecycleBin = make([]model.DeletedCommonRecord, 0, len(old.CommonRecycleBin))
+		for _, d := range old.CommonRecycleBin {
+			if !ids[d.Record.ID] {
+				next.CommonRecycleBin = append(next.CommonRecycleBin, d)
+				continue
+			}
+			if d.DeletedAt <= now-int64(old.CommonRetention())*daySeconds {
+				return errors.New("常用记录已超过保留期限：" + d.Record.Name)
+			}
+			delete(ids, d.Record.ID)
+			next.CommonRecords = append(next.CommonRecords, d.Record)
 		}
-		next.CommonRecords = append(next.CommonRecords, row)
+		if len(ids) > 0 {
+			return errors.New("常用记录不存在或已超过回收站保留期限")
+		}
 		p.Warnings = append(p.Warnings, "仅恢复常用记录及原启停状态，不会重新绑定已迁移或解除关联的域名。")
 		p.Hold = true
 	case "recycle_retention":
@@ -90,6 +101,12 @@ func commonRecyclePlan(old model.State, next *model.State, q commonRequest, p *c
 			return errors.New("保留天数没有变化")
 		}
 		next.CommonRecycleBin = slices.Clone(old.CommonRecycleBin)
+		p.Cleanup = &cleanupSummary{Days: old.CommonRetention()}
+		for _, d := range old.CommonRecycleBin {
+			if d.DeletedAt <= now-int64(min(old.CommonRetention(), q.RetentionDays))*daySeconds {
+				p.Cleanup.add(d.Record.Name + " · " + d.Record.Type + " · " + d.Record.ID)
+			}
+		}
 		count := purgeCommonOld(next, now)
 		next.CommonRetentionDays = q.RetentionDays
 		count += purgeCommonOld(next, now)

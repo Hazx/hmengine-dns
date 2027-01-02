@@ -38,6 +38,11 @@ const nodeCommands=(()=>{
     try{
       const rows=await nodeOp("preview",{action,nodes:names,...extra});
       if(page!==origin||owner!==user||parent&&(!parent.open||!source.isConnected))return;
+      if(action==="clear")for(const x of rows){
+        if(x.result)continue;
+        if(x.count===0){x.message="没有匹配的缓存，无需清理";x.result="skipped";}
+        else if(!Number.isSafeInteger(x.count)||x.count<0){x.message="无法确定清理数量，请重新预览";x.result="skipped";}
+      }
       const layout=names.length>1?"wide":action==="clear"||action==="maintenance"?"drawer":"center";
       const d=recordModal("确认"+label(action)+" · "+names.length+" 个节点",true,layout);
       const notes={refresh:"从各节点的本地业务库重新加载解析数据，不清理网关缓存。",pause:"暂停 DNS 后网关将依据心跳分流。主备角色、管理接口和同步保持不变。",resume:"恢复 DNS，网关在后续心跳成功后重新纳入。",maintenance:"进入维护模式并暂停解析，保留管理与集群协作。",clear:"清理范围以预览时的条目为准，后续新增和替换的缓存保留。"};
@@ -59,7 +64,7 @@ const nodeCommands=(()=>{
       const footer=el("div",undefined,"dialog-actions"),guard=new AbortController();
       d.addEventListener("close",()=>guard.abort(),{once:true});
       const accept=()=>{
-        if(!d.open||owner!==user||origin!==page||nodeReport?.running)return;
+        if(!active.length||!d.open||owner!==user||origin!==page||nodeReport?.running)return;
         d.close();if(action==="clear"&&parent)nodeCache.finishPreview(parent);else parent?.close();
         nodeReport={owner,rows,action,extra,running:true};updateNodeStatuses();
         execute(nodeReport).catch(e=>notice(e.message));

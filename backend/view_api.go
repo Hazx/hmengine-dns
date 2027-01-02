@@ -57,6 +57,9 @@ func (b *Backend) viewsAPI(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			libraryResponse(w, map[string]any{"ids": order})
+		case "deleted", "restored":
+			b.deletedList(w, r, *old, "view", q.Page, q.Mode == "restored")
+			return
 		case "history":
 			rows, e := b.Store.ViewHistory(r.Context(), q.Target, q.Page)
 			if e != nil {
@@ -167,7 +170,15 @@ func (b *Backend) viewsAPI(w http.ResponseWriter, r *http.Request) {
 		fail(errors.New("缺少操作 ID 或操作者"))
 		return
 	}
-	if q.Action == "restore" {
+	if q.Action == "restore_deleted" {
+		v, err := deletedConfig[model.ViewSnapshot](b, r.Context(), *old, "view", q.Event, q.Target)
+		if err != nil {
+			fail(err)
+			return
+		}
+		q.Action = "restore"
+		q.Views = []model.ViewSnapshot{v}
+	} else if q.Action == "restore" {
 		v, e := b.Store.HistoricalView(r.Context(), q.Event, q.Target, q.Before)
 		if e != nil {
 			fail(e)

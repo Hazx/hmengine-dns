@@ -36,6 +36,7 @@ type commonLinkDelta struct {
 	Target  string `json:"target"`
 }
 type commonPreview struct {
+	Cleanup          *cleanupSummary              `json:"cleanup,omitempty"`
 	Follow           int                          `json:"ptr_follow,omitempty"`
 	Token            string                       `json:"token"`
 	Changed          int                          `json:"changed"`

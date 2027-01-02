@@ -345,3 +345,12 @@
 记录详情中的 `members` 和记录集变更通过现有域名记录接口代理，使用 `action=rrset` 预览并提交，字段见[后端记录集接口](../backend/API.md#解析引擎与记录集)。仅管理员可提交设置。健康目标授权由各后端本地管理。
 
 运行总览和节点详情复用采集到的 `engine` 指标。上游统计的 `pool` 返回当前进程的连接池计数，控制器不会为统计发起额外 DNS 请求。`engine_certificate`、`engine_index`、`engine_down`、`engine_checks` 分别表示上游证书、索引、异常地址及检查授权提醒。
+
+## 删除和恢复
+
+控制器沿用上述管理代理，浏览器从当前管理组调用后端，业务变更由管理员提交到可写主节点。
+
+- `records`、`common_records`、`blocks` 通过 `mode=recycle` 查询快照。依次用 `recover`、`recycle_restore`、`undelete` 指定 1 至 200 个互异的 `ids`，每批一起校验和提交。批量恢复沿用原范围、期限和启停状态。缺失视图、过期的启用域名或需要决定的关联请先单独处理。屏蔽规则单条恢复可传 `restore_expiry`，省略保留期限，0 表示永久，未来的 Unix 秒表示新到期时间。
+- 调整各自保留期的预览返回 `cleanup`，包括原天数 `days`、预计永久清理数 `count` 及最多 200 个对象摘要 `examples`。保留期适用于整个对应回收站，清理范围变化须重新预览。
+- `zones`、`views`、`policies` 和 `routing` 查询使用 `mode=deleted` 查看当前缺失对象，`mode=restored` 查看同 ID 仍存在的对象。附 `expected` 和从 1 开始的 `page`，策略的 `kind` 为 `source` 或 `domain`，转发为 `group` 或 `forward`。每个对象取审计保留范围内最近一次删除，先过滤再按每页 25 条返回 `items` 和 `more`。
+- 恢复删除项时传 `event`、`target` 和相同的类型参数。区域、视图、策略使用 `action=restore_deleted`。上游组和条件转发仅传恢复依据，不能附加 `config`。后端核对原始删除事件、当前状态、身份与依赖，保留原 ID。已存在对象请先比较当前配置，再通过对象变更历史回退。

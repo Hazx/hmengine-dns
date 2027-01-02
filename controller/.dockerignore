@@ -249,6 +249,7 @@
 !web/record-operations.js
 !web/records.css
 !web/records.js
+!web/recovery.js
 !web/routing-config.css
 !web/routing-config.js
 !web/routing.css

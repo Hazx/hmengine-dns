@@ -275,80 +275,45 @@ async function blockOptionsModal(category) {
   })));
 }
 function blockArchive(mode) {
-  const recycle=mode==="recycle",writable=businessEditable();
-  const dialog=recordModal(recycle?"屏蔽规则回收站":"导入批次",false,"wide");
+  if(mode==="recycle")return recoveryUI.bin("blocks");
+  const writable=businessEditable();
+  const dialog=recordModal("导入批次",false,"wide");
   const pane=el("div",undefined,"block-archive"),bar=el("div",undefined,"block-tool-bar");
   const prefix="hmengine-dns.blocks."+mode+".";
   const list={key:mode,prefix,page:1,size:readRecordPageSize(prefix)};
   const area=el("div",undefined,"block-archive-body"),total=el("p","","help");
-  const pager=recordPager(()=>load(),list,area,recycle?"屏蔽规则回收站":"导入批次");
-  const restoreViews=new Map();
+  const pager=recordPager(()=>load(),list,area,"导入批次");
+
   let query="",timer,ticket=0,data;
   const valid=()=>pane.isConnected&&dialog.open;
-  const search=searchBox(recycle?"搜索域名、分类、来源或删除人":"搜索批次、来源或操作员","",v=>{query=v;list.page=1;load(300);});
+  const search=searchBox("搜索批次、来源或操作员","",v=>{query=v;list.page=1;load(300);});
   bar.append(search);
-  const days=field("保留天数","retention_days",30,"number"),input=$("input",days);
-  input.required=true;input.min=1;input.max=3650;input.disabled=true;
-  const save=button("修改期限",()=>input.reportValidity()&&change("retention",{retention_days:Number(input.value)}));
-  if(recycle&&writable)bar.append(days,save);
   pane.append(bar,total,area,pager.element);
   dialog.append(pane);
   dialog.addEventListener("close",()=>{ticket++;clearTimeout(timer);},{once:true});
   load();
-  function change(action,fields={}){
-    return blockChange({action,...fields},{parent:dialog,revision:data.revision});
-  }
   function load(delay=0){
     const id=++ticket;
-    area.inert=save.disabled=true;pager.busy(true);
+    area.inert=true;pager.busy(true);
     clearTimeout(timer);
     timer=setTimeout(async()=>{
       try {
         const result=await blockQuery(mode,{search:query,page:list.page,size:list.size});
         if(!valid()||id!==ticket)return;
-        if (!data && recycle && writable) {
-          input.value=result.retention_days||30;
-          input.disabled=false;
-          // 搜索和翻页只替换列表，不把已改的保留天数当成新初值。
-          ui.drawerDraft(dialog,()=>[input.value,restoreViews.size]);
-        }
         data=result;list.page=data.page;
-        total.textContent=(recycle?"删除后保留 "+data.retention_days+" 天，恢复时会重新校验。":"仅列出产生变更的导入批次。")+" 共 "+data.total+" 项";
+        total.textContent=("仅列出产生变更的导入批次。")+" 共 "+data.total+" 项";
         const rows=data.rows||[];
-        const titles=recycle?["域名 / 视图","动作","删除人","删除时间","清理时间","操作"]:["来源 / 批次","导入时间 / 操作员","新增 / 更新","不变 / 移除 / 跳过","状态","操作"];
-        listMotion.replace(area,table(titles,rows.map(recycle?recycleRow:batchRow)),{...list,search:query});
+        const titles=["来源 / 批次","导入时间 / 操作员","新增 / 更新","不变 / 移除 / 跳过","状态","操作"];
+        listMotion.replace(area,table(titles,rows.map(batchRow)),{...list,search:query});
         pager.update(Math.max(1,Math.ceil(data.total/list.size)));
         pager.element.hidden=false;
-        area.inert=save.disabled=false;
+        area.inert=false;
       } catch(err){
         if(!valid()||id!==ticket)return;
         area.inert=false;pager.element.hidden=true;total.textContent=err.message;
         area.replaceChildren(button("重试",()=>load()));
       }
     },delay);
-  }
-  function recycleRow(d){
-    const r=d.rule,actions=el("div",undefined,"block-tool-buttons");
-    if(writable){
-      const missing=r.view && !(data.views||[]).some(v=>v.name===r.view&&(!d.view_id||v.id===d.view_id));
-      let target;
-      if(missing){
-        target=el("select");
-        target.setAttribute("aria-label","选择恢复视图");
-        target.add(new Option("原视图已删除，请选择",""));target.options[0].disabled=true;
-        target.add(new Option("所有视图","v:"));
-        for(const v of data.views||[])target.add(new Option(v.name,"v:"+v.name));
-        target.value=restoreViews.get(r.id)||"";
-        if(!target.value)restoreViews.delete(r.id);
-        target.onchange=()=>restoreViews.set(r.id,target.value);
-        actions.append(target);
-      }
-      actions.append(button("恢复",()=>{
-        if(missing&&!target.value)throw Error("请选择恢复视图");
-        return change("undelete",{ids:[r.id],...(missing?{restore_view:target.value.slice(2)}:{})});
-      }),button("彻底删除",()=>change("purge",{ids:[r.id]}),"danger"));
-    }
-    return [[r.name,blockText(r,"view")].join("\n"),blockText(r,"action"),d.deleted_by,recordTime(d.deleted_at),recordTime(d.deleted_at+data.retention_days*86400),actions];
   }
   function batchRow(bt){
     const name=bt.id;
@@ -380,7 +345,12 @@ function blockArchive(mode) {
     function review(action,mode=""){
       return blockChange({action,target:bt.id,mode},{parent:detail,parents:[dialog],revision:result.revision,hold:true,
         render(host,p){
-          host.append(el("p",action==="batch_purge"?"仅删除批次档案，保留现有规则。此后无法按该批次撤销。":"只处理本批次产生的变更，后续被修改的规则受冲突保护。","help"));
+          if(action==="batch_purge"){
+            host.append(el("p","删除 1 份批次档案，保留全部现有规则，随后不能按此批次撤销。","zone-warning"),
+              detailFacts([["批次编号",bt.id,true],["来源",bt.source||"文件导入"],["导入时间",recordTime(bt.time)],["操作员",bt.actor]]));
+            return;
+          }
+          host.append(el("p","只处理本批次产生的变更，后续被修改的规则受冲突保护。","help"));
           if(p.items?.length){
             if(p.blocked&&mode!=="skip")host.append(button("跳过冲突并重新预览",()=>{host.closest("dialog").close();return review(action,"skip");}));
             blockDifference(host,p.items,p);

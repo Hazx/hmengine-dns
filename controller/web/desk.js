@@ -7,14 +7,14 @@
 const desk=(()=>{
  const manifest=[...document.querySelectorAll("meta[data-asset]")],loaded=new Map();
  const core="engine communication storage nodes audit diagnostics common trend events overview routing records record-operations library-links node-commands node-tools node-cache ha";
- const business="record-editor record-insights library library-impact library-tools zone-ptr";
+ const business="recovery record-editor record-insights library library-impact library-tools zone-ptr";
  const rules="zones zone-dialogs views view-details policies policy-edit policy-tools policy-stats";
  const specific={
   overview:"audit-details",nodes:"audit-details zones",audit:"audit-details",
   backup:"audit-details backups backup-dialogs",diagnose:"diagnostic-report upstreams",
   blocks:"blocks block-tools "+business,
   records:business+" zones",common_records:business+" zones",
-  routing:"routing-config upstreams zones policies",zones:rules+" "+business,
+  routing:"recovery routing-config upstreams zones policies",zones:rules+" "+business,
   views:rules+" "+business,policies:rules+" "+business
  };
  const units=new Map(),listMemory=new Map();

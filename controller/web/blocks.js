@@ -10,7 +10,7 @@ const blockLabels = {
   save:"保存规则", enable:"启用规则", disable:"停用规则", delete:"删除规则", undelete:"恢复规则", purge:"彻底删除",
   retention:"调整回收站保留期限", expire:"修改到期时间", restore:"恢复历史版本", edit:"批量编辑",
   import:"导入规则", update_source:"更新来源名单", category:"管理分类", source:"管理来源", batch_undo:"撤销导入",
-  batch_enable:"启用批次规则",batch_disable:"停用批次规则",batch_purge:"清理批次历史",
+  batch_enable:"启用批次规则",batch_disable:"停用批次规则",batch_purge:"删除批次档案",
 };
 function blockCall(path, body, signal = pageController.signal) {
   return nodeAPI("/api/blocks/" + path, {method:"POST",body:JSON.stringify(body),signal});
@@ -750,7 +750,7 @@ function blockCoverage(host,data) {
     {placeholder:"搜索规则、视图或关系",text:r=>[r.name,r.view,r.relation].join(" ")});
 }
 function blockDiff(before,after) {
-  const fields=[["name","域名"],["action","动作"],["view","视图"],["disabled","状态"],["expires_at","到期时间"],
+  const fields=[["name","域名"],["action","动作"],["view","视图"],["disabled","启停设置"],["expires_at","到期时间"],
     ["category","分类"],["source","来源"],["other_sources","其他来源"],["source_id","来源编号"],["owner","负责人"],
     ["remark","备注"],["batch","导入批次"]];
   const rows=[];
@@ -760,7 +760,7 @@ function blockDiff(before,after) {
   }
   return rows;
 }
-function blockReviewRows(host,preview,outside) {
+function blockReviewRows(host,preview,outside,restoring=false) {
   const changes=preview.changes || [];
   if (!changes.length) return;
   if (changes.length===1) {
@@ -770,10 +770,10 @@ function blockReviewRows(host,preview,outside) {
   }
   const view=el("div",undefined,"insight-list block-diffs");
   host.append(view);
-  insightList(view,"block-diffs",changes,["域名","视图","范围","变更明细"],item=>{
+  insightList(view,"block-diffs",changes,["域名","视图",restoring?"恢复后状态":"范围","变更明细"],item=>{
     const rule=item.after || item.before;
     const diff=blockDiff(item.before,item.after).map(([label,a,b])=>label+" · "+a+" → "+b);
-    return [rule.name,blockText(rule,"view"),outside.has(item.id)?el("span","筛选外","badge warn"):"已选",diff.join("\n")];
+    return [rule.name,blockText(rule,"view"),restoring?recoveryUI.status(rule,recordServerNow()):outside.has(item.id)?el("span","筛选外","badge warn"):"已选",diff.join("\n")];
   },{placeholder:"搜索变更域名或视图",text:r=>[r.after?.name,r.before?.name,r.after?.view,r.before?.view].join(" ")});
 }
 
@@ -792,6 +792,10 @@ async function blockChange(change,{
   const command={...change,id:newID(),expected:revision};
   async function conflict(error) {
     if (!valid()) return;
+    if(["undelete","purge","batch_purge","retention"].includes(change.action)){
+      notice("当前版本已变化，操作未提交。请关闭窗口并刷新，重新核对删除时间、对象和范围。");
+      return;
+    }
     const dialog=recordModal("规则版本已变化",true,"center");
     const section=el("div",undefined,"block-review");
     section.append(el("p",error.message,"domain-warnings"),
@@ -820,7 +824,7 @@ async function blockChange(change,{
   }
   if (!valid() || (!parent && $("dialog[open]"))) return;
   const title=change.action==="save"?(change.rule.action==="allow"?"保存例外放行":"保存屏蔽规则"):blockLabels[change.action] || "修改屏蔽规则";
-  const detailed=!!render||preview.changes?.length>1||preview.impact?.length||preview.coverage?.length;
+  const detailed=["delete","undelete","retention"].includes(change.action)||!!render||preview.changes?.length>1||preview.impact?.length||preview.coverage?.length;
   const simple=["category","source","retention"].includes(change.action);
   const dialog=recordModal(title+"预览",true,detailed?"wide":simple?"center":"drawer");
   const content=el("div",undefined,"block-review");
@@ -828,27 +832,31 @@ async function blockChange(change,{
   const chosen=new Set(change.ids || []);
   const outside=new Set(outsideIDs.filter(id=>chosen.has(id)));
   if (outside.size) content.append(el("p","已选范围中含 "+outside.size+" 条筛选外规则，请核对本次操作范围。","domain-warnings"));
-  if (chosen.size && hold && blockHitNotice(state.sync)) content.append(el("p",blockHitNotice(state.sync)+"请核对所选规则的实际用途。","domain-warnings"));
+  if (chosen.size && hold && !["purge","undelete"].includes(change.action) && blockHitNotice(state.sync)) content.append(el("p",blockHitNotice(state.sync)+"请核对所选规则的实际用途。","domain-warnings"));
   expirySummary(content,preview.expiry_impact);
-  if (preview.high_risk && !preview.blocked) {
+  if (preview.high_risk && !preview.blocked && !["batch_purge","purge","retention"].includes(change.action)) {
     content.append(el("p","本次操作影响解析范围或不可撤销，请核对变更明细后长按确认。","domain-warnings"));
   }
-  DNSImport.warnings(content,preview.warnings);
+  if(!preview.cleanup&&change.action!=="batch_purge")DNSImport.warnings(content,preview.warnings);
+  const destructive=change.action==="retention"&&recoveryUI.cleanup(content,preview,change.retention_days);
   if (preview.blocked) content.append(el("p","请先处理冲突或无效项，本次变更未提交。","domain-warnings"));
   else if (!preview.changed) content.append(el("p","没有需要提交的变更。","help"));
-  else if (change.action==="delete") content.append(el("p","删除 "+preview.changed+" 条规则后可在回收站的保留期内恢复。","help"));
+  else if (change.action==="delete") content.append(el("p","删除 "+preview.changed+" 条规则后可在【更多 → 回收站】的保留期内恢复。","help"));
   else if (change.action==="purge") content.append(el("p","彻底删除后无法从回收站恢复。","domain-warnings"));
-  else if (change.action==="retention") content.append(el("p","回收站保留期改为 "+change.retention_days+" 天。","help"));
+  else if(change.action==="undelete"){
+    const items=preview.changes.map(x=>x.after);
+    content.append(el("p",recoveryUI.resultText(items,true),"help"));
+  }
   else if (["category","source"].includes(change.action)) {
     const value={add:"新增",rename:"重命名",enable:"启用",disable:"停用"}[change.mode];
     content.append(el("p",[value,change.name,change.name && change.value?"→":"",change.value].filter(Boolean).join(" "),"help"));
-  } else content.append(el("p","本次变更 "+preview.changed+" 条规则。","help"));
+  } else if(!["retention","batch_purge"].includes(change.action))content.append(el("p","本次变更 "+preview.changed+" 条规则。","help"));
   if (render) render(content,preview,command);
-  else blockReviewRows(content,preview,outside);
+  else blockReviewRows(content,preview,outside,change.action==="undelete");
   if (preview.impact_total || preview.impact?.length) blockImpact(content,preview);
   if (preview.coverage_total || preview.coverage?.length) blockCoverage(content,preview);
   if (preview.blocked || !preview.changed) return;
-  const longPress=hold || preview.high_risk || outside.size || chosen.size>1 ||
+  const longPress=destructive || hold || preview.high_risk || outside.size || chosen.size>1 ||
     ["purge","batch_undo","batch_disable","batch_enable","batch_purge","import","update_source"].includes(change.action);
   const events=new AbortController();
   dialog.addEventListener("close",()=>events.abort(),{once:true});
@@ -868,8 +876,10 @@ async function blockChange(change,{
       for (const item of parents) item?.close();
       ui.closeDrawers();
       blockList.selected.clear();
-      notice(title+"成功。",true);
+      notice(change.action==="delete"?"已删除 "+preview.changed+" 条规则，可在【更多 → 回收站】找回。":
+        change.action==="undelete"?recoveryUI.resultText(preview.changes.map(x=>x.after)):title+"成功。",true);
       await listMotion.commit(preview.changes).catch(e=>notice("变更已保存，刷新失败。"+e.message));
+      if(change.action==="delete")recoveryUI.offer("blocks",()=>blockTools("recycle"),true);
     } catch(err) {
       if (!valid()) return;
       if (err.status===409) {
@@ -886,7 +896,7 @@ async function blockChange(change,{
   const verb=({enable:"启用",disable:"停用",delete:"删除",undelete:"恢复",import:"导入",expire:"调整有效期",edit:"修改"})[change.action]||title;
   const label=verb+(["retention","category","source","batch_purge"].includes(change.action)?"":" "+preview.changed+" 条");
   const apply=longPress?recordHoldButton("长按 3 秒"+label,commit,events.signal,hold&&chosen.size?"需要长按3秒执行批量命令":"需要长按3秒执行变更"):button("确认"+label,commit);
-  apply.classList.add(["delete","purge"].includes(change.action)?"danger":"primary");
+  apply.classList.add(destructive||["delete","purge","batch_purge"].includes(change.action)?"danger":"primary");
   actions.append(button("取消",()=>dialog.close()),apply);
   dialog.append(actions);
 }

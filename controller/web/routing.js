@@ -123,6 +123,7 @@ function routingConfirm(preview,options,ctx) {
     const {changes,warnings} = preview;
     const body = el("div",undefined,"routing-diff");
     body.append(el("p","共 "+changes.length+" 项变更 · "+(preview.dns_changed?"将更新解析版本":"解析版本保持不变"),"help"));
+    if(options.remove)body.append(el("p",routingRemoval(options)+" 受审计保留期限制。","help"));
     if (options.outside) body.append(el("p","包含当前筛选结果之外的 "+options.outside+" 条规则","routing-caution"));
     for (const warning of warnings||[]) body.append(el("p",warning,"routing-caution"));
     const kinds = {allowed_cidrs:"来源网段",forward:"条件转发",group:"上游组",bootstrap_dns:"引导 DNS"};
@@ -167,7 +168,7 @@ async function routingSave(config, options={}) {
   routingPending = ctx.signal;
   const parent = motion.top();
   const initiator = parent?.querySelector("#edit-fields > *") || parent?.firstElementChild;
-  const command = {id:newID(),expected:ctx.expected,config:structuredClone(config)};
+  const command = {id:newID(),expected:ctx.expected,...(options.recovery||{config:structuredClone(config)})};
   try {
     const preview = await collaboration.preview(ctx.call,command,ctx.signal,state);
     if (motion.top() !== parent || (parent && !initiator?.isConnected)) return false;
@@ -182,8 +183,9 @@ async function routingSave(config, options={}) {
       parent.close();
       ui.closeDrawers();
     }
-    notice("上游配置已保存 · 业务版本 "+result.revision,true);
+    notice(options.remove?routingRemoval(options):"上游配置已保存 · 业务版本 "+result.revision,true);
     await listMotion.commit(preview.changes,{kind:routingView==="groups"?"group":"forward"});
+    if(options.remove)recoveryUI.offer("routing",()=>routingDeleted(options.verb==="删除上游组"?"group":"forward"));
     return true;
   } catch (err) {
     if(options.importing)throw err;
@@ -194,6 +196,19 @@ async function routingSave(config, options={}) {
   }
 }
 
+function routingRemoval(options){
+  return options.verb==="删除上游组"?"删除后可在【上游服务器组 → 已删除上游组】找回。":"删除后可在【条件转发 → 更多 → 已删除规则】找回。";
+}
+function routingDeleted(kind){
+  const ctx=routingContext(),group=kind==="group",rows=group?state.groups:state.forwards;
+  recoveryUI.history({
+    title:group?"已删除上游组":"已删除规则 · 条件转发",
+    read:(mode,page,signal)=>ctx.call("query",{mode,kind,page,expected:ctx.expected},signal),
+    current:id=>rows.find(x=>x.id===id),describe:v=>routingValue(kind,v),
+    openHistory:r=>routingHistory(kind,rows.indexOf(r)),
+    restore:v=>routingSave(null,{hold:true,verb:group?"恢复上游组":"恢复条件转发",recovery:{kind,target:v.id,event:v.event}})
+  });
+}
 async function routingHistory(kind,index) {
   const ctx = routingContext();
   const key = {group:"groups",forward:"forwards",bootstrap:"bootstrap_dns"}[kind];

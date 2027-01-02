@@ -710,7 +710,7 @@ async function editLibrary(id = "", copy = false, detail) {
 }
 
 const libraryLabels = {
-  bind:"建立关联", replace:"替换常用记录值", recycle_restore:"从回收站恢复", recycle_retention:"修改常用记录保留期限",
+  bind:"建立关联", replace:"替换常用记录值", recycle_restore:"从回收站恢复", recycle_retention:"修改保留期限",
   create: "添加常用记录", edit: "修改常用记录", restore: "恢复常用记录", import: "导入常用记录",
   enable: "启用", disable: "停用", delete: "删除", owner: "修改负责人", project: "修改项目",
   merge: "合并常用记录", unlink: "解除关联", relink: "变更关联",
@@ -821,6 +821,9 @@ async function libraryMerge(ids,outsideIDs=[]) {
   ui.drawerDraft(dialog,()=>target?.id);
 }
 
+function libraryItemPreviewRestore(parent,preview){
+  parent.append(libraryTable(["名称","类型","记录","项目","恢复后状态"],preview.items||[],({after:r})=>[r.name||r.value,r.type,r.value,r.project||"—",r.disabled?"停用":"启用"]));
+}
 function libraryItemPreview(parent, command, preview) {
   const items = preview.items;
   const outside = new Set(preview.outside_ids);
@@ -941,23 +944,32 @@ async function libraryChange(change, {
       }
       for (const ancestor of parents) ancestor?.close();
       commonList.selected.clear();
-      notice(change.action==="recycle_retention" ? "常用记录保留期限已更新。" :
+      notice(change.action==="delete"?"已删除 "+preview.changed+" 条常用记录，可在【更多 → 回收站】找回。":
+        change.action==="recycle_restore"?recoveryUI.resultText(preview.items.map(x=>x.after)):
+        change.action==="recycle_retention" ? "常用记录保留期限已更新。" :
         title + "成功，本次变更 " + preview.changed + " 条记录。", true);
       const changed=page==="records"?preview.rows:preview.items;
       await listMotion.commit(changed,{compare:change.action==="import"}).catch(err => notice("变更已提交，刷新失败：" + err.message));
+      if(change.action==="delete")recoveryUI.offer("common_records",openCommonRecycle,true);
     } finally {
       pending = false;
     }
   }
 
-  const longPress = hold || preview.hold || preview.affected > 0 || preview.outside_ids.length > 0;
+  let longPress = hold || preview.hold || preview.affected > 0 || preview.outside_ids.length > 0;
   const duplicates = preview.duplicates || [];
   if (direct && !preview.blocked && !longPress && !preview.warnings?.length && !duplicates.length) return commit();
   const conflict = preview.conflicts?.length || preview.expired_conflicts?.length;
-  const brief = ["enable","disable","delete","recycle_retention"].includes(change.action) &&
+  const brief = ["enable","disable"].includes(change.action) &&
     preview.changed <= 1 && !preview.blocked && !preview.affected && !preview.warnings?.length && !preview.outside_ids.length;
   const dialog = recordModal(preview.blocked ? (conflict ? "关联域名冲突" : "无法提交常用记录") : title + "预览", true, brief ? "center" : "wide");
   const content = el("div", undefined, "library-review");
+  if(change.action==="recycle_retention")longPress=recoveryUI.cleanup(content,preview,change.retention_days);
+  const linkedSingle=change.action==="delete"&&preview.blocked&&!hold&&change.ids?.length===1&&preview.items?.find(x=>x.references);
+  if(linkedSingle){
+    content.append(el("p","仍有关联域名 "+linkedSingle.references+" 条。请先解除或迁移关联，再删除这条常用记录。","zone-warning"),
+      button("查看关联域名",async()=>{dialog.close();await libraryDetails(linkedSingle.before.id,"links");}));
+  }
   if(change.action==="replace")content.append(el("p",change.all?"查找范围 · 全部常用记录（忽略搜索和筛选）":"查找范围 · "+change.ids.length+" 条指定记录",change.all?"domain-warnings":"help"));
   if (preview.ptr_follow && !preview.blocked) {
     const linked=change.ptr_mode==="follow";
@@ -978,7 +990,7 @@ async function libraryChange(change, {
     content.append(el("p","本次将变更 "+preview.changed+" 条常用记录。","help"));
   }
   if (comparison) showHistoryComparison(content,comparison.detail,false,command.record.id);
-  DNSImport.warnings(content,preview.warnings);
+  if(!linkedSingle&&!preview.cleanup)DNSImport.warnings(content,preview.warnings);
   if (conflict) {
     const records = [...(preview.conflicts || []).map(r=>({...r,expired:false})),
       ...(preview.expired_conflicts || []).map(r=>({...r,expired:true}))];
@@ -1005,9 +1017,11 @@ async function libraryChange(change, {
     return;
   }
   if (!preview.blocked && change.action==="delete") {
-    content.append(el("p","删除后可在常用记录回收站的保留期内恢复。","help"));
+    content.append(el("p","删除后可在【更多 → 回收站】保留期内恢复。","help"));
   }
-  if (["import","replace"].includes(change.action)) showLibraryImport(content,preview,command);
+  if(change.action==="recycle_restore"){
+    libraryItemPreviewRestore(content,preview);
+  }else if (["import","replace"].includes(change.action)) showLibraryImport(content,preview,command);
   else libraryItemPreview(content, command, preview);
   if (duplicates.length) libraryDuplicates(content, duplicates);
   if (!preview.blocked && !preview.affected && !preview.disabled_expired?.length && preview.changed && ["edit","owner","project","restore","import","replace","merge"].includes(change.action)) {
@@ -1035,7 +1049,7 @@ async function libraryChange(change, {
   const qty=change.action==="recycle_retention"?"":" "+preview.changed+" 条";
   const label=(duplicates.length?"继续":"确认")+verb+qty;
   const confirm=longPress?recordHoldButton("长按 3 秒"+verb+qty,apply,events.signal,hold?"需要长按3秒执行批量命令":"需要长按3秒执行变更"):button(label,apply);
-  confirm.classList.add(change.action === "delete" ? "danger" : "primary");
+  confirm.classList.add(change.action === "delete" || change.action==="recycle_retention"&&longPress ? "danger" : "primary");
   actions.append(button("取消", () => dialog.close()), confirm);
   dialog.append(actions);
 }

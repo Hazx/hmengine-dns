@@ -965,16 +965,19 @@ async function planRecordChange(change,{revision=state.revision,parent,detail,di
       dialog?.close();parent?.close();
       detail?.closest("dialog")?.close();
       recordList.selected.clear();
-      notice(recordActions[change.action]+"成功，共变更 "+preview.changed+" 条记录。",true);
+      notice(change.action==="retention"?"域名记录回收站保留期限已更新。":change.action==="recover"?recoveryUI.resultText(preview.rows.map(r=>r.after)):
+        change.action==="delete"?"已删除 "+preview.changed+" 条记录，可在【更多 → 回收站】找回。":recordActions[change.action]+"成功，共变更 "+preview.changed+" 条记录。",true);
       await listMotion.commit(preview.rows,{imported:preview.import_diff}).catch(e=>notice("已提交，刷新失败："+e.message));
+      if(change.action==="delete")recoveryUI.offer("records",showRecycleBin,true);
     }finally{pending=false;}
   };
   const outside=new Set(state.outside||[]);
   const hidden=(change.ids||[]).filter(id=>outside.has(id)).length;
   if(direct&&!hold&&!preview.warnings?.length&&!hidden)return commit();
-  const brief = ["enable","disable","delete","retention"].includes(change.action) &&
+  const brief = ["enable","disable"].includes(change.action) &&
     preview.changed<=1 && !preview.warnings?.length && !preview.linked_ptr?.length && !preview.ptr_follow && !hidden;
   const dialog=recordModal(recordActions[change.action]+"预览",true,brief?"center":"wide");
+  if(change.action==="retention")hold=recoveryUI.cleanup(dialog,preview,change.retention_days);
   const summary="将变更 "+preview.changed+" 条记录";
   if(change.action==="import"){
     DNSImport.summary(dialog,parent,{"新增":preview.added,"覆盖":preview.overwritten,"停用冲突":preview.disabled,
@@ -984,7 +987,7 @@ async function planRecordChange(change,{revision=state.revision,parent,detail,di
   expirySummary(dialog,preview.expiry_impact);
   if(change.action==="expiry"&&!preview.changed)dialog.append(el("p","没有需要调整的记录，延长有效期会保留永久项。","help"));
   if(hidden)dialog.append(el("p","本次选择包括 "+hidden+" 条筛选范围外的记录，请核对清单。","domain-warnings"));
-  if(change.action==="delete")dialog.append(el("p","删除后可在回收站保留期内恢复。","help"));
+  if(change.action==="delete")dialog.append(el("p","删除后可在【更多 → 回收站】保留期内恢复。","help"));
   if(preview.ptr_follow){
     const linked=change.ptr_mode==="follow";
     dialog.append(button((linked?"保留原 PTR":"同时更新关联 PTR")+"（"+preview.ptr_follow+" 条）",()=>{
@@ -1000,14 +1003,16 @@ async function planRecordChange(change,{revision=state.revision,parent,detail,di
     }));
   }
   if(preview.disabled_expired?.length)dialog.append(table(["将停用的记录","视图","类型","原值","到期时间"],preview.disabled_expired.map(v=>[v.name,v.view||"默认",v.type,v.value,recordTime(v.expires_at)])));
-  DNSImport.warnings(dialog,preview.warnings);
+  if(!preview.cleanup)DNSImport.warnings(dialog,preview.warnings);
   if(preview.import_diff)showRecordImportDiff(dialog,preview);
   else if(preview.ttl_changes?.length){
     dialog.append(table(["域名","视图","类型","原 TTL","新 TTL"],preview.ttl_changes.map(v=>[v.name,v.view||"默认",v.type,v.before,v.after])));
   }
   if(preview.rows?.length){
     const rows=preview.rows;
-    if(["create","edit","restore","recover"].includes(change.action)){
+    if(change.action==="recover"&&change.ids.length>1){
+      zonePage.pageRows(dialog,["域名","视图","类型","恢复值","恢复后状态","到期时间"],rows,({after:r})=>[r.name,r.view||"默认",r.type,r.value,recoveryUI.status(r,recordServerNow()),r.expires_at?recordTime(r.expires_at):"永久"],"recover");
+    }else if(["create","edit","restore","recover"].includes(change.action)){
       for(const row of rows){
         if(rows.length>1)dialog.append(el("h3",row.name));
         dialog.append(changedFields(row.before,row.after));
@@ -1044,7 +1049,7 @@ async function planRecordChange(change,{revision=state.revision,parent,detail,di
   const verb=({create:"添加",edit:"保存",recover:"恢复",restore:"恢复",delete:"删除",replace:"替换",expiry:"调整有效期",retention:"修改保留期限",import:"导入",owner:"修改负责人",project:"修改项目",ttl:"修改 TTL",rrset:"更新记录集"})[change.action]||recordActions[change.action];
   const quantity=change.action==="retention"?"":" "+preview.changed+" 条";
   const confirm=hold?recordHoldButton("长按 3 秒"+verb+quantity,apply,events.signal,"需要长按3秒执行批量命令"):button("确认"+verb+quantity,apply);
-  confirm.classList.add(change.action==="delete"?"danger":"primary");
+  confirm.classList.add(change.action==="delete"||change.action==="retention"&&hold?"danger":"primary");
   actions.append(button(preview.changed?"取消":"关闭",()=>dialog.close()));
   if(preview.changed)actions.append(confirm);
   dialog.append(actions);

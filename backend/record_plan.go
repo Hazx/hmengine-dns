@@ -16,6 +16,7 @@ import (
 )
 
 type recordPreview struct {
+	Cleanup          *cleanupSummary         `json:"cleanup,omitempty"`
 	Expiry           *expiryImpact           `json:"expiry_impact,omitempty"`
 	Follow           int                     `json:"ptr_follow,omitempty"`
 	Linked           []model.Record          `json:"linked_ptr,omitempty"`

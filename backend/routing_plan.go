@@ -223,7 +223,7 @@ func routingPlan(old model.State, q routingRequest, now int64, listen string) (m
 	for i := range cfg.Groups {
 		g := &cfg.Groups[i]
 		j, exists := groups[g.ID]
-		if g.ID != "" && !exists {
+		if g.ID != "" && !exists && !(q.Event != "" && q.Kind == "group" && q.Target == g.ID) {
 			return fail(errors.New("找不到原上游组，请刷新后重试"))
 		}
 		if exists && prior.Groups[j].Name == "default" {
@@ -239,9 +239,9 @@ func routingPlan(old model.State, q routingRequest, now int64, listen string) (m
 		if err := g.CheckEndpoints(); err != nil {
 			return fail(fmt.Errorf("上游组 %s：%w", g.Name, err))
 		}
-		if !exists {
+		if !exists && g.ID == "" {
 			g.ID = "g-" + model.Hash([]any{q.ID, i})[:24]
-		} else if prior.Groups[j].Name != g.Name {
+		} else if exists && prior.Groups[j].Name != g.Name {
 			renamed[prior.Groups[j].Name] = g.Name
 		}
 		changedGroups[g.Name] = true
@@ -263,7 +263,7 @@ func routingPlan(old model.State, q routingRequest, now int64, listen string) (m
 	for i := range cfg.Forwards {
 		r := &cfg.Forwards[i]
 		j, exists := forwards[r.ID]
-		if r.ID != "" && !exists {
+		if r.ID != "" && !exists && !(q.Event != "" && q.Kind == "forward" && q.Target == r.ID) {
 			return fail(errors.New("找不到原转发规则，请刷新后重试"))
 		}
 		if exists {
@@ -287,7 +287,7 @@ func routingPlan(old model.State, q routingRequest, now int64, listen string) (m
 		} else if r.View == "" {
 			r.ViewFirst = false
 		}
-		if !exists {
+		if !exists && r.ID == "" {
 			r.ID = "f-" + model.Hash([]any{q.ID, i})[:24]
 			r.CreatedBy = q.Actor
 			r.CreatedAt = now

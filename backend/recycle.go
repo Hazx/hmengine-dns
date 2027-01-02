@@ -65,6 +65,19 @@ func purgeOld(s *model.State, now int64) int {
 	return before - len(s.RecycleBin)
 }
 
+// 预览只附带有限的对象摘要。统计和校验覆盖完整回收站，不受页面筛选影响。
+type cleanupSummary struct {
+	Days     int      `json:"days"`
+	Count    int      `json:"count"`
+	Examples []string `json:"examples"`
+}
+
+func (c *cleanupSummary) add(name string) {
+	c.Count++
+	if len(c.Examples) < 200 {
+		c.Examples = append(c.Examples, name)
+	}
+}
 func setRetention(s *model.State, q recordRequest, p *recordPreview, now int64) error {
 	if q.RetentionDays < 1 || q.RetentionDays > 3650 {
 		return errors.New("保留天数应为 1 至 3650 天")
@@ -74,6 +87,12 @@ func setRetention(s *model.State, q recordRequest, p *recordPreview, now int64) 
 		return errors.New("保留天数没有变化")
 	}
 	// 延长保留期也不应让已过期的条目重新可见。
+	p.Cleanup = &cleanupSummary{Days: before}
+	for _, r := range s.RecycleBin {
+		if r.DeletedAt <= now-int64(min(before, q.RetentionDays))*daySeconds {
+			p.Cleanup.add(r.Record.Name + " · " + r.Record.Type + " · " + r.Record.View + " · " + r.Record.ID)
+		}
+	}
 	removed := purgeOld(s, now)
 	s.RetentionDays = q.RetentionDays
 	removed += purgeOld(s, now)
@@ -88,17 +107,26 @@ func setRetention(s *model.State, q recordRequest, p *recordPreview, now int64) 
 }
 
 func restoreDeleted(s *model.State, q recordRequest, p *recordPreview, now int64) error {
-	if len(q.IDs) != 1 {
-		return errors.New("请选择一条回收站记录")
+	ids := recordSelection(q.IDs)
+	if len(ids) == 0 || len(ids) > 200 || len(ids) != len(q.IDs) || ids[""] {
+		return errors.New("请选择 1 至 200 条不同的回收站记录")
 	}
-	for i, tomb := range s.RecycleBin {
+	batch := len(ids) > 1
+	if batch && (q.RestoreView != nil || q.Expires != nil || q.Detached || q.CommonAction != "") {
+		return errors.New("修改视图、期限或关联请单独恢复")
+	}
+	idx := indexRecovery(s, now)
+	kept := s.RecycleBin[:0]
+	for _, tomb := range s.RecycleBin {
 		rec := tomb.Record
-		if rec.ID != q.IDs[0] {
+		if !ids[rec.ID] {
+			kept = append(kept, tomb)
 			continue
 		}
 		if tomb.DeletedAt+int64(s.RecordRetention())*daySeconds <= now {
-			break
+			return errors.New("记录已超过保留期：" + rec.Name)
 		}
+		delete(ids, rec.ID)
 		if q.RestoreView == nil && blockedViewReuse(s.Views, rec.View, tomb.ViewID) {
 			return errors.New("原视图已删除，请重新选择恢复视图")
 		}
@@ -112,17 +140,28 @@ func restoreDeleted(s *model.State, q recordRequest, p *recordPreview, now int64
 			return errors.New("原记录已到期，请指定未来的到期时间或选择永久有效")
 		}
 		if rec.CommonRecordID != "" {
-			if err := recoverLink(s, &rec, q, p, now); err != nil {
+			if batch {
+				linked := idx.options(rec)
+				if linked.Status != "active" {
+					return errors.New(rec.Name + " 需要单独确认常用记录关联，整批未恢复")
+				}
+				if rec.Value != linked.Current.Value {
+					p.Warnings = append(p.Warnings, rec.Name+" 将使用当前常用记录值 "+linked.Current.Value)
+				}
+				rec.Value = linked.Current.Value
+			} else if err := recoverLink(s, &rec, q, p, now); err != nil {
 				return err
 			}
 		} else if q.CommonAction != "" {
 			return errors.New("该域名没有历史常用记录关联")
 		}
-		s.RecycleBin = slices.Delete(s.RecycleBin, i, i+1)
 		s.Records = append(s.Records, rec)
-		return nil
 	}
-	return errors.New("回收站记录不存在或已超过保留期")
+	if len(ids) != 0 {
+		return errors.New("回收站记录不存在或已超过保留期")
+	}
+	s.RecycleBin = kept
+	return nil
 }
 
 // 仅由当前可写主节点清理。正常读请求只比较时间，不产生数据库写入。
